@@ -6,6 +6,8 @@ NPC는 모션매칭을 사용하지 않는다. 현재 `BP_NPC_Test`는 `ABP_NPC_
 
 NPC 그래프는 기존 Unarmed의 동작·BlendSpace·전투 슬롯·Control Rig를 보존한 별도 자산이다. 원본 Unarmed와 플레이어 Master는 유지한다. 기존 `AssetMigrationLibrary.CreateNPCMoverUnarmed`는 이 선택한 템플릿을 새 경로에 복제하는 편집기 제작 도구이며 기본 dry-run이다. 다른 골격·보스·탈것 그래프를 일괄 변환하는 도구가 아니다. 새로운 NPC 표현도 같은 native snapshot 계약을 사용할 수 있지만 동작·골격·슬롯·접지·예산은 해당 콘텐츠에서 검증한다. [138차 실제 실행 범위](../Architecture/Planning/Project_J_MMO_Architecture_Work_2026-10-26.md#138차-npc-비모션매칭과-mover-실행-연결)를 따른다.
 
+UE 5.9의 원거리 비전투 주민은 배치 액터 또는 전용 클래스에서 MassCharacters 표시를 켤 수 있다. 현재 시작 맵의 배치 주민 한 명에 적용했다. 플레이어와 동료는 기존 ABP 경로를 쓴다. 적용·제작·검증 방법은 [비전투 주민 MassCharacters](Architecture/Ambient_NPC_Crowd_UE59.md)에 있다.
+
 공유 근접 판정의 기본 경로는 이전 실제 world socket/tip과 현재 finalized pose 사이 직선 구간을 authored hit window에 맞춰 소비한다. 별도 선택인 `AttackDefinition.MeleeTrajectory`는 편집기에서 만든 mesh 공간 gameplay 궤적을 실제 montage 시간과 두 물리 root 관측값으로 world에 매핑한다. 현재 blended/IK pose나 미관측 물리 곡선을 복원하는 기능은 아니다. 두 경로 모두 동일 mesh/anim/instance·frame/bone revision·공간 세대와 이벤트를 확인하고 순간이동·교체·취소 뒤 오래된 점을 연결하지 않는다. NPC의 모션매칭 사용 여부와 독립적인 판정 계약이며, [제작·지원 범위](Authoring/README.md#근접-gameplay-궤적-제작)와 [143차 실제 통합 근거](../Architecture/Planning/Project_J_MMO_Architecture_Work_2026-10-26.md#143차-선택-gameplay-궤적과-npc-데이터-실행)를 따른다.
 
 ## 현재 구조와 제작

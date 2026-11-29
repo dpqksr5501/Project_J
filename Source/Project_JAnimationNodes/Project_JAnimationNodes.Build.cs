@@ -8,6 +8,6 @@ public class Project_JAnimationNodes : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] {
 			"Core", "CoreUObject", "Engine", "AnimGraph", "BlueprintGraph", "Project_JCharacter", "BlendStackEditor"
 		});
-		PrivateDependencyModuleNames.Add("UnrealEd");
+		PrivateDependencyModuleNames.AddRange(new[] { "UnrealEd", "UAF" });
 	}
 }

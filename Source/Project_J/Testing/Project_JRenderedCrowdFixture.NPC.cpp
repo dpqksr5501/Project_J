@@ -19,6 +19,8 @@
 #include "Components/CapsuleComponent.h"
 #include "System/Project_JNPCDecisionSubsystem.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "Mass/Project_JAmbientCrowdSubsystem.h"
+#include "HAL/IConsoleManager.h"
 #include "Movement/Project_JMovementQueries.h"
 #include "AIController.h"
 #include "GameplayEffect.h"
@@ -33,6 +35,119 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+
+bool UProject_JRenderedCrowdFixture::SetupAmbientNPCs()
+{
+	if (AmbientNPCCount == 0) return true;
+	auto* World = GetWorld();
+	auto* NPCClass = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
+	if (!World || World->GetNetMode() != NM_Standalone || !NPCClass || UE_BUILD_SHIPPING) return false;
+
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	for (int32 Index = 0; Index < AmbientNPCCount; ++Index)
+	{
+		const double Spacing = CrowdLayout == TEXT("Dense") ? 100. : 185.;
+		const int32 RowCount = FMath::DivideAndRoundUp(AmbientNPCCount, 16);
+		const double RowOffset = Index / 16 - (bAmbientNPCOnly ? (RowCount - 1) * .5 : 0.);
+		const FVector Position(1710 + (Index % 16 - 7.5) * Spacing, 1680 + RowOffset * FMath::Min(Spacing, 130.), 100);
+		Params.bDeferConstruction = true;
+		auto* NPC = World->SpawnActor<AProject_JNPCCharacter>(NPCClass, Position, FRotator::ZeroRotator, Params);
+		if (!NPC) return false;
+		NPC->bEnableAmbientCrowdPresentation = bAmbientNPCOnly;
+		NPC->FinishSpawning(FTransform(FRotator::ZeroRotator, Position));
+		if (!NPC || !NPC->GetMesh()) return false;
+		auto& Row = AmbientNPCs.AddDefaulted_GetRef();
+		Row.Actor = NPC;
+		Row.SpawnLocation = Position;
+		if (!NPC->GetController())
+		{
+			auto* Controller = World->SpawnActor<AAIController>(Params);
+			if (!Controller) return false;
+			Row.OwnedController = Controller;
+			Controller->Possess(NPC);
+		}
+		NPC->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		const auto* Mesh = NPC->GetMesh();
+		const auto* Anim = Mesh->GetAnimInstance();
+		if (!NPC->GetController() || !Anim || !Mesh->GetSkeletalMeshAsset() ||
+			Anim->IsA<UProject_JPlayerAnimInstance>() || Mesh->LeaderPoseComponent.IsValid() ||
+			NPC->HasCombatActions() || Mesh->GetBoneIndex(TEXT("pelvis")) == INDEX_NONE) return false;
+	}
+	return true;
+}
+
+bool UProject_JRenderedCrowdFixture::ObserveAmbientNPCs(double PhaseAge)
+{
+	if (AmbientNPCCount == 0) return true;
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_AmbientNPCSharingFixture);
+	const auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>();
+	static auto* Mode = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.NPC.AmbientCrowd"));
+	if (bAmbientNPCOnly && (!Crowd || !Mode)) return false;
+	const int32 Backend = bAmbientNPCOnly && !bAmbientNPCBaseline && (Phase & 1) ? (bAmbientNPCUAF ? 2 : 1) : 0;
+	if (bAmbientNPCOnly && Mode->GetInt() != Backend) Mode->Set(Backend, ECVF_SetByConsole);
+	const bool bShare = AmbientNPCMode == TEXT("Shared") && Phase >= 2 && Phase <= 4;
+	const double Intent = bAmbientNPCOnly || Phase == 3 || Phase == 4 ? (FMath::Fmod(PhaseAge, 2.) < 1. ? 1. : -1.) : 0.;
+	int32 Rendered = 0, Shared = 0, Matching = 0, Moving = 0, Instanced = 0;
+	for (int32 Index = 0; Index < AmbientNPCs.Num(); ++Index)
+	{
+		auto& Row = AmbientNPCs[Index];
+		auto* NPC = Row.Actor.Get();
+		if (!NPC || NPC->HasCombatActions()) return false;
+		auto* Mesh = NPC->GetMesh();
+		NPC->SetMoveIntent(FVector2D(0, Intent));
+		Row.bMoved |= FVector::DistSquared2D(NPC->GetActorLocation(), Row.SpawnLocation) > FMath::Square(65.);
+		Moving += NPC->GetVelocity().SizeSquared2D() > FMath::Square(20.);
+		Rendered += Mesh->WasRecentlyRendered(.2f);
+		Instanced += Crowd && Crowd->GetBackend(*NPC) != 0;
+		const int32 LeaderIndex = Index - Index % 8;
+		const auto* LeaderNPC = AmbientNPCs[LeaderIndex].Actor.Get();
+		auto* Leader = bShare && LeaderIndex != Index && LeaderNPC ? LeaderNPC->GetMesh() : nullptr;
+		if (Leader && (Leader->GetSkeletalMeshAsset() != Mesh->GetSkeletalMeshAsset() ||
+			!Leader->GetAnimInstance() || !Mesh->GetAnimInstance() ||
+			Leader->GetAnimInstance()->GetClass() != Mesh->GetAnimInstance()->GetClass())) return false;
+		if (Mesh->LeaderPoseComponent.Get() != Leader)
+		{
+			Mesh->SetLeaderPoseComponent(Leader, false, false);
+		}
+		if (Mesh->LeaderPoseComponent.Get() != Leader) return false;
+		if (Leader)
+		{
+			++Shared;
+			const int32 Bone = Mesh->GetBoneIndex(TEXT("pelvis"));
+			Matching += Mesh->GetBoneTransform(Bone, FTransform::Identity).Equals(
+				Leader->GetBoneTransform(Bone, FTransform::Identity), .01f);
+		}
+	}
+	AmbientNPCRows += FString::Printf(TEXT("%d,%.6f,%d,%d,%d,%d,%d,%d,%d\n"),
+		Phase, PhaseAge, AmbientNPCs.Num(), Rendered, Shared, Matching, Moving,
+		Instanced, Backend);
+	return true;
+}
+
+bool UProject_JRenderedCrowdFixture::WriteAmbientNPCs()
+{
+	if (AmbientNPCCount == 0) return true;
+	const bool bObservedMotion = AmbientNPCs.Num() == AmbientNPCCount &&
+		!AmbientNPCs.ContainsByPredicate([](const FAmbientNPC& Row) { return !Row.bMoved; });
+	const bool bWrote = FFileHelper::SaveStringToFile(AmbientNPCRows, *(Output / TEXT("ambient_npc_pose.csv")));
+	// Followers detach before any leader is retired. All objects belong to the transient fixture.
+	for (const auto& Row : AmbientNPCs)
+	{
+		if (auto* NPC = Row.Actor.Get(); NPC && NPC->GetMesh()->LeaderPoseComponent.IsValid())
+		{
+			NPC->GetMesh()->SetLeaderPoseComponent(nullptr);
+		}
+	}
+	for (const auto& Row : AmbientNPCs)
+	{
+		if (auto* NPC = Row.Actor.Get()) NPC->Destroy();
+		if (auto* Controller = Row.OwnedController.Get()) Controller->Destroy();
+	}
+	AmbientNPCs.Reset();
+	return bObservedMotion && bWrote;
+}
 #include "UObject/UnrealType.h"
 
 // All methods are defined in every target. Only the existing non-shipping

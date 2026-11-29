@@ -157,6 +157,31 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdOutput="), Output);
 	if (Output.IsEmpty()) { Output = FPaths::ProjectSavedDir() / TEXT("Validation/RenderedCrowd"); }
 	IFileManager::Get().MakeDirectory(*Output, true);
+	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdLayout="), CrowdLayout);
+	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdDistance="), CrowdDistance);
+	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdLocomotion="), CrowdLocomotion);
+	bMeasureLocomotion = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdLocomotionMetrics"));
+	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedAmbientNPCMode="), AmbientNPCMode);
+	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedAmbientNPCCount="), AmbientNPCCount);
+	bAmbientNPCOnly = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedAmbientNPCOnly"));
+	bAmbientNPCBaseline = bAmbientNPCOnly && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedAmbientNPCBaseline"));
+	bAmbientNPCUAF = bAmbientNPCOnly && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedAmbientNPCUAF"));
+	if (bAmbientNPCOnly && ((bAmbientNPCUAF && !WITH_EDITOR) || AmbientNPCMode != TEXT("Independent") ||
+		(AmbientNPCCount != 50 && AmbientNPCCount != 100 && AmbientNPCCount != 200)))
+	{ Finish(false, TEXT("Ambient NPC only requires an Editor host and 50, 100 or 200 independent NPCs")); return; }
+	if (bAmbientNPCOnly) CrowdCount = 1;
+	if (AmbientNPCCount < 0 || AmbientNPCCount > 200 ||
+		(AmbientNPCCount > 0 && (CrowdDistance != TEXT("Far") || NPCCombatCount ||
+			(AmbientNPCMode != TEXT("Independent") && AmbientNPCMode != TEXT("Shared")))) ||
+		(AmbientNPCCount == 0 && !AmbientNPCMode.IsEmpty()))
+	{ Finish(false, TEXT("Ambient NPC pose experiment requires a far layout and an independent or shared noncombat cohort")); return; }
+	if ((!CrowdDistance.IsEmpty() && CrowdDistance != TEXT("Far")) ||
+		(!CrowdLocomotion.IsEmpty() && CrowdLocomotion != TEXT("OTM")) ||
+		(CrowdLayout.IsEmpty() && (!CrowdDistance.IsEmpty() || !CrowdLocomotion.IsEmpty() || bMeasureLocomotion)))
+	{ Finish(false, TEXT("Distance, locomotion and pose-age observations require an explicit crowd layout")); return; }
+	if (!CrowdLayout.IsEmpty() && ((CrowdLayout != TEXT("Dense") && CrowdLayout != TEXT("Dispersed")) ||
+		(!bAmbientNPCOnly && CrowdCount != 50 && CrowdCount != 100 && CrowdCount != 200) || !bWithLocalPlayer || !bSimulateMovement || bNetworkObserver || bCloseView))
+	{ Finish(false, TEXT("Explicit layout requires 50, 100 or 200 characters in standalone rendered movement with local ownership")); return; }
 	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCloakTrial="), CloakTrial);
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedCloakHz="), CloakTestHertz);
@@ -301,6 +326,10 @@ bool UProject_JRenderedCrowdFixture::Setup()
 		*HairDefault = ActiveHair;
 	}
 #endif
+	const FVector CrowdCenter(1710, 900, 100);
+	const int32 NearColumns = CrowdCount > 100 ? 16 : 12;
+	const int32 NearRows = FMath::DivideAndRoundUp(CrowdCount, NearColumns);
+	const double NearSpacing = CrowdLayout == TEXT("Dense") ? 90.0 : 175.0;
 	for (int32 I = 0; I < CrowdCount; ++I)
 	{
 		if ((I % 16 == 0) && !CheckMemoryReserve()) return false;
@@ -308,7 +337,15 @@ bool UProject_JRenderedCrowdFixture::Setup()
 		auto* State = World->SpawnActor<AProject_JPlayerState>(Params);
 		if (!Controller || !State) { return false; }
 		Controller->SetPlayerState(State); State->SetOwner(Controller);
-		auto* Player = ProjectJAuthoredAnimationFixture::Spawn(World, Controller, State, FVector((I % 20) * 180, (I / 20) * 200, 100), bSimulateMovement);
+		FVector SpawnLocation((I % 20) * 180, (I / 20) * 200, 100);
+		if (!CrowdLayout.IsEmpty())
+		{
+			const int32 Row = I / NearColumns;
+			const int32 ColumnsInRow = FMath::Min(NearColumns, CrowdCount - Row * NearColumns);
+			SpawnLocation = CrowdCenter + FVector((I % NearColumns - (ColumnsInRow - 1) * .5) * NearSpacing,
+				(Row - (NearRows - 1) * .5) * NearSpacing, 0);
+		}
+		auto* Player = ProjectJAuthoredAnimationFixture::Spawn(World, Controller, State, SpawnLocation, bSimulateMovement);
 		if (!Player) { return false; }
 		if (!bSimulateMovement) { Controller->UnPossess(); Player->SetPlayerState(State); }
 		Player->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
@@ -321,7 +358,14 @@ bool UProject_JRenderedCrowdFixture::Setup()
 			Controller->SetPlayerState(nullptr);
 			State->SetOwner(Local); Local->SetPlayerState(State); Local->Possess(Player);
 		}
-		CastChecked<UProject_JAbilitySystemComponent>(Player->GetAbilitySystemComponent())->AddLooseGameplayTag(FProject_JGameplayTags::Get().State_CombatMode);
+		if (CrowdLocomotion.IsEmpty())
+		{
+			CastChecked<UProject_JAbilitySystemComponent>(Player->GetAbilitySystemComponent())->AddLooseGameplayTag(FProject_JGameplayTags::Get().State_CombatMode);
+		}
+		if (bMeasureLocomotion && (I == 0 || I % 10 == 1))
+		{
+			State->SetSocialState(TEXT("CrowdFixtureParty"), NAME_None, FGuid(), FGuid());
+		}
 		Players.Add(Player);
 		if (!CloakTrial.IsEmpty() && !ApplyCloakTrial(Player, CollisionControl)) return false;
 #if WITH_EDITOR
@@ -346,17 +390,29 @@ bool UProject_JRenderedCrowdFixture::Setup()
 		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_CLOAK_TRIAL mode=%s actors=%d"), *CloakTrial, Players.Num());
 	}
 	World->SpawnActor<ADirectionalLight>(FVector(0, 0, 500), FRotator(-40, -45, 0));
-	const FVector Center=bCloseView?Players[0]->GetActorLocation():FVector(1710,900,100);
-	const FVector Position=bCloseView?Center+FVector(450,-450,220):FVector(1710,-3000,3200);
+	const FVector Center = bAmbientNPCOnly ? FVector(1710, 1680, 100) : bCloseView ? Players[0]->GetActorLocation() : CrowdCenter;
+	FVector Position = bCloseView ? Center + FVector(450,-450,220) : FVector(1710,-3000,3200);
+	if (!CrowdLayout.IsEmpty())
+	{
+		Position = CrowdDistance == TEXT("Far") ? CrowdCenter + FVector(0,-1200,7200) : CrowdCenter + FVector(0,-540,1770);
+	}
+	if (bAmbientNPCOnly) Position = Center + FVector(0, -3200, 3600);
 	auto* Camera = World->SpawnActor<ACameraActor>(Position, (Center - Position).Rotation());
 	if (!Camera) { return false; }
-	Camera->GetCameraComponent()->SetFieldOfView(65);
+	Camera->GetCameraComponent()->SetFieldOfView(CrowdLayout.IsEmpty() ? 65 : CrowdDistance == TEXT("Far") ? 58 : 78);
 	World->GetFirstPlayerController()->SetViewTarget(Camera);
+	if (!CrowdLayout.IsEmpty())
+	{
+		ReviewCamera = Camera;
+		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_NEAR_CROWD layout=%s actors=%d spacing_cm=%.0f camera=%s"),
+			*CrowdLayout, CrowdCount, NearSpacing, *Position.ToString());
+	}
 	if(bCloseView) ReviewCamera=Camera;
 	FString NPCFailure;
 	if (!PrepareAsyncScreenshots(NPCFailure)) { Finish(false,*NPCFailure); return false; }
 	if (!SetupFXResourceCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
 	if (!SetupNPCCombatCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
+	if (!SetupAmbientNPCs()) { Finish(false, TEXT("Ambient NPC cohort rejected its authored pose route")); return false; }
 	return true;
 }
 
@@ -460,6 +516,7 @@ void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerChar
             Mesh->GetRelativeTransform().Equals(FTransform::Identity)?1:0,Asset && Asset->HasActiveClothingAssets()?1:0);
 	}
 	PreviousPositions.Add(Player->GetActorLocation());TravelDistances.Add(0.);Reversals.Add(0);Landings.Add(0);WasInAir.Add(false);LastDirection.Add(0.f);
+	if (bMeasureLocomotion) LastPhysicalModeChangeFrame.Add(GFrameCounter);
 }
 
 bool UProject_JRenderedCrowdFixture::Tick(float Delta)
@@ -509,6 +566,10 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		else ReviewCamera->SetActorLocation(At + FVector(450,-450,220));
 	}
 	int32 Visible = 0, Montages = 0, Prediction30=0;
+	int32 NearActors = 0, LocalActors = 0;
+	double MaxNearViewDistanceSquared = 0.;
+	const bool bMeasureNearLayout = !CrowdLayout.IsEmpty() && IsValid(ReviewCamera);
+	const FVector NearViewLocation = bMeasureNearLayout ? ReviewCamera->GetActorLocation() : FVector::ZeroVector;
 	bool bHairLandingFrame = false;
 	int32 AirborneMontages = 0;
  uint64 TrajectoryCalls = 0, TrajectoryCycles = 0, LocalTrajectoryCalls = 0, LocalTrajectoryCycles = 0;
@@ -535,6 +596,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 ClothSimulations=0,ClothSubsteps1=0,ClothSubsteps3=0,RemoteMaxIterations=0,LocalClothSubsteps=0,LocalClothIterations=0;
 	int32 WeaponMeshes=0, VisibleWeapons=0, RenderedWeapons=0, AutoLODWeapons=0, MatchingWeapons=0;
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
+	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
 	if (!ObserveNPCCombatCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
 	if (!ObserveFXResourceCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
@@ -611,7 +673,14 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		{
 			const double Age=PhaseAge;
 			const float Direction=Phase==3 || Phase==4 ? (FMath::Fmod(Age,2.)<1.?1.f:-1.f):0.f;
-			const FVector Local=FRotator(0,Player->GetControlRotation().Yaw,0).UnrotateVector(FVector(Direction,0,0));
+			FVector WorldInput(Direction,0,0);
+			if (Phase == 3 && CrowdLocomotion == TEXT("OTM"))
+			{
+				// Straight segments followed by a gentle turn, then a separate reversal.
+				const double Yaw = Age < 4. ? 0. : 20. * FMath::Sin((Age - 4.) * UE_PI / 2.);
+				WorldInput = FRotator(0, Yaw, 0).RotateVector(WorldInput);
+			}
+			const FVector Local=FRotator(0,Player->GetControlRotation().Yaw,0).UnrotateVector(WorldInput);
 			if (!bNetworkObserver) // Network input belongs to each real owner/server AI, never this observer.
 			{
 				Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(Local.Y,Local.X));
@@ -625,6 +694,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			const float Velocity=PhysicalVelocity.X;
 			if(FMath::Abs(Velocity)>5.f) { const float Sign=FMath::Sign(Velocity);if(LastDirection[Index]!=0 && LastDirection[Index]!=Sign) ++Reversals[Index];LastDirection[Index]=Sign; }
 			const bool bInAir=Project_J::Movement::IsInAir(Player);
+			if (bMeasureLocomotion && WasInAir[Index] != bInAir) LastPhysicalModeChangeFrame[Index] = GFrameCounter;
 			if (WasInAir[Index] && !bInAir)
 			{
 				++Landings[Index];
@@ -778,6 +848,25 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
    }
 #endif
 			const auto& Policy=Anim->GetCurrentOptimizationPolicy();
+#if !UE_BUILD_SHIPPING
+			if (bMeasureLocomotion && Phase > 1 && (GFrameCounter % 6 == 0 || LastPhysicalModeChangeFrame[Index] == GFrameCounter))
+			{
+				const uint64 EvaluatedFrame = Anim->GetLastLocomotionEvaluationFrame();
+				const int64 Age = EvaluatedFrame == MAX_uint64 ? -1 : int64(GFrameCounter - EvaluatedFrame);
+				const int32 EvaluatedAir = Age < 0 ? -1 : int32(Anim->GetLastLocomotionEvaluationMode() == EProject_JPlayerMovementMode::InAir);
+				const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
+				const int32 DistanceTier = BudgetMesh ? int32(BudgetMesh->GetAnimationDistanceTier()) : INDEX_NONE;
+				PoseAgeRows += FString::Printf(TEXT("%d,%.6f,%llu,%d,%d,%d,%lld,%d,%d,%llu,%d\n"), Phase, PhaseAge, GFrameCounter, Index,
+					int32(Policy.Tier), Index == 0 || Index % 10 == 1, Age, WasInAir[Index], EvaluatedAir,
+					GFrameCounter - LastPhysicalModeChangeFrame[Index], DistanceTier);
+			}
+#endif
+			if (bMeasureNearLayout)
+			{
+				NearActors += Policy.Tier == EProject_JAnimBudgetTier::Near;
+				LocalActors += Policy.Tier == EProject_JAnimBudgetTier::Local;
+				MaxNearViewDistanceSquared = FMath::Max(MaxNearViewDistanceSquared, FVector::DistSquared(NearViewLocation, Player->GetActorLocation()));
+			}
 			if(Anim->IsAnyMontagePlaying() && (!Policy.bEnableHandIK || !Policy.bEnableFootIK || !Policy.bEnableRetargetIK || !Policy.bEnableFollowerRetarget))
 			{ Finish(false,TEXT("An active montage lost source IK/retarget quality"));return false; }
 		}
@@ -798,6 +887,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
  const uint64 IntervalCycles = bTrajectoryMetrics && bHasTrajectoryCounters ? TrajectoryCycles - PreviousTrajectoryCycles : 0;
  const uint64 LocalIntervalCalls = bTrajectoryMetrics && bHasTrajectoryCounters ? LocalTrajectoryCalls - PreviousLocalTrajectoryCalls : 0;
  const uint64 LocalIntervalCycles = bTrajectoryMetrics && bHasTrajectoryCounters ? LocalTrajectoryCycles - PreviousLocalTrajectoryCycles : 0;
+	if (bMeasureNearLayout)
+		NearLayoutRows += FString::Printf(TEXT("%d,%.6f,%d,%d,%.2f\n"), Phase, PhaseAge, NearActors, LocalActors, FMath::Sqrt(MaxNearViewDistanceSquared));
 	bool bCapture = Phase > 1 && !bShot && PhaseAge > 1;
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	if (CloakTestHertz && Phase > 1)
@@ -979,7 +1070,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		}
 	}
 #endif
-	if (PhaseAge >= 8)
+	if (PhaseAge >= (bAmbientNPCOnly ? 4.0 : 8.0))
 	{
 		if (bCloakGroundAttack && Phase == 5)
 		{
@@ -1139,6 +1230,9 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 			WorkloadFailureDetails=FString::Printf(TEXT("; travel_failed=%d reversal_failed=%d landing_failed=%d"),FailedTravel,FailedReversals,FailedLandings);
 	}
 	FFileHelper::SaveStringToFile(Rows, *(Output / TEXT("frames.csv")));
+	if (!CrowdLayout.IsEmpty()) FFileHelper::SaveStringToFile(NearLayoutRows, *(Output / TEXT("near_layout.csv")));
+	if (bMeasureLocomotion) FFileHelper::SaveStringToFile(PoseAgeRows, *(Output / TEXT("pose_age.csv")));
+	if (!WriteAmbientNPCs() && bSuccess) { bSuccess = false; Reason = TEXT("Missing ambient NPC movement or telemetry"); }
 	if (CloakTestHertz && !FFileHelper::SaveStringToFile(CloakCadenceRows, *(Output / TEXT("cloth-cadence.csv"))))
 	{ bSuccess = false; Reason = TEXT("Could not write native interval evidence"); }
 	if (bNPCMetrics && !FFileHelper::SaveStringToFile(NPCDecisionRows, *(Output / TEXT("npc_decisions.csv"))))

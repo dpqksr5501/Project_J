@@ -22,6 +22,9 @@
 #include "Engine/World.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/GarbageCollection.h"
+#if PROJECT_J_WITH_AMBIENT_MASS
+#include "Mass/Project_JAmbientCrowdSubsystem.h"
+#endif
 #if WITH_EDITOR
 #include "Validation/Project_JDataValidation.h"
 #endif
@@ -67,6 +70,10 @@ void AProject_JNPCCharacter::BeginPlay()
 	{
 		EnableThreatObservation();
 	}
+#if PROJECT_J_WITH_AMBIENT_MASS
+	if (bEnableAmbientCrowdPresentation && !AmbientCrowdProvider.IsNull())
+		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->RegisterNPC(*this);
+#endif
 }
 
 void AProject_JNPCCharacter::EnableThreatObservation()
@@ -420,6 +427,10 @@ void AProject_JNPCCharacter::StopCombatActions()
 
 void AProject_JNPCCharacter::EndPlay(EEndPlayReason::Type Reason)
 {
+#if PROJECT_J_WITH_AMBIENT_MASS
+	if (bEnableAmbientCrowdPresentation)
+		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->UnregisterNPC(*this);
+#endif
 	if (AttributeSet && HealthLossHandle.IsValid())
 	{
 		AttributeSet->OnConfirmedHealthGELoss.Remove(HealthLossHandle);

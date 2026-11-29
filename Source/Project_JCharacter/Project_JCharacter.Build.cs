@@ -52,9 +52,17 @@ public class Project_JCharacter : ModuleRules
 			"MassCommon"
 		});
 
+		bool bBuildAmbientCrowd = Target.Type == TargetType.Editor || Target.Type == TargetType.Game || Target.Type == TargetType.Client;
+		PrivateDefinitions.Add("PROJECT_J_WITH_AMBIENT_MASS=" + (bBuildAmbientCrowd ? "1" : "0"));
+		if (bBuildAmbientCrowd)
+		{
+			PrivateDependencyModuleNames.AddRange(new[] { "MassCharactersRuntime", "MassRepresentation" });
+		}
+
 		if (Target.bBuildEditor)
 		{
 			PublicDependencyModuleNames.Add("DataValidation");
+			PrivateDependencyModuleNames.AddRange(new[] { "MassCharacterTrajectory", "UAF", "UAFAnimGraph", "UAFMass" });
 		}
 	}
 }

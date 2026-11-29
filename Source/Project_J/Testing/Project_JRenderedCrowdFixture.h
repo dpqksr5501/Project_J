@@ -351,6 +351,29 @@ private:
 	bool bShot = false, bFinished = false;
 	bool bWithLocalPlayer = false;
 	bool bCloseView = false;
+	FString CrowdLayout;
+	FString CrowdDistance, CrowdLocomotion;
+	FString AmbientNPCMode;
+	int32 AmbientNPCCount = 0;
+	bool bAmbientNPCOnly = false;
+	bool bAmbientNPCBaseline = false;
+	bool bAmbientNPCUAF = false;
+	struct FAmbientNPC
+	{
+		TWeakObjectPtr<class AProject_JNPCCharacter> Actor;
+		TWeakObjectPtr<class AAIController> OwnedController;
+		FVector SpawnLocation = FVector::ZeroVector;
+		bool bMoved = false;
+	};
+	TArray<FAmbientNPC> AmbientNPCs;
+	FString AmbientNPCRows = TEXT("phase,phase_game_s,actors,rendered,shared,matching_shared_pose,moving,instanced,backend\n");
+	bool SetupAmbientNPCs();
+	bool ObserveAmbientNPCs(double PhaseAge);
+	bool WriteAmbientNPCs();
+	bool bMeasureLocomotion = false;
+	TArray<uint64> LastPhysicalModeChangeFrame;
+	FString PoseAgeRows = TEXT("phase,phase_game_s,frame,actor,tier,party,pose_age_frames,physical_air,evaluated_air,physical_mode_edge_age_frames,observer_distance_tier\n");
+	FString NearLayoutRows = TEXT("phase,phase_game_s,near,local,max_view_distance_cm\n");
 	/** Explicit transient fixture opt-in; never changes an asset/CDO or normal gameplay actor. */
 	bool bSecondaryMotionBudgetExperiment = false;
 	/** Separate fixed-step quality cohort only; excluded from performance runs. */

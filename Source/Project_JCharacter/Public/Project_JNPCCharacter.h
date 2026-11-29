@@ -15,6 +15,7 @@ class UProject_JCombatHitValidationComponent;
 class UProject_JCombatPresentationComponent;
 class UProject_JThreatComponent;
 class UProject_JNPCBrainDefinition;
+class UAnimSequenceTransformProviderData;
 struct FProject_JConfirmedHealthGELoss;
 
 /**
@@ -48,6 +49,14 @@ public:
 	/** Owns this exact activation lease, including its suspended action. */
 	UFUNCTION(BlueprintPure, Category="NPC|Combat")
 	bool HasCombatActions() const;
+
+	/** Author on a placed noncombat resident or as the default of a dedicated resident class. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Optimization")
+	bool bEnableAmbientCrowdPresentation = false;
+
+	/** Far-view skinning data for the resident's ground locomotion. */
+	UPROPERTY(EditDefaultsOnly, Category="NPC|Optimization", meta=(DisplayName="Ambient Crowd Transform Provider"))
+	TSoftObjectPtr<UAnimSequenceTransformProviderData> AmbientCrowdProvider;
 
 	UFUNCTION(BlueprintPure, Category="NPC|AI")
 	UProject_JThreatComponent* GetThreatComponent() const { return ThreatComponent; }

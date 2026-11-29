@@ -1,5 +1,7 @@
 param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName, [switch]$Trace, [string]$Executable, [switch]$DisableEditorPython, [switch]$LocalPlayer,
- [ValidateRange(1,200)][int]$Count=200,[switch]$Movement,[switch]$CloseView,[switch]$SecondaryMotionBudgetExperiment,[switch]$CanonicalProof,[switch]$TrajectoryMetrics,[switch]$NPCMetrics,[string]$ConsoleCommands='',
+ [ValidateRange(1,200)][int]$Count=200,[switch]$Movement,[switch]$CloseView,[ValidateSet('Default','Dense','Dispersed')][string]$CrowdLayout='Default',[switch]$SecondaryMotionBudgetExperiment,[switch]$CanonicalProof,[switch]$TrajectoryMetrics,[switch]$NPCMetrics,[string]$ConsoleCommands='',
+ [ValidateSet('Near','Far')][string]$CrowdDistance='Near',[ValidateSet('Strafe','OTM')][string]$CrowdLocomotion='Strafe',[switch]$LocomotionMetrics,
+ [ValidateSet('Independent','Shared')][string]$AmbientNPCMode,[ValidateRange(0,200)][int]$AmbientNPCCount=0,[switch]$AmbientNPCOnly,[switch]$AmbientNPCBaseline,[switch]$AmbientNPCUAF,
  [ValidateRange(0,32)][int]$NPCCombatCount=0,[switch]$MixedFXResources,[switch]$NPCAuthoredPath,
  [ValidateRange(-1,1)][int]$NaniteMode=-1,
  [ValidateRange(-1,1)][int]$WeaponVisibility=-1,[string]$ExpectedWeaponMesh='',
@@ -8,6 +10,20 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$
  [ValidateSet('Original','Reduced')][string]$HairTrial,[ValidateRange(0,65536)][int]$MemoryReserveMiB=0,
  [ValidateSet(0,10,15,20,30)][int]$CloakHz=0,[switch]$CloakVideo,[switch]$StaggerCloakTicks)
 $ErrorActionPreference='Stop'
+if($CrowdLayout -ne 'Default' -and ($Count -notin 50,100,200 -or !$Movement -or !$LocalPlayer -or $CloseView)){
+ throw 'Explicit crowd layouts require 50, 100 or 200 characters, Movement and LocalPlayer.'
+}
+if($CrowdLayout -eq 'Default' -and ($CrowdDistance -ne 'Near' -or $CrowdLocomotion -ne 'Strafe' -or $LocomotionMetrics)){
+ throw 'Distance, locomotion and pose-age observations need a Dense or Dispersed layout.'
+}
+if(([bool]$AmbientNPCMode -ne ($AmbientNPCCount -gt 0)) -or ($AmbientNPCCount -gt 0 -and ($CrowdDistance -ne 'Far' -or $NPCCombatCount))){
+ throw 'Ambient NPC comparison requires a Far layout and a count plus mode.'
+}
+if($AmbientNPCOnly -and ($AmbientNPCMode -ne 'Independent' -or $AmbientNPCCount -notin 50,100,200 -or $CrowdLayout -eq 'Default')){
+ throw 'Ambient NPC only needs a dense or dispersed layout and 50, 100 or 200 independent NPCs.'
+}
+if($AmbientNPCBaseline -and !$AmbientNPCOnly){throw 'The ambient NPC baseline needs the NPC-only fixture.'}
+if($AmbientNPCUAF -and (!$AmbientNPCOnly -or $AmbientNPCBaseline -or $Executable)){throw 'The UAFMass comparison needs the paired NPC-only Editor fixture.'}
 if($NPCAuthoredPath -and !$NPCCombatCount){throw 'Authored NPC path requires the actual NPC combat cohort.'}
 if($MixedFXResources -and ($Count -ne 200 -or $NPCCombatCount -ne 32 -or !$Movement -or !$LocalPlayer -or $CloseView -or $LeaderBoundsProof -or $SharedPhysicsBoundsProof -or $SecondaryMotionBudgetExperiment -or $CanonicalProof -or $NaniteMode -ne -1 -or $WeaponVisibility -ne -1 -or $ExpectedWeaponMesh)){throw 'Mixed FX requires the unchanged 200-player/32-NPC local movement workload and ordinary quality.'}
 if($NPCCombatCount -gt 0){
@@ -69,6 +85,14 @@ if ($CloakVideo) { $arguments += @('-ProjectJRenderedCloakVideo','-Deterministic
 if ($HairTrial) { $arguments += "-ProjectJRenderedHairTrial=$HairTrial" }
 if ($MemoryReserveMiB) { $arguments += "-ProjectJRenderedMemoryReserveMiB=$MemoryReserveMiB" }
 if ($CloseView) { $arguments += '-ProjectJRenderedCrowdCloseView' }
+if ($CrowdLayout -ne 'Default') { $arguments += "-ProjectJRenderedCrowdLayout=$CrowdLayout" }
+if ($CrowdDistance -eq 'Far') { $arguments += '-ProjectJRenderedCrowdDistance=Far' }
+if ($CrowdLocomotion -eq 'OTM') { $arguments += '-ProjectJRenderedCrowdLocomotion=OTM' }
+if ($LocomotionMetrics) { $arguments += '-ProjectJRenderedCrowdLocomotionMetrics' }
+if ($AmbientNPCCount) { $arguments += @("-ProjectJRenderedAmbientNPCMode=$AmbientNPCMode","-ProjectJRenderedAmbientNPCCount=$AmbientNPCCount") }
+if ($AmbientNPCOnly) { $arguments += '-ProjectJRenderedAmbientNPCOnly' }
+if ($AmbientNPCBaseline) { $arguments += '-ProjectJRenderedAmbientNPCBaseline' }
+if ($AmbientNPCUAF) { $arguments += '-ProjectJRenderedAmbientNPCUAF' }
 if ($SecondaryMotionBudgetExperiment) { $arguments += '-ProjectJRenderedCrowdSecondaryMotionBudgetExperiment' }
 if ($TrajectoryMetrics) { $arguments += '-ProjectJRenderedCrowdTrajectoryMetrics' }
 if ($NPCMetrics) { $arguments += '-ProjectJRenderedCrowdNPCMetrics' }
@@ -80,7 +104,7 @@ if ($LeaderBoundsProof) { $arguments += '-ProjectJRenderedCrowdLeaderBoundsProof
 if ($SharedPhysicsBoundsProof) { $arguments += '-ProjectJRenderedCrowdSharedPhysicsBoundsProof' }
 if ($CanonicalProof) { $arguments += @('-ProjectJRenderedCrowdCanonicalProof','-Deterministic','-FPS=60') }
 if($Trace){
- $traceChannels=if($HairTrial){'cpu,frame,bookmark'}else{'cpu,frame,gpu,bookmark,region,counters,task'}
+ $traceChannels=if($LocomotionMetrics){'cpu,frame,bookmark,counters'}elseif($HairTrial -or $CrowdLayout -ne 'Default'){'cpu,frame,bookmark'}else{'cpu,frame,gpu,bookmark,region,counters,task'}
  $arguments+=@("-trace=$traceChannels","-tracefile=$out/Render.utrace")
 }
 $files=@('Project_J.uproject','Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
@@ -96,6 +120,8 @@ foreach ($folder in @('Animation','Materials','Meshes','Physics','Profiles','Rig
  $files += @(Get-ChildItem -LiteralPath "$root/Content/Characters/Spellblade/$folder" -Recurse -Filter '*.uasset' -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length+1).Replace('\','/') })
 }
 if (!$Executable) { $files += @('Binaries/Win64/UnrealEditor-Project_J.dll','Binaries/Win64/UnrealEditor-Project_JCharacter.dll') }
+if ($CrowdLayout -ne 'Default') { $files += 'Content/Animation_Logic/PlayerMovement/CHT_RotationOffsetCurve.uasset' }
+if ($AmbientNPCCount) { $files += @('Content/NPCs/BP_NPC_Test.uasset','Content/NPCs/Animation/ABP_NPC_Mover_Unarmed.uasset') }
 if ($NaniteMode -ge 0) {
  $files += 'Content/Characters/Spellblade/Spellblade_Woman.uasset'
  foreach($relativeFolder in @('Content/Characters/Spellblade/Clothes','Content/Characters/Spellblade/Clothes/MTs')) {
@@ -116,7 +142,9 @@ if($NPCAuthoredPath){$files+=@('Content/DataAssetSets/AttackDefinition/NPC/DA_At
 $files=@($files|Sort-Object -Unique)
 $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath "$root/$_").Hash}})
 [ordered]@{head=(& git -C $root -c core.fsmonitor=false rev-parse HEAD);cpu=(Get-CimInstance Win32_Processor).Name;gpu=(Get-CimInstance Win32_VideoController).Name;
- closeView=[bool]$CloseView; hairTrial=$HairTrial; cloakTrial=$CloakTrial; memoryReserveMiB=$MemoryReserveMiB;
+ closeView=[bool]$CloseView; crowdLayout=$CrowdLayout; crowdDistance=$CrowdDistance; crowdLocomotion=$CrowdLocomotion;
+ locomotionMetrics=[bool]$LocomotionMetrics; ambientNPCMode=$AmbientNPCMode; ambientNPCCount=$AmbientNPCCount; ambientNPCOnly=[bool]$AmbientNPCOnly; ambientNPCBaseline=[bool]$AmbientNPCBaseline; ambientNPCUAF=[bool]$AmbientNPCUAF;
+ hairTrial=$HairTrial; cloakTrial=$CloakTrial; memoryReserveMiB=$MemoryReserveMiB;
  npcAuthoredPath=[bool]$NPCAuthoredPath;npcGameplayGeometry=if($NPCAuthoredPath){'Saved canonical mesh-local path mapped through observed physical-root endpoints'}else{'Legacy live finalized pose chord'};
  npcCombatCount=$NPCCombatCount;passiveNativeRecipients=$NPCCombatCount;npcCombatScope='Opt-in authored non-MM NPC and separate passive native recipients. Natural combat/animation budget lifecycle; no NPC Nav, networking or cosmetic playback qualification.';
  screenshotEncoding=if($NPCCombatCount -gt 0){'Engine ImageWriteQueue; same requested frame; one inflight immutable BGRA buffer; five future-confirmed PNG writes'}else{'Engine default synchronous screenshot encoding'};
@@ -140,6 +168,25 @@ if($null -eq $p.ExitCode){throw "Rendered crowd exit code unavailable: $out"}
 if($p.ExitCode -ne 0 -or !(Test-Path "$out/result.txt")){throw "Rendered crowd process failed: $out"}
 $result=Get-Content "$out/result.txt" -Raw
 if($result -notmatch 'success=1' -or !(Test-Path "$out/phase2.png") -or !(Test-Path "$out/phase3.png")){throw "Rendered crowd assertions/captures failed: $result"}
+if($LocomotionMetrics -and !(Test-Path "$out/pose_age.csv")){throw 'Missing per-character pose-age data.'}
+if($AmbientNPCCount -and !(Test-Path "$out/ambient_npc_pose.csv")){throw 'Missing ambient NPC pose sharing data.'}
+if($AmbientNPCOnly){
+ $ambient=@(Import-Csv "$out/ambient_npc_pose.csv")
+ foreach($phase in 2..6){
+  $stable=@($ambient|Where-Object {[int]$_.phase -eq $phase -and [double]$_.phase_game_s -ge 2})
+  $expectedBackend=if($AmbientNPCBaseline -or ($phase -band 1) -eq 0){0}elseif($AmbientNPCUAF){2}else{1}
+  $expectedInstances=if($expectedBackend){$AmbientNPCCount}else{0}
+  if(!$stable.Count -or @($stable|Where-Object {[int]$_.actors -ne $AmbientNPCCount -or [int]$_.backend -ne $expectedBackend -or [int]$_.instanced -ne $expectedInstances}).Count){
+   throw "Ambient NPC phase $phase did not reach the expected representation for all $AmbientNPCCount residents."
+  }
+ }
+ if(!$AmbientNPCBaseline -and (Select-String -LiteralPath "$out/Run.log" -Pattern 'AnimSequenceTransformProvider: .*requires|MI_Crowd_.*missing usage flag' -Quiet)){
+  throw 'The instanced resident setup reported a rendering fallback.'
+ }
+ if($AmbientNPCUAF -and (Select-String -LiteralPath "$out/Run.log" -Pattern 'Could not write to skeletal mesh component|CharacterTrajectoryUAFData is not a valid fragment' -Quiet)){
+  throw 'UAFMass did not apply the authored pose to the resident mesh.'
+ }
+}
 if ($CloakTrial -and !(Select-String -LiteralPath "$out/Run.log" -SimpleMatch "PROJECT_J_CLOAK_TRIAL mode=$CloakTrial actors=$Count" -Quiet)) { throw "Missing cloak trial activation in $out/Run.log" }
 if ($CloakGroundAttack -and !(Select-String -LiteralPath "$out/Run.log" -Pattern "PROJECT_J_CLOAK_GROUND_ATTACK actors=$Count all_grounded_frames=[1-9][0-9]* airborne_frames=0$" -Quiet)) { throw "Missing grounded attack proof in $out/Run.log" }
 if ($CloakHz -and !(Test-Path -LiteralPath "$out/cloth-cadence.csv")) { throw "Missing native tick evidence in $out" }
@@ -262,12 +309,17 @@ if ($NaniteMode -ge 0) {
  if(@($measured|Where-Object { [int]$_.nanite_parts -ne $(if($NaniteMode){[int]$_.nanite_candidates}else{0}) }).Count){throw 'Saved Nanite settings did not select the expected actual render path.'}
 }
 $attackPhase=if($Movement){5}else{3}
-if(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase -and [int]$_.montages -eq $Count}).Count){throw 'No observed simultaneous authored R montages.'}
+if($CrowdLocomotion -eq 'OTM'){
+ if(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase}).Count -or @($rows|Where-Object {[int]$_.montages -ne 0}).Count){throw 'Noncombat OTM workload entered a montage or missed its recovery phase.'}
+} elseif(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase -and [int]$_.montages -eq $Count}).Count){
+ throw 'No observed simultaneous authored R montages.'
+}
 if($Movement){
  $return=@($rows|Where-Object {[int]$_.phase -eq 6})
  if(!$return.Count -or @($return|Where-Object {$(if($_.PSObject.Properties.Name -contains 'phase_game_s'){[double]$_.phase_game_s -ge 1}else{[double]$_.elapsed_s -ge ([double]$return[0].elapsed_s+1)}) -and [int]$_.montages -ne 0}).Count){throw 'Attack montages did not drain on return to locomotion.'}
  $work=@(Import-Csv "$out/workload.csv")
- if($work.Count -ne $Count -or @($work|Where-Object {[double]$_.travel_cm -le 100 -or [int]$_.reversals -lt 1 -or [int]$_.landings -lt 1}).Count){throw 'Moving/pivot/jump workload was not exercised for every participant.'}
+ $playerCount=if($AmbientNPCOnly){1}else{$Count}
+ if($work.Count -ne $playerCount -or @($work|Where-Object {[double]$_.travel_cm -le 100 -or [int]$_.reversals -lt 1 -or [int]$_.landings -lt 1}).Count){throw 'Moving/pivot/jump workload was not exercised for every participant.'}
 }
 [ordered]@{success=$true;exitCode=$p.ExitCode;frames=$rows.Count;scope='Real offscreen viewport/RHI and actual constructed bodies (pose route recorded in pose_routes.csv); simplified camera/light scene; no remote clients. GPU counters may be delayed. Captures affect frame timing.'}|
  ConvertTo-Json|Set-Content "$out/verification.json" -Encoding utf8
