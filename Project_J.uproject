@@ -124,6 +124,17 @@
       "Name": "Iris",
       "Enabled": true
     },
+    { "Name": "UAF", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAFAnimGraph", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAFChooser", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAFPoseSearch", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAFMass", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAFDefaultNotifies", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "MassCharacters", "Enabled": true, "TargetAllowList": ["Editor", "Game", "Client"] },
+    { "Name": "RelativeIKOp", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "PCGBiomeCore", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "SmartObjects", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "GameplayStateTree", "Enabled": true, "TargetAllowList": ["Editor"] },
     {
       "Name": "MassGameplay",
       "Enabled": true
