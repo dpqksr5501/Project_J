@@ -16,9 +16,10 @@ def export_weapon_rig(directory):
     directory.mkdir(parents=True,exist_ok=True)
     source=bpy.data.objects['Armature']
     source_name=source.name
-    root_name='Bip_Weapon_R'
+    root_name='weapon_motion_r'
+    child_bones={'weapon_motion_01_r','weapon_motion_02_r','weapon_motion_03_r'}
     names=[b.name for b in source.data.bones
-           if b.name==root_name or b.name.startswith(('Bip_Weapon_R_0','B_Add_b_'))]
+           if b.name==root_name or b.name in child_bones or b.name.startswith('B_Add_b_')]
     assert len(names)==8, names
     drawn_inverse=source.data.bones[root_name].matrix_local.inverted()
     collection=bpy.data.collections.new('WeaponExportTemporary')
@@ -50,7 +51,7 @@ def export_weapon_rig(directory):
         assert len(data.bones)==8
         for key in ('longblade','longblade_in','aiguillette','aiguillette_in'):
             original=bpy.data.objects['weapon_'+key+'_00']
-            mount='Bip_Weapon_R_Attach_In' if key.endswith('_in') else root_name
+            mount='weapon_stow_r' if key.endswith('_in') else root_name
             inverse=source.data.bones[mount].matrix_local.inverted()
             mesh=original.data.copy();mesh_data.append(mesh)
             mesh.transform(inverse @ source.matrix_world.inverted() @ original.matrix_world)

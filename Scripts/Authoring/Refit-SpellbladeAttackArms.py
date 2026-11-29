@@ -26,7 +26,7 @@ SUBSTEPS = BAKE_RATE // SOURCE_RATE
 API = u.AnimPoseExtensions
 WORLD = u.AnimPoseSpaces.WORLD
 LOCAL = u.AnimPoseSpaces.LOCAL
-ANCHORS = ("root", "Bip_Weapon_R", "ik_hand_gun", "hand_l", "hand_r",
+ANCHORS = ("root", "weapon_motion_r", "ik_hand_gun", "hand_l", "hand_r",
            "pelvis", "head", "foot_l", "foot_r")
 
 
@@ -284,7 +284,7 @@ def main():
     for result in report:
         for bone, delta in result["anchors"].items():
             assert delta["key_cm"] < .05 and delta["key_deg"] < .15, (result["role"], bone, delta)
-            if bone in ("Bip_Weapon_R", "hand_l", "hand_r"):
+            if bone in ("weapon_motion_r", "hand_l", "hand_r"):
                 assert delta["max_cm"] < 1. and delta["max_deg"] < 1.05, (result["role"], bone, delta)
             else:
                 assert delta["max_cm"] < .5 and delta["max_deg"] < .5, (result["role"], bone, delta)

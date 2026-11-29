@@ -61,6 +61,7 @@
 | 지상 전투 Caps+E → E 또는 좌클릭 | `AM_Spellblade_Longblade_Bash1`~`Bash4` | `pdw_01_01_att_skill_bash4combo_att_00`~`03` | 별도 4연격. 후속 입력이 없거나 마지막 타가 끝나면 복귀 포즈를 재생 |
 | 지상 전투 Caps+Q → Q 또는 우클릭 | `AM_Spellblade_Longblade_Twin1`~`Twin2` | `pdw_05_01_att_skill_combo_01`~`02` | 2연격. Q로 양쪽 타를 실행할 수 있음 |
 | 지상 전투 Caps+V | `AM_Spellblade_Longblade_GroundGush` | `pdw_05_00_att_skill_groundgush_00` | 원본처럼 짧게 디디고 제자리로 돌아오는 지면 강타. 검 궤적이 타격 범위를 결정 |
+| CapsLock+T | `Ground Pulse` | 자체 지면 경고·효과 | 보조키를 누른 상태에서 T를 누르거나 해당 퀵슬롯을 사용해 목표 지점에 Ground Pulse를 시전 |
 | Shift+우클릭 | `MovementDash` | `pdw_01_01_att_move_dash_ing_01` | 이동 전용 루트 모션 1,000cm. 입력이 없으면 몸 방향. 장애물이 있으면 Mover 충돌 처리 적용 |
 | 전투 진입·해제 | `Draw` / `Sheathe` | `pdw_01_01_stand_weapon_out_00` / `pdw_01_01_stand_weapon_in_00` | 기존 `UpperBody` 슬롯, 이동 중 하체 보행 유지. 노티파이에서 같은 무기 액터를 손↔등으로 이동 |
 
@@ -92,7 +93,7 @@
 - `Project_JSpellbladePolish -ApplyBuffs` 적용에서 4연격 진입을 E로 옮기고 Z/X/C 상체 시전을 추가했다. 원본의 시전·유지·복귀를 이어 재생하고 자연 종료 때 서버가 Gameplay Effect를 적용한다. 같은 효과가 활성 상태면 재시전을 차단한다.
 - `Project_JSpellbladePolish -ApplyExtraAttacks`는 기존 팔꿈치 돌진과 내려찍기 에셋을 G와 공중 V에 연결했다. 커맨드 해석, 콤보 선택, 상호작용과 조합 입력은 동일한 Mover 공중 상태를 기준으로 조건을 판단한다.
 - `Project_JSpellbladePolish -ImportExpansion`과 `-ApplyExpansion`은 원본 7개를 현재 몸체의 `DirectBody/Expansion`에 리타깃하고 Longblade 입력·커맨드·콤보 데이터에 연결한다. 게임은 Q/E/V를 누른 시점의 물리 Caps Lock 상태로 입력을 한 번 선택하고 같은 입력으로 해제를 처리한다. Alt 커서 전환 중에도 키보드만으로 두 콤보를 완료할 수 있다. 텍스트 입력창이 키보드 포커스를 가지면 해당 위젯이 입력을 처리한다.
-- 배시는 지상 전투에서 Caps Lock을 누른 채 E를 입력해 시작한다. 활성 배시의 후속 타는 E 또는 좌클릭을 사용한다. 저장된 매핑에서 Caps 전용 시작 키는 E·Q·V다.
+- 배시는 지상 전투에서 Caps Lock을 누른 채 E를 입력해 시작한다. 활성 배시의 후속 타는 E 또는 좌클릭을 사용한다. 저장된 매핑에서 Caps 전용 시작 키는 E·Q·V·T다. T 단독은 Finisher를 사용한다. 직접 입력 매핑은 등록되지 않은 보조키를 검증 오류로 보고하며, 런타임에서 해당 행을 건너뛴다.
 - 2026-11-05 전용 서버 PIE에서 실제 키로 Caps 지면 강타, 커서 표시 중 Bash 1→4와 Twin 1→2, 게임 입력 중 좌·우클릭 연계와 Caps+Q 반복을 확인했다. 중간 타에 멈추거나 마지막 타가 끝나면 양쪽의 공격 상태가 해제됐다. Caps 단독·납도 후 Caps+E·공중 Caps+V에는 공격이 시작되지 않았고, 일반 Q/E와 공중 V는 기존 노드를 재생했다. E가 Caps보다 먼저 들어오는 빠른 입력은 기존 E로 처리했다.
 - 후속 `Project_JSpellbladePolish -ApplyAttackTravel`은 Caps 7개 시퀀스와 E 4타·전용 복귀에 원본 수평 루트를 적용한다. E 1~3타는 이미 캡슐을 움직이던 루트 키에 공격 데이터 정책을 맞췄다. 새 루트와 고정 메시 포즈를 합친 결과를 원본과 비교한 표본에서 양발·골반·오른손의 최대 위치 차이는 0.11cm였다. 지면 강타는 마지막 이동 키가 재생된 뒤 블렌드아웃하도록 조정했다. 평지 전용 서버 PIE에서 지면 강타 2회 종료의 시작점 편차는 회당 약 1~2.3cm였고, 실제 Caps Bash·Twin과 E Flurry 전타 및 복귀, F의 제자리 발차기를 확인했다. 복귀를 끝낸 위치와 복귀 도중 최대 이동 거리는 원본처럼 다를 수 있다.
 - 후속 PIE 품질 검증에서는 Bash 1·2타와 Twin 1타의 타격 이후 일부 손목 키만 다듬었다. 원본 시퀀스 길이와 루트 키를 검증했고, Caps Bash 4연격과 1·2·3타 단독 종료, Twin 2연격과 1타 종료, 지면 강타를 재현했다. T의 쇄골 및 팔 타이밍 시안은 왼손 재접촉을 개선하지 못해 복원했다. T는 기존 자세에서 손이 접근하는 동안 최대 약 16cm 떨어졌고, 그립 가중치 0.9 이상 표본은 약 0.21cm 이내였다. 원본과 비교 자료는 중앙 보관소의 `SpellbladeCaps` 항목에 있다.

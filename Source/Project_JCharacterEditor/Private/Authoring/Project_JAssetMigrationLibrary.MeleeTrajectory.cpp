@@ -219,13 +219,21 @@ bool CaptureSource(const UProject_JAttackDefinition& Attack,USkeletalMesh& Mesh,
         CurrentSegment.AnimStartTime!=Segment.AnimStartTime || CurrentSegment.AnimEndTime!=Segment.AnimEndTime ||
         CurrentSegment.AnimPlayRate!=Segment.AnimPlayRate || CurrentSegment.LoopingCount!=Segment.LoopingCount)
         return Fail(TEXT("Selected segment changed during compilation completion."));
-    if (!IsValid(Sequence) || !Sequence->GetDataModel() || Sequence->IsValidAdditive() ||
+    if (!IsValid(Sequence))
+        return Fail(TEXT("The melee window requires an animation sequence."));
+    if (!Sequence->GetDataModel() || Sequence->IsValidAdditive() ||
         Sequence->GetOutermost()->IsDirty() || !FMath::IsFinite(Sequence->RateScale) || Sequence->RateScale<=0 ||
         !FMath::IsFinite(Segment.AnimPlayRate) || Segment.AnimPlayRate<=0 || Segment.LoopingCount!=1 ||
         FMath::IsNearlyZero(Segment.AnimPlayRate*Sequence->RateScale) || !FMath::IsFinite(Segment.GetEndPos()) ||
         !FMath::IsFinite(Segment.StartPos) || !FMath::IsFinite(Segment.AnimStartTime) || !FMath::IsFinite(Segment.AnimEndTime) ||
         Segment.StartPos<0 || Segment.AnimStartTime<0 || Segment.AnimEndTime<=Segment.AnimStartTime || Segment.AnimEndTime>Sequence->GetPlayLength())
-        return Fail(TEXT("Require one clean non-additive RAW sequence with a finite forward non-looping segment."));
+    {
+        Failure = FString::Printf(TEXT("Invalid melee source %s: raw_model=%d additive=%d dirty=%d sequence_rate=%.9g segment_rate=%.9g loops=%d segment=%.9g..%.9g clip=%.9g"),
+            *Sequence->GetPathName(), Sequence->GetDataModel() != nullptr, Sequence->IsValidAdditive(),
+            Sequence->GetOutermost()->IsDirty(), Sequence->RateScale, Segment.AnimPlayRate, Segment.LoopingCount,
+            Segment.AnimStartTime, Segment.AnimEndTime, Sequence->GetPlayLength());
+        return false;
+    }
     USkeleton* Skeleton=Sequence->GetSkeleton();
     USkeleton* TargetSkeleton=Mesh.GetSkeleton();
     USkeleton* MontageSkeleton=Montage->GetSkeleton();

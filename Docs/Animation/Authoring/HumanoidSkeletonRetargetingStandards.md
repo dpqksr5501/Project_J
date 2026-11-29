@@ -31,6 +31,8 @@ MMORPG에서는 기존 품질 정책이 원거리/숨김 손 보정과 follower 
 
 ## Manny 로코모션 라이브러리
 
+2026-11-29에는 `6a0b55a5`에서 저장된 공용 Manny 스켈레톤 패키지를 기준으로 변환본 575개의 재생 계약 해시를 갱신했다. 갱신 전 실측에서 원시 모션 지문과 스켈레톤 해시 외의 계약 필드가 기존 기준과 일치했다. 갱신 후 기본 Manny 압축 포즈 검사도 통과했다. 제작 원본의 지문과 가져오기 레시피는 각자의 기준으로 관리한다.
+
 UEFN 호환 직접 재생은 Idle에서 상완 벌어짐을 좁게 만들었고, 팔 Translation Retargeting을 AnimationScaled로 바꾸면 Manny 바인드 축에서 벗어나는 translation이 발생했다. 호환 설정만으로 원본 자세와 Manny 관절 배치를 동시에 만족한다고 간주하지 않는다.
 
 공식 `RTG_UEFN_to_UE5_Mannequin`을 기반으로 한 프로젝트 변환기 `/Game/Animation_Logic/RTG_Player_UEFN_to_Manny`와 실제 UEFN/Manny 메시를 사용해 448개 시퀀스를 변환한다. `/Game/Characters/Mannequins/Animations/Locomotion`에는 가져온 라이브러리 427개와 BlendSpace 10개를, `Animations/ProjectJump`에는 기존 점프 21개를 둔다. 제작·비교 참조로 포함된 crouch/traversal 클립이 있어도 해당 플레이 기능을 활성화하지 않는다. 같은 이름의 원본/프로젝트 점프가 충돌하지 않도록 폴더를 나눈다.

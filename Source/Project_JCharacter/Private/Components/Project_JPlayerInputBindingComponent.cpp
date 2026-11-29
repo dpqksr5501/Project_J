@@ -557,7 +557,7 @@ void UProject_JPlayerInputBindingComponent::HandleDirectSkillActionPressed(UInpu
 	for (const FProject_JDirectSkillInputBinding& SkillBinding : ActiveSkillInputMappingData->DirectSkillBindings)
 	{
 		if (SkillBinding.InputAction != InputAction || !SkillBinding.InputTag.IsValid()
-			|| (SkillBinding.RequiredHeldKey.IsValid() && !WasSkillKeyHeldAtPress(SkillBinding.RequiredHeldKey, InputAction))
+			|| (!SkillBinding.RequiredHeldKey.GetFName().IsNone() && !WasSkillKeyHeldAtPress(SkillBinding.RequiredHeldKey, InputAction))
 			|| !BoundPlayerCharacter->SkillInputRouterComponent->AreModifierTagsMatched(SkillBinding.RequiredModifierTags, SkillBinding.BlockedModifierTags))
 		{
 			continue;

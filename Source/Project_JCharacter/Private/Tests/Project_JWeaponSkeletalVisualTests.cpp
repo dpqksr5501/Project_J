@@ -1,6 +1,7 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Equipment/Project_JWeaponPresentationActor.h"
+#include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -8,10 +9,37 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Animation/Skeleton.h"
+#include "HAL/IConsoleManager.h"
+#include "EngineUtils.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 
 namespace Project_J::WeaponPresentation
 {
  bool ResolveRigidGripInRoot(const USceneComponent*,FName,const USceneComponent*,FTransform&,FName&);
+}
+
+namespace
+{
+// Editor PIE does not expose the engine's LOD observation to Python.
+FAutoConsoleCommandWithWorldAndArgs DumpWeaponLOD(
+ TEXT("ProjectJ.WeaponLOD.Dump"), TEXT("Report automatic LOD selection for Spellblade weapon visuals in PIE."),
+ FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+ {
+  if (!World || World->WorldType != EWorldType::PIE || Args.Num() != 1) return;
+  for (TActorIterator<AProject_JWeaponPresentationActor> Weapon(World); Weapon; ++Weapon)
+  {
+   const AActor* Owner = Weapon->GetOwner();
+   if (!Owner) continue;
+   for (const UMeshComponent* Visual : Weapon->GetVisualMeshes())
+   {
+    const auto* Mesh = Cast<USkeletalMeshComponent>(Visual);
+    if (!Mesh || !Mesh->GetSkeletalMeshAsset() || !Mesh->ComponentHasTag(TEXT("Blade"))) continue;
+    UE_LOG(LogTemp, Display, TEXT("WeaponLODSample id=%s owner=%s mesh=%s lod=%d forced=%d rendered=%d"),
+     *Args[0], *Owner->GetName(), *Mesh->GetSkeletalMeshAsset()->GetName(),
+     Mesh->GetPredictedLODLevel(), Mesh->GetForcedLOD(), Mesh->WasRecentlyRendered() ? 1 : 0);
+   }
+  }
+ }));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJWeaponSkeletalVisualTest,"ProjectJ.Combat.WeaponSkeletalVisualLifecycle",
@@ -25,6 +53,41 @@ bool FProjectJWeaponSkeletalVisualTest::RunTest(const FString&)
  if (!TestNotNull(TEXT("Persistent drawn Skeleton"),Drawn->GetSkeleton()) || !TestNotNull(TEXT("Persistent sheath Skeleton"),Sheathed->GetSkeleton())) return false;
  TestEqual(TEXT("Variants share the saved independent weapon Skeleton"),Drawn->GetSkeleton(),Sheathed->GetSkeleton());
  TestEqual(TEXT("Shared Skeleton has the same complete eight-bone rig"),Drawn->GetSkeleton()->GetReferenceSkeleton().GetNum(),8);
+ const auto* DrawnRender = Drawn->GetResourceForRendering();
+ const auto* SheathedRender = Sheathed->GetResourceForRendering();
+ if (TestNotNull(TEXT("Drawn blade render data"), DrawnRender) &&
+     TestNotNull(TEXT("Sheathed blade render data"), SheathedRender))
+ {
+  const auto& Levels = SheathedRender->LODRenderData;
+  TestTrue(TEXT("Both blade variants have the three production LODs"),
+   Levels.Num() == 3 && DrawnRender->LODRenderData.Num() == Levels.Num());
+  for (int32 LOD = 0; LOD < Levels.Num() && DrawnRender->LODRenderData.IsValidIndex(LOD); ++LOD)
+  {
+   AddInfo(FString::Printf(TEXT("Longblade LOD%d triangles: drawn=%d sheathed=%d"),
+    LOD, DrawnRender->LODRenderData[LOD].GetTotalFaces(), Levels[LOD].GetTotalFaces()));
+  }
+  for (int32 LOD = 1; LOD < Levels.Num(); ++LOD)
+  {
+   TestTrue(TEXT("Each lower sheathed LOD reduces triangles"),
+    Levels[LOD].GetTotalFaces() > 0 && Levels[LOD].GetTotalFaces() < Levels[LOD - 1].GetTotalFaces());
+   TestTrue(TEXT("Sheathed LOD keeps the baseline required bones"), Levels[LOD].RequiredBones == Levels[0].RequiredBones);
+   const auto* DrawnInfo = Drawn->GetLODInfo(LOD);
+   const auto* SheathedInfo = Sheathed->GetLODInfo(LOD);
+   if (TestNotNull(TEXT("Drawn LOD settings"), DrawnInfo) && TestNotNull(TEXT("Sheathed LOD settings"), SheathedInfo))
+   {
+    TestEqual(TEXT("Drawn and sheathed use the same screen thresholds"), SheathedInfo->ScreenSize.Default, DrawnInfo->ScreenSize.Default);
+    TestEqual(TEXT("Drawn and sheathed use the same LOD hysteresis"), SheathedInfo->LODHysteresis, DrawnInfo->LODHysteresis);
+   }
+  }
+ }
+ const auto* Profile=LoadObject<UProject_JWeaponPresentationProfile>(nullptr,TEXT("/Game/DataAssetSets/Presentation/Spellblade/DA_Spellblade_Presentation.DA_Spellblade_Presentation"));
+ auto* Body=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
+ if (TestNotNull(TEXT("Saved Spellblade presentation profile"),Profile) && TestNotNull(TEXT("Saved Spellblade attachment mesh"),Body))
+ {
+  const FName Stow=Profile->SheathedSocketName;
+  TestTrue(TEXT("Spellblade's configured sheath anchor resolves on the production pose source"),
+   !Stow.IsNone() && (Body->FindSocket(Stow) || Body->GetRefSkeleton().FindBoneIndex(Stow)!=INDEX_NONE));
+ }
  UWorld* World=UWorld::CreateWorld(EWorldType::Game,false);
  GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
  auto* Actor=World->SpawnActor<AProject_JWeaponPresentationActor>(Class);

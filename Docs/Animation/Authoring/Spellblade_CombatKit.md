@@ -259,8 +259,8 @@ Z·X·C는 `Greatsword_A`의 원본 모션을 실제 Spellblade 몸체로 직접
 
 | 전환 | 몽타주 | 무기 부착 |
 | --- | --- | --- |
-| 발도 | `AM_Spellblade_Longblade_Draw` | `Bip_Weapon_R_Attach_In` → 오른손 그립 |
-| 납도 | `AM_Spellblade_Longblade_Sheathe` | 오른손 그립 → `Bip_Weapon_R_Attach_In` |
+| 발도 | `AM_Spellblade_Longblade_Draw` | `weapon_stow_r` → 오른손 그립 |
+| 납도 | `AM_Spellblade_Longblade_Sheathe` | 오른손 그립 → `weapon_stow_r` |
 
 새 무기에서는 장비 프로필의 발도·납도 슬롯과 전용 상체 레이어를 같이 검수한다. 전환 시점의 손바닥과 실제 등 그립이 어긋나면, 전환 클립에서 해당 손의 닿는 구간을 보정한다. Longblade는 발도 0.70초와 납도 1.07초 주변의 오른팔 키를 실제 등 그립에 맞춰 오프라인 베이크했다.
 

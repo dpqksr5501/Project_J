@@ -67,8 +67,16 @@ bool FProjectJAudit2SharedSkillHoldTest::RunTest(const FString&)
         {
             auto& A = Mapping->DirectSkillBindings.AddDefaulted_GetRef(); A.InputAction = FirstAction; A.InputTag = Tag;
             auto& B = Mapping->DirectSkillBindings.AddDefaulted_GetRef(); B.InputAction = SecondAction; B.InputTag = Tag;
+            auto& Invalid = Mapping->DirectSkillBindings.AddDefaulted_GetRef();
+            Invalid.InputAction = FirstAction;
+            Invalid.InputTag = FProject_JGameplayTags::Get().InputTag_Skill_T;
+            Invalid.Priority = 1;
+            Invalid.RequiredHeldKey = FKey(FName(TEXT("(")));
             Bindings->BoundPlayerCharacter = Player; Bindings->ActiveSkillInputMappingData = Mapping;
-            Bindings->HandleDirectSkillActionPressed(FirstAction); Bindings->HandleDirectSkillActionPressed(SecondAction);
+            Bindings->HandleDirectSkillActionPressed(FirstAction);
+            TestTrue(TEXT("An unregistered held key cannot override the ordinary action"),
+                ASC->FindAbilitySpecFromHandle(Handle)->InputPressed);
+            Bindings->HandleDirectSkillActionPressed(SecondAction);
         }
         TestTrue(TEXT("Two sources reach a held real GAS ability"), ASC->FindAbilitySpecFromHandle(Handle)->InputPressed);
         if (Mode == 0) UI->ReleaseSkill(0);

@@ -67,6 +67,13 @@ EDataValidationResult UProject_JSkillInputMappingData::IsDataValid(FDataValidati
 			continue;
 		}
 
+		if (!Binding.RequiredHeldKey.GetFName().IsNone() && !Binding.RequiredHeldKey.IsValid())
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, FText::Format(
+				NSLOCTEXT("ProjectJSkillInputMappingData", "InvalidRequiredHeldKey", "DirectSkillBindings[{0}] requires an unregistered held key '{1}'."),
+				FText::AsNumber(BindingIndex), FText::FromName(Binding.RequiredHeldKey.GetFName())));
+		}
+
 		TSet<int32>& PrioritiesForAction = DirectActionPriorities.FindOrAdd(Binding.InputAction);
 		if (PrioritiesForAction.Contains(Binding.Priority))
 		{

@@ -4,6 +4,8 @@
 
 Desktop 원본 패키지를 보존한 작업 사본이다. `Spellblade_UE5_Rig.blend`가 수정된 제작 리그이며, 텍스처 35개를 파일 안에 패킹했다. `CTRL_Spellblade`는 Blender 제작용이고 UE에 내보내는 리그는 `Armature` 318본이다. 기존 얼굴·헤어·망토·장비 가지 229본과 메시/웨이트를 보존했다.
 
+UE 5.9용 제작 리그와 생성 FBX는 [보조 본 85개 매핑](../../../../Docs/Animation/Authoring/Data/SpellbladeMigration_20261101/ProposedAuxiliaryBoneNames.csv)을 적용한 이름을 사용한다. 독립 무기 FBX의 루트는 `weapon_motion_r`이며 등 장착 원본은 `weapon_stow_r`를 기준으로 내보낸다. Desktop의 구형 FBX는 기존 리타깃 제작 경로에서 읽는다.
+
 ## 수정한 리깅 계약
 
 리그 1.2에서 `ik_foot_l/r`, `ik_hand_l/r` 네 목표는 실제 해결된 `RES_foot_l/r`, `RES_hand_l/r`를 따른다. `ik_hand_gun`의 기본값은 기존 보정 전 오른손 기준이며, 독립 무기 애니메이션을 만들 때는 GreatSword 패널의 `Snap independent`로 현재 포즈를 유지하며 `FK_ik_hand_gun` 제어로 전환한다. `Follow wrist`는 오른손 기준으로 복귀한다. 모드는 `Key controls and IK/FK`에 포함된다. UE 몸체가 authored gun을 보존하는 설정인지 함께 확인한다. 현재 대검의 UE 구성은 명시적인 wrist-reference 복사 5개를 유지한다.

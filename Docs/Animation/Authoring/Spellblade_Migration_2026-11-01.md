@@ -1,5 +1,43 @@
 # Spellblade 이름·무기 이주
 
+## 5.9 공중 공격과 본 이름 점검
+
+구형 `Spellblade_Woman`과 `RTG_Spellblade_LegacyToManny`·`RTG_Spellblade_LegacyToCharacter`는 Bip01 원본 FBX를 재현하고 변환하는 제작 경로다. `RTG_Spellblade_Manny`는 반대 방향의 기존 호환 구성이며, `DA_RetargetFamily_Mannequin_Bip01`과 구형 ABP가 참조한다. 기본 플레이어의 화면에서는 `SK_Spellblade_Leader`의 UE5 골격을 관측했다.
+
+UE 5.9에서 [보조 본 85개](Data/SpellbladeMigration_20261101/ProposedAuxiliaryBoneNames.csv)를 실제 에셋에 이관했다. 변형 본은 `deform_index_01_r`, 무기 구동 본은 `weapon_motion_r`처럼 역할을 이름에 쓴다. `index_01_r`, `hand_r`, `pelvis`를 포함한 UE5 표준 본 이름을 보존했다. 공동 골격·독립 무기 골격·모듈 메시·IK Rig·Control Rig·소켓·의상·물리·전투 데이터에 같은 매핑을 반영했다. Control Rig의 본 참조 핀 44개를 갱신하고 다시 컴파일했다. 리타기터의 대상 쪽은 갱신된 IK Rig를 사용하며 구형 FBX 원본을 읽는 리그는 기존 이름을 계속 사용한다.
+
+이관 에셋을 새 에디터에서 로드해 메시 29개의 본 인덱스·부모 관계·로컬 기준 자세·LOD 수·LOD0 본별 스킨 가중치 집계가 이관 전과 일치하는 것을 확인했다. Blender 제작 원본과 캐릭터 FBX 19개, 독립 무기 FBX 4개도 새 이름으로 만들었다. FBX의 형상·본 변환·스킨 가중치·연결은 기존 데이터와 같았고, 재계산된 탄젠트 성분 차이의 최댓값은 0.00000024였다. 소스 맵과 기존 에셋 경로는 유지한다.
+
+공유 골격 변경 후 UE가 다시 바인딩한 시퀀스 21개는 RAW 모션 지문을 대조한 뒤 저장했다. 장착 중인 Longblade 공격 26개의 기존 판정 창 28개를 재베이크했다. 기존 833개 판정 키의 시간은 일치했고 좌표 차이는 최대 0.000153cm였다. 저장본을 새 에디터에서 다시 검증해 공격 26개 모두 오류·경고 없이 통과했다. UE 5.9의 리타깃·이동·무기 수명·스킬 판정 자동화 65개도 통과했다.
+
+최종 D3D12 PIE에서 무기 장착 후 AirLight 두 번과 AirHeavy 한 번을 확인했다. 129개 샘플에서 오른손과 검 그립 위치 차이는 최대 0.000004cm였다. 저장된 AirLight의 0.067초 RAW 손목 굽힘은 61.92°였다. 구형 AirLight FBX로 Manny와 Spellblade 대상에 각각 170프레임을 다시 변환해 포즈를 평가했다. Unreal MCP 조회에서 망토·머리·치마의 물리 바디 20개와 제약 10개의 본 이름이 새 대표 메시에서 해석됐다.
+
+무기 부착 후속 점검에서 `DA_Spellblade_Presentation`의 납도 본 이름을 `weapon_stow_r`로 바로잡았다. 초기 이관 때 남은 `Bip_Weapon_R_Attach_In` 참조 때문에 등에 붙이는 호출이 실패했다. D3D12 플레이에서 초기 납도 이동과 발도 후 재납도 이동을 모두 검증했고, 대표 메시의 납도 본과 무기 위치가 일치했다. 운영 프로필의 납도 기준 본을 대표 메시에서 찾을 수 있는지도 기존 자동화에 추가했다. 캐릭터의 수납 본이 부착 위치를 소유하고, 독립 무기 골격의 `weapon_motion_r`는 무기 메시 자체의 기준이다.
+
+대표 메시와 모듈 메시 19개의 재임포트 위치를 저장소 `SourceArt/Characters/Spellblade/UE5/FBX`에 다시 연결했다. 새 에디터에서 각 원본 경로가 존재하고 기준 자세, 본 계층, LOD 및 LOD0 가중치 집계가 동일한지 검증했다. `BP_Spellblade_Weapon`은 `SourceArt/Weapons/Spellblade/FBX`의 독립 8본 검과 장식 파츠를 사용한다. Greatsword의 로컬 Gothic v74 GameReady는 본과 스킨이 없는 LOD0–3 정적 원본이다. 운영 Greatsword Basic은 저장소의 MMO 정적 메시 하나로 발도와 납도를 표현한다.
+
+### Spellblade 납도 검 LOD
+
+`SK_Spellblade_longblade_in`에 [기존 메시 LOD 제작 도구](Mesh_LOD_Authoring.md)의 Surface 정책으로 LOD1·2를 생성했다. 발도 검과 같은 화면 크기 기준 0.35/0.18과 히스테리시스를 사용한다. 납도 검의 삼각형은 LOD0/1/2에서 3,567/1,782/890개다. 생성 전후에 LOD0의 렌더 데이터, 기준 자세, 소켓, 스킨, 재질 및 재임포트 경로의 지문을 대조했다. 하위 LOD도 LOD0의 필수 본 배열을 사용한다. 등 부착은 캐릭터의 `weapon_stow_r`, 발도는 기존 `hand_r`과 PalmGrip 보정이 소유한다. 같은 액터와 메시 컴포넌트에서 외형만 전환한다. 장식 파츠는 기존 메시를 사용한다.
+
+[렌더링 PIE 검사](../../../Scripts/Validation/Validate-SpellbladeBladeLOD.py)에서 검 중심까지 약 230–280cm, 610–650cm, 1,710–1,750cm 거리로 이동해 납도와 발도 각각 LOD0→1→2→0을 관측했다. 모든 표본에서 강제 LOD 값은 0이었다. 이동 중 발도·납도 4회에서 무기 액터와 검 컴포넌트가 그대로였고, 등 기준점 오차와 손바닥–검 그립 좌표 오차는 모두 0.001cm 이하였다. LOD 기준은 화면 크기이므로 실제 거리는 FOV와 화면 구성에 따라 달라진다. `PROJECT_J_BLADE_LOD_REPORT`에 Saved/Validation 보고서 경로를, `PROJECT_J_BLADE_LOD_LOG`에 `-ABSLOG`로 전달한 에디터 로그 경로를 지정해 재현할 수 있다. 검증에는 `ProjectJ.Combat.WeaponSkeletalVisualLifecycle`을 현재 빌드에 포함한 에디터가 필요하다. [Epic 스켈레탈 메시 LOD](https://dev.epicgames.com/documentation/unreal-engine/skeletal-mesh-lods-in-unreal-engine), [meshoptimizer 정점 속성 보존](https://github.com/zeux/meshoptimizer/blob/master/README.md#simplification), [Garland·Heckbert 원 논문](https://publications.ri.cmu.edu/surface-simplification-using-quadric-error-metrics)
+
+후속 작업의 이전 프로필과 재임포트 메타데이터는 중앙 보관소의 `SpellbladeSheathedProfileBefore_20261129.zip`, `SpellbladeReimportPathsBefore_20261129.zip`에 있다. 전체 골격 이관도 함께 복원할 경우 이 두 후속 복구본을 먼저 적용한다.
+
+복구본은 중앙 보관소 `05_AssetAndRecoveryBackups`의 `SpellbladeAuxiliaryBoneNamesBefore_20261129.zip`, `SpellbladeAuxiliaryBoneSourceBefore_20261129.zip`, `SpellbladeAuxiliaryBoneTrajectoriesBefore_20261129.zip`에 있다. ZIP 안 `Manifest.json`에 프로젝트 상대 경로와 이전 SHA-256이 있다. 전체 이관을 되돌릴 때는 현재 파일을 따로 보존한 후 판정·시퀀스 복구본을 먼저, 이름 이관 복구본을 두 번째로 원래 경로에 돌린다. Blender와 FBX 원본 복구본은 제작 경로에 돌린다. 겹치는 공격 패키지의 최종 복원 기준은 이름 이관 전 해시다.
+
+구형 원본은 손가락 시작 마디는 제공하지만 독립 손허리뼈 8개를 제공하지 않는다. 두 제작 리타기터에서 손가락 마디 매핑은 보존하고, 대응하는 원본 채널이 없는 손허리뼈는 대상의 기준 자세에 맡긴다. 개별 손바닥 말림이 필요한 경우 UE5 대상 골격의 손허리뼈 트랙을 별도로 제작한다.
+
+UE 5.9에서 대표 메시, 공유 스켈레톤의 이전 이름 두 개, 제작 리타기터 두 개의 옛 소프트 오브젝트 경로가 각각 현재 에셋으로 해석되는 것을 확인했다. Unreal MCP의 에셋 도구로 대표 메시 참조자와 AirLight 몽타주의 의존 관계도 확인했다.
+
+Manny 공용 라이브러리의 기존 스켈레톤 정책 지문을 Preview 2의 정책으로 갱신했다. 시퀀스 575개에서 압축 포즈 총 2,875개를 대조했다. Relative IK의 Limb Twist를 AirLight와 AirHeavy 사본에서 시험했으며 두 클립의 손과 무기 정렬 개선을 확인하지 못해 운영 리타기터에는 연결하지 않았다.
+
+Spellblade 직접 스킬 입력의 `T`와 `CapsLock+T`를 각각 저장된 제스처대로 구분한다. 이름만 남아 있고 엔진에 등록되지 않은 수정 키는 데이터 검증 오류로 표시하며, 스킬 입력 시 해당 바인딩을 선택하지 않는다.
+
+AirLight의 오른손목 굽힘은 0.067초에 원본 43.95°에서 Manny 변환 69.57°로 커졌다. 원본에도 0.15초 부근에 빠른 회전이 있어 원본의 공격 타이밍을 유지하고, 과도하게 굽혀진 초반 오른팔 키 세 개에서 팔꿈치를 손 고정 조건으로 보정했다. 최고 차이 지점은 61.92°까지 줄었으며 루트 키, 프레임 수, 노티파이 계약은 보존했다. AirHeavy는 원본과 변환의 각도 차이가 더 작았고 기존 클립을 사용한다.
+
+AirLight 원본을 다시 변환할 때는 초기 0.033–0.100초의 변환 결과를 확인하고, 어깨와 오른손 변환을 고정한 상태에서 팔꿈치가 손등 방향으로 과하게 접히는 구간을 보정한다. 저장본은 120Hz 구간 샘플에서 보정 전 대비 오른손 위치 차이 최대 0.42cm, 회전 차이 최대 0.68°였다. 게임 입력을 넣은 D3D12 PIE에서 AirLight 두 번과 AirHeavy 한 번이 발동했고, 모델의 `PalmGrip_R`과 `WeaponGrip_R_Aligned` 위치 차이는 최대 0.000004cm 이하였다. UE 5.9 자동화에서 리타깃, 모션 매칭 이동, 스킬 히트 윈도우, 검 궤적 및 손 접촉 테스트 63개가 통과했다.
+
 2026-11-25 이름 정리에서 UE 마네킹 기본 대검의 전투 스타일·공격·콤보·커맨드·연출 및 대검 기반 Canonical 검증 에셋을 `Greatsword`로 정리했다. Spellblade 롱블레이드 에셋에는 `Spellblade_Longblade`를 쓰고 전투 경로는 `Longblade`로 옮겼다. 캐릭터 몸체용 `DirectBody`와 공용 기준 모션을 각각 보존했다. 제작 리타기터는 `Characters/Spellblade/Animation/Retarget`에 있다.
 
 `SK_Spellblade_Leader`는 모듈 파츠에 애니메이션 포즈를 전달하는 대표 메시다. 2026-11-26에 공유 스켈레톤을 `SK_Spellblade_Character`로 정리했다. 이전 `SKEL_Spellblade_Character`와 `SK_Spellblade_Complete_Skeleton` 경로는 각각 최종 경로로 연결된다. 대표 메시의 재임포트 원본은 `SK_Spellblade_Complete.fbx`다.

@@ -3,14 +3,14 @@
     "file": "SK_Spellblade_longblade.fbx",
     "vertices": 3317,
     "weighted_groups": [
-      "Bip_Weapon_R"
+      "weapon_motion_r"
     ],
-    "source_mount": "Bip_Weapon_R",
+    "source_mount": "weapon_motion_r",
     "bones": [
-      "Bip_Weapon_R",
-      "Bip_Weapon_R_01",
-      "Bip_Weapon_R_02",
-      "Bip_Weapon_R_03",
+      "weapon_motion_r",
+      "weapon_motion_01_r",
+      "weapon_motion_02_r",
+      "weapon_motion_03_r",
       "B_Add_b_00",
       "B_Add_b_01",
       "B_Add_b_02",
@@ -47,14 +47,14 @@
     "file": "SK_Spellblade_longblade_in.fbx",
     "vertices": 3315,
     "weighted_groups": [
-      "Bip_Weapon_R"
+      "weapon_motion_r"
     ],
-    "source_mount": "Bip_Weapon_R_Attach_In",
+    "source_mount": "weapon_stow_r",
     "bones": [
-      "Bip_Weapon_R",
-      "Bip_Weapon_R_01",
-      "Bip_Weapon_R_02",
-      "Bip_Weapon_R_03",
+      "weapon_motion_r",
+      "weapon_motion_01_r",
+      "weapon_motion_02_r",
+      "weapon_motion_03_r",
       "B_Add_b_00",
       "B_Add_b_01",
       "B_Add_b_02",
@@ -91,18 +91,18 @@
     "file": "SK_Spellblade_aiguillette.fbx",
     "vertices": 1319,
     "weighted_groups": [
-      "Bip_Weapon_R",
+      "weapon_motion_r",
       "B_Add_b_00",
       "B_Add_b_01",
       "B_Add_b_02",
       "B_Add_b_03"
     ],
-    "source_mount": "Bip_Weapon_R",
+    "source_mount": "weapon_motion_r",
     "bones": [
-      "Bip_Weapon_R",
-      "Bip_Weapon_R_01",
-      "Bip_Weapon_R_02",
-      "Bip_Weapon_R_03",
+      "weapon_motion_r",
+      "weapon_motion_01_r",
+      "weapon_motion_02_r",
+      "weapon_motion_03_r",
       "B_Add_b_00",
       "B_Add_b_01",
       "B_Add_b_02",
@@ -139,14 +139,14 @@
     "file": "SK_Spellblade_aiguillette_in.fbx",
     "vertices": 1311,
     "weighted_groups": [
-      "Bip_Weapon_R"
+      "weapon_motion_r"
     ],
-    "source_mount": "Bip_Weapon_R_Attach_In",
+    "source_mount": "weapon_stow_r",
     "bones": [
-      "Bip_Weapon_R",
-      "Bip_Weapon_R_01",
-      "Bip_Weapon_R_02",
-      "Bip_Weapon_R_03",
+      "weapon_motion_r",
+      "weapon_motion_01_r",
+      "weapon_motion_02_r",
+      "weapon_motion_03_r",
       "B_Add_b_00",
       "B_Add_b_01",
       "B_Add_b_02",
