@@ -1,8 +1,8 @@
 """PIE regression for full-body action -> locomotion recovery ownership.
 
-Use a fresh BP_GreatSword PIE on the native Floor at (-4500,-4500,260).
-Exercises production animations, actual Mover root motion and GAS T, in both
-rotation modes. Direct montage cases isolate presentation from GAS input locks.
+Use a fresh Spellblade or Greatsword PIE on a map with the native Floor.
+Exercises the active job's real GAS T input, with ground recovery for Spellblade
+and forced flight for Greatsword. Direct montage cases isolate presentation.
 No assets/settings are saved; temporary inputs/floor/throttle are restored.
 """
 import json
@@ -12,7 +12,7 @@ import traceback
 from pathlib import Path
 import unreal
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_world,local_inputs,output_file
+from PlayerLocomotionRegression import local_world,local_inputs,output_file,prepare_open_floor
 world=local_world();pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
 anim=pawn.get_source_mesh().get_anim_instance();inputs=local_inputs(world)
@@ -22,27 +22,32 @@ montages={n:unreal.load_asset('/Game/Anim_Assets/Great_Sword/Animations/Sword/Mo
           for n in ['LMB1','R','Equip']}
 assert all(actions.values()) and all(montages.values())
 assert not pawn.get_current_montage(),'Start after equipment initialization'
+style=pawn.get_current_combat_style()
+style_name=style.get_name() if style else ''
+profiles={
+    'DA_CombatStyle_Spellblade_Longblade': ('AM_Spellblade_Longblade_Finisher','SkillTGround','SkillTGroundMoving',False),
+    'DA_CombatStyle_Greatsword': ('AM_Greatsword_T','ActionFlightLand','ActionFlightLandMoving',True),
+}
+assert style_name in profiles,'Expected an equipped Spellblade or Greatsword: '+style_name
+skill_montage,stationary_skill,moving_skill,uses_flight=profiles[style_name]
+skill_cases={stationary_skill,moving_skill}
 original_combat=pawn.is_combat_mode_active();original_rotation=controller.get_control_rotation()
 perf=unreal.get_default_object(unreal.load_class(None,'/Script/UnrealEd.EditorPerformanceSettings'))
 original_throttle=perf.get_editor_property('bThrottleCPUWhenNotForeground')
 perf.set_editor_property('bThrottleCPUWhenNotForeground',False)
-floors=[]
-for w in unreal.EditorLevelLibrary.get_pie_worlds(True):
-    for floor in unreal.GameplayStatics.get_all_actors_of_class(w,unreal.StaticMeshActor):
-        if floor.get_actor_label()=='Floor':
-            scale=floor.get_actor_scale3d();floors.append((floor,scale))
-            floor.set_actor_scale3d(unreal.Vector(max(1200.,scale.x),max(1200.,scale.y),scale.z))
-assert floors,'Expected the documented flat native Floor'
+restore_floor=prepare_open_floor(world,pawn)
 names=['NormalStop','MoveRelease','StartThenAction','MoveDuringAction','StopThenAction','HoldThrough','StationaryRootMotion',
-       'UpperBodyStop','CancelRootMotion','ActionFlightLand','JumpAfterAction']
-# GAS flying attacks require combat mode. Test stationary and moving entry there.
-cases=[('Strafe','ActionFlightLandMoving' if mode=='Strafe' else name) if name=='ActionFlightLand' else (mode,name)
+       'UpperBodyStop','CancelRootMotion','SkillT','JumpAfterAction']
+# Both job-specific T attacks require combat mode. Exercise stationary and moving entry.
+cases=[('Strafe',moving_skill if mode=='Strafe' else stationary_skill) if name=='SkillT' else (mode,name)
        for mode in ['OTM','Strafe'] for name in names]
 case_filter=globals().get('PLAYER_ACTION_RECOVERY_FILTER')
 if case_filter:cases=[c for c in cases if c[1] in case_filter]
 assert cases,'No requested action recovery cases'
-report={'cases':cases,'samples':[],'events':[]};output=output_file('ActionRecovery')
+report={'pawn':pawn.get_class().get_name(),'style':style_name,'skill_montage':skill_montage,
+        'cases':cases,'samples':[],'events':[]};output=output_file('ActionRecovery')
 start=unreal.GameplayStatics.get_time_seconds(world);fired=set();repeated=set();cancelled=set();busy=False;finished=False
+case_seconds=13.
 
 def validate():
     checks=[]
@@ -50,7 +55,7 @@ def validate():
         rows=[s for s in report['samples'] if s['case']==case]
         assert len(rows)>100,'Insufficient evaluated frames: '+str((case,len(rows)))
         assert all(not s['invalid'] and s['foot'] for s in rows if s['u']>1.4),'Missing selection or globally disabled foot correction'
-        assert max(s['speed'] for s in rows if 3.<s['u']<4.5)>490. or name in ['StationaryRootMotion','ActionFlightLand','StartThenAction','MoveDuringAction'],'Move never reached the ground loop'
+        assert max(s['speed'] for s in rows if 3.<s['u']<4.5)>490. or name in ('StationaryRootMotion',stationary_skill,'StartThenAction','MoveDuringAction'),'Move never reached the ground loop'
         if name in ['StartThenAction','MoveDuringAction']:
             resumed=[s for s in rows if 6.4<s['u']<8.8 and s['weight']<.01 and not s['montage']]
             assert resumed and max(s['speed'] for s in resumed)>490.,'Held input did not resume movement'
@@ -63,7 +68,20 @@ def validate():
             assert any('_Start_' in s['asset'] for s in rows if 1.7<s['u']<5.),'Independent start was suppressed'
         if name!='NormalStop':
             assert any(s['montage'] for s in rows if 5.<s['u']<6.),'Action did not play: '+str(case)
-        if name in ['NormalStop','HoldThrough','UpperBodyStop','StartThenAction','MoveDuringAction']:
+        if name in skill_cases:
+            active=[s for s in rows if s['u']>=5. and s['montage']==skill_montage]
+            assert active and all(s['combat_mode'] for s in active),('T did not play the equipped job montage',name,skill_montage)
+            physical_mode='Flying' if uses_flight else 'Walking'
+            assert any(physical_mode in s['physical_mode'] for s in active),'Missing authored T movement mode: '+name
+            assert not any('Falling' in s['physical_mode'] for s in rows if s['u']>=5.),'T caused an unexpected physical fall: '+name
+            released=[s for s in rows if s['u']>active[-1]['u'] and not s['montage'] and s['weight']<.01]
+            assert released and any('Walking' in s['physical_mode'] for s in released),'T did not return to grounded locomotion: '+name
+            if name==moving_skill:
+                assert any(s['input'] and s['speed']>490. and s['state']=='Locomotion Loop' for s in released),'Held input did not recover after T'
+                assert any(not s['input'] and '_Stop_' in s['asset'] for s in released),'Released input did not launch an independent Stop after T'
+            else:
+                assert not any(s['approved_input'] or '_Start_' in s['asset'] or '_Land_' in s['asset'] for s in released),'Stationary T started unsolicited locomotion'
+        elif name in ['NormalStop','HoldThrough','UpperBodyStop','StartThenAction','MoveDuringAction']:
             release=9. if name in ['HoldThrough','StartThenAction','MoveDuringAction'] else 5.
             stops=[s for s in rows if s['u']>release and '_Stop_' in s['asset']]
             assert stops,'Independent ground stopping was suppressed: '+str(case)
@@ -82,9 +100,6 @@ def validate():
             else:
                 assert any('Falling' in s['physical_mode'] and s['u']>7. for s in rows),'Physical jump not exercised'
                 assert any('_Land_' in s['asset'] and s['u']>7. for s in rows),'Real post-action landing was suppressed'
-            if name.startswith('ActionFlightLand'):
-                assert any('Flying' in s['physical_mode'] for s in rows),'GAS forced-flight contract was not exercised'
-                assert not any('Falling' in s['physical_mode'] for s in rows if s['u']>5.),'This case must isolate authored Land from a real fall'
         assert any(s['u']>11. and s['speed']<2. and s['state'] in ['Idle Loop','Idle Break'] for s in rows),'Failed to settle after action: '+str(case)
         if name not in ['NormalStop','UpperBodyStop']:
             # Injection happens after this frame's traversal. Only a completed
@@ -109,7 +124,8 @@ def finish(error=None):
     pawn.stop_anim_montage();controller.set_control_rotation(original_rotation)
     if pawn.is_combat_mode_active()!=original_combat:
         inputs.inject_input_vector_for_action(actions['ToggleCombat'],unreal.Vector(1,0,0),[],[])
-    for floor,scale in floors:floor.set_actor_scale3d(scale)
+    if not restore_floor() and error is None:
+        error='Could not restore the original PIE position'
     perf.set_editor_property('bThrottleCPUWhenNotForeground',original_throttle)
     report['completed']=error is None
     if error:report['error']=error
@@ -122,23 +138,24 @@ def tick(dt):
     busy=True
     try:
         t=unreal.GameplayStatics.get_time_seconds(world)-start
-        if t>=12.*len(cases):finish();return
-        case=int(t/12.);u=t%12.;mode,name=cases[case]
+        # Preserve the full post-T Stop clip after releasing held movement at 10s.
+        if t>=case_seconds*len(cases):finish();return
+        case=int(t/case_seconds);u=t%case_seconds;mode,name=cases[case]
         if report['samples'] and report['samples'][-1]['case']!=case:
             output.with_suffix('.progress.json').write_text(json.dumps({'finished_cases':case,'total_cases':len(cases),'samples':len(report['samples'])}))
-        release=9. if name in ['HoldThrough','StartThenAction','MoveDuringAction'] else 4.65 if name=='StopThenAction' else 5.07 if name in ['MoveRelease','CancelRootMotion'] else 5.
+        release=10. if name==moving_skill else 9. if name in ['HoldThrough','StartThenAction','MoveDuringAction'] else 4.65 if name=='StopThenAction' else 5.07 if name in ['MoveRelease','CancelRootMotion'] else 5.
         move_start=4.65 if name=='StartThenAction' else 5.3 if name=='MoveDuringAction' else 1.7
-        moving=move_start<=u<release and name not in ['StationaryRootMotion','ActionFlightLand']
+        moving=move_start<=u<release and name not in ('StationaryRootMotion',stationary_skill)
         controller.set_control_rotation(unreal.Rotator(pitch=0,yaw=180.*(case%2),roll=0))
         values={'Move':unreal.Vector(0,float(moving),0),'MoveIntent_Forward':unreal.Vector(float(moving),0,0),
                 'ToggleCombat':unreal.Vector(float(.1<=u<2.6 and int(u*10.)%2==0 and pawn.is_combat_mode_active()!=(mode=='Strafe')),0,0),
                 'Jump':unreal.Vector(float(name=='JumpAfterAction' and 7.<=u<7.12),0,0),
-                'Skill_T':unreal.Vector(float(name.startswith('ActionFlightLand') and 5.<=u<5.12),0,0)}
+                'Skill_T':unreal.Vector(float(name in skill_cases and 5.<=u<5.12),0,0)}
         for n,action in actions.items():inputs.inject_input_vector_for_action(action,values[n],[],[])
         if 2.8<=u<5.:assert pawn.is_combat_mode_active()==(mode=='Strafe'),'Entry mode was not established'
         if u>=5. and case not in fired:
             fired.add(case)
-            if name!='NormalStop' and not name.startswith('ActionFlightLand'):
+            if name!='NormalStop' and name not in skill_cases:
                 montage=montages['Equip' if name=='UpperBodyStop' else 'R' if name=='CancelRootMotion' else 'LMB1']
                 duration=pawn.play_anim_montage(montage,1.,'')
                 assert duration>0.,'Montage start failed'

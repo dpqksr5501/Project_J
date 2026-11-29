@@ -71,6 +71,8 @@ void UProject_JPlayerAnimInstance::BindLocomotionSource(UMoverComponent* Source)
  if (Source && LocomotionSource.Get()==Source) return;
  if(LocomotionSourceGeneration<MAX_uint64) ++LocomotionSourceGeneration;
  GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().RetirePreparedTrajectory();
+ SteeringSampleSequence.Reset();
+ LastLocomotionEvaluationFrame = MAX_uint64;
  if (auto* Previous=LocomotionSource.Get()) Previous->OnBasedMovementApplied.RemoveAll(this);
  LocomotionSource=Source;
  // These values belong to one physical source, not to the retained AnimInstance.

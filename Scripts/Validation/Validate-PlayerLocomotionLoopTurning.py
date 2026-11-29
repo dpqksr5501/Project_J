@@ -38,6 +38,9 @@ def knee_pose(mesh,bones):
         result.extend([q.x,q.y,q.z,q.w])
     return result
 
+def feet(mesh):
+    return [[v.x,v.y,v.z] for v in (mesh.get_socket_location(bone) for bone in ('foot_l','foot_r') if mesh.get_bone_index(bone)>=0)]
+
 def longest_frozen_pose(frames,name):
     last=None;since=None;maximum=0.
     for frame in frames:
@@ -75,7 +78,7 @@ def validate():
         # evaluated gait too, so a transition clip cannot conceal a stuck loop.
         family='Sprint' if gait=='Sprint' else 'Walk' if gait=='Walk' else 'Run'
         expected='/'+family+'/' if family=='Sprint' else '/'+family+'/BS_'
-        frames=[s for s in report['samples'] if s['case']==case and 5.5<s['u']<9.2 and s['loop'] and s['speed']>100. and s['moving']
+        frames=[s for s in report['samples'] if s['case']==case and 6.5<s['u']<11.2 and s['loop'] and s['speed']>100. and s['moving']
                 and any(expected in asset and float(weight)>.25 for asset,weight in re.findall(
                     r'Asset=(\S+) Time=[0-9.]+ Length=[0-9.]+ Weight=([0-9.]+)',s['played']))]
         assert len(frames)>=20,'Insufficient moving loop frames: '+str((mode,gait))
@@ -116,21 +119,22 @@ def tick(dt):
     running=True
     try:
         t=unreal.GameplayStatics.get_time_seconds(world)-start
-        if t>=10.*len(cases):finish();return
-        case=int(t/10.);u=t%10.;mode,gait=cases[case]
+        if t>=12.*len(cases):finish();return
+        case=int(t/12.);u=t%12.;mode,gait=cases[case]
         if case!=last_case:
             last_case=case
             checkpoint()
             pawn.set_walk(gait=='Walk')
-        # One input pulse per case, never a synchronous GAS call from Slate.
-        toggle=.2<=u<.35 and pawn.is_combat_mode_active()!=(mode=='Strafe')
-        if u>=1.5:
+        # Allow the authored draw montage to complete before moving in Strafe.
+        # A second released pulse covers a previous movement transition.
+        toggle=(.25<=u<.5 or .9<=u<1.15) and pawn.is_combat_mode_active()!=(mode=='Strafe')
+        if u>=3.2:
             assert pawn.is_combat_mode_active()==(mode=='Strafe'),'Combat input failed to establish rotation mode'
-        moving=1.6<=u<9.6
-        sprint=moving and (gait=='Sprint' or gait=='SprintToRun' and u<3.3)
+        moving=3.35<=u<11.6
+        sprint=moving and (gait=='Sprint' or gait=='SprintToRun' and u<5.1)
         # The turns are gradual enough to exercise continuous loop steering.
         base=case*120.
-        yaw=base+120.*max(0.,min(1.,(u-4.)/5.))
+        yaw=base+120.*max(0.,min(1.,(u-5.8)/5.))
         controller.set_control_rotation(unreal.Rotator(pitch=0.,yaw=yaw,roll=0.))
         for n,v in {'Move':unreal.Vector(0.,float(moving),0.),'MoveIntent_Forward':unreal.Vector(float(moving),0.,0.),'Sprint':unreal.Vector(float(sprint),0.,0.),'ToggleCombat':unreal.Vector(float(toggle),0.,0.)}.items():
             inputs.inject_input_vector_for_action(actions[n],v,[],[])
@@ -140,6 +144,7 @@ def tick(dt):
         report['samples'].append({'t':t,'u':u,'case':case,'control':yaw,'yaw':pawn.get_actor_rotation().yaw,'root':root,
             'knee_pose':{mesh.get_name():knee_pose(mesh,bones) for mesh,bones in pose_meshes},
             'speed':pawn.get_velocity().length2d(),'loop':blend.get_editor_property('Loop'),
+            'foot_position':{mesh.get_name():feet(mesh) for mesh,_ in pose_meshes},
             'moving':anim.evaluate_is_moving(),'invalid':anim.get_editor_property('PlayerNoValidAnim'),
             'state':str(anim.get_editor_property('PlayerStateName')),'played':anim.inspect_foundation_playback()})
     except Exception:finish(traceback.format_exc())

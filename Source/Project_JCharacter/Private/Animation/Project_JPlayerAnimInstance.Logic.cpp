@@ -17,9 +17,30 @@
 #include "HAL/IConsoleManager.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 namespace
 {
+TAutoConsoleVariable<int32> CVarReuseLocomotionSamples(TEXT("ProjectJ.Locomotion.ReuseSamples"), 1,
+	TEXT("Reuse identical trajectory and steering samples within one animation update. 0 uses separate reads."));
+
+TAutoConsoleVariable<int32> CVarSkipSettledOTMAimSpring(TEXT("ProjectJ.Locomotion.SkipSettledOTMAimSpring"), 1,
+	TEXT("Skip the exact-equilibrium aim spring calculation in Orient To Movement. 0 always evaluates the spring."));
+
+double AccumulateTrajectoryFacing(const FTransformTrajectory& Trajectory, TConstArrayView<float> Times,
+	const FRotator& RootFacing, FRotator& LastFacing)
+{
+	LastFacing = RootFacing;
+	double Delta = 0.;
+	for (const float Time : Times)
+	{
+		const FRotator Facing = Trajectory.GetSampleAtTime(Time, false).Facing.Rotator();
+		Delta += (Facing - LastFacing).GetNormalized().Yaw;
+		LastFacing = Facing;
+	}
+	return Delta;
+}
+
 double Map(double Value,double A,double B,double C,double D)
 {
 	return FMath::GetMappedRangeValueClamped(FVector2D(A,B),FVector2D(C,D),Value);
@@ -39,6 +60,7 @@ bool IsGroundOneShot(EProject_JPlayerPlaybackState State)
 
 void UProject_JPlayerAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 {
+	SteeringSampleSequence.Reset();
 	Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
  if(!GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().CompletePreparedTrajectory())
   PlayerHasLocomotionSource=false;
@@ -47,6 +69,7 @@ void UProject_JPlayerAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSe
 void UProject_JPlayerAnimInstance::UpdateNativeLocomotionLogic()
 {
 	if (!PlayerHasOwningActor || !PlayerHasLocomotionSource || !PlayerUseThreadSafeUpdateAnimation) return;
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocomotionNativeUpdate);
 	if (bNeedsLocomotionHistorySeed)
 	{
 		// Turn-angle evaluation consumes current velocity before the full history
@@ -85,6 +108,13 @@ void UProject_JPlayerAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();
 	PlayerForceFootPlacementReset = false;
+	if (PlayerHasLocomotionSource)
+	{
+		LastLocomotionEvaluationFrame = GFrameCounter;
+#if !UE_BUILD_SHIPPING
+		LastLocomotionEvaluationMode = PlayerMovementMode;
+#endif
+	}
 }
 
 bool UProject_JPlayerAnimInstance::HasBlendStackTag(FName Tag) const
@@ -197,8 +227,14 @@ double UProject_JPlayerAnimInstance::EvaluateTrajectoryTurnAngle()
 }
 double UProject_JPlayerAnimInstance::EvaluateTotalFacingDelta(const TArray<float>& Times)
 {
+	if (Times.IsEmpty()) return 0.;
+	if (CVarReuseLocomotionSamples.GetValueOnAnyThread() != 0)
+	{
+		FRotator LastFacing;
+		return AccumulateTrajectoryFacing(PlayerTrajectory, Times, ReadOffsetRootTransform().Rotator(), LastFacing);
+	}
 	const auto& Trajectory=PlayerTrajectory;
-	double Angle=Times.IsEmpty()?0.:(Trajectory.GetSampleAtTime(Times[0],false).Facing.Rotator()-ReadOffsetRootTransform().Rotator()).GetNormalized().Yaw;
+	double Angle=(Trajectory.GetSampleAtTime(Times[0],false).Facing.Rotator()-ReadOffsetRootTransform().Rotator()).GetNormalized().Yaw;
 	for (int32 Index=1;Index<Times.Num();++Index)
 		Angle+=(Trajectory.GetSampleAtTime(Times[Index],false).Facing.Rotator()-Trajectory.GetSampleAtTime(Times[Index-1],false).Facing.Rotator()).GetNormalized().Yaw;
 	return Angle;
@@ -244,9 +280,7 @@ double UProject_JPlayerAnimInstance::EvaluateWarpAlpha(const FAnimNodeReference&
 }
 double UProject_JPlayerAnimInstance::EvaluateProceduralTargetTime(const FAnimNodeReference& Node)
 {
-	float Value=0.f;
-	Curve(Cast<UAnimSequence>(UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAsset(Node)),TEXT("SteeringTargetTime"),UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAssetTime(Node),Value);
-	return Map(Value,0.,1.,.1,.3);
+	return Map(SampleSteeringTargetTime(Node),0.,1.,.1,.3);
 }
 bool UProject_JPlayerAnimInstance::EvaluateSteering(const FAnimNodeReference& Node)
 {
@@ -310,10 +344,18 @@ void UProject_JPlayerAnimInstance::UpdateNativeTrajectory()
 	Velocity(PlayerTrajectoryNearFutureVelocity,.1f,.2f);
 	Velocity(PlayerTrajectoryFutureVelocity,.4f,.5f);
 	PlayerTrajectoryTurnAngle = EvaluateTrajectoryTurnAngle();
-	PlayerTrajectoryFutureFacing = Trajectory.GetSampleAtTime(1.5f,false).Facing.Rotator();
 	PlayerFutureFacingDeltaLastFrame = PlayerFutureFacingDelta;
 	static const TArray<float> DefaultFacingSampleTimes = { 0.f, 0.25f, 0.75f, 1.5f };
-	PlayerFutureFacingDelta = EvaluateTotalFacingDelta(DefaultFacingSampleTimes);
+	if (CVarReuseLocomotionSamples.GetValueOnAnyThread() != 0)
+	{
+		PlayerFutureFacingDelta = AccumulateTrajectoryFacing(Trajectory, DefaultFacingSampleTimes,
+			ReadOffsetRootTransform().Rotator(), PlayerTrajectoryFutureFacing);
+	}
+	else
+	{
+		PlayerTrajectoryFutureFacing = Trajectory.GetSampleAtTime(1.5f,false).Facing.Rotator();
+		PlayerFutureFacingDelta = EvaluateTotalFacingDelta(DefaultFacingSampleTimes);
+	}
 	// Facing can cross its angular seam while the movement classification stays
 	// unchanged (for example, staggered diagonal keys in Strafe). Trajectory owns
 	// the facing delta; UpdateNativeStates alone owns movement-direction history.
@@ -412,11 +454,28 @@ FAnimNodeReference UProject_JPlayerAnimInstance::FindFoundationNode(FName Tag)
 	const int32 Index=Tags?Tags->FindNodeIndexByTag(Tag):INDEX_NONE;
 	return Index==INDEX_NONE?FAnimNodeReference():FAnimNodeReference(this,Index);
 }
+float UProject_JPlayerAnimInstance::SampleSteeringTargetTime(const FAnimNodeReference& Node)
+{
+	auto* Sequence = Cast<UAnimSequence>(UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAsset(Node));
+	if (!Sequence) return 0.f;
+	const float Playhead = UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAssetTime(Node);
+	const bool bReuse = CVarReuseLocomotionSamples.GetValueOnAnyThread() != 0;
+	if (bReuse && SteeringSampleSequence.Get() == Sequence && SteeringSamplePlayhead == Playhead)
+	{
+		return SteeringSampleValue;
+	}
+	float Value=0.f;
+	if (Curve(Sequence, TEXT("SteeringTargetTime"), Playhead, Value) && bReuse)
+	{
+		SteeringSampleSequence = Sequence;
+		SteeringSamplePlayhead = Playhead;
+		SteeringSampleValue = Value;
+	}
+	return Value;
+}
 FQuat UProject_JPlayerAnimInstance::EvaluateDesiredFacing(const FAnimNodeReference& Node)
 {
-	float Value=0.f;
-	Curve(Cast<UAnimSequence>(UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAsset(Node)),TEXT("SteeringTargetTime"),UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAssetTime(Node),Value);
-	return PlayerTrajectory.GetSampleAtTime(Map(Value,0.,1.,.1,1.5),false).Facing;
+	return PlayerTrajectory.GetSampleAtTime(Map(SampleSteeringTargetTime(Node),0.,1.,.1,1.5),false).Facing;
 }
 bool UProject_JPlayerAnimInstance::EvaluateAnimationAlmostComplete()
 {
@@ -451,6 +510,7 @@ void UProject_JPlayerAnimInstance::SelectNativeStateAnimation(FName Name,uint8 S
  PlayerStateName=Name;PlayerStateMachineState=static_cast<EProject_JPlayerPlaybackState>(State);
  PlayerNotifyTransitionReTransition=PlayerNotifyTransitionToLoop=false;
  PlayerNoValidAnim=false;
+ TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocomotionGroundSelection);
  FProject_JPlayerGroundChooserOutput Output;
  FChooserEvaluationContext Context;Context.AddObjectParam(this);Context.AddStructParam(Output);
  EAnimNodeReferenceConversionResult Result;
@@ -493,7 +553,18 @@ void UProject_JPlayerAnimInstance::UpdateNativeAimOffset()
 {
 	const FRotator Target=PlayerCharacterProperties.AimingRotation;
 	FRotator Smoothed=PlayerSmoothedAimTarget;FVector AngularVelocity=PlayerAimAngularVelocity;
-	UBlueprintSpringMathLibrary::CriticalSpringDampRotator(Smoothed,AngularVelocity,Target,GetDeltaSeconds(),.2f);
+	if (CVarSkipSettledOTMAimSpring.GetValueOnAnyThread() != 0 &&
+		PlayerRotationMode == EProject_JPlayerRotationMode::OrientToMovement &&
+		Smoothed.Pitch == Target.Pitch && Smoothed.Yaw == Target.Yaw && Smoothed.Roll == Target.Roll &&
+		AngularVelocity.IsZero() && !Target.ContainsNaN())
+	{
+		// The spring is exactly at equilibrium. Keep the engine's Euler canonicalization.
+		Smoothed = Target.Quaternion().Rotator();
+	}
+	else
+	{
+		UBlueprintSpringMathLibrary::CriticalSpringDampRotator(Smoothed,AngularVelocity,Target,GetDeltaSeconds(),.2f);
+	}
 	const FVector2D Previous=PlayerAO;
 	const FRotator Root=PlayerRootTransform.Rotator();const FRotator Delta=(Smoothed-Root).GetNormalized();
 	const FVector2D AO(Delta.Yaw,Delta.Pitch);PlayerAO = AO;

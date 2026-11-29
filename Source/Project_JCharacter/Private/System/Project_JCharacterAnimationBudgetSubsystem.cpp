@@ -1,11 +1,17 @@
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "GameFramework/Pawn.h"
+#include "AI/Project_JThreatComponent.h"
+#include "Project_JBaseCharacter.h"
+#include "Project_JNPCCharacter.h"
+#include "Project_JSocialStateInterface.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -23,6 +29,10 @@ namespace
 {
 TAutoConsoleVariable<int32> CVarCharacterABA(TEXT("ProjectJ.AnimationBudget.Enabled"), 1,
 	TEXT("Use ABA for eligible non-local, non-combat Character meshes. Requires a.Budget.Enabled=1. 0 restores normal mesh ticking."));
+TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
+	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
+TAutoConsoleVariable<int32> CVarVisibleFollowerFreshness(TEXT("ProjectJ.AnimationBudget.VisibleFollowerFreshness"), 1,
+	TEXT("Age hidden player pose sources with a recently rendered modular or retargeted body within their existing distance tier."));
 TAutoConsoleVariable<int32> CVarFullRemoteCloths(TEXT("ProjectJ.ClothBudget.MaxFullRemoteParts"),4,
 	TEXT("Maximum nearby remote cloth components granted authored simulation quality. Local players do not consume this cosmetic quota."),
 	ECVF_Scalability);
@@ -36,10 +46,18 @@ FAutoConsoleCommandWithWorld StatusCommand(TEXT("ProjectJ.AnimationBudget.Status
 				*World->GetName(), int32(World->GetNetMode()), Service->IsEnabledForWorld(), Service->GetTrackedCount(), Service->GetManagedCount());
 		}
 	}));
+
+FName GetPartyId(const APlayerState* State)
+{
+	return IsValid(State) && State->Implements<UProject_JSocialStateInterface>()
+		? IProject_JSocialStateInterface::Execute_GetPartyId(State) : NAME_None;
+}
 }
 TRACE_DECLARE_INT_COUNTER(CharacterABAManaged, TEXT("ProjectJ/CharacterABA/Managed"));
 TRACE_DECLARE_INT_COUNTER(CharacterABAProtected, TEXT("ProjectJ/CharacterABA/CombatProtected"));
 TRACE_DECLARE_INT_COUNTER(AnimationObserverViews, TEXT("ProjectJ/Animation/LocalObserverViews"));
+TRACE_DECLARE_INT_COUNTER(NearPosePriorities, TEXT("ProjectJ/Animation/NearPosePriorities"));
+TRACE_DECLARE_INT_COUNTER(VisibleFollowerSources, TEXT("ProjectJ/Animation/VisibleFollowerSources"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionReserved, TEXT("ProjectJ/ClothExecution/ReservedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionProtected, TEXT("ProjectJ/ClothExecution/ProtectedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionDebt, TEXT("ProjectJ/ClothExecution/DebtVertices"));
@@ -132,6 +150,15 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const bool bEnabled = IsEnabledForWorld();
 	auto* Allocator = bEnabled ? IAnimationBudgetAllocator::Get(GetWorld()) : nullptr;
 	const bool bTickWhenNotRendered = Project_J::Anim::GetBudgetTickWhenNotRendered();
+	const bool bUseNearPriority = Allocator && CVarNearPosePriority.GetValueOnGameThread() != 0;
+	const bool bUseFollowerFreshness = Allocator && bTickWhenNotRendered && CVarVisibleFollowerFreshness.GetValueOnGameThread() != 0;
+	struct FPriorityView
+	{
+		const APawn* Pawn;
+		const AActor* Focus;
+		FName Party;
+	};
+	TArray<FPriorityView, TInlineAllocator<2>> PriorityViews;
 	// Reuse this world's existing GT pass even when ABA is disabled: MM and
 	// visual cadence also consume observation. No Actor reads run on workers.
 	TArray<FVector, TInlineAllocator<2>> Views;
@@ -143,11 +170,19 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (!IsValid(Controller) || !Controller->IsLocalPlayerController()) continue;
 			FVector Location; FRotator Rotation;
 			Controller->GetPlayerViewPoint(Location, Rotation);
-			if (!Location.ContainsNaN()) Views.Add(Location);
+			if (!Location.ContainsNaN())
+			{
+				Views.Add(Location);
+				if (bUseNearPriority)
+				{
+					PriorityViews.Add({Controller->GetPawn(), Controller->GetViewTarget(),
+						GetPartyId(Controller->GetPlayerState<APlayerState>())});
+				}
+			}
 		}
 	}
 	TRACE_COUNTER_SET(AnimationObserverViews, Views.Num());
-	int32 Managed = 0, Protected = 0;
+	int32 Managed = 0, Protected = 0, Prioritized = 0, FreshnessCandidates = 0;
 	struct FClothCandidate { UProject_JBudgetedSkeletalMeshComponent* Mesh; double Score; int32 Parts; uint32 Id; };
 	TArray<FClothCandidate,TInlineAllocator<16>> ClothCandidates;
 	struct FExecutionCandidate
@@ -223,10 +258,60 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		{
 			const float Tier = Mesh->GetAnimationDistanceTier();
 			Mesh->bBudgetTickWhenNotRendered = bTickWhenNotRendered;
-			Allocator->SetComponentSignificance(Mesh, 1.0f / (1.0f + Tier), false, Mesh->bBudgetTickWhenNotRendered, false, false);
+			float Significance = 1.0f / (1.0f + Tier);
+			if (!PriorityViews.IsEmpty() && Mesh->ObservedDistanceTier.IsSet() && Tier == 0.f &&
+				NearestSquared < TNumericLimits<double>::Max())
+			{
+				const auto* Owner = Cast<APawn>(Mesh->GetOwner());
+				const auto* NPC = Cast<AProject_JNPCCharacter>(Owner);
+				const auto* Threat = NPC ? NPC->GetThreatComponent() : nullptr;
+				const FName Party = Owner ? GetPartyId(Owner->GetPlayerState()) : NAME_None;
+				for (const FPriorityView& View : PriorityViews)
+				{
+					if (Owner && View.Focus == Owner)
+					{
+						Significance = 3.f;
+						break;
+					}
+					if (Threat && View.Pawn && Threat->GetThreatValue(View.Pawn) > 0.)
+					{
+						Significance = FMath::Max(Significance, 2.f);
+					}
+					if (!Party.IsNone() && Party == View.Party)
+					{
+						Significance = FMath::Max(Significance, 1.5f);
+					}
+				}
+				Prioritized += Significance > 1.f;
+			}
+			// UE 5.9 admits an actor-rendered hidden source but still puts it in
+			// its fixed-size offscreen list. Age those visible body producers in
+			// that list so the same sources cannot hold all available slots.
+			if (bUseFollowerFreshness && Mesh->ObservedDistanceTier.IsSet() &&
+				(Mesh->bHiddenInGame || !Mesh->GetVisibleFlag()))
+			{
+				const auto* Character = Cast<AProject_JBaseCharacter>(Mesh->GetOwner());
+				const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
+				if (Character && PlayerAnim && Character->GetMesh() == Mesh &&
+					Mesh->GetAttachmentRootActor() == Character && PlayerAnim->WasOwnerVisualRecentlyRendered(.25f))
+				{
+					constexpr uint64 MaxPoseAge = 512;
+					const uint64 LastPose = PlayerAnim->GetLastLocomotionEvaluationFrame();
+					const uint64 Age = LastPose <= GFrameCounter
+						? FMath::Min(GFrameCounter - LastPose, MaxPoseAge) : MaxPoseAge;
+					// Near gains one significance point per eight frames. Cap the
+					// other tiers' boost below the smallest gap between tiers (1/3 - 1/4).
+					constexpr float MaxOtherTierBoost = 1.f / 16.f;
+					Significance += float(Age) * (Tier == 0.f ? .125f : MaxOtherTierBoost / float(MaxPoseAge));
+					++FreshnessCandidates;
+				}
+			}
+			Allocator->SetComponentSignificance(Mesh, Significance, false, Mesh->bBudgetTickWhenNotRendered, false, false);
 			++Managed;
 		}
 	}
+	TRACE_COUNTER_SET(NearPosePriorities, Prioritized);
+	TRACE_COUNTER_SET(VisibleFollowerSources, FreshnessCandidates);
 	// Reuse the existing observer pass and source registry. A protected montage
 	// still retains its gameplay pose; it does not reserve unlimited cosmetic cloth.
 	ClothCandidates.Sort([](const FClothCandidate& A,const FClothCandidate& B)

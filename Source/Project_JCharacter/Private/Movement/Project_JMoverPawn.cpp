@@ -18,8 +18,60 @@
 #include "Chooser.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
+#include "EnumColumn.h"
 #include "HAL/IConsoleManager.h"
+#include "ObjectChooser_Asset.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "DefaultMovementSet/LayeredMoves/AnimRootMotionLayeredMove.h"
+#if WITH_EDITOR
+#include "Project_JCharacter.h"
+#endif
+
+namespace
+{
+TAutoConsoleVariable<int32> CVarCacheStrafeRotationCurve(
+ TEXT("ProjectJ.Mover.CacheStrafeRotationCurve"), 1,
+ TEXT("Reuse the last deterministic Strafe rotation curve. 0 evaluates the Chooser per command."));
+
+bool SupportsStrafeCurveReuse(const UChooserTable& Table)
+{
+ // Restrict reuse to the typed input and fixed curve results. Dynamic columns or
+ // result types continue through normal Chooser evaluation on every command.
+ const auto Context = Table.GetContextData();
+ if (Table.GetRootChooser() != &Table || Context.Num() != 1 || Table.ColumnsStructs.Num() != 2) return false;
+ const auto* Query = Context[0].GetPtr<FContextObjectTypeStruct>();
+ if (!Query || Query->Struct != FProject_JPlayerRotationOffsetQuery::StaticStruct()) return false;
+
+ const auto BindsField = [](const FInstancedStruct& Data, FName Field)
+ {
+  if (Data.GetScriptStruct() != FEnumColumn::StaticStruct()) return false;
+  const auto& Parameter = Data.Get<FEnumColumn>().InputValue;
+  if (Parameter.GetScriptStruct() != FEnumContextProperty::StaticStruct()) return false;
+  const auto& Binding = Parameter.Get<FEnumContextProperty>().Binding;
+  return Binding.ContextIndex == 0 && Binding.PropertyBindingChain.Num() == 1 && Binding.PropertyBindingChain[0] == Field;
+ };
+ const FName Mode = GET_MEMBER_NAME_CHECKED(FProject_JPlayerRotationOffsetQuery, MovementMode);
+ const FName Direction = GET_MEMBER_NAME_CHECKED(FProject_JPlayerRotationOffsetQuery, MovementDirection);
+ const auto& First = Table.ColumnsStructs[0];
+ const auto& Second = Table.ColumnsStructs[1];
+ if (!((BindsField(First, Mode) && BindsField(Second, Direction)) ||
+       (BindsField(First, Direction) && BindsField(Second, Mode)))) return false;
+
+ const auto IsFixedCurve = [](const FInstancedStruct& Result)
+ {
+  return Result.GetScriptStruct() == FAssetChooser::StaticStruct() &&
+   Cast<UCurveFloat>(Result.Get<FAssetChooser>().Asset.Get()) != nullptr;
+ };
+ const TArray<FInstancedStruct>& Results =
+#if WITH_EDITORONLY_DATA
+  !Table.IsCookedData() ? Table.ResultsStructs :
+#endif
+  Table.CookedResults;
+ return (!Table.FallbackResult.IsValid() || IsFixedCurve(Table.FallbackResult)) &&
+  !Results.ContainsByPredicate([&](const FInstancedStruct& Result) { return !IsFixedCurve(Result); });
+}
+}
+
 const FName AProject_JMoverPawn::MeshComponentName(TEXT("CharacterMesh0"));
 const FProject_JStrafeDirectionPolicy& AProject_JMoverPawn::GetStrafeDirectionPolicy() const
 {
@@ -178,6 +230,60 @@ void AProject_JMoverPawn::ProduceInput_Implementation(int32,FMoverInputCmdContex
  if(!MoveIntent.IsNearlyZero()) Direction=FRotator(0,GetControlRotation().Yaw,0).RotateVector(FVector(MoveIntent.Y,MoveIntent.X,0));
  PopulateMoverInput(InputCmd,Direction.GetClampedToMaxSize(1.f),bStrafe,bSprint,Speed);
 }
+
+float AProject_JMoverPawn::EvaluateStrafeRotationOffset(FProject_JPlayerRotationOffsetQuery& Query, float Angle)
+{
+ UChooserTable* Table = RotationOffsetChooser.Get();
+ bool bReuse = IsInGameThread() && CVarCacheStrafeRotationCurve.GetValueOnGameThread() != 0;
+#if WITH_EDITOR
+ bReuse = bReuse && !Table->HasDebugTarget() && !Table->GetEnableDebugTesting();
+#endif
+ const uint16 Key = (uint16(Query.MovementMode) << 8) | uint16(Query.MovementDirection);
+ if (bReuse)
+ {
+  bool bRefresh = CachedStrafeChooser.Get() != Table;
+#if WITH_EDITOR
+  const uint64 Revision = FProject_JCharacterModule::GetChooserAuthoringRevision();
+  bRefresh |= CachedStrafeChooserRevision != Revision;
+  CachedStrafeChooserRevision = Revision;
+#endif
+  if (bRefresh)
+  {
+   CachedStrafeChooser = Table;
+   CachedStrafeCurve.Reset();
+   bStrafeChooserSupportsReuse = SupportsStrafeCurveReuse(*Table);
+  }
+  bReuse = bStrafeChooserSupportsReuse;
+  if (bReuse && CachedStrafeQuery == Key)
+  {
+   // Reuse the selected asset while still sampling the current input angle.
+   if (const UCurveFloat* Curve = CachedStrafeCurve.Get()) return Curve->GetFloatValue(Angle);
+  }
+ }
+
+ UCurveFloat* SelectedCurve = nullptr;
+ float Offset = 0.f;
+ FChooserEvaluationContext Context;
+ Context.AddStructParam(Query);
+ UChooserTable::EvaluateChooser(Context, Table, FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda(
+  [&](UObject* Object)
+  {
+   if (auto* Curve = Cast<UCurveFloat>(Object))
+   {
+    SelectedCurve = Curve;
+    Offset = Curve->GetFloatValue(Angle);
+    return FObjectChooserBase::EIteratorStatus::Stop;
+   }
+   return FObjectChooserBase::EIteratorStatus::Continue;
+  }));
+ if (bReuse && SelectedCurve)
+ {
+  CachedStrafeQuery = Key;
+  CachedStrafeCurve = SelectedCurve;
+ }
+ return Offset;
+}
+
 void AProject_JMoverPawn::PopulateMoverInput(FMoverInputCmdContext& InputCmd,FVector WorldIntent,bool bUseStrafe,bool bUseSprint,float Speed,bool bAllowJump,bool bUseVelocityInput,float AnalogAmount,bool bLockFacing)
 {
  auto& Input=InputCmd.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>();
@@ -211,6 +317,7 @@ void AProject_JMoverPawn::PopulateMoverInput(FMoverInputCmdContext& InputCmd,FVe
  const FVector Direction=Mover->IsAirborne()?GetVelocity().GetSafeNormal2D():WorldIntent;
  if(!bLockFacing && bUseStrafe && !Direction.IsNearlyZero() && RotationOffsetChooser)
  {
+  TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_MoverStrafeRotationCurve);
   float Angle=FMath::FindDeltaAngleDegrees(LastOrientation.Rotation().Yaw,Direction.Rotation().Yaw);
   // Source ClampAngleToPreventConstantFlippingAt180, only while previously forward.
   if(LastMovementDirection==0)
@@ -224,12 +331,7 @@ void AProject_JMoverPawn::PopulateMoverInput(FMoverInputCmdContext& InputCmd,FVe
   FProject_JPlayerRotationOffsetQuery Query;
   Query.MovementMode=Mover->IsAirborne()?EProject_JPlayerMovementMode::InAir:EProject_JPlayerMovementMode::OnGround;
   Query.MovementDirection=static_cast<EProject_JPlayerMovementDirection>(Intent.MovementDirection);
-  FChooserEvaluationContext Context;Context.AddStructParam(Query);
-  UChooserTable::EvaluateChooser(Context,RotationOffsetChooser,FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda([&](UObject* Object)
-  {
-   if(const auto* Curve=Cast<UCurveFloat>(Object)) {Intent.RotationOffset=Curve->GetFloatValue(Angle);return FObjectChooserBase::EIteratorStatus::Stop;}
-   return FObjectChooserBase::EIteratorStatus::Continue;
-  }));
+  Intent.RotationOffset = EvaluateStrafeRotationOffset(Query, Angle);
  }
  LastRotationOffset=Intent.RotationOffset;LastMovementDirection=Intent.MovementDirection;
  if(auto* Base=Mover->GetMovementBase())

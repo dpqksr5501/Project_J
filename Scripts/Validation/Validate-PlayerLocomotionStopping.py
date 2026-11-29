@@ -58,11 +58,11 @@ def validate():
         rows=[s for s in report['samples'] if s['case']==case]
         expected='Sprint' if case%2 else 'Run'
         assert all(not s['invalid'] and s['foot_enabled'] for s in rows if s['u']>1.5),'Invalid selection or disabled foot correction'
-        steady=[s for s in rows if 3.5<s['u']<5.4]
+        steady=[s for s in rows if 5.2<s['u']<7.2]
         assert len(steady)>20 and all(abs(s['speed3d']-(750. if case%2 else 500.))<5. for s in steady),'Requested gait did not settle'
-        stops=[s for s in rows if s['u']>5.5 and '_Stop_' in s['asset']]
+        stops=[s for s in rows if s['u']>7.3 and '_Stop_' in s['asset']]
         assert len(stops)>20 and all('/'+expected+'/' in s['asset'] for s in stops),'Wrong stop family'
-        assert any(s['u']>8. and s['state']=='Idle Loop' and s['speed']<2. for s in rows),'Did not return to stationary Idle'
+        assert any(s['u']>10. and s['state']=='Idle Loop' and s['speed']<2. for s in rows),'Did not return to stationary Idle'
         if pitch:
             assert all(abs(s['normal'][0])>.15 and s['normal'][2]>.9 for s in stops),'Slope was not evaluated'
         conflicts={}
@@ -113,20 +113,21 @@ def tick(dt):
     busy=True
     try:
         t=unreal.GameplayStatics.get_time_seconds(world)-start
-        if t>=40.:finish();return
-        case=int(t/10.)
-        u=t%10.
+        if t>=48.:finish();return
+        case=int(t/12.)
+        u=t%12.
         strafe=case>=2
         if last_case!=case:
             last_case=case
             pawn.set_walk(False)
-        moving=1.7<=u<5.5
+        # Leave time for the authored draw montage before timing grounded movement.
+        moving=3.5<=u<7.3
         controller.set_control_rotation(unreal.Rotator(pitch=0.,yaw=0. if case%2==0 else 180.,roll=0.))
         values={'Move':unreal.Vector(0.,float(moving),0.),'MoveIntent_Forward':unreal.Vector(float(moving),0.,0.),
                 'Sprint':unreal.Vector(float(moving and case%2==1),0.,0.),
                 'ToggleCombat':unreal.Vector(float(.2<=u<1.4 and int(u*10.)%2==0 and pawn.is_combat_mode_active()!=strafe),0.,0.)}
         for name,action in actions.items():inputs.inject_input_vector_for_action(action,values[name],[],[])
-        if u>=1.5:assert pawn.is_combat_mode_active()==strafe,'Rotation mode was not established'
+        if u>=3.3:assert pawn.is_combat_mode_active()==strafe,'Rotation mode was not established'
         if report['samples'] and t-report['samples'][-1]['t']<.03:return
         playback=anim.inspect_foundation_playback()
         match=re.search(r'Index=\d+ Asset=(\S+) Time=([0-9.]+)',playback)

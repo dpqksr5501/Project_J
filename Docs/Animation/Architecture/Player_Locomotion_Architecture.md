@@ -6,6 +6,8 @@ Project J의 이동 애니메이션은 **Mover 이동 시뮬레이션, C++ 상�
 
 이 문서는 2026-10-26 현재 구현의 시작점이다. 시점별 원인·실패·복구·실행 결과는 [전환·검증 기록](Player_Locomotion_Migration_2026-10-19.md)과 [Mover 수정·200명 재검증](../../Performance/Reports/ProjectJ_Mover_200_2026-10-22.md), 실제 제작 절차는 [이동 콘텐츠 확장](../Authoring/DataDrivenLocomotionExtensionGuide.md), 골격과 추가 뼈는 [스켈레톤 제작 기준](../Authoring/HumanoidSkeletonRetargetingStandards.md)을 따른다.
 
+2026-11-29 UE 5.9에서는 `CHT_ProjectJ_Ground`의 지상 전환 표 23개에서 Pose Match 반환을 전체 후보에서 한 개로 제한해 비교했다. 다시 로드한 저장본의 D3D12 PIE 2,399프레임에서 OTM·Strafe 상태, 재생 입력·클립 및 위치가 동일했다. 대상 표 호출 36회의 중앙값은 206µs에서 198µs로 줄었고, 합계는 8.78ms에서 9.14ms로 늘었다. 성능 개선이 확인되지 않아 원본 설정으로 복원했다. 편집 세션의 첫 시도에서는 인덱스가 재생성될 때 첫 지상 선택이 비어 있어 저장본을 새로 로드한 실행을 성능 비교에 사용했다.
+
 ## 입력에서 표시 포즈까지
 
 PC 기본 걷기는 왼쪽 Ctrl 단독 탭의 해제로 토글한다. 기존 `IA_Walk`를 `IMC_Default`에 연결하고 native modifier-tap trigger와 입력 컴포넌트가 한 번만 소비한다. Shift 질주·OTM/Strafe·공중 재선택은 유지한다. 왼쪽 Alt 커서 전환과 OS/스킬 조합키 취소는 [현재 입력 기준](../../UI/README.md)을 따른다.
@@ -147,6 +149,32 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 진단용 BlendStack 노드 순회는 매 outer graph 업데이트에서 수행하지 않는다. 프록시는 완료된 traversal의 revision/frame만 기록하고, 컨트롤러·무기 진단·네트워크 검증이 `GetPlaybackSnapshot`을 요청할 때 `GetProxyOnGameThread`의 병렬 작업 완료 경계에서 읽는다. 같은 revision의 추가 조회는 캐시를 재사용하고, 한 프레임의 여러 traversal도 revision으로 구분한다. `CaptureFrame`은 요청 시각이 아니라 실제 마지막 traversal 시각이다. 예산에 의해 갱신을 건너뛰거나 메시가 정지돼도 새 프레임으로 꾸미지 않는다. `ResultLastChangedFrame`과 변경 여부는 마지막 관측 대비 결과이며 관측하지 않은 이력을 재구성하지 않는다. owner 재초기화 시 관측 캐시·revision·frame을 비운다. 이동·검색·BlendStack·발 보정 계산의 실행 시점은 유지한다.
 
 [진단 관측 PIE 검사](../../../Scripts/Validation/Validate-PlayerPlaybackObservation.py)는 기존 컨트롤러 진단 명령을 사용해 같은 traversal의 반복 조회, 테스트용 메시 일시 정지 중의 실제 관측 나이, 재개 후 갱신을 확인한다. 일시 정지는 테스트 인스턴스에만 적용하고 원래 상태를 복원한다. production의 상태/클립별 IK 해제나 강제 reset은 추가하지 않는다. native 회귀에는 stale 관측과 owner 재초기화 검사도 포함한다.
+
+### 5.9 로코모션과 군중 검증
+
+궤적의 누적 회전각과 마지막 예상 방향은 같은 샘플을 사용한다. 스티어링 커브는 한 번의 AnimInstance 갱신 중 같은 시퀀스와 재생 시각에 한해 재사용하며, 소스 교체와 다음 AnimInstance 갱신에 초기화한다. OTM 조준 스프링의 생략 조건은 목표 회전과 현재 회전이 같고 각속도가 정확히 0인 경우다. `ProjectJ.Locomotion.ReuseSamples`와 `ProjectJ.Locomotion.SkipSettledOTMAimSpring`은 각각 0으로 원래 계산과 비교할 수 있다.
+
+`ProjectJ.AnimationBudget.VisibleFollowerFreshness=1`은 최근에 렌더된 모듈러 외형 또는 리타깃 바디를 가진 플레이어의 숨은 원본 포즈에 마지막 평가 이후 경과 프레임에 비례해 중요도를 더한다. UE 5.9 ABA는 이런 소스를 메시 렌더 시간 기준으로 별도의 오프스크린 큐에 넣으며, 큐의 한도 안에서 같은 거리 등급의 오래 기다린 소스가 먼저 기회를 받는다. 중·원거리의 조정 폭은 가까운 등급을 추월할 수 없도록 제한한다. 기존 외형 가시성 판정과 소스·부착 관계를 사용한다. `0`은 같은 빌드에서 비교할 때 사용한다.
+
+`ProjectJ.AnimationBudget.NearPosePriority=1`은 기존 ABA 월드 패스에서 Near 범위의 카메라 관측 대상, 로컬 플레이어를 향한 NPC 위협, 같은 파티에 중요도를 부여하는 실험 설정이다. 로컬과 판정에 필요한 포즈는 기존 보호 경로를 사용한다. `Measure-RenderedCrowd.ps1`의 `-LocomotionMetrics`는 캐릭터별 마지막 소스 포즈 평가 이후 경과 프레임, 관측자 거리 등급, 물리 공중 상태 및 평가 결과를 기록한다. 평가 상태 지연은 기록에 처음 일치한 표본에서 읽는다.
+
+`-CrowdLayout Dense|Dispersed`, `-CrowdDistance Near|Far`, `-CrowdLocomotion OTM|Strafe`로 50·100·200명 렌더 시나리오를 실행한다. 원거리 NPC 공유 실험은 `-AmbientNPCMode Independent|Shared`와 `-AmbientNPCCount`를 함께 사용한다. 실제 비전투 NPC를 같은 스켈레탈 메시끼리 최대 여덟 개씩 묶고, 동일한 이동 입력을 주면서 Leader Pose와 독립 재생을 비교한다. 실험 후반에 각 NPC의 독립 포즈로 돌려보낸다. 이 실험의 수명은 렌더 검증 월드에 한정된다.
+
+2026-11-29 UE 5.9 Preview 2의 동일 빌드 대조에서 원격 소스 포즈 경과의 p95는 50명 근거리 밀집에서 497→11프레임, 50명 원거리 분산에서 1,529→11프레임이었다. 두 조건 모두 물리적 점프·착지 100건 중 포즈가 반영한 건수가 10→100으로 늘었다. 프레임 시간 중앙값은 각각 41.85→42.04ms, 14.31→14.11ms였다. 200명 근거리 밀집·분산에서는 4개 오프스크린 슬롯 기준 p95가 46~47프레임이고 프레임 시간 중앙값은 약 73ms였다. 합성 캐릭터의 렌더 부하와 2인 리슨 서버 PIE의 움직임 검증은 별도 실행이다.
+
+같은 50명 추적을 Pose Search 타이머로 다시 읽었다. 원거리 분산 Strafe에서 포즈 우선순위가 켜지면 실제 전체 탐색이 147→869회, 누적 CPU가 12.78→91.87ms였다. 활성 측정에서 플레이어 AnimInstance 게임 스레드 갱신은 28,395회였다. 기존 안정 루프는 재생을 이어가며, 앞·뒤 Run 전환 표가 원거리 선택 비용 대부분을 차지했다. 더 많은 점프·착지를 실제로 표시한 결과와 함께 해석하며, 원거리 전환을 임의의 타이머로 다시 제한하지 않는다.
+
+비용이 큰 여러 지상 전환 표가 공유하는 내장 `PSD Locomotion Transitions` 하나를 대상으로 UE 5.9의 PCA KD-tree(16성분, 후보 64개)를 PIE 메모리에서 시험했다. 첫 시험에서는 인덱스 재생성 때문에 초반 전환이 비었고, 예열 후 다시 연 PIE의 2,399프레임에서 선택 클립·시작 시각·상태·위치·양발 위치가 기준과 일치했다. 지상 선택 CPU 중앙값은 213→220µs, 누적은 6.80→6.82ms였다. 충분한 절감이 확인되지 않아 저장된 Brute Force 설정을 유지했고 Chooser 패키지의 SHA-256도 대조했다. [Epic Animation Budget Allocator](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-budget-allocator-in-unreal-engine), [Epic Rewind Debugger](https://dev.epicgames.com/documentation/unreal-engine/motion-matching-debugging-in-unreal-engine), [O3DE Motion Matching 구현](https://github.com/o3de/o3de/blob/development/Gems/MotionMatching/README.md), [Ubisoft La Forge 연구](https://www.ubisoft.com/en-us/studio/laforge/news/6xXL85Q3bF2vEj76xmnmIu/introducing-learned-motion-matching)
+
+200명 근거리 밀집에서 `-ConsoleCommands 'a.Budget.MaxTickedOffsreen 8'`을 사용한 시험은 p95 23프레임, 전환 반영 313/400건, 프레임 시간 중앙값 73.53ms였다. 4개 슬롯의 전환 반영은 245/400건이었다. 슬롯 수 확대는 하드웨어별 추가 비교를 위한 시험 설정이다.
+
+원거리 NPC 공유는 밀집·분산 모두 NPC 100명 중 87명의 공유 포즈와 이후 100명의 독립 재생 복귀를 확인했다. 프레임 시간 중앙값은 밀집 17.02→17.09ms, 분산 17.74→17.08ms였다. 기본 런타임은 독립 재생을 사용한다.
+
+#### 공중·액션·중단 회귀
+
+공중 PIE 검사는 각 모드의 첫 점프 전에 지상 전환과 발도 완료를 확인한다. OTM으로 이미 낙하 중일 때 들어온 전투 전환 입력도 따로 검증한다. 공중 Strafe는 지상에서 설정한 모드를 점프 중에 이어가는 경로다. 공중·중단·액션 검사는 PIE의 개방된 바닥에서 실행하고 종료할 때 시작 위치와 바닥 크기를 복원한다. 기존 중단 시험 경로의 맵 콜라이더는 이동 입력 중 전진을 막고 있었다. 개방된 바닥에서 기존 달리기 500cm/s와 질주 750cm/s 기준을 확인한다.
+
+액션 복귀 검사는 장비로 확정된 전투 스타일의 T를 사용한다. Spellblade는 지상 Finisher에서 이동을 복구하고, Greatsword는 T로 강제 Flying에 들어갔다가 기존 종료 정책에 따라 Walking으로 복귀한다. 두 직업 모두 이동을 유지한 상태의 복귀와 입력을 뗀 뒤 Stop·Idle까지 검증한다.
 
 ## 검증과 남은 범위
 

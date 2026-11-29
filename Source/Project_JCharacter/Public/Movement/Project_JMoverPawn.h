@@ -8,6 +8,9 @@ class UNavMoverComponent;
 class UCapsuleComponent;
 class USkeletalMeshComponent;
 class UAnimMontage;
+class UChooserTable;
+class UCurveFloat;
+struct FProject_JPlayerRotationOffsetQuery;
 struct FProject_JStrafeDirectionPolicy;
 /** Physical avatar foundation. Mover is the sole transform and prediction owner. */
 UCLASS(Blueprintable)
@@ -68,6 +71,7 @@ protected:
  UFUNCTION(BlueprintImplementableEvent, meta=(DisplayName="On Landed")) void K2_OnLanded(const FHitResult& Hit);
  void PopulateMoverInput(FMoverInputCmdContext& InputCmd, FVector WorldIntent, bool bUseStrafe, bool bUseSprint, float Speed, bool bAllowJump=true, bool bUseVelocityInput=true,float AnalogAmount=-1.f,bool bLockFacing=false);
 private:
+ float EvaluateStrafeRotationOffset(FProject_JPlayerRotationOffsetQuery& Query, float Angle);
  UFUNCTION() void FinalizePhysicalLifecycle(const FMoverSyncState& State,const FMoverAuxStateContext& Aux);
  UFUNCTION() void UpdateBasedOrientation(const FTransform& Delta,const FMoverTimeStep& Step);
  FVector2D MoveIntent=FVector2D::ZeroVector;
@@ -75,7 +79,14 @@ private:
  FVector LastLandingVelocity=FVector::ZeroVector;
  FVector NavIntent=FVector::ZeroVector;
  FVector NavVelocity=FVector::ZeroVector;
- UPROPERTY() TObjectPtr<class UChooserTable> RotationOffsetChooser;
+ UPROPERTY() TObjectPtr<UChooserTable> RotationOffsetChooser;
+ TWeakObjectPtr<UChooserTable> CachedStrafeChooser;
+ TWeakObjectPtr<UCurveFloat> CachedStrafeCurve;
+#if WITH_EDITOR
+ uint64 CachedStrafeChooserRevision=0;
+#endif
+ uint16 CachedStrafeQuery=0;
+ bool bStrafeChooserSupportsReuse=false;
  uint64 LastControlFrame=MAX_uint64;
  float LastControlYaw=0.f;
  float ControlYawRate=0.f;

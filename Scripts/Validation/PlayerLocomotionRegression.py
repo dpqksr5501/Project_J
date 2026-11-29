@@ -30,6 +30,32 @@ def output_file(scenario):
     return directory / (scenario + '_' + datetime.datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '.json')
 
 
+def prepare_open_floor(world, pawn):
+    """Use a clear stretch of the native Floor in this transient PIE world."""
+    floors = [actor for actor in unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor)
+              if actor.get_actor_label() == 'Floor']
+    assert len(floors) == 1, 'Expected one native Floor in the tested PIE world'
+    floor = floors[0]
+    scale = floor.get_actor_scale3d()
+    location, rotation = pawn.get_actor_location(), pawn.get_actor_rotation()
+    capsule = pawn.get_component_by_class(unreal.CapsuleComponent)
+    assert capsule, 'Expected a grounded player capsule'
+    floor.set_actor_scale3d(unreal.Vector(max(scale.x, 1200.), max(scale.y, 1200.), scale.z))
+    center, extent = floor.get_actor_bounds(True)
+    height = center.z + extent.z + capsule.get_scaled_capsule_half_height() + 2.
+    if not pawn.teleport(unreal.Vector(-20000., -20000., height), rotation):
+        floor.set_actor_scale3d(scale)
+        raise AssertionError('Could not position the PIE pawn on the open floor')
+
+    def restore():
+        try:
+            return pawn.teleport(location, rotation)
+        finally:
+            floor.set_actor_scale3d(scale)
+
+    return restore
+
+
 def check_air(report):
     samples = report['samples']
     assert samples, 'No evaluated frames'

@@ -11,7 +11,7 @@ from pathlib import Path
 import unreal
 
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_world,local_inputs,output_file
+from PlayerLocomotionRegression import local_world,local_inputs,output_file,prepare_open_floor
 world=local_world();pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
 source=pawn.get_source_mesh();anim=source.get_anim_instance();inputs=local_inputs(world)
@@ -26,10 +26,7 @@ for mesh in pawn.get_components_by_class(unreal.SkeletalMeshComponent):
     bones=[b for b in ['calf_l','calf_r','Bip01-L-Calf','Bip01-R-Calf']if mesh.get_bone_index(b)>=0]
     assert bones,'Add an explicit knee observation for this fixture body'
     meshes.append((mesh,bones))
-floors=[]
-for w in unreal.EditorLevelLibrary.get_pie_worlds(True):
-    floor=next(a for a in unreal.GameplayStatics.get_all_actors_of_class(w,unreal.StaticMeshActor)if a.get_actor_label()=='Floor')
-    scale=floor.get_actor_scale3d();floors.append((floor,scale));floor.set_actor_scale3d(unreal.Vector(max(scale.x,120.),max(scale.y,120.),scale.z))
+restore_floor=prepare_open_floor(world,pawn)
 names=['StartCancel','RapidSprintRunSprint','StopRestart180','JumpDuringDownshift']
 cases=[(mode,name)for mode in ['OTM','Strafe']for name in names]
 report={'cases':cases,'samples':[]};output=output_file('TransitionInterruptions')
@@ -49,7 +46,11 @@ def validate():
         rows=[s for s in report['samples']if s['case']==case and s['u']>2.8]
         assert rows and all(not s['invalid']and s['foot']for s in rows),'Invalid animation or globally disabled corrections'
         settled=[s for s in rows if 8.<s['u']<8.8];target=750. if name=='RapidSprintRunSprint'else 500.
-        assert len(settled)>20 and all(abs(s['speed']-target)<5. for s in settled),'Movement did not recover after interruption'
+        assert len(settled)>20 and all(abs(s['speed']-target)<5. for s in settled),('Movement did not recover',
+            mode,name,target,[(round(s['speed'],1),s['pos']) for s in settled[::10]])
+        if name=='StartCancel':
+            assert any(2.8<s['u']<3.1 and s['speed']>30. for s in rows),'Initial start was not exercised'
+            assert any(3.5<s['u']<4. and not s['moving'] and s['speed']<2. for s in rows),'Start cancellation did not settle'
         frozen={}
         for mesh,bones in meshes:
             last=None;since=None;maximum=0.
@@ -74,14 +75,15 @@ def finish(error=None):
     if error is None:
         try:report['checks']=validate()
         except Exception:error=traceback.format_exc()
-    report['completed']=error is None
-    if error:report['error']=error
-    output.write_text(json.dumps(report,indent=2),encoding='utf-8')
     for a in actions.values():inputs.inject_input_vector_for_action(a,unreal.Vector(),[],[])
     controller.set_control_rotation(original_rotation);pawn.set_walk(False)
     if pawn.is_combat_mode_active()!=original_combat:inputs.inject_input_vector_for_action(actions['ToggleCombat'],unreal.Vector(1,0,0),[],[])
-    for floor,scale in floors:floor.set_actor_scale3d(scale)
+    if not restore_floor() and error is None:
+        error='Could not restore the original PIE position'
     perf.set_editor_property('bThrottleCPUWhenNotForeground',original_throttle)
+    report['completed']=error is None
+    if error:report['error']=error
+    output.write_text(json.dumps(report,indent=2),encoding='utf-8')
     unreal.log('Transition interruption regression: '+str(output)+' success='+str(report['completed']))
 
 def tick(dt):
@@ -105,7 +107,9 @@ def tick(dt):
         for n,a in actions.items():inputs.inject_input_vector_for_action(a,values[n],[],[])
         if u>2.8:assert pawn.is_combat_mode_active()==(mode=='Strafe'),'Rotation mode was not established'
         if report['samples']and t-report['samples'][-1]['t']<.016:return
+        location=pawn.get_actor_location()
         report['samples'].append({'case':case,'u':u,'t':t,'moving':moving,'speed':pawn.get_velocity().length2d(),
+            'pos':[location.x,location.y,location.z],
             'state':str(anim.get_editor_property('PlayerStateName')),'physical_mode':str(pawn.get_mover().get_movement_mode_name()),
             'played':anim.inspect_foundation_playback(),'invalid':anim.get_editor_property('PlayerNoValidAnim'),
             'foot':anim.get_editor_property('PlayerFootPlacementEnable'),'pose':{m.get_name():pose(m,b)for m,b in meshes}})

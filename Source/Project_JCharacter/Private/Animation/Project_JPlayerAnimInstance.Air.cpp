@@ -13,6 +13,7 @@
 #include "Movement/Project_JMoverLifecycle.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "Engine/World.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 float ProjectJ::Animation::Air::ResolveLiveAngle(const FVector& Velocity, bool bHasInput, float InputAngle,
  float ActorYaw, float DesiredFacingYaw, EProject_JLocomotionRotationMode RotationMode)
@@ -151,6 +152,7 @@ void UProject_JPlayerAnimInstance::UpdateProjectAir(const FAnimUpdateContext&,co
   if (bReady && Length>.05f && Playhead<Length*FMath::Clamp(Frame.MaxProgressRatio,.1f,1.f) && bChanged) { Query=Live; bReselect=true; }
  }
  if (!bEntry && !bReselect) return;
+ TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocomotionAirSelection);
  FChooserEvaluationContext ChooserContext;
  ChooserContext.AddStructParam(Query);
  FChooserPlayerSettings PlayerSettings; ChooserContext.AddStructParam(PlayerSettings);

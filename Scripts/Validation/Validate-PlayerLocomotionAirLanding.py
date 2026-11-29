@@ -8,30 +8,23 @@ import sys
 import unreal,json,traceback,re
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import output_file,check_air,local_inputs
+from PlayerLocomotionRegression import output_file,check_air,local_world,local_inputs,prepare_open_floor
 sprint_before_jump=bool(globals().get('PLAYER_AIR_SPRINT_BEFORE_JUMP',False))
 sprint_through_landing=bool(globals().get('PLAYER_AIR_SPRINT_THROUGH_LANDING',False))
 sprint_before_jump |= sprint_through_landing
 cases_per_mode=5 if sprint_through_landing else 4
 output=output_file('AirSprintHeldLanding' if sprint_through_landing else 'AirSprintLanding' if sprint_before_jump else 'AirLanding')
-world=next(w for w in unreal.EditorLevelLibrary.get_pie_worlds(False) if unreal.GameplayStatics.get_player_controller(w,0) and unreal.GameplayStatics.get_player_controller(w,0).is_local_controller())
+world=local_world()
 pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
 original_combat=pawn.is_combat_mode_active()
 original_rotation=controller.get_control_rotation()
 pawn.set_walk(False)
-original_floor_scales=[]
-if sprint_before_jump:
-    # The faster carried momentum requires the same large-floor fixture as
-    # sprint-air direction coverage. Change only the native Floor in PIE worlds.
-    for fixture_world in unreal.EditorLevelLibrary.get_pie_worlds(True):
-        floors=[a for a in unreal.GameplayStatics.get_all_actors_of_class(fixture_world,unreal.StaticMeshActor) if a.get_actor_label()=='Floor']
-        assert len(floors)==1,'Sprint landing fixture requires one native Floor actor'
-        floor=floors[0];scale=floor.get_actor_scale3d();original_floor_scales.append((floor,scale))
-        floor.set_actor_scale3d(unreal.Vector(max(scale.x,40.),max(scale.y,40.),scale.z))
 mesh=pawn.get_source_mesh();anim=mesh.get_anim_instance();mover=pawn.get_mover()
 inputs=local_inputs(world)
 actions={n:unreal.load_asset('/Game/Input/Actions/IA_'+n) for n in ['Move','Jump','Sprint','ToggleCombat','MoveIntent_Forward','MoveIntent_Backward','MoveIntent_Left','MoveIntent_Right']}
+assert all(actions.values()), 'Missing authored locomotion inputs'
+restore_floor=prepare_open_floor(world,pawn)
 def vec(v):return [v.x,v.y,v.z]
 def val(o,n):
     try:
@@ -45,12 +38,17 @@ report={'project':unreal.Paths.convert_relative_path_to_full(unreal.Paths.projec
 report['rotation_modes_expected']=['OrientToMovement']*cases_per_mode+['Strafe']*cases_per_mode
 report['sprint_before_jump']=sprint_before_jump
 report['sprint_through_landing']=sprint_through_landing
+report['rotation_setup']=[]
+report['airborne_toggle_input_frames']=0
+report['airborne_toggle_changed_combat']=False
 perf=unreal.get_default_object(unreal.load_class(None,'/Script/UnrealEd.EditorPerformanceSettings'))
 original_throttle=perf.get_editor_property('bThrottleCPUWhenNotForeground')
 perf.set_editor_property('bThrottleCPUWhenNotForeground',False)
 start=unreal.GameplayStatics.get_time_seconds(world)
 handle=None
 landing_phases={}
+mode_setup_seconds=4.
+seconds_per_mode=mode_setup_seconds+5.*cases_per_mode
 
 def landing_phase(asset):
     if not asset:return None
@@ -67,18 +65,24 @@ def landing_phase(asset):
 def finish(error=None):
     for a in actions.values():inputs.inject_input_vector_for_action(a,unreal.Vector(),[],[])
     unreal.unregister_slate_post_tick_callback(handle)
-    for floor,scale in original_floor_scales:floor.set_actor_scale3d(scale)
+    if not restore_floor() and error is None:
+        error='Could not restore the original PIE position'
     perf.set_editor_property('bThrottleCPUWhenNotForeground',original_throttle)
     controller.set_control_rotation(original_rotation)
     if pawn.is_combat_mode_active()!=original_combat:inputs.inject_input_vector_for_action(actions['ToggleCombat'],unreal.Vector(1,0,0),[],[])
     if error is None:
         try:
             report['checks']=check_air(report)
+            assert report['airborne_toggle_input_frames']>0,'Airborne combat toggle was not exercised'
+            assert not report['airborne_toggle_changed_combat'],'Airborne toggle changed combat mode'
             landing_checks=[]
             for case in range(cases_per_mode*2):
                 rows=[s for s in report['samples']if s['case']==case]
+                assert all('Walking' in s['mode'] for s in rows if s['u']<2.),'Unexpected fall before jump input: '+str(case)
                 airborne=[s for s in rows if 'Falling' in s['mode'] and s['u']>2.]
                 assert airborne,'Missing physical jump'
+                expected='STRAFE' if case>=cases_per_mode else 'ORIENT_TO_MOVEMENT'
+                assert all(expected in s['PlayerRotationMode'] for s in airborne),'Rotation mode changed in flight: '+str(case)
                 land=next(s for s in rows if s['u']>airborne[0]['u'] and 'Walking' in s['mode'])
                 grounded=[s for s in rows if s['u']>=land['u']]
                 assert all('Walking'in s['mode']for s in grounded),'Mover re-entered Falling after contact without a new jump'
@@ -101,15 +105,31 @@ def finish(error=None):
 def tick(delta):
     try:
         t=unreal.GameplayStatics.get_time_seconds(world)-start
-        if t>=cases_per_mode*10.:finish();return
-        case=int(t/5.);u=t%5.;strafe=case>=cases_per_mode
+        if t>=2.*seconds_per_mode:finish();return
+        group=int(t/seconds_per_mode);elapsed=t%seconds_per_mode;strafe=group==1
+        expected='STRAFE' if strafe else 'ORIENT_TO_MOVEMENT'
+        if elapsed<mode_setup_seconds:
+            # Allow the authored draw to finish on the ground before testing the jump.
+            toggle=pawn.is_combat_mode_active()!=strafe and any(d<=elapsed<d+.15 for d in (.6,1.25,1.9))
+            for n,action in actions.items():inputs.inject_input_vector_for_action(action,unreal.Vector(float(n=='ToggleCombat' and toggle),0,0),[],[])
+            return
+        trial=elapsed-mode_setup_seconds
+        case=group*cases_per_mode+int(trial/5.);u=trial%5.
+        rotation=str(anim.get_editor_property('PlayerRotationMode'))
+        if len(report['rotation_setup'])==group:
+            assert mover.is_on_ground() and expected in rotation and pawn.is_combat_mode_active()==strafe, 'Expected grounded rotation before jump: '+expected
+            report['rotation_setup'].append({'mode':rotation,'grounded':True})
         moving=True
         jump=2.<=u<2.12
         kind=case%cases_per_mode-(1 if sprint_through_landing else 0)
         change=kind>=0 and u>=(3.0 if kind<2 else 3.20) and u<4.5
         angle=90. if kind%2==0 else 180.
+        airborne_toggle=case==0 and 2.35<=u<2.5 and str(mover.get_movement_mode_name())=='Falling'
+        report['airborne_toggle_input_frames']+=int(airborne_toggle)
+        if case==0 and pawn.is_combat_mode_active():
+            report['airborne_toggle_changed_combat']=True
         values={'Move':unreal.Vector(0.,1.,0.),'Jump':unreal.Vector(1. if jump else 0.,0.,0.),'Sprint':unreal.Vector(float(sprint_before_jump and .5<=u and (sprint_through_landing or u<2.5)),0.,0.),'MoveIntent_Forward':unreal.Vector(1.,0.,0.),
-                'ToggleCombat':unreal.Vector(float(.2<=u<1.4 and pawn.is_combat_mode_active()!=strafe),0.,0.)}
+                'ToggleCombat':unreal.Vector(float(airborne_toggle),0.,0.)}
         for n,a in actions.items():inputs.inject_input_vector_for_action(a,values.get(n,unreal.Vector()),[],[])
         controller.set_control_rotation(unreal.Rotator(pitch=0.,yaw=angle if change else 0.,roll=0.))
         played=anim.inspect_foundation_playback()

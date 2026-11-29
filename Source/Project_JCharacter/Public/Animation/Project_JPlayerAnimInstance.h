@@ -11,6 +11,7 @@
 #include "Project_JPlayerAnimInstance.generated.h"
 
 struct FProject_JPreparedAnimTrajectory;
+class UAnimSequence;
 
 #if !UE_BUILD_SHIPPING
 /** GT-only diagnostic counters. Elapsed scope time can include waits; this is not worker CPU. */
@@ -78,10 +79,15 @@ private:
  bool bCastHasHandedOffLegs = false;
 
 public:
+ /** Game-thread pose completion used by the visible animation budget. */
+ uint64 GetLastLocomotionEvaluationFrame() const
+ { check(IsInGameThread()); return LastLocomotionEvaluationFrame; }
 #if !UE_BUILD_SHIPPING
  /** Explicit command-line diagnostics only; cumulative values avoid ticker/update ordering assumptions. */
  FProject_JTrajectoryDiagnosticCounters GetTrajectoryDiagnosticCounters() const
  { check(IsInGameThread()); return TrajectoryDiagnosticCounters; }
+ EProject_JPlayerMovementMode GetLastLocomotionEvaluationMode() const
+ { check(IsInGameThread()); return LastLocomotionEvaluationMode; }
 #endif
 	UFUNCTION(BlueprintPure, Category="Project J|Player Locomotion", meta=(BlueprintThreadSafe))
 	FTransformTrajectory GetFoundationTrajectory() const;
@@ -307,9 +313,15 @@ public:
 protected:
 	void PublishPlayerLocomotionSourceFrame(const FProject_JAnimThreadSafeData& Data);
 private:
+ uint64 LastLocomotionEvaluationFrame = MAX_uint64;
 #if !UE_BUILD_SHIPPING
  FProject_JTrajectoryDiagnosticCounters TrajectoryDiagnosticCounters;
+ EProject_JPlayerMovementMode LastLocomotionEvaluationMode = EProject_JPlayerMovementMode::OnGround;
 #endif
+ float SampleSteeringTargetTime(const FAnimNodeReference& Node);
+ TWeakObjectPtr<UAnimSequence> SteeringSampleSequence;
+ float SteeringSamplePlayhead = 0.f;
+ float SteeringSampleValue = 0.f;
  // A ground recovery belongs to uninterrupted locomotion or a physical fall,
  // never to displacement/history hidden by a full-body action.
  bool bGroundRecoveryEligible=true;
