@@ -35,7 +35,8 @@ private:
 		FProject_JFootSupportSole Data;
 		FPlane Plane;
 		FCompactPoseBoneIndex Thigh{INDEX_NONE},Calf{INDEX_NONE},Foot{INDEX_NONE};
-		TArray<TArray<FCompactPoseBoneIndex>> Influences;
+		TArray<FCompactPoseBoneIndex, TInlineAllocator<8>> SupportBones;
+		TArray<TArray<int32>> InfluenceSlots;
 		int32 PointCount = 0;
 		bool bActive = false;
 		bool bValid = false;

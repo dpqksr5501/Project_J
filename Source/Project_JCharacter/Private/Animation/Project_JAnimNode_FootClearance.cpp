@@ -6,7 +6,16 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "TwoBoneIK.h"
+
+namespace
+{
+float AccumulateRequiredLift(float Required, const FVector& Position, const FPlane& Plane, float Clearance)
+{
+	return FMath::Max(Required, Clearance - float(Plane.PlaneDot(Position)));
+}
+}
 
 void FProject_JAnimNode_FootClearance::Initialize_AnyThread(const FAnimationInitializeContext& Context)
 {
@@ -17,6 +26,7 @@ void FProject_JAnimNode_FootClearance::Initialize_AnyThread(const FAnimationInit
 void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Instance)
 {
 	check(IsInGameThread());
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_FootClearance_Prepare);
 	// Keep point/influence storage between evaluations; copying an asset's
 	// nested arrays afresh would allocate once per support vertex, per avatar.
 	for(auto& Leg:Legs)
@@ -78,21 +88,27 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 			}
 		}
 	}
-	FCollisionQueryParams Query(SCENE_QUERY_STAT(ProjectJFootClearance),false,Pawn);
-	TArray<AActor*> Attached;Pawn->GetAttachedActors(Attached);Query.AddIgnoredActors(Attached);
+	TOptional<FCollisionQueryParams> Query;
 	const double Scale=MeshScale.X;
 	const double CapsuleZ=Capsule->GetComponentLocation().Z;
 	const double BottomZ=CapsuleZ-Capsule->GetScaledCapsuleHalfHeight();
 	for(auto& Leg:Legs)
 	{
 		if(!Leg.bActive || Leg.PointCount==0 || Leg.Data.MaxLift<=0 || !Mesh->DoesSocketExist(Leg.Data.Foot))continue;
+		if (!Query.IsSet())
+		{
+			Query.Emplace(SCENE_QUERY_STAT(ProjectJFootClearance), false, Pawn);
+			TArray<AActor*> Attached;
+			Pawn->GetAttachedActors(Attached);
+			Query->AddIgnoredActors(Attached);
+		}
 		FVector Start=Mesh->GetSocketLocation(Leg.Data.Foot),End=Start;
 		// Keep foot XY, but trace around the physical capsule's support height.
 		// A raised foot from the previous airborne pose must not miss the floor
 		// just as the new landing pose reaches it.
 		Start.Z=CapsuleZ+40*Scale;End.Z=BottomZ-80*Scale;
 		FHitResult Hit;
-		if(!World->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query) ||
+		if(!World->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query.GetValue()) ||
 			Hit.bStartPenetrating || Hit.ImpactNormal.Z<.5)continue;
 		const FVector Point=ToWorld.InverseTransformPosition(Hit.ImpactPoint);
 		const FVector Normal=ToWorld.InverseTransformVectorNoScale(Hit.ImpactNormal).GetSafeNormal();
@@ -117,15 +133,20 @@ bool FProject_JAnimNode_FootClearance::IsValidToEvaluate(const USkeleton*,const 
 			Leg.Thigh=Resolve(Leg.Data.Thigh);Leg.Calf=Resolve(Leg.Data.Calf);Leg.Foot=Resolve(Leg.Data.Foot);
 			bool bResolvedValid=Leg.Thigh!=INDEX_NONE && Leg.Calf!=INDEX_NONE && Leg.Foot!=INDEX_NONE
 				&& Bones.GetParentBoneIndex(Leg.Foot)==Leg.Calf && Bones.GetParentBoneIndex(Leg.Calf)==Leg.Thigh;
+			Leg.SupportBones.Reset();
 			if(bResolvedValid)
 			{
-				if(Leg.Influences.Num()<Leg.PointCount)Leg.Influences.SetNum(Leg.PointCount);
+				if(Leg.InfluenceSlots.Num()<Leg.PointCount)Leg.InfluenceSlots.SetNum(Leg.PointCount);
 				for(int32 P=0;P<Leg.PointCount;++P)
 				{
-					const auto& Point=Leg.Data.Points[P];auto& Indices=Leg.Influences[P];Indices.Reset();float Sum=0;
+					const auto& Point=Leg.Data.Points[P];
+					auto& InfluenceSlots=Leg.InfluenceSlots[P];
+					InfluenceSlots.Reset();
+					float Sum=0;
 					for(const auto& Influence:Point.Influences)
 					{
-						const auto Index=Resolve(Influence.Bone);Indices.Add(Index);
+						const auto Index=Resolve(Influence.Bone);
+						InfluenceSlots.Add(Leg.SupportBones.AddUnique(Index));
 						bool Descendant=false;for(auto Parent=Index;Parent!=INDEX_NONE;Parent=Bones.GetParentBoneIndex(Parent))if(Parent==Leg.Foot){Descendant=true;break;}
 						bResolvedValid&=Descendant && !Influence.Position.ContainsNaN() && FMath::IsFinite(Influence.Weight) && Influence.Weight>0;
 						Sum+=Influence.Weight;
@@ -151,26 +172,35 @@ bool FProject_JAnimNode_FootClearance::IsValidToEvaluate(const USkeleton*,const 
 float FProject_JAnimNode_FootClearance::RequiredLift(TConstArrayView<FVector> Positions,const FPlane& Plane,float Clearance,float MaxLift)
 {
 	float Lift=0;
-	for(const FVector& Point:Positions)Lift=FMath::Max(Lift,Clearance-float(Plane.PlaneDot(Point)));
+	for(const FVector& Point:Positions)Lift=AccumulateRequiredLift(Lift,Point,Plane,Clearance);
 	return FMath::Clamp(Lift,0.f,MaxLift);
 }
 
 void FProject_JAnimNode_FootClearance::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output,TArray<FBoneTransform>& Transforms)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_FootClearance_Solve);
 	for(auto& Leg:Legs)
 	{
 		if(!Leg.bValid)continue;
-		TArray<FVector,TInlineAllocator<128>> Positions;
+		// These references stay valid for this solve. The base control applies
+		// the resulting bone transforms after this node returns.
+		TArray<const FTransform*, TInlineAllocator<8>> SupportTransforms;
+		SupportTransforms.Reserve(Leg.SupportBones.Num());
+		for (const FCompactPoseBoneIndex Bone : Leg.SupportBones)
+		{
+			SupportTransforms.Add(&Output.Pose.GetComponentSpaceTransform(Bone));
+		}
+		float Required = 0.f;
 		for(int32 P=0;P<Leg.PointCount;++P)
 		{
 			FVector Position=FVector::ZeroVector;const auto& Point=Leg.Data.Points[P];
 			for(int32 I=0;I<Point.Influences.Num();++I)
-				Position+=Output.Pose.GetComponentSpaceTransform(Leg.Influences[P][I]).TransformPosition(Point.Influences[I].Position)*Point.Influences[I].Weight;
-			Positions.Add(Position);
+				Position+=SupportTransforms[Leg.InfluenceSlots[P][I]]->TransformPosition(Point.Influences[I].Position)*Point.Influences[I].Weight;
+			Required = AccumulateRequiredLift(Required, Position, Leg.Plane, Leg.Data.Clearance);
 		}
-		const float Lift=RequiredLift(Positions,Leg.Plane,Leg.Data.Clearance,Leg.Data.MaxLift);
+		const float Lift = FMath::Clamp(Required, 0.f, Leg.Data.MaxLift);
 #if WITH_EDITOR
-		Leg.DebugRequiredLift=RequiredLift(Positions,Leg.Plane,Leg.Data.Clearance,TNumericLimits<float>::Max());
+		Leg.DebugRequiredLift=Required;
 		Leg.DebugAppliedLift=Lift;
 #endif
 		if(Lift<=UE_SMALL_NUMBER)continue;
