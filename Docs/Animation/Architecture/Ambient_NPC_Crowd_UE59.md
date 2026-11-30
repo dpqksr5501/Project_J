@@ -73,6 +73,6 @@ Editor와 Win64 Development Game을 직접 빌드했다. 시작 맵 중심 1,893
 | 50명 밀집 | 5.02 → 4.63 | 6.38 → 5.74 | 7.38 → 8.15 |
 | 200명 밀집 | 9.91 → 8.00 | 10.90 → 8.93 | 11.49 → 9.24 |
 
-`AmbientMass59_RuntimePack02_*` 두 실행에서 각 조건의 모든 주민이 Mass 인스턴스로 전환했고, ABP 구간에서 인스턴스 수는 0이었다. 100명과 분산 조건은 앞 절의 에디터 실측이다. 2인 PIE는 단일 주민의 표시 전환을 확인했다. 큰 규모의 네트워크 부하, 실제 대화 도중의 전환, DX12 외의 렌더링 환경은 별도 검증 범위다. 로컬과 원격 플레이어는 [기존 ABP와 애니메이션 예산 정책](Player_Locomotion_Architecture.md#59-로코모션과-군중-검증)을 사용한다.
+`AmbientMass59_RuntimePack02_*` 두 실행에서 각 조건의 모든 주민이 Mass 인스턴스로 전환했고, ABP 구간에서 인스턴스 수는 0이었다. 100명과 분산 조건은 앞 절의 에디터 실측이다. 2인 PIE는 단일 주민의 표시 전환을 확인했다. 큰 규모의 네트워크 부하, 실제 대화 도중의 전환, DX12 외의 렌더링 환경은 별도 검증 범위다. 로컬과 원격 플레이어는 공용 ABP와 애니메이션 예산을 유지하고 [호환 포즈의 플레이어 UAF 평가](Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)를 별도로 사용한다.
 
 원본 외부 액터 백업 `Saved/StorageCleanup_20261104/ArchiveStore/05_AssetAndRecoveryBackups/3246810eaa476f67_PlacedThirdPersonResident_beforeMassCharacters.uasset`은 9,819바이트다. SHA-256은 `3246810eaa476f675c74dad9112db79dae683da91f5dc92c71c2c313098d725a`다. 적용 전 전체 액터 상태가 필요한 경우에만 이 백업을 사용한다. 표시 기능만 되돌릴 때는 해당 주민의 `Enable Ambient Crowd Presentation` 또는 `ProjectJ.NPC.AmbientCrowd`를 끈다.

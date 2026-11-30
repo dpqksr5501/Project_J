@@ -17,6 +17,7 @@ flowchart LR
 | 작업 | 문서 |
 | --- | --- |
 | 이동 모션·프로필·직업/탈것 문맥 확장 | [이동 콘텐츠 제작](DataDrivenLocomotionExtensionGuide.md) |
+| 공용 ABP의 UAF 포즈 평가·새 레이어와 프로필 점검 | [UAF 제작·에이전트 작업 순서](UAF_Presentation_Authoring.md) |
 | 원본 보관·Manny 카탈로그·추가 수입 중복 검사 | [플레이어 애니메이션 라이브러리](Player_Animation_Library.md) |
 | 캐릭터 임포트·스켈레톤 리타깃 설정 | [휴머노이드 리타깃 표준](HumanoidSkeletonRetargetingStandards.md) |
 | Blender 리깅·실제 UE 마네킹 비교·후처리·실패 사례와 캐릭터별 검수 | [리깅·UE5 후처리 작업 가이드](Character_Rigging_And_UE5_Postprocess_Playbook.md) |

@@ -1,5 +1,7 @@
 # 성능 설계·수집·결과
 
+2026-11-30의 [플레이어 UAF 패키지 비교](../Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)는 50·200명 밀집·분산에서 이동 Blend Stack 호출당 CPU, 전체 병렬 작업과 프레임 시간을 각각 측정했다. [발바닥 보정 후속](../Animation/Architecture/Player_Locomotion_Architecture.md#발바닥-보정과-본별-블렌딩)은 200명 밀집·분산·원거리 배치의 노드 비용과 프레임 p95를 기록한다. 두 비교는 실접속 서버 부하와 별개다.
+
 Iris 필드 40인·던전 24인 완주와 별도 24인 Iris/Generic 대조는 [전용 서버 애니메이션·부하 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#전용-서버-병렬-평가montagetiming-및-24인-irisgeneric-ab-2026-11-24-후속)에 있다. [야간 재검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#문서-기준-로컬-재검증--2026-11-24-야간)은 필드 16·24·32인 완주, 40인 타격 후 RAM 보호 중단, 던전 16인 D3D12 실행을 기록한다. [수용량 추정](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#수용량-추정과-분리-호스트-검증)의 74~120인은 Burst p95가 33.33ms에 닿는 외삽 범위다. 그래픽·의상은 관측 클라이언트의 프레임과 작업 대기를 보고, 서버는 처리·복제·틱 간격을 따로 읽는다.
 
 200인 필드 보스의 목표와 현재 판정, 다음 서버 측정은 [독립 기술 감사 후속 현황](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#200인에서-확인한-사실)을 기준으로 읽는다. 아래 결과는 화면 표시, 서버 실접속, 타격과 틱을 각 실행 조건에 따라 기록한다.

@@ -1,10 +1,12 @@
 # Project J 프로젝트 맥락
 
+**2026-11-30 · 플레이어 UAF.** `UE5.9/UAF`의 클라이언트 기본 포즈 평가값은 `ProjectJ.Animation.UAFBlendStack 3`이다. 마스터와 링크드 ABP는 상태·재생·레이어를 소유하며 호환 포즈는 UAF로, 비호환 포즈와 전용 서버의 판정은 기존 경로로 평가한다. 메시 공간 조준 합성의 기본값은 엔진 노드다. 새 외형은 공용 마스터를 재사용하고 새 직업·라이더는 선택한 레이어와 프로필을 검증한다. Win64 Development의 50·200명 패키지 비교와 실제 스펠블레이드 2클라이언트 타격, 대검 라이브 소켓 수명을 검증했다. 물리 래그돌 복구, 대검 2클라이언트 피해 확정, LOD1 이상 몸체 품질과 대형 실접속은 후속 검증이다. [제작·에이전트 작업 순서](../Animation/Authoring/UAF_Presentation_Authoring.md) · [실행·성능 근거](../Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)
+
 **2026-11-29 · 5.9 브랜치.** UE 5.9 Preview 2(CL 60738873)에서 Editor와 Win64 Development 게임을 빌드했다. 프로젝트 블루프린트 80개를 컴파일했고, 한국어 플레이어 회귀 155개, 이동·복제·스트리밍 집중 검사 25개, D3D12 의상·PSO·Iris 검사 3개가 각각 통과했다. 검사 모음 사이에 중복 항목이 있다. MMO 샌드박스에서 탑승·비행 47.35m·UI 복원을 확인했다. 시작 맵·메인 월드·샌드박스를 포함해 3,373개 패키지를 오류·경고 없이 Windows용으로 쿠킹한 뒤 패키징했고, 패키지에서 D3D12 메인 월드 진입과 정상 종료를 확인했다.
 
 MCP 클라이언트의 프로젝트 지침 수신과 도구 검색, Graph DSL의 GameMode 읽기, Chooser 행 조회, Knowledge Base 문서 검색을 확인했다. 선택형 캐릭터 제작 도구는 에디터에서 Mass 보간 trait, 오프라인 애니메이션 가져오기 설정, UAF AnimGen 컨트롤러·노드, Kimodo 생성기를 로드했다. 실제 프로젝트 클립 제작과 5.9 전용 서버·대규모 멀티플레이 부하는 별도 검증 대상이다. [사용법과 엔진 전환 절차](../../README.md#59에서-사용할-수-있는-기능)
 
-5.9 전환 이후 Spellblade의 보조 본·전투 판정·납도 무기를 이관하고, 플레이어의 Strafe Chooser와 원격 ABP 포즈 갱신을 조정했다. 시작 맵의 비전투 주민 한 명은 근거리 ABP와 원거리 MassCharacters를 전환한다. Mover와 복제는 기존 캐릭터에 남아 있고, 로컬·원격 플레이어와 동료는 기존 ABP를 사용한다. UAFMass는 에디터 실험으로 유지한다. [Spellblade 이관](../Animation/Authoring/Spellblade_Migration_2026-11-01.md#59-공중-공격과-본-이름-점검) · [플레이어 로코모션](../Animation/Architecture/Player_Locomotion_Architecture.md#59-로코모션과-군중-검증) · [주민 군중 구조와 수치](../Animation/Architecture/Ambient_NPC_Crowd_UE59.md)
+5.9 전환 이후 Spellblade의 보조 본·전투 판정·납도 무기를 이관하고, 플레이어의 Strafe Chooser와 원격 ABP 포즈 갱신을 조정했다. 시작 맵의 비전투 주민 한 명은 근거리 ABP와 원거리 MassCharacters를 전환한다. 기존 캐릭터가 Mover와 복제를 소유하고 동료는 기존 NPC ABP를 사용한다. 주민 UAFMass는 에디터 실험이다. [Spellblade 이관](../Animation/Authoring/Spellblade_Migration_2026-11-01.md#59-공중-공격과-본-이름-점검) · [플레이어 로코모션](../Animation/Architecture/Player_Locomotion_Architecture.md#59-로코모션과-군중-검증) · [주민 군중 구조와 수치](../Animation/Architecture/Ambient_NPC_Crowd_UE59.md)
 
 **2026-11-25 제작 맵·군중·소셜 적용 점검.** MainWorld B01의 기존 조우에 보스와 개인 보상을 연결했다. 저장 후 새 에디터로 재검사했고 D3D12 단독 PIE에서 안전 집결지 대기, 접근 시 생성, 클리브 경고, 일반 공격 10회 처치와 2,645골드 우편을 확인했다. 필드 보스의 파티 공유는 처치 위치와 서버가 확인한 파티원 위치를 사용한다. 온라인 차단 목록은 PostgreSQL의 캐릭터 세션에 연결했다. 제작된 기능, 엔진 기능이 실제로 작동하는 경로, 추후 규모 검증 항목은 [제작·런타임 후속 점검](../Architecture/Planning/Project_J_PhaseAD_Codex_Audit_2026-11-25.md#제작런타임-적용-후속-점검)에 기록했다.
 

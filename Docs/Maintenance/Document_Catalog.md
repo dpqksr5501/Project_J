@@ -4,7 +4,7 @@
 
 목록은 파일 위치와 문서 종류를 안내한다. 구현 완료·현재 성능을 판정하는 표가 아니며, 각 문서의 날짜·범위·후속 기록을 함께 읽는다. 통합 문서 안내는 이전 링크를 이어주는 진입점이고 상세 본문은 통합 가이드에 있다.
 
-문서 폴더 파일 3712개, Markdown 308개. 목록 갱신: `node Scripts/Documentation/Update-DocumentCatalog.mjs`.
+문서 폴더 파일 3521개, Markdown 318개. 목록 갱신: `node Scripts/Documentation/Update-DocumentCatalog.mjs`.
 
 ## 주제별 목록
 
@@ -43,9 +43,16 @@
 | [독립 기술 감사 후속 현황과 200인 필드 보스 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md) | 계획·제안 | Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md |
 | [Project J 전면 감사 기반 안정화(길 A) 및 핵심 시스템 청사진(길 B) 작업 계획 — 2026-11-22](../Architecture/Planning/Project_J_MMO_Hardening_And_Blueprint_2026-11-22.md) | 계획·제안 | Architecture/Planning/Project_J_MMO_Hardening_And_Blueprint_2026-11-22.md |
 | [Project J 독립 기술 감사와 후속 검증 자료](../Architecture/Planning/Project_J_MMO_Independent_Audit_2026-11-23.md) | 계획·제안 | Architecture/Planning/Project_J_MMO_Independent_Audit_2026-11-23.md |
+| [Project J 오픈월드·MMORPG Astra 독립 검증 인계](../Architecture/Planning/Project_J_OpenWorld_Astra_Independent_Review_Handoff_2026-11-26.md) | 계획·제안 | Architecture/Planning/Project_J_OpenWorld_Astra_Independent_Review_Handoff_2026-11-26.md |
+| [Project J 오픈월드 기반 구현 인계](../Architecture/Planning/Project_J_OpenWorld_Foundation_Handoff_2026-11-26.md) | 계획·제안 | Architecture/Planning/Project_J_OpenWorld_Foundation_Handoff_2026-11-26.md |
+| [Project J 오픈월드·MMORPG 확장 설계](../Architecture/Planning/Project_J_OpenWorld_MMO_System_Design_2026-11-26.md) | 계획·제안 | Architecture/Planning/Project_J_OpenWorld_MMO_System_Design_2026-11-26.md |
+| [Project J 오픈월드·MMORPG 통합 인계](../Architecture/Planning/Project_J_OpenWorld_Project_Handoff.md) | 계획·제안 | Architecture/Planning/Project_J_OpenWorld_Project_Handoff.md |
+| [오픈월드·MMORPG 후속 세부 구현과 시험](../Architecture/Planning/Project_J_OpenWorld_Sol_Implementation.md) | 계획·제안 | Architecture/Planning/Project_J_OpenWorld_Sol_Implementation.md |
+| [Project J Phase A~D 독립 감사](../Architecture/Planning/Project_J_PhaseAD_Codex_Audit_2026-11-25.md) | 계획·제안 | Architecture/Planning/Project_J_PhaseAD_Codex_Audit_2026-11-25.md |
 | [Project J Wave 3·4 독립 감사 결과 인계](../Architecture/Planning/Project_J_Wave3_Wave4_Audit_Handoff_2026-11-25.md) | 계획·제안 | Architecture/Planning/Project_J_Wave3_Wave4_Audit_Handoff_2026-11-25.md |
 | [Project_J MMORPG Execution Roadmap](../Architecture/Planning/ProjectJ_Mmorpg_Execution_Roadmap_2026-09-03.md) | 계획·제안 | Architecture/Planning/ProjectJ_Mmorpg_Execution_Roadmap_2026-09-03.md |
 | [전체 실행 계획](../Architecture/Planning/README.md) | 목차·문서 관리 | Architecture/Planning/README.md |
+| [오픈월드 최적화 조사 자료와 대화 기록](../Architecture/Planning/References/Project_J_OpenWorld_Conversation_2026-11-26.md) | 계획·제안 | Architecture/Planning/References/Project_J_OpenWorld_Conversation_2026-11-26.md |
 | [아키텍처](../Architecture/README.md) | 목차·문서 관리 | Architecture/README.md |
 | [플레이어 캐릭터와 애니메이션 마스터](../Architecture/Runtime/Player_Character_Master.md) | 구조·계약 | Architecture/Runtime/Player_Character_Master.md |
 | [런타임 책임과 변경 보고서](../Architecture/Runtime/README.md) | 목차·문서 관리 | Architecture/Runtime/README.md |
@@ -59,6 +66,7 @@
 
 | 문서 | 종류 | 경로 |
 | --- | --- | --- |
+| [UE 5.9 비전투 주민 군중](../Animation/Architecture/Ambient_NPC_Crowd_UE59.md) | 구조·계약 | Animation/Architecture/Ambient_NPC_Crowd_UE59.md |
 | [애니메이션 파이프라인 리팩토링 — 2026-10-13](../Animation/Architecture/Animation_Pipeline_Refactor_2026-10-13.md) | 구조·계약 | Animation/Architecture/Animation_Pipeline_Refactor_2026-10-13.md |
 | [실제 캐릭터 애니메이션 CPU·소켓 검증 — 2026-10-05](../Animation/Architecture/Authored_Animation_Crowd_Network_2026-10-05.md) | 구조·계약 | Animation/Architecture/Authored_Animation_Crowd_Network_2026-10-05.md |
 | [캐릭터 Foley 기반과 군중 재생 정책](../Animation/Architecture/Foley_Audio_System.md) | 통합 상세 가이드 | Animation/Architecture/Foley_Audio_System.md |
@@ -102,6 +110,7 @@
 | [Spellblade 전투 세트](../Animation/Authoring/Spellblade_CombatKit.md) | 제작 가이드 | Animation/Authoring/Spellblade_CombatKit.md |
 | [Spellblade 이름·무기 이주](../Animation/Authoring/Spellblade_Migration_2026-11-01.md) | 제작 가이드 | Animation/Authoring/Spellblade_Migration_2026-11-01.md |
 | [Spellblade 스킬 구현·개선 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md) | 제작 가이드 | Animation/Authoring/Spellblade_Skill_Handoff.md |
+| [Project J UAF 애니메이션 제작](../Animation/Authoring/UAF_Presentation_Authoring.md) | 제작 가이드 | Animation/Authoring/UAF_Presentation_Authoring.md |
 | [무기 파지와 손 접촉 통합 가이드](../Animation/Authoring/Weapon_Hand_Contact_System.md) | 통합 상세 가이드 | Animation/Authoring/Weapon_Hand_Contact_System.md |
 | [Winger UE5 제작과 플레이 검증](../Animation/Authoring/Winger_UE5_Export_2026-11-11.md) | 제작 가이드 | Animation/Authoring/Winger_UE5_Export_2026-11-11.md |
 | [마우스 회전 끊김 콘솔 진단](../Animation/Debug/Mouse_Turn_Trace_2026-10-06.md) | 구조·계약 | Animation/Debug/Mouse_Turn_Trace_2026-10-06.md |
@@ -203,6 +212,7 @@
 | [메인 오픈 월드 제작](../World/README.md) | 목차·문서 관리 | World/README.md |
 | [권위 월드 이벤트 실행](../World/World_Event_Runtime.md) | 구조·계약 | World/World_Event_Runtime.md |
 | [월드 작업 인수인계 — 2026-10-18](../World/WORLD_HANDOFF_2026-10-18.md) | 구조·계약 | World/WORLD_HANDOFF_2026-10-18.md |
+| [오픈월드 맵을 새로 만들거나 교체할 때](../World/World_Map_Authoring_and_Replacement.md) | 구조·계약 | World/World_Map_Authoring_and_Replacement.md |
 
 ### 월드 생성·설계
 
@@ -412,7 +422,7 @@
 | [Animation/Archive/PreMover_20261019/Project_JCharacter/Private/Tests](../Animation/Archive/PreMover_20261019/Project_JCharacter/Private/Tests) | 7 | 문서 이동·보존 기록 |
 | [Animation/Authoring/Data/GreatswordA_20261103](../Animation/Authoring/Data/GreatswordA_20261103) | 23 | 문서 이동·보존 기록 |
 | [Animation/Authoring/Data/SpellbladeCombatKit](../Animation/Authoring/Data/SpellbladeCombatKit) | 1 | 문서 이동·보존 기록 |
-| [Animation/Authoring/Data/SpellbladeMigration_20261101](../Animation/Authoring/Data/SpellbladeMigration_20261101) | 1 | 문서 이동·보존 기록 |
+| [Animation/Authoring/Data/SpellbladeMigration_20261101](../Animation/Authoring/Data/SpellbladeMigration_20261101) | 2 | 문서 이동·보존 기록 |
 | [Animation/Diagnostics](../Animation/Diagnostics) | 4 | 문서 이동·보존 기록 |
 | [Animation/Planning/GASP_Backward_Reface_2026-10-12_Evidence](../Animation/Planning/GASP_Backward_Reface_2026-10-12_Evidence) | 6 | 문서 이동·보존 기록 |
 | [Animation/Planning/GASP_ProjectJ_Naturalness_2026-10-06/Evidence](../Animation/Planning/GASP_ProjectJ_Naturalness_2026-10-06/Evidence) | 5 | 문서 이동·보존 기록 |

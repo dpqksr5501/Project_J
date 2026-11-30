@@ -24,7 +24,7 @@ MainWorld B01에는 서버 권위 전투와 개인 보상을 연결했습니다.
 | --- | --- | --- |
 | 전투·스킬 | GAS, Gameplay Tags, Montage | InputTag 입력, 공격 정의·콤보, 서버 권위 판정과 능력 부여·해제. [전투 구조](Docs/Combat/Architecture/Combat_Animation_System.md) |
 | 장비·인벤토리 | PlayerState, Actor, FastArray | PlayerState의 ASC·인벤토리·장비 소유, Character 표현 분리, 소유자 전용 데이터와 공개 장비 상태 복제. [런타임 구조](Docs/Architecture/Runtime/README.md) |
-| 이동·애니메이션 | Mover/NetworkPrediction, PoseSearch, Chooser, BlendStack | C++ 이동 상태·포즈 후보 계산, 공용 ABP 재생, 몸체별 직접 재생/리타깃, 손 접촉 IK와 원격 표현. [로코모션 구조](Docs/Animation/Architecture/Player_Locomotion_Architecture.md) |
+| 이동·애니메이션 | Mover/NetworkPrediction, PoseSearch, Chooser, BlendStack, UAF | C++ 이동 상태·포즈 후보 계산, 공용 ABP의 재생과 호환 포즈의 UAF 평가, 몸체별 직접 재생/리타깃, 손 접촉 IK와 원격 표현. [로코모션 구조](Docs/Animation/Architecture/Player_Locomotion_Architecture.md) |
 | NPC·병렬 처리 | UE::Tasks, ParallelFor, Mass, 비동기 Navigation | 판단 주기 분산, 값 스냅샷과 작업 상한, 늦은 결과의 취소·세대 검사, Mass 이동 인계와 Character 복귀. [설계·측정](Docs/Benchmarks/SystemsModernization.md) |
 | 표현 비용 관리 | Animation Budget, Chaos Cloth, Niagara, LOD, PSO precache | 원격 표현 생성 분산, 전투 포즈 보호, 원격 Cloth 예산, 이펙트 생성 풀과 PSO 구성 보완. [성능 자료](Docs/Performance/README.md) |
 | MMORPG 확장 | SQLiteCore, AssetManager, 네트워크 복제 | 요청 ID·handover 계약, 개발 단독 실행의 성장·퀘스트·소유물 저장, 커밋·복구·구버전 이관. [현재 범위](Docs/Review/Audits/Project_J_MMO_Architecture_Readiness_2026-11-04.md) |
@@ -87,8 +87,8 @@ Unreal Engine **5.9 Preview 2**, Win64 C++ 도구 체인과 Windows SDK, **Git L
 | 블루프린트 Graph DSL · Chooser Python API | 에디터에서 GameMode 그래프와 이동 애니메이션 Chooser를 읽을 수 있습니다. [실행 예제](Scripts/Validation/Verify-EditorToolsets.py)가 실제 프로젝트 에셋을 조회합니다. |
 | MCP · Knowledge Base | 에디터를 연 뒤 로컬 MCP 클라이언트를 연결하면 프로젝트 설명을 받습니다. `ProjectJ` 지식 베이스에서 `Docs/Overview` 문서를 검색할 수 있습니다. |
 | 지오메트리 · 테스트 · 진단 | Geometry Toolset으로 레벨 블록아웃을 제작하고 Modular Test Runner로 모듈 테스트를 실행할 수 있습니다. AllToolsets가 성능, 내비게이션, Rewind Debugger, UI 도구를 제공합니다. |
-| MassCharacters | Editor, Game, Client의 시작 맵에서 배치 주민 한 명이 원거리 군중 표현을 사용합니다. 가까운 주민과 로컬·원격 플레이어는 기존 ABP로 표시합니다. [적용 조건·측정 결과](Docs/Animation/Architecture/Ambient_NPC_Crowd_UE59.md) |
-| UAF · UAFMass | 에디터에서 그래프·Chooser·Pose Search와 Mass 연동을 실험할 수 있습니다. 현재 UAFMass 주민 표시는 2인 PIE의 원거리 보행·근거리 전환 기준을 통과하지 못했습니다. [실험 결과](Docs/Animation/Architecture/Ambient_NPC_Crowd_UE59.md#uafmass-2인-pie) |
+| 플레이어 UAF | `UE5.9/UAF`의 Editor·Game·Client에서 공용 Master ABP와 링크드 레이어가 재생을 관리하고 호환 포즈는 UAF가 기본으로 평가합니다. `ProjectJ.Animation.UAFBlendStack 0`으로 이전 포즈 평가를 비교할 수 있습니다. [새 직업·라이더 제작과 에셋 점검](Docs/Animation/Authoring/UAF_Presentation_Authoring.md) |
+| MassCharacters · UAFMass | 시작 맵의 비전투 주민 한 명이 원거리 MassCharacters와 근거리 ABP를 전환합니다. 주민 UAFMass는 에디터 실험이며 2인 PIE의 보행·전환 기준을 통과하지 못했습니다. [적용 조건·측정 결과](Docs/Animation/Architecture/Ambient_NPC_Crowd_UE59.md) |
 | UAF AnimGen · Kimodo | 에디터 시작 인수 `-EnablePlugins=ProjectJPreviewTools`로 [캐릭터 제작 도구](Plugins/ProjectJPreviewTools/ProjectJPreviewTools.uplugin)를 켭니다. UAF AnimGen은 학습된 컨트롤러를 평가하고, Kimodo는 Sequencer용 클립을 제작합니다. 이 프로젝트에서 컨트롤러·그래프 노드와 생성기 클래스 로드를 확인했습니다. 실제 프로젝트 클립은 별도 제작·품질 검증이 필요합니다. |
 | PCG Biome Core · Smart Objects · Gameplay StateTree · Relative IK | 에디터에서 BiomeCore 에셋과 Smart Object·StateTree 오브젝트를 열고, 리타기터에 Proximity IK·Pelvis Volume·Limb Twist 연산을 추가하는 것을 확인했습니다. 실제 레벨·캐릭터에 사용하는 시점에 각 콘텐츠 경로를 검증합니다. [에디터 검사](Scripts/Validation/Verify-EditorToolsets.py) |
 | 렌더링 · 월드 | 5.9의 기본 Nanite 컬링 분류와 World Partition 내비게이션 타일 풀 수정이 적용됩니다. 점진적 NavMesh 빌드는 월드별로 시험할 수 있습니다. 필드 NPC 경로 준비 시간은 해당 월드에서 측정해야 합니다. |
@@ -98,6 +98,8 @@ Unreal Engine **5.9 Preview 2**, Win64 C++ 도구 체인과 Windows SDK, **Git L
 캐릭터 제작 도구를 처음 켜면 엔진의 Python 환경이 추가 패키지를 설치합니다. 이 Win64 설치본에서 CUDA용 PyTorch 패키지 하나의 다운로드 크기는 약 2.51 GB입니다. Fab과 Lore도 에디터에서 로드되며, 이 저장소의 소스와 에셋 버전 관리는 Git과 Git LFS를 사용합니다.
 
 5.9 Preview 2에서 기본 에디터와 선택형 플러그인을 켠 에디터의 도구 검사를 모두 실행했습니다. 무기 외형 수명, 스킬 입력, 로코모션, 애니메이션 예산 및 Kimodo 입력 검증을 포함한 집중 자동화 22개가 통과했습니다.
+
+플레이어 UAF는 별도의 Win64 Development 패키지에서 이동·정지·착지와 실제 스펠블레이드 Light01을 확인했습니다. 50·200명 밀집·분산의 한 비교에서 이동 Blend Stack 호출당 평균 CPU는 9.7~17.1% 줄었고 전체 병렬 비용은 배치에 따라 달랐습니다. 전용 서버의 스펠블레이드 실타격과 대검의 라이브 소켓 수명도 확인했습니다. [측정 조건과 남은 검증](Docs/Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)
 
 저장소 루트 PowerShell에서 실행합니다. 엔진 경로는 설치 위치에 맞추고, 에디터와 기존 빌드가 종료된 상태에서 진행합니다.
 

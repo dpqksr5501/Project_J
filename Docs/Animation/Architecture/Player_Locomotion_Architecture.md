@@ -1,10 +1,10 @@
 # 플레이어 로코모션 아키텍처
 
-Project J의 이동 애니메이션은 **Mover 이동 시뮬레이션, C++ 상태·선택 계산, 데이터 기반 포즈 재생, 몸체별 표현**으로 구성한다. 공통 마스터 `ABP_Player_Master`를 플레이어·대검·현재 테스트 NPC가 공유한다. 직업마다 이동 그래프를 복사하지 않고 전투 레이어와 제작 프로필을 확장한다.
+Project J의 이동 애니메이션은 **Mover 이동 시뮬레이션, C++ 상태·선택 계산, 데이터 기반 포즈 재생, 몸체별 표현**으로 구성한다. 스펠블레이드와 대검 등 플레이어는 공통 `ABP_Player_Master`를 사용한다. 직업마다 이동 그래프를 복사하지 않고 전투 레이어와 제작 프로필을 확장한다. 시작 맵 비전투 주민은 [별도 NPC ABP와 원거리 MassCharacters](Ambient_NPC_Crowd_UE59.md)를 사용한다.
 
 캐릭터 제작 부모는 `BP_Player_Master`이며 기존 `BP_GreatSword`가 이를 상속한다. 기존 테스트 BP의 로컬 상태·능력 기본값과 중복 프로필 지정을 제거하고, 대검 의상 8개의 연결은 native modular component 등록 수명으로 옮겼다. 직업/몸체 프로필·입력·리타기터·공통 ABP의 포즈 순서는 유지한다. [캐릭터/ABP 마스터 계약](../../Architecture/Runtime/Player_Character_Master.md)의 상속·제작·저장 기준을 따른다.
 
-이 문서는 2026-10-26 현재 구현의 시작점이다. 시점별 원인·실패·복구·실행 결과는 [전환·검증 기록](Player_Locomotion_Migration_2026-10-19.md)과 [Mover 수정·200명 재검증](../../Performance/Reports/ProjectJ_Mover_200_2026-10-22.md), 실제 제작 절차는 [이동 콘텐츠 확장](../Authoring/DataDrivenLocomotionExtensionGuide.md), 골격과 추가 뼈는 [스켈레톤 제작 기준](../Authoring/HumanoidSkeletonRetargetingStandards.md)을 따른다.
+현재 플레이어 그래프의 UAF 평가와 검증은 [마스터 ABP의 UAF 평가](#마스터-abp의-uaf-평가)부터 읽는다. 이전 전환은 [검증 기록](Player_Locomotion_Migration_2026-10-19.md)과 [Mover 수정·200명 재검증](../../Performance/Reports/ProjectJ_Mover_200_2026-10-22.md)에 있다. 새 콘텐츠는 [이동 콘텐츠 확장](../Authoring/DataDrivenLocomotionExtensionGuide.md)과 [스켈레톤 제작 기준](../Authoring/HumanoidSkeletonRetargetingStandards.md)을 따른다.
 
 2026-11-29 UE 5.9에서는 `CHT_ProjectJ_Ground`의 지상 전환 표 23개에서 Pose Match 반환을 전체 후보에서 한 개로 제한해 비교했다. 다시 로드한 저장본의 D3D12 PIE 2,399프레임에서 OTM·Strafe 상태, 재생 입력·클립 및 위치가 동일했다. 대상 표 호출 36회의 중앙값은 206µs에서 198µs로 줄었고, 합계는 8.78ms에서 9.14ms로 늘었다. 성능 개선이 확인되지 않아 원본 설정으로 복원했다. 편집 세션의 첫 시도에서는 인덱스가 재생성될 때 첫 지상 선택이 비어 있어 저장본을 새로 로드한 실행을 성능 비교에 사용했다.
 
@@ -170,6 +170,82 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 
 원거리 NPC 공유는 밀집·분산 모두 NPC 100명 중 87명의 공유 포즈와 이후 100명의 독립 재생 복귀를 확인했다. 프레임 시간 중앙값은 밀집 17.02→17.09ms, 분산 17.74→17.08ms였다. 기본 런타임은 독립 재생을 사용한다.
 
+#### 마스터 ABP의 UAF 평가
+
+새 캐릭터·직업·라이더 제작 및 선택 검증은 [UAF 제작·에이전트 작업 순서](../Authoring/UAF_Presentation_Authoring.md)를 따른다.
+
+마스터 ABP의 Blend Stack은 클립 선택 이후의 갱신, 재생 시간, 동기화, 노티파이를 계속 소유한다. Windows 게임과 에디터의 UAF 평가 노드는 현재 샘플을 로컬 포즈로 디코딩하고 워핑과 가중치 블렌딩을 거쳐 결과를 한 번 게시한다. 지원 여부는 모든 샘플에서 먼저 확인한다. 호환되지 않는 그래프, 미러, Blend Space, Additive, 저장 포즈, LOD 매핑은 기존 Blend Stack으로 평가한다. 전용 서버의 판정과 몽타주 정책은 기존 경로를 사용한다.
+
+`ProjectJ.Animation.UAFBlendStack 0`은 기존 ABP 평가다. `1`은 이전 UAF 이동 평가, `2`는 두 샘플 이상일 때만 이전 UAF 이동 평가, `3`은 최적화 이동과 호환 몽타주·직업 샘플을 평가하는 기본값이다. 인접한 워프는 기존 솔버와 템포럴 상태를 같은 작업 포즈에서 사용한다. 쿠킹된 시퀀스는 압축 트랙을 본과 연결하는 계획만 재사용한다. 본 컨테이너, 메시 또는 LOD 변경 시 계획을 폐기하며 재생 시각별 포즈는 매 평가에서 다시 계산한다.
+
+같은 Development 패키지에서 `Measure-RenderedCrowd.ps1`에 `-Executable`, `-LocalPlayer`, `-Movement`, `-CrowdLayout Dense|Dispersed`, `-Trace`를 주고 `-ConsoleCommands 'ProjectJ.Animation.UAFBlendStack 0'`과 `3`을 교대한다. `ProjectJ_UAF_Actor` 로그로 실제 UAF 평가에 들어간 소스 메시를 확인한다. 프레임 시간과 게임 스레드 시간은 `frames.csv`, 워커의 Blend Stack·디코딩·워핑은 Unreal Insights에서 읽는다. `ProjectJ.Animation.UAFDecodeAudit 1`은 같은 쿠킹 클립의 본 변환을 기존 UAF 디코더와 대조하는 검증 옵션이다. 성능 추적에서는 이 옵션을 끈다.
+
+2026-11-30 이동 평가 비교에서 50·200명 모두 실제 UAF 평가에 들어갔다. 50명 밀집·분산의 Blend Stack 호출당 평균 CPU는 각각 11.7%, 9.6% 줄었고, 200명은 15.0%, 15.3% 줄었다. 전체 프레임 중앙값의 변화는 −0.14~+0.78ms였고, 50명 실행의 게임 스레드 p95는 증가했다. 당시 기본 평가 값은 `0`이었다. 쿠킹된 로코모션 15개 클립, 20개 디코딩 계획의 LOD 0 본 변환을 대조했고 허용 오차를 넘는 차이는 없었다. 검증 원자료의 `WarpUAF59C_*` 추적과 요약은 로컬 중앙 보관 목록에서 찾을 수 있다.
+
+#### 전투 몽타주와 직업 레이어
+
+마스터에 기존 슬롯을 유지하고 슬롯 출력에 UAF 평가 노드를 연결한다. 엔진이 게시한 몽타주 샘플의 시각·가중치와 기존 재생 소스의 포즈를 사용한다. UAF는 시퀀스 포즈를 디코딩하고 슬롯 가중치를 적용한다. 시퀀스 및 몽타주 커브와 루트 모션 속성은 같은 입력에서 평가한다. 엔진의 슬롯 갱신, GAS 재생·완료·취소, Mover 루트 모션, AnimNotify 및 Sequencer 적용은 기존 소유자가 수행한다. 활성 블렌드 프로필, 애디티브, 컴포지트, 미지원 LOD는 슬롯 전체를 기존 ABP에서 평가한다. `ProjectJ.Animation.UAFSlotAudit 1`은 한 번만 평가한 소스 포즈를 양쪽 슬롯 평가에 공급하고 본·커브·속성을 검사한다.
+
+스펠블레이드와 대검은 기존 `CombatUpperBody` 링크드 레이어를 사용한다. 장비 DA, 전투 스타일, 콤보, 공격 정의, 직업별 레이어 선택은 기존 경로에서 이루어진다. 호환 블렌드 스페이스는 플레이어의 Sync 기록에서 현재 클립과 가중치를 받아 평가하며, 본별 스무딩·미러·애디티브는 기존 샘플러를 사용한다. 가중치가 정확히 1인 단일 시퀀스는 다중 포즈 블렌드 버퍼 없이 평가하며 커브 필터와 기존 속성 블렌딩 규칙을 사용한다. 직업 본 마스크와 손 보정은 기존 그래프가 평가한다. 대검의 연결이 없는 시퀀스 노드는 제작 에셋에 보존했다.
+
+전용 서버는 기존 슬롯 경로를 사용한다. 베이크가 있는 공격은 몽타주 시각과 Mover 앵커로 서버 스윕을 평가한다. 라이브 소켓 공격은 기존 게임플레이 포즈 갱신을 사용한다. 공격별 판정 경로는 각 공격 정의의 베이크 설정과 해시 검증을 따른다. [서버 판정과 베이크](../../Combat/README.md) · [Epic의 링크드 애니메이션 레이어](https://dev.epicgames.com/documentation/unreal-engine/animation-blueprint-linking-in-unreal-engine) · [ozz-animation 로컬 포즈 블렌딩](https://github.com/guillaumeblanc/ozz-animation/tree/master/samples/blend) · [Ubisoft의 모션 매칭 연구](https://www.ubisoft.com/en-us/studio/laforge/news/6xXL85Q3bF2vEj76xmnmIu/introducing-learned-motion-matching)
+
+전투 표현 적용 뒤 같은 Win64 Development 패키지에서 별도 옵션을 주지 않은 기본 `3`과 명시한 `0`을 비교했다. 50·200명 밀집과 분산 네 조건에서 이동 Blend Stack 호출당 평균은 12.8~20.6% 줄었다. 병렬 애니메이션 작업당 평균은 −0.06~+2.35%, 전체 프레임 중앙값은 −0.07~−0.31ms 변했다. 원자료는 중앙 보관 목록의 `MasterPose59_*`에 있다. 스펠블레이드의 실제 Light01 및 대검 몽타주 6종은 슬롯 감사와 포즈 회귀를 통과했다. 전용 서버 판정 회귀와 2클라이언트 루프백 스펠블레이드 타격 2건을 확인했다.
+
+대검 전투 이동은 실제 `ABP_Greatsword_Basic` 링크 활성화와 UAF 블렌드 스페이스 408회 실행을 확인했다. 긴 대기 구간에서는 ABP 대 ABP도 서로 다른 Idle Break를 골랐다. Idle Break 전에 입력을 시작한 대조에서는 599프레임의 이동 재생 기록과 캡슐 위치가 일치했고, 비교한 전투 이동 구간에서 오른손 위치 차이는 최대 0.000008cm였다. `MasterJobWalkD` 검증 기록에 두 조건을 보존했다.
+
+#### 조준, 라이더 및 래그돌의 포즈 평가
+
+마스터의 `AimOffset`과 `AdditiveLeans`는 기본값 `ProjectJ.Animation.UAFMeshSpaceAdditive 0`에서 엔진의 메시 공간 애디티브 노드로 합성한다. 이동·직업·몽타주 평가의 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이다. 이 모드에서 `ProjectJ.Animation.UAFMeshSpaceAdditive 1`을 선택하면 호환 입력의 합성에 이전 UAF 커널을 사용할 수 있다. 두 경로를 동일한 `ProjectJ_MeshSpaceAdditiveEvaluate` 타이머로 비교한다. `ProjectJ.Animation.UAFAdditiveAudit 1`은 UAF 커널이 활성일 때 같은 입력의 본 포즈를 엔진 결과와 대조한다. 성능 측정에서는 감사를 끈다. 가중치와 두 입력 포즈의 갱신, Dead Blending과 루트 공간 애디티브는 기존 노드가 담당한다.
+
+조준 합성만 바꾼 60Hz PIE 재현 13개가 통과했다. 이동·경사 정지·착지와 카메라 조준을 바꾸며 실제 Light01을 재생한 구간에서 측정 본 위치의 최대 차이는 0.00023cm 미만이었다. Light01의 슬롯과 몽타주 재생 시각이 일치했고 대검 몽타주 6개와 모의 50ms 지연·2% 손실 환경의 Light01도 통과했다. 두 실행의 임의 Idle Break 선택에는 차이가 있어서 착지와 경사 정지 동작이 진행되는 구간을 따로 비교했다. 전용 서버 베이크 판정과 대검 라이브 소켓 포즈 수명 검사가 통과했고, Iris 클라이언트 2개를 사용한 스펠블레이드 타격에서 보스 체력이 25,000에서 24,980으로 줄었다.
+
+같은 Win64 Development 패키지에서 1280×720 오프스크린 렌더 군중을 10회 실행했다. 양쪽에 UAF 모드 `3`을 두고 메시 공간 애디티브 선택만 바꿨다. 엔진 노드로 돌아갔을 때 조준과 기울기 합성 구간의 호출당 평균 변화는 −2.37~+0.05%였다. 아래 음수는 엔진 경로에서 시간이 줄어든 경우다. 워커 합계에는 평가 횟수 변화도 반영된다.
+
+| 군중 | 병렬 평가 1회 평균 | 초당 워커 타이머 합계 | 프레임 p95 변화 |
+| --- | ---: | ---: | ---: |
+| 50명 밀집 | −2.18% | −2.41% | +0.07ms |
+| 50명 분산 | −1.14% | −0.07% | −2.04ms |
+| 200명 밀집 A | −0.03% | −0.23% | −0.94ms |
+| 200명 밀집 B | −1.97% | +2.89% | −2.47ms |
+| 200명 분산 | +1.04% | −0.78% | +3.07ms |
+
+200명 밀집 A와 B는 실행 순서를 바꾼 반복이다. 전체 병렬 CPU와 프레임 지연의 일관된 감소는 확인되지 않았다. 기존 엔진 구현을 재사용하고 측정한 포즈와 재생 시각이 일치해 메시 공간 합성의 기본값은 `0`으로 정했다. 이 군중은 실제 메시를 생성하며 접속 클라이언트와 탑승·래그돌 혼합 부하는 포함하지 않는다. 중앙 보관 목록의 `AddKernel59_*` 트레이스와 `AdditiveKernelCrowdPairs.json`에 비교 근거가 있다.
+
+같은 패키지의 200명 근거리 분산은 근접하지 않게 배치하는 테스트로, 측정 중앙값에서 몸체 200개 모두 LOD0이었다. 엔진 합성의 p95는 첫 비교에서 85.43ms, UAF 합성에서 82.35ms였다. 실행 순서를 바꾼 반복에서는 82.41ms와 83.31ms로 결과 방향이 바뀌었다. 양쪽 실행에서 느린 구간은 200명에게 동시에 공격을 입력한 5단계였고, 그 단계 밖의 p95는 네 실행 모두 72.0~73.0ms였다. 현재 증거는 동시 공격 부하에 민감한 프레임 구간을 재현하며, 특정 합성 방식의 성능 회귀를 재현하지 못했다. 중앙 보관 목록의 `FootSupport59_200_Dispersed_B_*`와 `FootSupport59-Summary.json`을 참조한다.
+
+`DA_RiderProfile_Dragon`이 연결하는 `ABP_Rider_Dragon`의 `MountedLocomotion`은 UAF 시퀀스 평가를 사용한다. 탑승 승인, 비동기 레이어 로딩과 해제, 안장 위치와 하차 시 소유권은 기존 마운트 경로에서 처리한다. 래그돌 그래프는 클립과 호환 블렌드 스페이스 평가에 UAF를 연결했다. 시퀀스 Evaluator는 노출 시각 대신 엔진에서 실제 평가에 사용한 시각을 읽는다. 래그돌 진입을 구동하는 플레이어 런타임과 물리 스냅샷 기반 복구는 별도 범위이며 클립 연결로 검증되지는 않는다.
+
+발 접지 후처리는 신발·의상별 접촉점의 평면 간격을 계산하면서 최대 보정량을 구한다. 작업 포즈에서 별도의 점 배열 작성과 디버그용 재순회를 생략한다. 마스터의 Control Rig·LegIK는 기존 풋플랜트 상태와 충돌 입력을 공유한다. 런타임 리타깃은 외형의 Family/Body DA 오버라이드, 소스 메시의 스냅샷, 타깃 본 매핑과 후처리를 기존 프록시로 전달한다. [Epic의 Control Rig 애니메이션 노드](https://dev.epicgames.com/documentation/en-us/unreal-engine/control-rig-in-animation-blueprints-in-unreal-engine) · [Epic의 IK 리타깃](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)
+
+2026-11-30 조준·라이더 평가 적용 후 같은 Win64 Development 패키지에서 50·200명 밀집·분산을 각 한 번씩 `0`과 기본 `3`으로 비교했다. 이동 Blend Stack의 호출당 CPU가 9.7~17.1% 감소했다. 전체 병렬 애니메이션의 작업당 평균은 50명 밀집 −1.6%, 분산 +2.4%, 200명 밀집 +3.6%, 분산 +2.5%였다. 실제 초당 누적 워커 CPU의 변화는 각각 −0.6%, +2.6%, +3.6%, +2.4%였다. 이 실행은 오프스크린 렌더 군중이며 탑승 군중과 래그돌 물리 부하는 포함하지 않는다. 원자료는 중앙 보관 목록의 `ProcPose59_*`에 있다.
+
+같은 입력으로 스펠블레이드 이동·경사 정지·착지·실제 Light01의 비교 본 변위는 최대 0.00009cm 미만이었다. 대검 몽타주 6종, 지연을 적용한 리슨 서버의 스펠블레이드 재생, 발 접지와 리타깃을 포함한 네이티브 테스트 10개를 통과했다. 스펠블레이드 전용 서버 루프백에서 2건의 실제 판정과 보스 체력 25,000에서 24,980으로의 변화를 관측했다.
+
+대검 실제 `DA_Attack_Greatsword_LMB1`은 전용 서버 정책에서 라이브 소켓 포즈를 요청한다. 새 회귀에서 몽타주 재생·본 갱신·종료 후 정책 복귀를 확인했다. 대검의 2클라이언트 전체 피해 검증은 두 실행 모두 초기 애니메이션 관측 단계에서 시간 초과됐다.
+
+와이번의 실제 탑승·하차를 스펠블레이드와 대검에서 각각 ABP 두 번과 UAF 한 번으로 비교했다. 레이어 연결·해제는 같은 시뮬레이션 프레임에 이루어졌다. `ANIM_Rider_Idle`을 같은 재생 시각에서 156회 대조해 본·커브·속성 허용 오차 초과가 0건이었다. 전환 구간 비교에서 가장 큰 본 위치 차이는 스펠블레이드 ABP 반복 0.220cm, ABP/UAF 0.220cm와 대검 6.621cm, 6.455cm였다. 이 대조는 동일 블루프린트에서 `0`과 `3`을 각 시나리오 시작 직전에 명시했다.
+
+#### 마스터 그래프 옵션 점검
+
+마스터·스펠블레이드·대검·드래곤 라이더 ABP의 멀티스레드 업데이트가 켜져 있고 루트 모션 모드는 `RootMotionFromMontagesOnly`다. 전신 슬롯의 `Always Update Source Pose`는 스킬이 하체 포즈를 덮는 동안에도 이동 상태와 재생 시간을 진행시킨다. 기존 슬롯 정리 명령과 구조 회귀는 올바른 UAF 슬롯 노드가 연결됐을 때 그 노드의 출력에서 레이어 순서를 검사한다. 기존 회귀의 슬롯 직접 연결 가정 때문에 실패했던 전신 합성과 상체 마스크 검사를 복구했다. [Epic 슬롯 옵션](https://dev.epicgames.com/documentation/unreal-engine/animation-slots-in-unreal-engine) · [Epic 루트 모션](https://dev.epicgames.com/documentation/unreal-engine/root-motion-in-unreal-engine)
+
+마스터의 전신·발·기울기 그래프에는 이미 저장 포즈가 있다. 조준과 전신 전환의 기존 Inertialization 및 Dead Blending, 본별 마스크와 루트 가중치, 레이어 공유 및 LOD는 두 측정군에서 동일하게 사용했다. 별도 전환을 추가하면 진입 가중치나 노티파이 수명이 달라질 수 있다. 발 접지 Control Rig는 현재 로컬 공간으로 입력 포즈를 전달한다. 추가로 비용을 줄이려면 기존 거리·중요도 정책을 기준으로 평가 횟수와 평가당 비용을 따로 보는 편이 적합하다. LOD 경계를 왕복할 때는 첫 접지와 재활성화 시의 발 잠금 상태를 함께 검증해야 한다. [Epic 전환·레이어 합성 옵션](https://dev.epicgames.com/documentation/unreal-engine/animation-blueprint-blend-nodes-in-unreal-engine) · [Epic 스켈레탈 컨트롤 LOD](https://dev.epicgames.com/documentation/unreal-engine/animation-blueprint-skeletal-controls-in-unreal-engine)
+
+패키지 트레이스에서 `Blend by Enum` 노출 핀의 Blueprint VM 호출을 확인했다. 해당 핀의 함수·갱신 단계를 확인한 뒤 Fast Path를 비교할 수 있다. 탑승 선택을 바꿀 경우에는 현재 프록시 스냅샷을 같은 갱신 단계에서 읽고 진입·하차 시 선택 프레임이 일치하는지 함께 확인한다. [Epic 애니메이션 최적화](https://dev.epicgames.com/documentation/unreal-engine/animation-optimization-in-unreal-engine)
+
+#### 발바닥 보정과 본별 블렌딩
+
+`Procedural_Feet`의 Manny Control Rig는 `contact_l`과 `contact_r` 커브로 접지 상태를 읽고, 경사·높이·발 잠금을 계산한다. 입력 포즈는 로컬 공간으로 전달되고 UE 5.9의 기본 Pose Adapter를 사용한다. 이 엔진 버전의 Pose Adapter 경로는 노드의 본 전달 목록을 소비하지 않는다. 커브 전달을 끄거나 본 목록을 지정하는 설정은 이 경로의 최적화로 사용하지 않는다. [Epic의 Control Rig 옵션](https://dev.epicgames.com/documentation/unreal-engine/control-rig-in-animation-blueprints-in-unreal-engine)
+
+외형별 최종 발바닥 보정은 각 발의 접촉 표본에 필요한 고유 본과 영향 슬롯을 Required Bones에 맞춰 준비한다. 평가마다 해당 본의 컴포넌트 공간 변환을 한 번씩 조회해 여러 접촉점이 공유한다. 소켓과 유효 표본이 있는 발에서만 충돌 쿼리를 준비한다. 발 고정 좌표, 발바닥 높이 계산, 경사 법선과 Two Bone IK 규칙은 기존 입력과 순서를 따른다. 새 외형은 기존 발바닥 데이터로 같은 경로를 사용한다. 접지 연구에서도 잠금과 해제의 연속성은 지지 위치와 함께 품질 기준으로 삼는다. [Ubisoft의 예측형 발 IK 발표](https://www.gdcvault.com/play/1023009/AI-Pathfinding-Techniques) · [SIGGRAPH의 Footskate Cleanup](https://graphics.cs.wisc.edu/Papers/2002/KSG02/)
+
+Win64 Development 200명 패키지에서 발바닥 보정의 호출당 평균은 근거리 밀집 11.59~12.02µs에서 7.70µs, 근거리 분산 10.99~11.58µs에서 8.20µs, 원거리 배치 14.08µs에서 10.40µs였다. 같은 UAF 모드와 메시 공간 애디티브 옵션을 사용했다. 전체 프레임 p95는 새 패키지의 두 근거리 실행에서 감소했고, 원거리 배치에서는 60.69ms에서 61.08ms였다. 원거리 실행의 몸체 LOD 중앙값도 LOD0 200개여서 별도 LOD1 이상 품질 검수가 필요하다. `FootSupport59-Summary.json`과 중앙 보관 목록의 `FootSupport59_*`에 원자료가 있다.
+
+스펠블레이드의 고정 60Hz 이동·착지·걷는 도중 실제 Light01 비교에서 관측한 손발 좌표가 일치했다. 12도 경사 정지의 최대 위치 차이는 약 0.000008cm였다. Light01의 몽타주와 재생 시각·슬롯 가중치도 일치했고 직접 샘플링한 136개 발에서 84개가 양의 보정량을 적용했다. 대검 기본 몽타주 6개는 통과했다. 대검 신발 지지면 검사에 사용한 PIE 아바타는 Manny만 로드했으므로 해당 검사는 보류로 기록했다.
+
+상체 장비 레이어와 이동 복귀에 쓰는 하체 레이어는 본별 마스크의 경계, 커브 정책과 루트 모션 가중치가 서로 다르다. 기존 노드는 스켈레톤·Required Bones별 가중치를 캐시하고 호환 빌드에서 기본 ISPC 커널을 사용한다. 현재 분리와 블렌드 순서는 각 레이어의 입출력 계약이다. 비용을 다시 비교할 때는 본별 필터 타이머와 하위 포즈를 포함하는 그래프 타이머를 함께 확인한다. [Epic의 본별 블렌딩](https://dev.epicgames.com/documentation/unreal-engine/animation-blueprint-blend-nodes-in-unreal-engine) · [ozz-animation의 관절별 블렌딩 예제](https://github.com/guillaumeblanc/ozz-animation/tree/master/samples/partial_blend)
+
 #### 공중·액션·중단 회귀
 
 공중 PIE 검사는 각 모드의 첫 점프 전에 지상 전환과 발도 완료를 확인한다. OTM으로 이미 낙하 중일 때 들어온 전투 전환 입력도 따로 검증한다. 공중 Strafe는 지상에서 설정한 모드를 점프 중에 이어가는 경로다. 공중·중단·액션 검사는 PIE의 개방된 바닥에서 실행하고 종료할 때 시작 위치와 바닥 크기를 복원한다. 기존 중단 시험 경로의 맵 콜라이더는 이동 입력 중 전진을 막고 있었다. 개방된 바닥에서 기존 달리기 500cm/s와 질주 750cm/s 기준을 확인한다.
@@ -177,6 +253,8 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 액션 복귀 검사는 장비로 확정된 전투 스타일의 T를 사용한다. Spellblade는 지상 Finisher에서 이동을 복구하고, Greatsword는 T로 강제 Flying에 들어갔다가 기존 종료 정책에 따라 Walking으로 복귀한다. 두 직업 모두 이동을 유지한 상태의 복귀와 입력을 뗀 뒤 Stop·Idle까지 검증한다.
 
 ## 검증과 남은 범위
+
+2026-11-30 UAF·발바닥 보정 판본은 Editor와 Win64 Development Game의 직접 UBT 빌드, 선택 에셋 검사 8개와 입력 확인 13개, 새 Cook·Stage를 통과했다. 발바닥·본 갱신·전용 서버·공용 그래프의 집중 자동화 5개가 성공했다. `FootSupportFocused/index.json`, `UAFMaster_StageFootSupport/process.json`, 위 군중 실측 요약을 함께 사용한다. 스펠블레이드 실타격과 대검의 라이브 소켓 수명은 확인했고, 대검 2클라이언트 피해 확정은 관측 단계에서 시간 초과됐다. 물리 래그돌 진입·복구, 대검 전용 신발 지지면, LOD1 이상 몸체, 대형 실접속·Shipping·다른 렌더러는 별도 검증이다.
 
 2026-10-22 완료 후 정리 기준 direct Editor UBT, native **87개**(실패·경고·미실행 0)와 import/복원 Python **19개**가 통과했다. BP/ABP 39개를 다시 컴파일하고 파일 해시 동일을 확인했다. 실제 지상·후진/전방 회전·공중/착지·루프 회전·전신 몽타주와 진단 관측 수명을 재검증했다. 당시 Linker 경고가 있던 옛 독립 샘플 BP는 이후 사용자의 용도 폐기 확인과 참조 재검사를 거쳐 퇴역했다. 남은 BP/ABP 38개와 현재 마스터 구조를 유지한다. 구체적 수치·후속 검증·남은 범위는 [라이브러리 정리 기록](../Authoring/Player_Animation_Library.md)을 따른다. 아래 수치는 각 이전 수정 시점의 결과다.
 
