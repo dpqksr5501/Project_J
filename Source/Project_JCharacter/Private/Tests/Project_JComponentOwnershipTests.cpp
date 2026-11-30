@@ -313,6 +313,54 @@ bool FProjectJDedicatedMeleeMontageTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJDedicatedGreatswordPoseDemandTest, "ProjectJ.Combat.DedicatedGreatswordLMB1PoseDemand", ComponentFlags)
+bool FProjectJDedicatedGreatswordPoseDemandTest::RunTest(const FString&)
+{
+	const auto Scope = MakeShared<FComponentOwnershipWorld>(EWorldType::PIE, EWorldType::Game);
+	Scope->World->SetPlayInEditorInitialNetMode(NM_DedicatedServer);
+	auto* PlayerClass = LoadClass<AProject_JPlayerCharacter>(nullptr,
+		TEXT("/Game/Character_BPs/GreatSword/BP_Greatsword.BP_Greatsword_C"));
+	auto* Attack = LoadObject<UProject_JAttackDefinition>(nullptr,
+		TEXT("/Game/DataAssetSets/AttackDefinition/GreatSword/DA_Attack_Greatsword_LMB1.DA_Attack_Greatsword_LMB1"));
+	if (!TestTrue(TEXT("The production Greatsword character and LMB1 montage are available"),
+		PlayerClass && Attack && Attack->Montage))
+	{
+		return false;
+	}
+	auto* Player = Scope->World->SpawnActor<AProject_JPlayerCharacter>(PlayerClass);
+	if (!TestNotNull(TEXT("The dedicated Greatsword player spawns"), Player)) { return false; }
+	Scope->BeginPlay();
+	auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
+	UAnimInstance* Anim = Mesh ? Mesh->GetAnimInstance() : nullptr;
+	auto* Hit = Player->GetCombatHitValidationComponent();
+	if (!TestTrue(TEXT("The authoritative pose and production hit validation component are available"), Anim && Hit))
+	{
+		return false;
+	}
+	const auto PolicyBefore = Mesh->VisibilityBasedAnimTickOption;
+	TestEqual(TEXT("The fixture uses dedicated-server animation policy"), Player->GetNetMode(), NM_DedicatedServer);
+	TestFalse(TEXT("The production Greatsword LMB1 uses live sockets"), Attack->MeleeTrajectory.bEnabled);
+	Hit->BeginAttackNode(Attack->AttackTag, Attack);
+	TestEqual(TEXT("The real attack demands skeletal pose and socket refresh on the server"),
+		Mesh->VisibilityBasedAnimTickOption, EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
+	TestTrue(TEXT("The server can play the actual LMB1 montage"), Anim->Montage_Play(Attack->Montage, Attack->PlayRate) > 0.f);
+	const uint32 Before = Mesh->GetBoneTransformRevisionNumber();
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>(
+		[this, Scope, Mesh, Anim, Hit, Attack, PolicyBefore, Before, Ticks = 0]() mutable
+		{
+			// Skeletal components admit one pose update per engine frame.
+			Scope->World->Tick(LEVELTICK_All, 1.f / 30.f);
+			if (++Ticks < 5) { return false; }
+			TestTrue(TEXT("The server advances the LMB1 montage"), Anim->Montage_GetPosition(Attack->Montage) > 0.f);
+			TestTrue(TEXT("The live attack refreshes gameplay bones"), Mesh->GetBoneTransformRevisionNumber() != Before);
+			Anim->Montage_Stop(0.f, Attack->Montage);
+			Hit->EndAttack();
+			TestEqual(TEXT("Animation policy is restored after the attack"), Mesh->VisibilityBasedAnimTickOption, PolicyBefore);
+			return true;
+		}));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJUIDedicatedServerTest, "ProjectJ.Components.UIDedicatedServer", ComponentFlags)
 bool FProjectJUIDedicatedServerTest::RunTest(const FString&)
 {

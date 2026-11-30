@@ -56,13 +56,14 @@ public class Project_JCharacter : ModuleRules
 		PrivateDefinitions.Add("PROJECT_J_WITH_AMBIENT_MASS=" + (bBuildAmbientCrowd ? "1" : "0"));
 		if (bBuildAmbientCrowd)
 		{
-			PrivateDependencyModuleNames.AddRange(new[] { "MassCharactersRuntime", "MassRepresentation" });
+			PrivateDependencyModuleNames.AddRange(new[] { "MassCharactersRuntime", "MassRepresentation", "UAF", "UAFAnimGraph" });
 		}
+		PublicDefinitions.Add("PROJECT_J_WITH_UAF_LOCOMOTION=" + (bBuildAmbientCrowd ? "1" : "0"));
 
 		if (Target.bBuildEditor)
 		{
 			PublicDependencyModuleNames.Add("DataValidation");
-			PrivateDependencyModuleNames.AddRange(new[] { "MassCharacterTrajectory", "UAF", "UAFAnimGraph", "UAFMass" });
+			PrivateDependencyModuleNames.AddRange(new[] { "MassCharacterTrajectory", "UAFMass" });
 		}
 	}
 }

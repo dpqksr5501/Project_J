@@ -18,6 +18,8 @@ struct FProject_JCharacterAnimInstanceProxy : public FAnimInstanceProxy
  /** GT source retirement; never lets an old completion populate a new source. */
  void RetirePreparedTrajectory();
  const FProject_JAnimThreadSafeData& GetThreadSafeData() const { return ThreadSafeData; }
+ /** Engine-published playback data shared with worker-side pose evaluation. */
+ const TArray<FMontageEvaluationState>& GetPresentationMontages() const { return GetMontageEvaluationData(); }
  /** GT-only observation of the last completed traversal; scans nodes only on demand. */
  const FProject_JAnimPlaybackSnapshot& GetLatestPostSelection() const;
 protected:

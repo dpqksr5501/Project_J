@@ -3,6 +3,7 @@
 #include "Animation/AnimBlueprint.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
+#include "Animation/Project_JUAFPresentationAuthoring.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "Animation/Project_JCombatAnimProfile.h"
 #include "Project_JPlayerCharacter.h"
@@ -133,6 +134,10 @@ bool FProjectJPlayerLocomotionProductionGraph::RunTest(const FString&)
  TestNotNull(TEXT("The retained source Foley bank loads with its tag dictionary"),LoadObject<UObject>(nullptr,TEXT("/Game/GASP58Native/Audio/Foley/DefaultFoleyEventAudioBank.DefaultFoleyEventAudioBank")));
  if (!FullSlot || !UpperSlot || !Procedural || !Ground) {AddError(TEXT("Missing on-foot pose contract"));return false;}
  TestTrue(TEXT("GASP source clocks keep updating underneath full-weight skills"),FullSlot->Node.bAlwaysUpdateSourcePose);
+ auto* FullOutput = ProjectJ::UAFPresentation::GetMontageSlotOutput(*FullSlot);
+ auto* UpperOutput = ProjectJ::UAFPresentation::GetMontageSlotOutput(*UpperSlot);
+ if (!TestNotNull(TEXT("Full-body slot has a valid effective pose output"),FullOutput) ||
+     !TestNotNull(TEXT("Equip slot has a valid effective pose output"),UpperOutput)) return false;
  const auto Linked=[](UEdGraphPin* A,UEdGraphPin* B){return A && B && A->LinkedTo.Num()==1 && A->LinkedTo[0]==B;};
  const auto PeerOwner=[](const UEdGraphPin* Pin)->UEdGraphNode*{return Pin && Pin->LinkedTo.Num()==1?Pin->LinkedTo[0]->GetOwningNode():nullptr;};
  const auto* FullBase=Cast<UAnimGraphNode_UseCachedPose>(PeerOwner(FullSlot->FindPin(TEXT("Source"))));
@@ -144,14 +149,14 @@ bool FProjectJPlayerLocomotionProductionGraph::RunTest(const FString&)
    FullBase->SaveCachedPoseNode.IsValid() && ReleasedLegs && ReleasedLegs->SaveCachedPoseNode==FullBase->SaveCachedPoseNode &&
    Linked(FullBase->SaveCachedPoseNode->FindPin(TEXT("Pose")),Procedural->FindPin(TEXT("Pose"))));
   TestTrue(TEXT("Mounted blending receives the action with the optional locomotion handoff"),
-   Linked(Handoff->FindPin(TEXT("BasePose")),FullSlot->FindPin(TEXT("Pose"))));
+   Linked(Handoff->FindPin(TEXT("BasePose")),FullOutput));
  }
  else
  {
   TestTrue(TEXT("Full-body skills override the result of all procedural feet/body corrections"),Linked(FullSlot->FindPin(TEXT("Source")),Procedural->FindPin(TEXT("Pose"))));
-  TestTrue(TEXT("Mounted blending receives the final skill pose"),Linked(Ground->FindPin(TEXT("Pose")),FullSlot->FindPin(TEXT("Pose"))));
+  TestTrue(TEXT("Mounted blending receives the final skill pose"),Linked(Ground->FindPin(TEXT("Pose")),FullOutput));
  }
- TestTrue(TEXT("UpperBody stays in its masked layering branch"),UpperSlot->FindPin(TEXT("Pose")) && UpperSlot->FindPin(TEXT("Pose"))->LinkedTo.Num()==1 && UpperSlot->FindPin(TEXT("Pose"))->LinkedTo[0]->GetOwningNode()->GetClass()->GetFName()==TEXT("AnimGraphNode_LayeredBoneBlend"));
+ TestTrue(TEXT("UpperBody stays in its masked layering branch"),Cast<UAnimGraphNode_LayeredBoneBlend>(PeerOwner(UpperOutput))!=nullptr);
  for (const TCHAR* Path:{TEXT("/Game/Character_BPs/BP_Player_Master.BP_Player_Master_C"),TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C")})
  {
   const auto* Class=LoadClass<AProject_JPlayerCharacter>(nullptr,Path);if(!TestNotNull(TEXT("Production avatar"),Class))continue;

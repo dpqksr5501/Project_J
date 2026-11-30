@@ -1,4 +1,5 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
+#include "Animation/Project_JUAFPresentationAuthoring.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JAnimNotifyState_LocomotionEarlyTransition.h"
 #include "Animation/AnimBlueprint.h"
@@ -501,7 +502,7 @@ bool UProject_JPlayerLocomotionLibrary::RepairFullBodyMontageOrder(UAnimBlueprin
  }
  if (!Slot || !FullBody || !Ground) return false;
  auto* Input = Slot->FindPin(TEXT("Source"));
- auto* Output = Slot->FindPin(TEXT("Pose"));
+ auto* Output = ProjectJ::UAFPresentation::GetMontageSlotOutput(*Slot);
  auto* ProceduralOutput = FullBody->FindPin(TEXT("Pose"));
  auto* GroundInput = Ground->FindPin(TEXT("Pose"));
  if (!Input || !Output || !ProceduralOutput || !GroundInput) return false;

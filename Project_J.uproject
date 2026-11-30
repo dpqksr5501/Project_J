@@ -124,8 +124,8 @@
       "Name": "Iris",
       "Enabled": true
     },
-    { "Name": "UAF", "Enabled": true, "TargetAllowList": ["Editor"] },
-    { "Name": "UAFAnimGraph", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "UAF", "Enabled": true, "TargetAllowList": ["Editor", "Game", "Client"] },
+    { "Name": "UAFAnimGraph", "Enabled": true, "TargetAllowList": ["Editor", "Game", "Client"] },
     { "Name": "UAFChooser", "Enabled": true, "TargetAllowList": ["Editor"] },
     { "Name": "UAFPoseSearch", "Enabled": true, "TargetAllowList": ["Editor"] },
     { "Name": "UAFMass", "Enabled": true, "TargetAllowList": ["Editor"] },
