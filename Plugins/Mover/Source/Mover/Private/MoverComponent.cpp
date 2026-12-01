@@ -8,6 +8,7 @@
 #include "MoverSimulationTypes.h"
 #include "MovementModeStateMachine.h"
 #include "MoverSimulation.h"
+#include "KinematicActorSimulation.h"
 #include "MotionWarpingMoverAdapter.h"
 #include "DefaultMovementSet/Modes/WalkingMode.h"
 #include "DefaultMovementSet/Modes/FallingMode.h"
@@ -3225,19 +3226,11 @@ void UMoverComponent::DispatchPendingSimulationEvents()
 		return;
 	}
 
-	// TODO (NPP resim dedup): On the NetworkPrediction backend, a rollback replays sim ticks before FinalizeFrame, so an
-	// event emitted in AdvanceToNextMode can be re-added to SimEvents on each replayed tick and dispatched more than once
-	// for a single logical change (e.g. OnMovementModeChanged / OnLanded firing multiple times after a misprediction).
-	// RollbackToPriorState does not currently clear SimEvents. The asynchronous backend solves this with ProcessedEvents/IsEqual
-	// dedup plus bReEmitOnResim (see UChaosMoverSimulation), though needs some work to avoid loss of events in some
-	// cases. The synchronous drain has no such dedup yet, so this is correct for standalone (no resim) and for the async
-	// backend, but can double-fire under networked rollback.
-	// Future work should move the event filtering to a common location at the point of dispatch on the game thread, since
-	// it's the only place where we can know with certainty whether an event instance has already been sent or not.
-
 	if (Simulation)
 	{
-		for (const TSharedPtr<FMoverSimulationEventData>& Event : Simulation->ConsumeEvents())
+		auto* Kinematic = Cast<UKinematicActorSimulation>(Simulation);
+		const auto Events = Kinematic ? Kinematic->ConsumePresentationEvents() : Simulation->ConsumeEvents();
+		for (const TSharedPtr<FMoverSimulationEventData>& Event : Events)
 		{
 			if (const FMoverSimulationEventData* Data = Event.Get())
 			{

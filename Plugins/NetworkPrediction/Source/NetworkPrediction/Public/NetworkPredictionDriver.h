@@ -10,6 +10,7 @@
 #include "Components/PrimitiveComponent.h"
 
 struct FNetSerializeParams;
+struct FNetSimTimeStep;
 
 struct FBodyInstance;
 
@@ -385,6 +386,20 @@ struct FNetworkPredictionDriverBase
 	static void RestoreFrame(DriverType* Driver, const SyncType* SyncState, const AuxType* AuxState)
 	{
 		FNetworkPredictionDriver<ModelDef>::CallRestoreFrameMemberFunc(Driver, SyncState, AuxState);
+	}
+
+	static void RestoreFrameAtTimeStep(DriverType* Driver, const SyncType* SyncState, const AuxType* AuxState,
+		const FNetSimTimeStep& FirstReplayStep)
+	{
+		if constexpr (requires { Driver->RestoreFrame(SyncState, AuxState, FirstReplayStep); })
+		{
+			npCheckSlow(Driver);
+			Driver->RestoreFrame(SyncState, AuxState, FirstReplayStep);
+		}
+		else
+		{
+			FNetworkPredictionDriver<ModelDef>::RestoreFrame(Driver, SyncState, AuxState);
+		}
 	}
 
 	struct CRestoreFrameMemberFuncable

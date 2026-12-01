@@ -129,6 +129,7 @@ protected:
 
 	/** Override to react to simulation events immediately when they are added (e.g. handling mode changes on the sim thread). */
 	virtual void ProcessSimulationEvent(const FMoverSimulationEventData& EventData) {}
+	UE_API void DiscardEventsFrom(const FMoverTimeStep& RestoreStep);
 
 // TODO: These friend clases are temporary until the control flow changes to include a Simulation object consistently
 friend class UMoverComponent;

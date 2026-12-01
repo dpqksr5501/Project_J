@@ -44,6 +44,7 @@ public:
 	//UE_API virtual void ProduceInput(const int32 DeltaTimeMS, FMoverInputCmdContext* Cmd);
 	UE_API void DoSimulationTick(const FMoverTimeStep& InTimeStep, const FMoverTickStartData& StartData, OUT FMoverTickEndData& EndData);
 	UE_API void RollbackToPriorState(const FMoverTimeStep& NewBaseTimeStep, const FMoverSyncState& SyncState, const FMoverAuxStateContext& AuxState);
+	UE_API TArray<TSharedPtr<FMoverSimulationEventData>> ConsumePresentationEvents();
 	// End simulation driver interface
 
 	// UMoverSimulation overrides:  threadsafe functions for external systems or internal simulation mechanisms to influence the simulation
@@ -104,6 +105,7 @@ public:
 		UWorld* World = nullptr;
 		TWeakObjectPtr<UMoverComponent> MoverComp = nullptr;
 		TWeakObjectPtr<USceneComponent> UpdatedComp = nullptr;
+		int32 PredictionEventHistoryFrames = 0;
 		//bool bIsUsingAsyncPhysics = true;
 	};
 
@@ -126,6 +128,8 @@ protected:
 	bool bJustStartedResim = false;
 
 private: 
+	TArray<TSharedPtr<FMoverSimulationEventData>> PresentedOneShotEvents;
+	FName PresentedMovementMode = NAME_None;
 	FString GetContextNameSafe() const;	// internally used for logging actor owner name
 };
 

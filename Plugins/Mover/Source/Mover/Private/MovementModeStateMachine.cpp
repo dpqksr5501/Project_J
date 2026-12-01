@@ -902,7 +902,12 @@ void UMovementModeStateMachine::AdvanceToNextMode()
 		// Surface an event that our movement mode has changed
 		if (Simulation)
 		{
-			Simulation->AddEvent(MakeShared<FMovementModeChangedEventData>(CurrentBaseTimeStep, PreviousModeName, NextModeName));
+			auto Event = MakeShared<FMovementModeChangedEventData>(CurrentBaseTimeStep, PreviousModeName, NextModeName);
+			Event->Context = MoverEventContext;
+			// A rollback can publish an inverse transition. Presentation still
+			// needs the replayed transition to arrive at the current mode.
+			Event->bReEmitOnResim = true;
+			Simulation->AddEvent(MoveTemp(Event));
 		}
 	}
 }

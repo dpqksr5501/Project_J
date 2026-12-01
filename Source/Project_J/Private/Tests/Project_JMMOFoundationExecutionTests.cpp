@@ -22,6 +22,7 @@
 #include "Inventory/Project_JConsumableDefinition.h"
 #include "Equipment/Project_JEquipmentItemDefinition.h"
 #include "KinematicActorSimulation.h"
+#include "DefaultMovementSet/CharacterMoverSimulationTypes.h"
 #include "MovementModeStateMachine.h"
 #include "MoverComponent.h"
 #include "Tests/Project_JMountLifecycleFixture.h"
@@ -735,6 +736,79 @@ bool FProjectJMoverDestructionOrderTest::RunTest(const FString&)
         TestFalse(TEXT("GC teardown never creates replacement default modes"),
             After.ContainsByPredicate([&](UObject* Object) { return !Before.Contains(Object); }));
     }
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMoverRollbackEventTest, "ProjectJ.Foundation.Mover.RollbackPresentationEvents", ProjectJFoundationTests::Flags)
+bool FProjectJMoverRollbackEventTest::RunTest(const FString&)
+{
+    const TStrongObjectPtr<UMoverComponent> Mover(NewObject<UMoverComponent>());
+    const TStrongObjectPtr<UKinematicActorSimulation> Simulation(NewObject<UKinematicActorSimulation>(Mover.Get()));
+    UKinematicActorSimulation::FInitParams Params;
+    Params.MoverComp = Mover.Get();
+    Params.PredictionEventHistoryFrames = 64;
+    Simulation->Init(Params);
+    ON_SCOPE_EXIT { Simulation->Uninit(); };
+
+    const auto Step = [](int32 Frame, bool bReplay = false)
+    {
+        FMoverTimeStep Result;
+        Result.ServerFrame = Frame;
+        Result.BaseSimTimeMs = Frame * 16.0;
+        Result.StepMs = 16;
+        Result.bIsResimulating = bReplay;
+        return Result;
+    };
+    const FName Ground(TEXT("TestGround"));
+    const FName Air(TEXT("TestAir"));
+    const auto Land = [&](int32 Frame, bool bReplay = false)
+    {
+        Simulation->AddEvent(MakeShared<FLandedEventData>(Step(Frame, bReplay), FHitResult(), Ground));
+    };
+    const auto ChangeMode = [&](int32 Frame, FName From, FName To, bool bReplay, bool bCorrection)
+    {
+        auto Event = MakeShared<FMovementModeChangedEventData>(Step(Frame, bReplay), From, To);
+        Event->Context.bIsCausedByRollback = bCorrection;
+        Event->bReEmitOnResim = true;
+        Simulation->AddEvent(MoveTemp(Event));
+    };
+
+    ChangeMode(8, NAME_None, Ground, false, false);
+    Land(9);
+    TestEqual(TEXT("Forward mode and landing are delivered"), Simulation->ConsumePresentationEvents().Num(), 2);
+    Land(10);
+    Land(11);
+    Simulation->RollbackToPriorState(Step(11), FMoverSyncState(), FMoverAuxStateContext());
+    ChangeMode(11, Air, Ground, false, true);
+    Land(9, true);
+    Land(12, true);
+    auto Pending = Simulation->ConsumePresentationEvents();
+    if (TestEqual(TEXT("Correction keeps the earlier pending landing and a new replayed landing"), Pending.Num(), 2))
+    {
+        TestEqual(TEXT("Earlier pending event survives"), Pending[0]->Context.ServerFrame, 10);
+        TestEqual(TEXT("New event during replay is delivered"), Pending[1]->Context.ServerFrame, 12);
+    }
+
+    ChangeMode(13, Ground, Air, false, false);
+    TestEqual(TEXT("Normal transition is delivered"), Simulation->ConsumePresentationEvents().Num(), 1);
+    ChangeMode(13, Air, Ground, false, true);
+    ChangeMode(13, Ground, Air, true, false);
+    Land(12, true);
+    TestEqual(TEXT("Inverse correction and replay still publish both real mode changes"), Simulation->ConsumePresentationEvents().Num(), 2);
+
+    Simulation->RollbackToPriorState(Step(12), FMoverSyncState(), FMoverAuxStateContext());
+    Land(12, true);
+    Land(14, true);
+    Pending = Simulation->ConsumePresentationEvents();
+    if (TestEqual(TEXT("A second correction delivers only its newly discovered landing"), Pending.Num(), 1))
+    {
+        TestEqual(TEXT("The new landing has a distinct frame"), Pending[0]->Context.ServerFrame, 14);
+    }
+    Simulation->RollbackToPriorState(Step(12), FMoverSyncState(), FMoverAuxStateContext());
+    Land(12, true);
+    Land(14, true);
+    TestEqual(TEXT("Another correction of the same interval delivers neither landing twice"),
+        Simulation->ConsumePresentationEvents().Num(), 0);
     return !HasAnyErrors();
 }
 

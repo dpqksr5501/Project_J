@@ -100,3 +100,17 @@ TArray<TSharedPtr<FMoverSimulationEventData>> UMoverSimulation::ConsumeEvents()
 	// Moving the array leaves SimEvents empty, draining the accumulator for the next tick.
 	return MoveTemp(SimEvents);
 }
+
+void UMoverSimulation::DiscardEventsFrom(const FMoverTimeStep& RestoreStep)
+{
+	SimEvents.RemoveAll([&RestoreStep](const TSharedPtr<FMoverSimulationEventData>& Event)
+	{
+		if (!Event) return true;
+		const FMoverEventContext& Context = Event->Context;
+		if (Context.ServerFrame != INDEX_NONE && RestoreStep.ServerFrame != INDEX_NONE)
+		{
+			return Context.ServerFrame >= RestoreStep.ServerFrame;
+		}
+		return Context.EventTimeMs >= 0.0 && Context.EventTimeMs >= RestoreStep.BaseSimTimeMs;
+	});
+}

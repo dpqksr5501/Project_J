@@ -5,6 +5,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "MovementModeStateMachine.h"
 #include "MoverComponent.h"
+#include "MoverSimulationTypes.h"
 
 
 UKinematicActorSimulation::UKinematicActorSimulation()
@@ -25,6 +26,8 @@ void UKinematicActorSimulation::BeginDestroy()
 
 void UKinematicActorSimulation::Init(const FInitParams& InInitParams)
 {
+	PresentedOneShotEvents.Reset();
+	PresentedMovementMode = NAME_None;
 	InitParams = InInitParams;
 	MoverComp = InitParams.MoverComp.Get();
 
@@ -53,6 +56,7 @@ void UKinematicActorSimulation::Init(const FInitParams& InInitParams)
 
 void UKinematicActorSimulation::Uninit()
 {
+	PresentedOneShotEvents.Reset();
 	if (IsValid(ModeFSM) && !ModeFSM->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed))
 	{
 		ModeFSM->Uninit();
@@ -142,6 +146,7 @@ void UKinematicActorSimulation::RollbackToPriorState(const FMoverTimeStep& NewBa
 	const FMoverSyncState& InvalidSyncState = LastSyncState;
 	const FMoverAuxStateContext& InvalidAuxState = LastAuxState;
 
+	DiscardEventsFrom(NewBaseTimeStep);
 	ModeFSM->OnSimulationPreRollback(&InvalidSyncState, &SyncState, &InvalidAuxState, &AuxState, NewBaseTimeStep);
 
 	Blackboard->Invalidate(EInvalidationReason::Rollback);
@@ -157,10 +162,44 @@ void UKinematicActorSimulation::RollbackToPriorState(const FMoverTimeStep& NewBa
 
 	bJustStartedResim = true;
 
-	// TODO (NPP resim dedup): SimEvents accumulated via AddEvent are not cleared here, so events emitted during the
-	// replayed ticks of a resim can be dispatched more than once at the next FinalizeFrame. See the matching TODO in
-	// UMoverComponent::DispatchPendingSimulationEvents; the fix is to mirror the ChaosMover ProcessedEvents/IsEqual dedup.
 	OnSimulationRolledBack(NewBaseTimeStep, SyncState, AuxState);
+}
+
+TArray<TSharedPtr<FMoverSimulationEventData>> UKinematicActorSimulation::ConsumePresentationEvents()
+{
+	TArray<TSharedPtr<FMoverSimulationEventData>> Pending = ConsumeEvents();
+	const int32 HistoryFrames = InitParams.PredictionEventHistoryFrames;
+	if (HistoryFrames <= 0) return Pending;
+
+	const int64 OldestFrame = static_cast<int64>(NewestSimTickTimeStep.ServerFrame) - HistoryFrames + 1;
+	PresentedOneShotEvents.RemoveAllSwap([OldestFrame](const auto& Event)
+	{
+		return Event->Context.ServerFrame < OldestFrame;
+	}, EAllowShrinking::No);
+	Pending.RemoveAll([this, OldestFrame](const TSharedPtr<FMoverSimulationEventData>& Event)
+	{
+		if (!Event) return true;
+		const FMoverEventContext& Context = Event->Context;
+		if (const auto* Mode = Event->CastTo<FMovementModeChangedEventData>())
+		{
+			// Only notify a correction if it changes the already presented mode.
+			// Explicit same-mode re-entry still owns its activation callbacks.
+			if ((Context.bIsDuringResimulation || Context.bIsCausedByRollback)
+				&& Mode->PreviousModeName != Mode->NewModeName && Mode->NewModeName == PresentedMovementMode) return true;
+			PresentedMovementMode = Mode->NewModeName;
+			return false;
+		}
+		if (Event->bReEmitOnResim || Context.bIsCausedByRollback || Context.ServerFrame == INDEX_NONE) return false;
+
+		if (Context.bIsDuringResimulation && PresentedOneShotEvents.ContainsByPredicate([&Event](const auto& Presented)
+		{
+			return Event->IsEqual(*Presented);
+		})) return true;
+
+		if (Context.ServerFrame >= OldestFrame) PresentedOneShotEvents.Add(Event);
+		return false;
+	});
+	return Pending;
 }
 
 

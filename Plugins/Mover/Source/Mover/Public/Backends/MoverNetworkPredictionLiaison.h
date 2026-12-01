@@ -43,6 +43,7 @@ public:
 
 	// Restore a previous frame prior to resimulating. Called by Network Prediction system.
 	UE_API void RestoreFrame(const FMoverSyncState* SyncState, const FMoverAuxStateContext* AuxState);
+	UE_API void RestoreFrame(const FMoverSyncState* SyncState, const FMoverAuxStateContext* AuxState, const FNetSimTimeStep& FirstReplayStep);
 
 	// Take output for simulation. Called by Network Prediction system.
 	UE_API void FinalizeFrame(const FMoverSyncState* SyncState, const FMoverAuxStateContext* AuxState);

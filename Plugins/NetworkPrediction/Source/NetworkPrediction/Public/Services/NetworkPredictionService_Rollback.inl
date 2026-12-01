@@ -152,7 +152,7 @@ public:
 		if (bFirstStepInResim)
 		{
 			// Apply corrections for the instances that have corrections on this frame
-			ApplyCorrection<false>(ServiceStep.LocalInputFrame, Offset);
+			ApplyCorrection<false>(ServiceStep.LocalInputFrame, Offset, Step);
 
 			// Everyone must rollback Cue dispatcher and flush
 			InternalTickService.BeginRollback(ServiceStep.LocalInputFrame, Step.TotalSimulationTime, Step.Frame);
@@ -170,12 +170,12 @@ public:
 				TInstanceFrameState<ModelDef>& Frames = DataStore->Frames.GetByIndexChecked(ClientRecvData.FramesIdx);
 				typename TInstanceFrameState<ModelDef>::FFrame& LocalFrameData = Frames.Buffer[ServiceStep.LocalInputFrame];
 
-				FNetworkPredictionDriver<ModelDef>::RestoreFrame(InstanceData.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get());
+				FNetworkPredictionDriver<ModelDef>::RestoreFrameAtTimeStep(InstanceData.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get(), Step);
 			}
 		}
 		else
 		{
-			ApplyCorrection<true>(ServiceStep.LocalInputFrame, Offset);
+			ApplyCorrection<true>(ServiceStep.LocalInputFrame, Offset, Step);
 		}
 	}
 
@@ -190,7 +190,7 @@ public:
 private:
 
 	template<bool FlushCorrection>
-	void ApplyCorrection(const int32 LocalInputFrame, const int32 Offset)
+	void ApplyCorrection(const int32 LocalInputFrame, const int32 Offset, const FNetSimTimeStep& Step)
 	{
 		// Insert correction data on the right frame
 		for (TConstSetBitIterator<> BitIt(RollbackBitArray); BitIt; ++BitIt)
@@ -222,7 +222,7 @@ private:
 				if (FlushCorrection)
 				{
 					// Push to component/collision scene immediately (we aren't garunteed to tick next, so get our collision right)
-					FNetworkPredictionDriver<ModelDef>::RestoreFrame(InstanceData.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get());
+					FNetworkPredictionDriver<ModelDef>::RestoreFrameAtTimeStep(InstanceData.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get(), Step);
 				}
 			}
 		}
@@ -306,7 +306,9 @@ public:
 				LocalFrameData.SyncState = ClientRecvData.SyncState;
 				LocalFrameData.AuxState = ClientRecvData.AuxState;
 
-				FNetworkPredictionDriver<ModelDef>::RestoreFrame(Instance.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get());
+				const FVariableTickState::FFrame& FirstReplayTick = TickState->Frames[LocalFrame];
+				const FNetSimTimeStep FirstReplayStep{FirstReplayTick.DeltaMS, FirstReplayTick.TotalMS, LocalFrame + 1};
+				FNetworkPredictionDriver<ModelDef>::RestoreFrameAtTimeStep(Instance.Info.Driver, LocalFrameData.SyncState.Get(), LocalFrameData.AuxState.Get(), FirstReplayStep);
 
 				// Do rollback
 				const int32 EndFrame = TickState->PendingFrame;
