@@ -19,6 +19,14 @@ The fixed and independent interpolation services now own their existing per-inst
 
 For an engine upgrade, compare pristine engine sources, reapply/revalidate the small patch, and rebuild both plugins. Remove both overrides together when the upstream implementation provides equivalent behavior. Never restore old binaries to avoid the rebuild.
 
+## Dev HUD number keys
+
+`np2.DevMenu` keeps its HUD state per world. The first local Project J controller forwards number-key events through `NetworkPredictionDebug::HandleDevMenuKey` before the gameplay mappings. While the menu is visible, it handles unmodified presses and owns their repeats and releases through hide. Other controllers can navigate with `np2.DevMenu N` in the console. Shipping and Test omit the debug menu.
+
+The menu does not write or reload player input config. Before this patch, Engine `setbind` replaced and immediately saved an existing matching binding. Previous config values overwritten by `setbind` require their own backup for recovery.
+
+Run `ProjectJ.NetworkPrediction.DevMenuNumericInput` for the controller input path. In an interactive development editor, open `np2.DevMenu`, use `1`, then `0` twice with one held repeat, and resume a digit-mapped gameplay action. Compare the generated `Input.ini` hash before and after closing the editor. Repeat in a second local PIE world to check world isolation and cleanup.
+
 ## Lossless Iris blob delta (protocol8)
 
 `NetworkPredictionNetSerializers.cpp` and the private `ProjectJNPBlobWordDelta.inl` add bounded lossless XOR-word delta transport for the existing quantized FReplicationProxy blob. Identical-length payloads up to the existing16384-bit cap use a raw changed-word mask only when strictly smaller; all other changed payloads use full raw bits. Current object/name/net-token exports retain the existing full export utility and side effects, and Iris alone owns ACK baselines. The NP model serializer, precision, cadence, interpolation buffers, and raw snapshot layout are unchanged. Empty/free paths reset the existing ByteCapacity metadata together with freed storage.

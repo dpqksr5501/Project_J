@@ -19,6 +19,10 @@ namespace UnrealBuildTool.Rules
 					"TraceLog"
 				}
 				);
+			if (Target.Configuration != UnrealTargetConfiguration.Shipping && Target.Configuration != UnrealTargetConfiguration.Test)
+			{
+				PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "InputCore" });
+			}
 
             // Only needed for the PIE delegate in FNetworkPredictionModule::StartupModule
             if (Target.Type == TargetType.Editor) {

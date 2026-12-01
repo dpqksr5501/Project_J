@@ -27,6 +27,7 @@
 #include "Camera/Project_JCameraComponent.h"
 #include "Mount/Project_JMountComponent.h"
 #include "Mount/Project_JMountMoverComponent.h"
+#include "NetworkPredictionDebug.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "Game/Project_JProfilingCrowdComponent.h"
 #include "PoseSearch/PoseSearchDatabase.h"
@@ -157,6 +158,18 @@ void AProject_JPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReaso
 
 bool AProject_JPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+	if (Params.Event == IE_Pressed || Params.Event == IE_Repeat || Params.Event == IE_Released)
+	{
+		const FModifierKeysState Modifiers = Params.Event == IE_Pressed && Params.Viewport && FSlateApplication::IsInitialized()
+			? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+		if (NetworkPredictionDebug::HandleDevMenuKey(*this, Params,
+			Modifiers.IsAltDown() || Modifiers.IsControlDown() || Modifiers.IsShiftDown() || Modifiers.IsCommandDown()))
+		{
+			return true;
+		}
+	}
+#endif
 	// Slate routes to the hovered widget first. Only handle the axis that
 	// reaches the game viewport, once per wheel event.
 	if (Params.Key == EKeys::MouseWheelAxis && Params.Event == IE_Axis && !Params.bIsTouchEvent &&

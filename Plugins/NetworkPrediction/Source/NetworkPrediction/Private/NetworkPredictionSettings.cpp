@@ -4,14 +4,21 @@
 #include "Engine/Engine.h"
 #include "NetworkPredictionWorldManager.h"
 #include "UObject/UObjectIterator.h"
-#include "GameFramework/HUD.h"
+
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
 #include "Engine/Canvas.h"
-#include "Engine/LocalPlayer.h"
 #include "Engine/LevelScriptActor.h"
-#include "Containers/Ticker.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/InputSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
+#include "InputKeyEventArgs.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "NetworkPredictionDebug.h"
+#endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(NetworkPredictionSettings)
 
@@ -30,13 +37,15 @@ void UNetworkPredictionSettingsObject::PostEditChangeProperty(FPropertyChangedEv
 };
 #endif
 
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
 namespace UE_NETWORK_PREDICTION
 {
 	struct FDevMenuState
 	{
 		bool bIsActive = false;
-		bool bKeysBound = false;
 		int32 ActiveHUD = INDEX_NONE;
+		TWeakObjectPtr<APlayerController> KeyOwner;
+		uint16 ConsumedNumberKeys = 0;
 
 		float LastMaxX = 0.f;
 		float LastMaxY = 0.f;
@@ -48,99 +57,10 @@ namespace UE_NETWORK_PREDICTION
 	{
 		TMap<TWeakObjectPtr<UWorld>, FDevMenuState> DevMenuStates;
 
-		const TCHAR* const DevMenuKeyNames[] = { TEXT("zero"), TEXT("one"), TEXT("two"), TEXT("three"), TEXT("four"), TEXT("five"), TEXT("six"), TEXT("seven"), TEXT("eight"), TEXT("nine") };
-		constexpr int32 NumDevMenuKeys = UE_ARRAY_COUNT(DevMenuKeyNames);
-
-		FString MakeDevMenuKeyCommand(const int32 Choice)
-		{
-			return FString::Printf(TEXT("np2.DevMenu %d"), Choice);
-		}
-
-		UPlayerInput* GetDevMenuPlayerInput(UWorld* World)
-		{
-			const ULocalPlayer* const LocalPlayer = World ? World->GetFirstLocalPlayerFromController() : nullptr;
-			return (LocalPlayer && LocalPlayer->PlayerController) ? LocalPlayer->PlayerController->PlayerInput.Get() : nullptr;
-		}
-
-		void BindDevMenuKeys(FDevMenuState& State, UWorld* World)
-		{
-			if (ULocalPlayer* LocalPlayer = World->GetFirstLocalPlayerFromController())
-			{
-				for (int32 Choice = 0; Choice < NumDevMenuKeys; ++Choice)
-				{
-					LocalPlayer->Exec(World, *FString::Printf(TEXT("setbind %s \"%s\""), DevMenuKeyNames[Choice], *MakeDevMenuKeyCommand(Choice)), *GLog);
-				}
-				State.bKeysBound = true;
-			}
-		}
-
-		// setbind has no unbind form (an empty command still leaves a binding behind), so remove the bindings it added
-		// directly and save, since setbind persisted them to the player input config.
-		void UnbindDevMenuKeys(FDevMenuState& State, UWorld* World)
-		{
-			UPlayerInput* PlayerInput = GetDevMenuPlayerInput(World);
-			const bool bLivePlayerInput = PlayerInput != nullptr;
-			if (!PlayerInput)
-			{
-				// No live player input (e.g. the world is being torn down): edit the saved config through the class default
-				// object instead, reloading first so bindings saved this session by other setbinds are kept.
-				PlayerInput = UInputSettings::GetDefaultPlayerInputClass()->GetDefaultObject<UPlayerInput>();
-				PlayerInput->ReloadConfig();
-			}
-
-			const int32 NumRemoved = PlayerInput->DebugExecBindings.RemoveAll([](const FKeyBind& Bind)
-			{
-				for (int32 Choice = 0; Choice < NumDevMenuKeys; ++Choice)
-				{
-					if (Bind.Key == FKey(DevMenuKeyNames[Choice]) && Bind.Command == MakeDevMenuKeyCommand(Choice)
-						&& !Bind.Control && !Bind.Shift && !Bind.Alt && !Bind.Cmd)
-					{
-						return true;
-					}
-				}
-				return false;
-			});
-
-			if (NumRemoved > 0)
-			{
-				PlayerInput->SaveConfig();
-			}
-			State.bKeysBound = false;
-
-			UE_LOGF(LogNetworkPrediction, Verbose, "np2.DevMenu removed %d key bindings for world %ls (%ls).",
-				NumRemoved, *GetNameSafe(World), bLivePlayerInput ? TEXT("live player input") : TEXT("saved config"));
-		}
 
 		void OnDevMenuWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources)
 		{
-			if (FDevMenuState* State = DevMenuStates.Find(World))
-			{
-				if (State->bKeysBound)
-				{
-					UnbindDevMenuKeys(*State, World);
-				}
-				DevMenuStates.Remove(World);
-			}
-		}
-
-		// Binds or unbinds on the next tick: this can run from a binding whose command string UPlayerInput::Exec is still parsing,
-		// and setbind or the unbind would change or free that string. World cleanup unbinds instead if the world goes away first.
-		void SyncDevMenuKeyBindings(UWorld* World)
-		{
-			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakWorld = TWeakObjectPtr<UWorld>(World)](float)
-			{
-				UWorld* const TickWorld = WeakWorld.Get();
-				FDevMenuState* const State = TickWorld ? DevMenuStates.Find(TickWorld) : nullptr;
-				if (State && State->bIsActive && !State->bKeysBound)
-				{
-					BindDevMenuKeys(*State, TickWorld);
-				}
-				else if (State && !State->bIsActive && State->bKeysBound)
-				{
-					UnbindDevMenuKeys(*State, TickWorld);
-				}
-				return false;
-			}));
+			DevMenuStates.Remove(World);
 		}
 	}
 
@@ -167,11 +87,12 @@ namespace UE_NETWORK_PREDICTION
 
 	FORCENOINLINE void DrawDevHUD(TMap<TWeakObjectPtr<UWorld>, FDevMenuState>& WorldHandlesMap, AHUD* HUD, UCanvas* Canvas)
 	{
-		FDevMenuState& State = WorldHandlesMap.FindOrAdd(HUD->GetWorld());
-		if (!State.bIsActive)
+		FDevMenuState* const WorldState = WorldHandlesMap.Find(HUD->GetWorld());
+		if (!WorldState || !WorldState->bIsActive)
 		{
 			return;
 		}
+		FDevMenuState& State = *WorldState;
 
 		float YPos = Canvas->SizeY * 0.45f; //455.f; //16;
 		float XPos = 24.f;
@@ -240,17 +161,16 @@ namespace UE_NETWORK_PREDICTION
 			LexFromString(Choice, *Args[0]);
 		}
 
-		if (Choice == 0)
+		if (Choice == 0 && State.bIsActive)
 		{
 			if (State.ActiveHUD == INDEX_NONE)
 			{
-				State.bIsActive = !State.bIsActive;
+				State.bIsActive = false;
 			}
 			else
 			{
 				State.ActiveHUD = INDEX_NONE;
 			}
-			SyncDevMenuKeyBindings(InWorld);
 			return;
 		}
 
@@ -339,8 +259,6 @@ namespace UE_NETWORK_PREDICTION
 			}
 		}
 
-		SyncDevMenuKeyBindings(InWorld);
-
 		static FDelegateHandle Handle;
 		if (Handle.IsValid())
 		{
@@ -366,12 +284,12 @@ namespace UE_NETWORK_PREDICTION
 			? FString::Printf(TEXT("[%d] %s"), State->ActiveHUD + 1, *State->DevHUDs[State->ActiveHUD].HUDName)
 			: FString(TEXT("none"));
 
-		UE_LOGF(LogNetworkPrediction, Display, "np2.DevMenu for world %ls: Shown: %ls, Keys bound: %ls, Active HUD: %ls",
-			*GetNameSafe(InWorld), State->bIsActive ? TEXT("true") : TEXT("false"), State->bKeysBound ? TEXT("true") : TEXT("false"), *ActiveHUDStr);
+		UE_LOGF(LogNetworkPrediction, Display, "np2.DevMenu for world %ls: Shown: %ls, Active HUD: %ls",
+			*GetNameSafe(InWorld), State->bIsActive ? TEXT("true") : TEXT("false"), *ActiveHUDStr);
 
 		if (State->DevHUDs.Num() <= 0)
 		{
-			UE_LOGF(LogNetworkPrediction, Display, "  No HUDs listed yet; they are built by the first np2.DevMenu call other than np2.DevMenu 0.");
+			UE_LOGF(LogNetworkPrediction, Display, "  No HUDs listed for this world.");
 		}
 
 		for (int32 HUDIdx = 0; HUDIdx < State->DevHUDs.Num(); ++HUDIdx)
@@ -389,7 +307,65 @@ namespace UE_NETWORK_PREDICTION
 
 }
 
-FAutoConsoleCommandWithWorldAndArgs DevMenuToggleCmd(TEXT("np2.DevMenu"), TEXT("Network Prediction dev HUD menu. While hidden, any call shows it. At the top level, N opens HUD N (1 is Level Script, then the project settings DevHUDs); inside a HUD, N runs item N. 0 goes back, or hides the menu at the top level. Showing the menu binds the number keys one..zero to np2.DevMenu (via setbind); hiding it removes those bindings."),
+bool NetworkPredictionDebug::HandleDevMenuKey(APlayerController& Controller, const FInputKeyEventArgs& Params, bool bHasKeyboardModifiers)
+{
+	using namespace UE_NETWORK_PREDICTION;
+	static const bool bAllowDebugKeys = !FParse::Param(FCommandLine::Get(), TEXT("NoDebugExecBindings"));
+	UWorld* const World = Controller.GetWorld();
+	if (!bAllowDebugKeys || !World || World->bIsTearingDown || Params.bIsTouchEvent)
+	{
+		return false;
+	}
+	FDevMenuState* const State = DevMenuStates.Find(World);
+	if (!State || (!State->bIsActive && State->ConsumedNumberKeys == 0))
+	{
+		return false;
+	}
+	static const FKey NumberKeys[] = { EKeys::Zero, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+		EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine };
+	const int32 Choice = MakeArrayView(NumberKeys).Find(Params.Key);
+	if (Choice == INDEX_NONE || (GetDefault<UInputSettings>()->bFilterInputByPlatformUser &&
+		IPlatformInputDeviceMapper::Get().GetUserForInputDevice(Params.InputDevice) != Controller.GetPlatformUserId()))
+	{
+		return false;
+	}
+	const uint16 KeyMask = static_cast<uint16>(1u << Choice);
+	const bool bOwnsKey = State->KeyOwner.Get() == &Controller && (State->ConsumedNumberKeys & KeyMask) != 0;
+	if (Params.Event == IE_Released)
+	{
+		if (bOwnsKey)
+		{
+			State->ConsumedNumberKeys &= ~KeyMask;
+		}
+		return bOwnsKey;
+	}
+	if (Params.Event != IE_Pressed)
+	{
+		return Params.Event == IE_Repeat && bOwnsKey;
+	}
+	if (bOwnsKey)
+	{
+		// Focus loss can omit a release before the next fresh press.
+		State->ConsumedNumberKeys &= ~KeyMask;
+	}
+	const ULocalPlayer* const LocalPlayer = World->GetFirstLocalPlayerFromController();
+	const UPlayerInput* const Input = Controller.PlayerInput.Get();
+	if (!State->bIsActive || !LocalPlayer || LocalPlayer->PlayerController != &Controller || !Input ||
+		bHasKeyboardModifiers || Input->IsAltPressed() || Input->IsCtrlPressed() || Input->IsShiftPressed() || Input->IsCmdPressed())
+	{
+		return false;
+	}
+	if (State->KeyOwner.Get() != &Controller)
+	{
+		State->KeyOwner = &Controller;
+		State->ConsumedNumberKeys = 0;
+	}
+	State->ConsumedNumberKeys |= KeyMask;
+	DevMenu({ FString::FromInt(Choice) }, World);
+	return true;
+}
+
+FAutoConsoleCommandWithWorldAndArgs DevMenuToggleCmd(TEXT("np2.DevMenu"), TEXT("Network Prediction dev HUD menu. While hidden, any call shows it. At the top level, N opens HUD N (1 is Level Script, then the project settings DevHUDs); inside a HUD, N runs item N. 0 goes back or hides the menu at the top level. Use number keys in a supporting first local controller or enter np2.DevMenu N in the console."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray< FString >& Args, UWorld* InWorld)
 {
 	UE_NETWORK_PREDICTION::DevMenu(Args, InWorld);
@@ -398,3 +374,4 @@ FAutoConsoleCommandWithWorldAndArgs DevMenuToggleCmd(TEXT("np2.DevMenu"), TEXT("
 
 FAutoConsoleCommandWithWorld DevMenuPrintCmd(TEXT("np2.DevMenu.Print"), TEXT("Logs the np2.DevMenu state for this world: whether it is shown, the active HUD, and every HUD and item with the number that selects it and the item's exec command."),
 	FConsoleCommandWithWorldDelegate::CreateStatic(&UE_NETWORK_PREDICTION::PrintDevMenu));
+#endif
