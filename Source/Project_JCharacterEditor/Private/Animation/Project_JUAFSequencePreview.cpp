@@ -23,6 +23,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
+#include "Templates/Function.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
@@ -34,6 +35,18 @@ DEFINE_LOG_CATEGORY_STATIC(LogProjectJUAFSequencePreview, Log, All);
 
 namespace
 {
+struct FPresentationLink
+{
+	FEdGraphPinReference Original;
+	TArray<FEdGraphPinReference> Consumers;
+	TWeakObjectPtr<UProject_JAnimGraphNode_UAFSequenceSample> Evaluator;
+};
+
+enum class EPresentationOutput : uint8 { Slot, AssetPlayer, MeshSpaceAdditive, BlendStack, SequenceSample };
+
+bool ConnectPresentationEvaluator(UEdGraphNode& SourceNode, EPresentationOutput Kind, TArray<FPresentationLink>& Changes);
+bool RestorePresentationLinks(const TArray<FPresentationLink>& Changes);
+
 void InstallUAFPreview(bool bBlendStackOutput, bool bSave)
 {
 	if (!FParse::Param(FCommandLine::Get(), bSave ? TEXT("ProjectJUAFMasterInstall") : TEXT("ProjectJUAFMasterPreview")))
@@ -102,29 +115,10 @@ void InstallUAFPreview(bool bBlendStackOutput, bool bSave)
 			}
 		}
 	}
-	const auto Consumers = Original->LinkedTo;
-	FGraphNodeCreator<UProject_JAnimGraphNode_UAFSequenceSample> Creator(Graph);
-	auto* Node = Creator.CreateNode(false);
-	Node->Node.bBlendStackOutput = bBlendStackOutput;
-	Node->NodePosX = SourceNode->NodePosX + 220;
-	Node->NodePosY = SourceNode->NodePosY;
-	Creator.Finalize();
-	UEdGraphPin* Source = Node->FindPin(TEXT("Source"), EGPD_Input);
-	UEdGraphPin* Output = Node->FindPin(TEXT("Pose"), EGPD_Output);
-	const UEdGraphSchema* Schema = Graph.GetSchema();
-	bool bConnected = Source && Output && Schema && Schema->TryCreateConnection(Original, Source);
-	for (UEdGraphPin* Consumer : Consumers)
-	{
-		if (!bConnected)
-		{
-			break;
-		}
-		Original->BreakLinkTo(Consumer);
-		bConnected = Schema->TryCreateConnection(Output, Consumer);
-	}
-
+	TArray<FPresentationLink> Changes;
+	const auto Kind = bBlendStackOutput ? EPresentationOutput::BlendStack : EPresentationOutput::SequenceSample;
 	FCompilerResultsLog Results;
-	if (bConnected)
+	if (ConnectPresentationEvaluator(*SourceNode, Kind, Changes))
 	{
 		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave, &Results);
 		if (!Results.NumErrors)
@@ -148,16 +142,9 @@ void InstallUAFPreview(bool bBlendStackOutput, bool bSave)
 		}
 	}
 
-	Node->DestroyNode();
-	for (UEdGraphPin* Consumer : Consumers)
-	{
-		if (!Original->LinkedTo.Contains(Consumer))
-		{
-			Original->MakeLinkTo(Consumer);
-		}
-	}
+	const bool bRestored = RestorePresentationLinks(Changes);
 	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave);
-	UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Could not compile the UAF sequence preview. The original links were restored."));
+	UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Could not install the UAF sequence preview. Original links restored: %d."), bRestored);
 }
 
 FAutoConsoleCommand PreviewUAFSequenceSamplesCommand(
@@ -174,15 +161,6 @@ FAutoConsoleCommand InstallUAFBlendStackCommand(
 	TEXT("ProjectJ.Animation.InstallUAFBlendStack"),
 	TEXT("Connect and save the runtime UAF evaluator in the player master. Requires -ProjectJUAFMasterInstall."),
 	FConsoleCommandDelegate::CreateStatic(&InstallUAFPreview, true, true));
-
-struct FPresentationLink
-{
-	UEdGraphPin* Original = nullptr;
-	TArray<UEdGraphPin*> Consumers;
-	UProject_JAnimGraphNode_UAFSequenceSample* Evaluator = nullptr;
-};
-
-enum class EPresentationOutput : uint8 { Slot, AssetPlayer, MeshSpaceAdditive, BlendStack };
 
 bool HasOutputMode(const UProject_JAnimGraphNode_UAFSequenceSample& Node, EPresentationOutput Kind)
 {
@@ -227,8 +205,12 @@ bool ConnectPresentationEvaluator(UEdGraphNode& SourceNode, EPresentationOutput 
 	}
 	UEdGraph& Graph = *SourceNode.GetGraph();
 	FPresentationLink& Change = Changes.AddDefaulted_GetRef();
-	Change.Original = Original;
-	Change.Consumers = Original->LinkedTo;
+	// K2 reconstruction moves persistent pin IDs to the replacement pins.
+	Change.Original.SetPin(Original);
+	for (const UEdGraphPin* Consumer : Original->LinkedTo)
+	{
+		Change.Consumers.Emplace(Consumer);
+	}
 	FGraphNodeCreator<UProject_JAnimGraphNode_UAFSequenceSample> Creator(Graph);
 	auto* Node = Creator.CreateNode(false);
 	Change.Evaluator = Node;
@@ -246,8 +228,15 @@ bool ConnectPresentationEvaluator(UEdGraphNode& SourceNode, EPresentationOutput 
 	{
 		return false;
 	}
-	for (UEdGraphPin* Consumer : Change.Consumers)
+	for (const FEdGraphPinReference& ConsumerRef : Change.Consumers)
 	{
+		UEdGraphPin* Consumer = ConsumerRef.Get();
+		Original = Change.Original.Get();
+		Output = Node->FindPin(TEXT("Pose"), EGPD_Output);
+		if (!Original || !Consumer || !Output)
+		{
+			return false;
+		}
 		Original->BreakLinkTo(Consumer);
 		if (!Schema->TryCreateConnection(Output, Consumer))
 		{
@@ -257,19 +246,60 @@ bool ConnectPresentationEvaluator(UEdGraphNode& SourceNode, EPresentationOutput 
 	return true;
 }
 
-void RestorePresentationLinks(const TArray<FPresentationLink>& Changes)
+bool RestorePresentationLinks(const TArray<FPresentationLink>& Changes)
 {
+	const auto Resolve = [](const FEdGraphPinReference& Ref)
+	{
+		UEdGraphPin* Pin = Ref.Get();
+		UEdGraphNode* Node = Pin ? Pin->GetOwningNode() : nullptr;
+		const UEdGraph* Graph = Node ? Node->GetGraph() : nullptr;
+		return Graph && Graph->Nodes.Contains(Node) && !Pin->bOrphanedPin ? Pin : nullptr;
+	};
+	bool bRestored = true;
 	for (const FPresentationLink& Change : Changes)
 	{
-		Change.Evaluator->DestroyNode();
-		for (UEdGraphPin* Consumer : Change.Consumers)
-		{
-			if (!Change.Original->LinkedTo.Contains(Consumer))
+		UEdGraphPin* Original = Resolve(Change.Original);
+		auto* Evaluator = Change.Evaluator.Get();
+		const UEdGraphPin* Input = Evaluator ? Evaluator->FindPin(TEXT("Source"), EGPD_Input) : nullptr;
+		const UEdGraphPin* Output = Evaluator ? Evaluator->FindPin(TEXT("Pose"), EGPD_Output) : nullptr;
+		// If a compile/save callback removed an endpoint or changed its
+		// incoming link, keep the surviving graph available for inspection.
+		if (!Original || (Input && Input->LinkedTo.ContainsByPredicate([Original](const UEdGraphPin* Pin) { return Pin != Original; }))
+			|| (Output && Output->LinkedTo.ContainsByPredicate([&](const UEdGraphPin* Pin)
 			{
-				Change.Original->MakeLinkTo(Consumer);
+				return !Change.Consumers.Contains(FEdGraphPinReference(Pin));
+			}))
+			|| Change.Consumers.ContainsByPredicate([&](const FEdGraphPinReference& Ref)
+		{
+			const UEdGraphPin* Consumer = Resolve(Ref);
+			return !Consumer || Consumer->LinkedTo.ContainsByPredicate([&](const UEdGraphPin* Pin)
+			{
+				return Pin != Original && Pin != Output;
+			});
+		}))
+		{
+			bRestored = false;
+			continue;
+		}
+		if (UEdGraph* Graph = Evaluator ? Evaluator->GetGraph() : nullptr; Graph && Graph->Nodes.Contains(Evaluator))
+		{
+			Evaluator->DestroyNode();
+		}
+		for (const FEdGraphPinReference& Ref : Change.Consumers)
+		{
+			Original = Resolve(Change.Original);
+			UEdGraphPin* Consumer = Resolve(Ref);
+			if (!Original || !Consumer)
+			{
+				bRestored = false;
+			}
+			else if (!Original->LinkedTo.Contains(Consumer))
+			{
+				Original->MakeLinkTo(Consumer);
 			}
 		}
 	}
+	return bRestored;
 }
 
 void InstallUAFPresentation()
@@ -373,12 +403,12 @@ void InstallUAFPresentation()
 			return;
 		}
 	}
-	RestorePresentationLinks(Changes);
+	const bool bRestored = RestorePresentationLinks(Changes);
 	for (UAnimBlueprint* Blueprint : Blueprints)
 	{
 		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave);
 	}
-	UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Could not install UAF presentation. Original links restored in memory."));
+	UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Could not install UAF presentation. Original links restored in memory: %d."), bRestored);
 }
 
 FAutoConsoleCommand InstallPresentationCommand(
@@ -470,9 +500,9 @@ void InstallUAFProceduralPresentation()
 		}
 		if (!bReady)
 		{
-			RestorePresentationLinks(Changes);
+			const bool bRestored = RestorePresentationLinks(Changes);
 			FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave);
-			UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Procedural presentation failed on %s. Original links restored."), Paths[Index]);
+			UE_LOG(LogProjectJUAFSequencePreview, Error, TEXT("Procedural presentation failed on %s. Original links restored: %d."), Paths[Index], bRestored);
 			return;
 		}
 		UE_LOG(LogProjectJUAFSequencePreview, Display, TEXT("Procedural presentation ready: %s targets=%d installed=%d"),
@@ -630,7 +660,13 @@ bool CheckTargets(const TArray<FTarget>& Targets, TArray<FString>& Issues, bool 
 	return Issues.IsEmpty();
 }
 
-bool Prepare(UAnimBlueprint& Blueprint, TConstArrayView<EScope> Scopes, TArray<FString>& Issues, bool bSave = true)
+bool SavePreparedPackage(UPackage& Package)
+{
+	return UEditorLoadingAndSavingUtils::SavePackages({&Package}, true);
+}
+
+bool Prepare(UAnimBlueprint& Blueprint, TConstArrayView<EScope> Scopes, TArray<FString>& Issues,
+	TFunctionRef<bool(UPackage&)> Save = SavePreparedPackage)
 {
 	TArray<FTarget> Targets;
 	for (const EScope Scope : Scopes)
@@ -700,21 +736,29 @@ bool Prepare(UAnimBlueprint& Blueprint, TConstArrayView<EScope> Scopes, TArray<F
 		}
 		if (bReady)
 		{
-			if (!bSave)
-			{
-				return true;
-			}
 			UPackage* Package = Blueprint.GetOutermost();
 			Package->MarkPackageDirty();
-			if (UEditorLoadingAndSavingUtils::SavePackages({Package}, true))
+			if (Save(*Package))
 			{
 				return true;
 			}
 		}
 		Issues.Add(TEXT("The edited blueprint failed compilation, validation or save."));
 	}
-	RestorePresentationLinks(Changes);
-	FKismetEditorUtilities::CompileBlueprint(&Blueprint, EBlueprintCompileOptions::SkipSave);
+	if (!RestorePresentationLinks(Changes))
+	{
+		Issues.Add(TEXT("The original pose links could not all be restored. The package remains dirty for inspection."));
+		Blueprint.GetOutermost()->MarkPackageDirty();
+		return false;
+	}
+	FCompilerResultsLog Restored;
+	FKismetEditorUtilities::CompileBlueprint(&Blueprint, EBlueprintCompileOptions::SkipSave, &Restored);
+	if (Restored.NumErrors || Restored.NumWarnings > Baseline.NumWarnings)
+	{
+		Issues.Add(TEXT("The restored blueprint failed compilation. The package remains dirty for inspection."));
+		Blueprint.GetOutermost()->MarkPackageDirty();
+		return false;
+	}
 	Blueprint.GetOutermost()->SetDirtyFlag(bWasDirty);
 	return false;
 }
@@ -828,7 +872,8 @@ bool FProjectJUAFRiderAuthoringTest::RunTest(const FString&)
 	}
 	IAssetTools& Tools = FAssetToolsModule::GetModule().Get();
 	FString TestPackage, CopyName;
-	Tools.CreateUniqueAssetName(TEXT("/Game/ABP_UAFLayerAuthoringTest"), TEXT(""), TestPackage, CopyName);
+	const FString Suffix = TEXT("_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	Tools.CreateUniqueAssetName(TEXT("/Game/ABP_UAFLayerAuthoringTest"), Suffix, TestPackage, CopyName);
 	auto* Copy = Cast<UAnimBlueprint>(Tools.DuplicateAsset(CopyName, FPackageName::GetLongPackagePath(TestPackage), Original));
 	if (!TestNotNull(TEXT("An unsaved copy with its own generated class was created"), Copy))
 	{
@@ -863,9 +908,58 @@ bool FProjectJUAFRiderAuthoringTest::RunTest(const FString&)
 	Issues.Reset();
 	TestFalse(TEXT("An unwired rider sample fails the check"), Check(*Copy, EScope::Rider, Issues));
 
+	const FEdGraphPinReference OriginalSource(Source);
+	TArray<FEdGraphPinReference> OriginalConsumers;
+	for (const UEdGraphPin* Consumer : Source->LinkedTo)
+	{
+		OriginalConsumers.Emplace(Consumer);
+	}
+	Copy->GetOutermost()->SetDirtyFlag(false);
 	Issues.Reset();
+	bool bSaveAttempted = false;
+	const auto RejectSaveAfterReconstruction = [&](UPackage&)
+	{
+		bSaveAttempted = true;
+		const UEdGraphPin* Before = OriginalSource.Get();
+		if (TestNotNull(TEXT("The source pin exists after compilation"), Before))
+		{
+			Before->GetOwningNode()->ReconstructNode();
+			TestTrue(TEXT("Reconstruction replaces the source pin and retains its ID"),
+				OriginalSource.Get() && OriginalSource.Get() != Before);
+		}
+		for (const FEdGraphPinReference& ConsumerRef : OriginalConsumers)
+		{
+			const UEdGraphPin* BeforeConsumer = ConsumerRef.Get();
+			if (TestNotNull(TEXT("The consumer pin exists after compilation"), BeforeConsumer))
+			{
+				BeforeConsumer->GetOwningNode()->ReconstructNode();
+				TestTrue(TEXT("Reconstruction replaces the consumer pin and retains its ID"),
+					ConsumerRef.Get() && ConsumerRef.Get() != BeforeConsumer);
+			}
+		}
+		return false;
+	};
+	TestFalse(TEXT("Preparation propagates the save failure"), Prepare(*Copy, Scope, Issues, RejectSaveAfterReconstruction));
+	TestTrue(TEXT("Preparation reached save after compilation and validation"), bSaveAttempted);
+	const UEdGraphPin* RestoredSource = OriginalSource.Get();
+	if (!TestTrue(TEXT("Rollback restores the exact original direct pose links"),
+		RestoredSource && RestoredSource->LinkedTo.Num() == OriginalConsumers.Num()
+		&& !OriginalConsumers.ContainsByPredicate([RestoredSource](const FEdGraphPinReference& Ref)
+		{
+			UEdGraphPin* Consumer = Ref.Get();
+			return !Consumer || !RestoredSource->LinkedTo.Contains(Consumer)
+				|| Consumer->LinkedTo.Num() != 1 || Consumer->LinkedTo[0] != RestoredSource;
+		})))
+	{
+		AddError(FString::Join(Issues, TEXT("\n")));
+		return false;
+	}
+	TestFalse(TEXT("Successful rollback restores the original clean package state"), Copy->GetOutermost()->IsDirty());
+
+	Issues.Reset();
+	const auto KeepInMemory = [](UPackage&) { return true; };
 	if (!TestTrue(TEXT("Preparation compiles and restores the UAF route in memory"),
-		Prepare(*Copy, Scope, Issues, false)))
+		Prepare(*Copy, Scope, Issues, KeepInMemory)))
 	{
 		AddError(FString::Join(Issues, TEXT("\n")));
 		return false;
@@ -878,7 +972,7 @@ bool FProjectJUAFRiderAuthoringTest::RunTest(const FString&)
 		return false;
 	}
 	UEdGraphNode* PreparedWrapper = Targets[0].Source->LinkedTo[0]->GetOwningNode();
-	TestTrue(TEXT("A second preparation is valid"), Prepare(*Copy, Scope, Issues, false));
+	TestTrue(TEXT("A second preparation is valid"), Prepare(*Copy, Scope, Issues, KeepInMemory));
 	Targets.Reset();
 	Collect(*Copy, EScope::Rider, Targets, Issues);
 	TestTrue(TEXT("Preparation is idempotent"), Targets.Num() == 1

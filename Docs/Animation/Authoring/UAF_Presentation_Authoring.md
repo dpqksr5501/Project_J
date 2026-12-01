@@ -35,6 +35,8 @@ ProjectJ.Animation.CheckUAFLayers /Game/Animation_Logic/ABPs/ABP_Mounts/ABP_Ride
 
 누락된 연결을 적용할 때는 `-ProjectJUAFMasterInstall`로 시작한 별도 작업 에디터에서 같은 대상에 `ProjectJ.Animation.PrepareUAFLayers`를 실행한다. 수정 중인 패키지를 먼저 저장한다. 이 명령은 지정된 한 패키지의 지원 포즈 노드에 연결하고 기존 소비자를 복원할 수 있도록 유지한다. 컴파일 및 연결 검사 후 저장하고, 이미 올바르게 연결한 대상에는 새 노드를 추가하지 않는다. 우회나 잘못된 연결을 보고하면 그래프에서 소비자를 확인한 뒤 수정한다. 이전 `InstallUAF*` 명령은 기존 이관 재현용이다.
 
+`PrepareUAFLayers`는 저장이나 컴파일이 실패하면 현재 노드의 핀 ID로 기존 연결을 복구하고 재컴파일한다. 엔진이 원래 핀을 없앴거나 복구 컴파일 자체가 실패하면 패키지를 미저장으로 표시하고 원인을 기록한다. 과거 `InstallUAF*`의 여러 패키지 저장은 에셋별로 확정될 수 있다. 여러 에셋을 다룰 때도 `PrepareUAFLayers`를 패키지별로 실행하면 완료된 저장과 실패한 대상을 구분할 수 있다.
+
 ## AI 에이전트 작업 순서
 
 1. 변경 요청으로부터 실제 소비자를 찾는다. 캐릭터 BP → Master ABP → 링크드 레이어 → 프로필 DA → 시퀀스/몽타주·노티파이 순으로 지금 실행되는 경로를 확인한다.
