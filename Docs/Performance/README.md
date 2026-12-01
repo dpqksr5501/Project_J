@@ -28,6 +28,12 @@ Epic의 Cloth 문서는 렌더 메시와 저해상도 시뮬레이션 메시를 
 
 동일한 50체 워크로드의 초반 비교는 기존 천이 전부 활성일 때 33.29/35.90ms, 네이티브 정지와 본 모션만 썼을 때 27.22/36.79ms였다. 최종 비교에서는 옷 50개의 컴포넌트 상태가 모두 복구됐고, 로컬 가중치나 시뮬레이션 플래그가 바뀐 표본은 없었다. 가까운 원격 2개를 유지한 실행에서 네이티브 천 재준비 단계도 관측했다. 11월 30일 패키지에서 측정한 6.54ms는 이전 Win64 패키지의 전역 천 끔 결과다. 원자료는 `Saved/Validation/WholeProjectAudit_20261013/UE59RemoteCape{Baseline,Budget,FinalOff,Final0,Final2}_20261201`의 `frames.csv`, `arguments.json`, `cloth-execution-restore.json`이다.
 
+### 근거리 망토의 중복 회전 계산 제거
+
+다섯 체인은 같은 깊이에서 회전축과 각도가 같다. 한 포즈 평가에서 회전을 깊이별로 한 번씩 만들고, 각 체인의 현재 앵커를 기준으로 25개 본에 모두 적용한다. 회전 생성은 25회에서 5회로 줄었다. 기존 가중치·거리별 LOD·애니메이션 갱신 주기와 소유 캐릭터의 물리 설정을 사용한다. UE 5.9의 스킨드 Nanite 컬링 개선은 지원되는 메시에서 자동 적용된다. 5.9의 Dynamic Wind는 식생용 실험 기능이다. Godot의 공개 스프링 본도 실시간 본 축과 고정 축의 비용 차이를 다루지만, 여기서는 현재 포즈의 본 축과 앵커를 계속 사용한다. [UE 5.9 릴리스 노트](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes) · [Godot SpringBoneSimulator3D](https://docs.godotengine.org/en/4.6/classes/class_springbonesimulator3d.html)
+
+같은 D3D12 50체 근거리 장면을 변경 전후 각각 두 번 실행했다. Unreal Insights의 `ProjectJ_SkinnedCapeMotion` 호출당 평균은 1.03/1.13µs에서 0.96/0.97µs로 줄었다. 정지해서 본을 회전하지 않는 호출도 포함한다. 동시 공격 프레임 p95는 변경 전 14.34/14.21ms, 변경 후 13.88/14.66ms로 실행에 따라 달라졌다. 전체 FPS 개선은 확인되지 않았다. 네 실행의 유효 공격 표본에서 몸체 50개가 모두 LOD0이고, 소유 망토 1개는 물리를 유지했으며 원격 49개의 천은 정지했다. 물리 플래그가 재설정된 뒤 50개 모두 원래 상태로 복귀했고, 집중 천 회귀 3개가 통과했다. 원자료는 `Saved/Validation/WholeProjectAudit_20261013/UE59RemoteCapeRotation{A1,A2,B1,B2}_20261201`의 `CapeScope.csv`와 `frames.csv`다. 원본 트레이스는 중앙 `INDEX.csv`에서 원래 `Run.utrace` 경로로 찾을 수 있다.
+
 ## 스펠블레이드 원격 경량 망토 적용 · 2026-11-24
 
 `BP_Spellblade.Cloak`에 `SK_Spellblade_cloak_remote`를 연결했다. 소유 캐릭터는 기존 망토와 몸체 충돌을 사용한다. 다른 플레이어의 망토는 클라이언트에서 기존 비동기 외형 로더로 읽고 준비 전에는 원본을 표시한다. 엔진 기본 Cloth Tick 설정을 사용한다. 세 Cloth 섹션, 렌더 LOD 0의 정점 2,798개와 인덱스, 스켈레톤과 충돌 에셋을 유지했다. 물리 메시 정점은 2,534→678개다. 적용 전에 보관한 원본 망토·머리카락·치마·망토 충돌 에셋의 SHA-256을 다시 확인했다.

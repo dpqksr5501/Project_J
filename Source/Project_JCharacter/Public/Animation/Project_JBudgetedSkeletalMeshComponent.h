@@ -75,18 +75,19 @@ private:
     void RetireSharedPhysicsBounds();
     mutable Project_J::Bounds::FEntry SharedPhysicsBounds;
     bool bChangingSharedBoundsSource=false;
-	struct FCapeBone
+	static constexpr int32 CapeChainCount = 5;
+	static constexpr int32 CapeChainLength = 5;
+	struct FCapeChain
 	{
-		int32 Index;
 		int32 Anchor;
-		float Weight;
+		int32 Bones[CapeChainLength];
 	};
 	void SetSkinnedCapeWeight(float Weight);
 	bool CacheSkinnedCapeBones();
 	void ApplySkinnedCapeMotion();
 	TWeakObjectPtr<USkeletalMesh> SkinnedCapeMesh;
 	TWeakObjectPtr<UPhysicsAsset> SkinnedCapePhysics;
-	TArray<FCapeBone> SkinnedCapeBones;
+	TArray<FCapeChain> SkinnedCapeChains;
 	FVector SkinnedCapeDrag = FVector::ZeroVector;
 	double SkinnedCapeLastTime = -1.;
 	float SkinnedCapeWeight = 0.f;

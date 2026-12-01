@@ -32,26 +32,36 @@ bool UProject_JBudgetedSkeletalMeshComponent::CacheSkinnedCapeBones()
 	{
 		SkinnedCapeMesh = Mesh;
 		SkinnedCapePhysics = Physics;
-		SkinnedCapeBones.Reset();
+		SkinnedCapeChains.Reset();
 		const FReferenceSkeleton& Reference = Mesh->GetRefSkeleton();
 		// Five cape-only leaf chains shared by the supported modular rig. Do not
 		// retarget another skeleton or modify a bone used by a physics body.
-		for (int32 Chain = 0; Chain < 5; ++Chain)
+		for (int32 ChainIndex = 0; ChainIndex < CapeChainCount; ++ChainIndex)
 		{
-			const int32 Anchor = Reference.FindBoneIndex(FName(*FString::Printf(TEXT("phy_anchor_cape_%d0"), Chain)));
-			int32 Parent = Anchor;
-			for (int32 Depth = 1; Anchor != INDEX_NONE && Depth <= 5; ++Depth)
+			FCapeChain Chain;
+			Chain.Anchor = Reference.FindBoneIndex(FName(*FString::Printf(TEXT("phy_anchor_cape_%d0"), ChainIndex)));
+			if (Chain.Anchor == INDEX_NONE)
 			{
-				const FName Name(*FString::Printf(TEXT("phy_cloth_cape_%d%d"), Chain, Depth));
+				SkinnedCapeChains.Reset();
+				return false;
+			}
+			int32 Parent = Chain.Anchor;
+			for (int32 Depth = 0; Depth < CapeChainLength; ++Depth)
+			{
+				const FName Name(*FString::Printf(TEXT("phy_cloth_cape_%d%d"), ChainIndex, Depth + 1));
 				const int32 Index = Reference.FindBoneIndex(Name);
-				if (Index == INDEX_NONE || Reference.GetParentIndex(Index) != Parent || (Physics && Physics->FindBodyIndex(Name) != INDEX_NONE)) break;
-				SkinnedCapeBones.Add({Index, Anchor, .25f + .15f * Depth});
+				if (Index == INDEX_NONE || Reference.GetParentIndex(Index) != Parent || (Physics && Physics->FindBodyIndex(Name) != INDEX_NONE))
+				{
+					SkinnedCapeChains.Reset();
+					return false;
+				}
+				Chain.Bones[Depth] = Index;
 				Parent = Index;
 			}
+			SkinnedCapeChains.Add(Chain);
 		}
-		if (SkinnedCapeBones.Num() != 25) SkinnedCapeBones.Reset();
 	}
-	return !SkinnedCapeBones.IsEmpty();
+	return !SkinnedCapeChains.IsEmpty();
 }
 
 void UProject_JBudgetedSkeletalMeshComponent::ApplySkinnedCapeMotion()
@@ -75,15 +85,29 @@ void UProject_JBudgetedSkeletalMeshComponent::ApplySkinnedCapeMotion()
 	if (Degrees < .05) return;
 	const FVector Axis = AxisDegrees / Degrees;
 	const double Radians = FMath::DegreesToRadians(Degrees) * SkinnedCapeWeight;
-	auto& Pose = GetEditableComponentSpaceTransforms();
-	for (const FCapeBone& Bone : SkinnedCapeBones)
+	// Each chain uses the same rotation at a given depth. Share it while still
+	// rotating every bone about its own chain's anchor.
+	FQuat Swings[CapeChainLength];
+	for (int32 Depth = 0; Depth < CapeChainLength; ++Depth)
 	{
-		if (!Pose.IsValidIndex(Bone.Index) || !Pose.IsValidIndex(Bone.Anchor)) continue;
-		const FQuat Swing(Axis, Radians * Bone.Weight);
-		FTransform& Transform = Pose[Bone.Index];
-		const FVector Pivot = Pose[Bone.Anchor].GetTranslation();
-		Transform.SetTranslation(Pivot + Swing.RotateVector(Transform.GetTranslation() - Pivot));
-		Transform.SetRotation(Swing * Transform.GetRotation());
-		bAppliedSkinnedCapeMotion = true;
+		const float Weight = .25f + .15f * (Depth + 1);
+		Swings[Depth] = FQuat(Axis, Radians * Weight);
+	}
+
+	auto& Pose = GetEditableComponentSpaceTransforms();
+	for (const FCapeChain& Chain : SkinnedCapeChains)
+	{
+		if (!Pose.IsValidIndex(Chain.Anchor)) continue;
+		const FVector Pivot = Pose[Chain.Anchor].GetTranslation();
+		for (int32 Depth = 0; Depth < CapeChainLength; ++Depth)
+		{
+			const int32 Bone = Chain.Bones[Depth];
+			if (!Pose.IsValidIndex(Bone)) continue;
+			const FQuat& Swing = Swings[Depth];
+			FTransform& Transform = Pose[Bone];
+			Transform.SetTranslation(Pivot + Swing.RotateVector(Transform.GetTranslation() - Pivot));
+			Transform.SetRotation(Swing * Transform.GetRotation());
+			bAppliedSkinnedCapeMotion = true;
+		}
 	}
 }
