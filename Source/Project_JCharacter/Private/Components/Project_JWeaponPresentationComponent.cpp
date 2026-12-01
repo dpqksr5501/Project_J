@@ -330,14 +330,16 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 			const bool bDrawn = CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn;
 			const FName SourceSocket = bDrawn ? PresentationProfile->DrawnSocketName : PresentationProfile->SheathedSocketName;
 			const FName VisualSocket = bDrawn ? PresentationProfile->VisualDrawnSocketName : PresentationProfile->VisualSheathedSocketName;
+			const auto* Weapon = Cast<AProject_JWeaponPresentationActor>(SpawnedWeapon);
+			const bool bVariantMismatch = Weapon && Weapon->IsPresentationDrawn() != bDrawn;
 			const FProject_JResolvedWeaponAttachment Desired = ResolveAttachment(bDrawn);
 			bAttachmentRefreshRequested = false;
 			USkeletalMeshComponent* DesiredMesh = Desired.Mesh.Get();
-			if (DesiredMesh && SpawnedWeapon->GetRootComponent() &&
+			if (bVariantMismatch || (DesiredMesh && SpawnedWeapon->GetRootComponent() &&
 				(SpawnedWeapon->GetRootComponent()->GetAttachParent() != DesiredMesh ||
 					SpawnedWeapon->GetRootComponent()->GetAttachSocketName() != Desired.Socket ||
 					!SpawnedWeapon->GetRootComponent()->GetRelativeTransform().Equals(Desired.Relative) ||
-					bPrimaryContactAttachment != Desired.bPrimaryContact))
+					bPrimaryContactAttachment != Desired.bPrimaryContact)))
 			{
 				AttachWeaponToSocket(SourceSocket, VisualSocket, TEXT("Refresh"), bDrawn);
 				if (OwnerIsCurrent() && GetCurrentPresentationProfile() == PinnedProfile.Get() &&
@@ -498,18 +500,30 @@ FProject_JResolvedWeaponAttachment UProject_JWeaponPresentationComponent::Resolv
 bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSocketName, FName VisualSocketName,
 	const TCHAR* Context, bool bDrawn)
 {
-	CancelContactRecovery();
 	// Replicated combat exits and montage callbacks also run without a cosmetic
 	// world (dedicated server / teardown). Reuse the spawn admission contract
 	// before resolving sockets; absence of a weapon there is intentional.
 	if (!CanCreatePresentation()) { return false; }
 	APawn* OwnerCharacter = Cast<APawn>(GetOwner());
 	const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
-	if (auto* Weapon=Cast<AProject_JWeaponPresentationActor>(SpawnedWeapon))
+	auto* Weapon = Cast<AProject_JWeaponPresentationActor>(SpawnedWeapon);
+	const bool bPreviousDrawn = Weapon && Weapon->IsPresentationDrawn();
+	if (Weapon)
 	{
 		Weapon->SetPresentationDrawnState(bDrawn);
 		InvalidateSocketComponentCache();
 	}
+	// The requested mesh may supply a different grip. Use it for calibration,
+	// but leave the last applied visual in place if the new mount fails.
+	const auto RestoreVisualVariant = [this, Weapon, bPreviousDrawn, bDrawn]
+	{
+		if (bPreviousDrawn != bDrawn && SpawnedWeapon.Get() == Weapon && IsValid(Weapon)
+			&& !Weapon->IsActorBeingDestroyed() && Weapon->IsPresentationDrawn() == bDrawn)
+		{
+			Weapon->SetPresentationDrawnState(bPreviousDrawn);
+			InvalidateSocketComponentCache();
+		}
+	};
 	const FProject_JResolvedWeaponAttachment Attachment = ResolveAttachment(bDrawn);
 	USkeletalMeshComponent* Mesh = Attachment.Mesh.Get();
 	if (!SpawnedWeapon || !Mesh)
@@ -518,6 +532,7 @@ bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSoc
 		UE_LOG(LogProjectJWeaponPresentation, Warning,
 			TEXT("[ProjectJ][WeaponPresentation] %s failed: no presentation mesh owns source socket '%s' or visual socket '%s'. Owner=%s"),
 			Context, *SourceSocketName.ToString(), *VisualSocketName.ToString(), *GetNameSafe(OwnerCharacter));
+		RestoreVisualVariant();
 		return false;
 	}
 
@@ -528,8 +543,13 @@ bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSoc
 			*Attachment.Reason.ToString(), *GetNameSafe(OwnerCharacter), *GetNameSafe(Profile));
 	}
 	if (!SpawnedWeapon->AttachToComponent(Mesh, FAttachmentTransformRules::SnapToTargetIncludingScale, Attachment.Socket))
-	{ LogAttachmentTrace(TEXT("AttachToComponentFailed"), true, static_cast<int32>(bDrawn ? EProject_JWeaponPresentationSocket::Drawn : EProject_JWeaponPresentationSocket::Sheathed)); return false; }
+	{
+		LogAttachmentTrace(TEXT("AttachToComponentFailed"), true, static_cast<int32>(bDrawn ? EProject_JWeaponPresentationSocket::Drawn : EProject_JWeaponPresentationSocket::Sheathed));
+		RestoreVisualVariant();
+		return false;
+	}
 	SpawnedWeapon->GetRootComponent()->SetRelativeTransform(Attachment.Relative);
+	CancelContactRecovery();
 	bPrimaryContactAttachment = Attachment.bPrimaryContact;
 	bAttachmentRefreshRequested = false;
 	LogAttachmentTrace(TEXT("AttachmentResolved"), true, static_cast<int32>(bDrawn ? EProject_JWeaponPresentationSocket::Drawn : EProject_JWeaponPresentationSocket::Sheathed));
@@ -1194,8 +1214,9 @@ void UProject_JWeaponPresentationComponent::UpdateGripTargets()
 	GripTargets.PrimaryGripInSourcePose = GripTargets.SecondaryGripInSourcePose = FTransform::Identity;
 	GripTargets.PrimaryHandBoneName = NAME_None;
 	GripTargets.SecondaryGripInPrimaryHandSpace = FTransform::Identity;
+	const bool bWeaponDrawn = IsWeaponDrawn();
 	bool bHandDrivenAttachment = false;
-	if (!bIndependentMotionActive && CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn)
+	if (!bIndependentMotionActive && bWeaponDrawn)
 	{
 		const APawn* Character = Cast<APawn>(GetOwner());
 		const USceneComponent* WeaponRoot = SpawnedWeapon->GetRootComponent();
@@ -1223,7 +1244,7 @@ void UProject_JWeaponPresentationComponent::UpdateGripTargets()
 	}
 	else
 	{
-		if (CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn)
+		if (bWeaponDrawn)
 		{
 			GripTargets.PrimaryIKAlpha = GripTargets.bHasPrimaryGrip ? Motion.DefaultDrawnPrimaryIKAlpha : 0.0f;
 			GripTargets.SecondaryIKAlpha = GripTargets.bHasSecondaryGrip ? Motion.DefaultDrawnSecondaryIKAlpha : 0.0f;
@@ -1237,7 +1258,7 @@ void UProject_JWeaponPresentationComponent::UpdateGripTargets()
 
 	// Hand-contact windows are orthogonal to weapon trajectory ownership. Apply
 	// the latest surviving window after the source/Motion/default base alphas.
-	if (CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn && !TwoHandGripRequests.IsEmpty())
+	if (bWeaponDrawn && !TwoHandGripRequests.IsEmpty())
 	{
 		const FTwoHandGripRequest& Request = TwoHandGripRequests.Last();
 		GripTargets.SecondaryIKAlpha = GripTargets.bHasSecondaryGrip ? Request.SecondaryAlpha : 0.0f;
@@ -1317,10 +1338,18 @@ void UProject_JWeaponPresentationComponent::SetActiveAttackPresentation(const FG
 	UpdateTickState();
 }
 
+bool UProject_JWeaponPresentationComponent::IsWeaponDrawn() const
+{
+	if (const auto* Weapon = Cast<AProject_JWeaponPresentationActor>(SpawnedWeapon))
+	{
+		return Weapon->IsPresentationDrawn();
+	}
+	return CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn;
+}
+
 bool UProject_JWeaponPresentationComponent::GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha)
 {
-	if (!bCombatPresentationActive || !ActiveAttackPresentationTag.IsValid() ||
-		CurrentPresentationSocket != EProject_JWeaponPresentationSocket::Drawn || !SpawnedWeapon)
+	if (!bCombatPresentationActive || !ActiveAttackPresentationTag.IsValid() || !SpawnedWeapon || !IsWeaponDrawn())
 	{
 		return false;
 	}

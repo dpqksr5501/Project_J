@@ -1,5 +1,6 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Components/Project_JWeaponPresentationComponent.h"
 #include "Equipment/Project_JWeaponPresentationActor.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "Components/StaticMeshComponent.h"
@@ -11,6 +12,8 @@
 #include "Animation/Skeleton.h"
 #include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "Misc/App.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 
 namespace Project_J::WeaponPresentation
@@ -163,6 +166,50 @@ bool FProjectJWeaponSkeletalVisualTest::RunTest(const FString&)
     }
    }
    Production->Destroy();
+  }
+  if (FApp::CanEverRender() && Body)
+  {
+   // Exercise the runtime consumer. Draw and sheath deliberately use the
+   // same valid socket after repair, so attachment alone cannot signal a retry.
+   auto* Owner = World->SpawnActor<ACharacter>();
+   if (TestNotNull(TEXT("Owner for weapon mount regression"), Owner))
+   {
+    Owner->GetMesh()->SetSkeletalMesh(Body);
+    auto* Presentation = NewObject<UProject_JWeaponPresentationComponent>(Owner);
+    auto* MountProfile = NewObject<UProject_JWeaponPresentationProfile>(Presentation);
+    MountProfile->WeaponActorClass = ProductionClass;
+    MountProfile->SheathedSocketName = TEXT("root");
+    MountProfile->DrawnSocketName = TEXT("MissingWeaponMountForTest");
+    MountProfile->bPreferVisualFollowerSockets = false;
+    Presentation->OwnerPresentationProfile = MountProfile;
+    Owner->AddInstanceComponent(Presentation);
+    Presentation->RegisterComponent();
+    Presentation->RefreshPresentation();
+    auto* Mounted = Cast<AProject_JWeaponPresentationActor>(Presentation->GetSpawnedWeapon());
+    if (TestNotNull(TEXT("Runtime consumer creates the production actor"), Mounted))
+    {
+     const auto* Root = Mounted->GetRootComponent();
+     const auto HasBlade = [Mounted](const USkeletalMesh* Asset)
+     {
+      return Mounted->GetVisualMeshes().ContainsByPredicate([Asset](const UMeshComponent* Visual)
+      {
+       const auto* Mesh = Cast<USkeletalMeshComponent>(Visual);
+       return Mesh && Mesh->ComponentHasTag(TEXT("Blade")) && Mesh->GetSkeletalMeshAsset() == Asset;
+      });
+     };
+     TestTrue(TEXT("Fixture starts with a sheathed blade on its root socket"),
+      Root->GetAttachParent() == Owner->GetMesh() && Root->GetAttachSocketName() == MountProfile->SheathedSocketName && HasBlade(Sheathed));
+     AddExpectedMessagePlain(TEXT("Draw failed: no presentation mesh owns source socket 'MissingWeaponMountForTest'"),
+      ELogVerbosity::Warning);
+     Presentation->AttachWeaponToDrawnSocket();
+     TestTrue(TEXT("Invalid draw retains the sheathed blade at its existing mount"),
+      Root->GetAttachParent() == Owner->GetMesh() && Root->GetAttachSocketName() == MountProfile->SheathedSocketName && HasBlade(Sheathed));
+     MountProfile->DrawnSocketName = MountProfile->SheathedSocketName;
+     Presentation->RefreshPresentation();
+     TestTrue(TEXT("A successful refresh applies the requested drawn blade without recreating the actor"),
+      Presentation->GetSpawnedWeapon() == Mounted && Root->GetAttachParent() == Owner->GetMesh() && HasBlade(Drawn));
+    }
+   }
   }
  }
  World->DestroyWorld(false);GEngine->DestroyWorldContext(World);

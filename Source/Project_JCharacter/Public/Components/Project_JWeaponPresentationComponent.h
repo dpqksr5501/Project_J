@@ -281,6 +281,7 @@ private:
 	void UpdateContactRecovery(double NowSeconds);
 	void CancelContactRecovery();
 	void RefreshAttackMotion();
+	bool IsWeaponDrawn() const;
 	bool GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha);
 	void UpdateGripTargets();
 	bool FindWeaponSocketTransform(FName SocketName, FTransform& OutWorldTransform) const;

@@ -44,6 +44,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Weapon Presentation")
 	TArray<UMeshComponent*> GetVisualMeshes() const;
 
+	bool IsPresentationDrawn() const { return bPresentationDrawn; }
 	void SetPresentationDrawnState(bool bDrawn);
 	virtual void OnConstruction(const FTransform& Transform) override;
 
