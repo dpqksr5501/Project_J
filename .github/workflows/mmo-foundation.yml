@@ -52,6 +52,11 @@ jobs:
       - name: Portable Unreal runner paths
         shell: pwsh
         run: ./Scripts/Tests/Test-ContinuationEnginePaths.ps1
+      - name: Asset validation and Cook admission regressions
+        shell: pwsh
+        run: |
+          & ./Scripts/Tests/Test-AssetValidationWrapper.ps1
+          & ./Scripts/Tests/Test-CookValidationAdmission.ps1
       - name: Backend migrations and transactional regressions
         shell: pwsh
         run: |
