@@ -3,6 +3,8 @@
 이 폴더는 제품 실행 경로가 아니라 검증과 당시 기록의 생성 근거를 보존한다. 파일 수·장부 생성 성공을 전체 소스/에셋 정밀 검토 완료로 해석하지 않는다.
 
 - 재검증: `Run-ContinuationBuild.ps1`은 direct UBT를 사용한다. `Run-ContinuationTests.ps1`과 에셋/입력/레벨/notify 검증기는 고유 run 이름과 해당 read/verify 스크립트를 함께 사용한다. `Run-AssetArchitectureValidation.ps1`의 Reload는 `Verify-AssetArchitecture.py`를 호출하고 Cook는 명시한 에셋 경계를 검증한다.
+
+빌드와 자동화 러너는 `-EngineRoot`, `PROJECT_J_ENGINE_ROOT`, `%ProgramFiles%/Epic Games/UE_5.9` 순서로 엔진을 찾는다. 설치 위치가 달라도 저장소 설정을 수정할 필요가 없다. PowerShell에서 `./Scripts/Tests/Test-ContinuationEnginePaths.ps1`을 실행하면 임시 파일만으로 두 실행 파일의 경로 선택과 설치 누락 오류를 확인할 수 있다. 실제 빌드와 런타임 테스트는 사용하는 엔진을 설치한 환경에서 실행한다.
 - 비교·분석: 재사용하는 Analyze/Compare/Export/Summarize와 Game/패키지/버전 capture는 기존 측정 근거를 분석하기 위해 보존한다. 아래에 퇴역을 명시한 고정 세션 생성기는 제외한다. CPU/GPU 문제 해결 완료를 뜻하지 않으며, 보류한 성능 실험을 자동으로 재개하지 않는다. 과거 `Run-BalancedCPU.ps1`의 RA13 binary 복원을 최신본에 적용하지 않는다.
 - 근거 재사용: `Publish-ContinuationEvidence.py`는 제한된 근거의 사본·지문을 게시하고, `Verify-HistoricalComparison.py`는 보존한 과거 비교 입력을 확인한다. `Capture-CA14To16Verification.py`는 실행 이름을 인자로 받는 통합 체크포인트 검증기다. 서로 다른 보존·재검증 역할이 있어 유지한다. 기존 결과를 현재 상태의 합격 근거로 자동 승격하거나 과거 해시를 덮어쓰지 않는다.
 

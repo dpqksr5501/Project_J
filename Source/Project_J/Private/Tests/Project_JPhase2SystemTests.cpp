@@ -253,6 +253,22 @@ bool FProjectJPhase2DungeonFlowTest::RunTest(const FString&)
 		Dungeon->TryIssueReconnectTicket(CharA, 351.0, Redispatched) && Redispatched.Nonce == ReconnectTicket.Nonce);
 	TestTrue(TEXT("Reconnect ticket verifies cleanly"), Dungeon->VerifyAndConsumeJoinTicket(ReconnectTicket, 355.0));
 
+	TestTrue(TEXT("A subsequent disconnect starts a new grace interval"), Dungeon->RecordDisconnectInDungeon(CharA, 400.0));
+	const double GraceExpiry = 400.0 + UProject_JDungeonInstanceSubsystem::DisconnectGraceSeconds;
+	FProject_JDungeonJoinTicket ShortLivedTicket;
+	TestTrue(TEXT("Reconnect is allowed just before the grace deadline"),
+		Dungeon->TryIssueReconnectTicket(CharA, GraceExpiry - 0.25, ShortLivedTicket));
+	TestEqual(TEXT("A late ticket cannot outlive the disconnect grace interval"), ShortLivedTicket.ExpiresAtSeconds, GraceExpiry);
+	TestTrue(TEXT("A duplicate disconnect notification is harmless"), Dungeon->RecordDisconnectInDungeon(CharA, GraceExpiry - 0.125));
+	TestTrue(TEXT("The late ticket can enter before expiry"), Dungeon->CanAdmitJoinTicket(ShortLivedTicket, GraceExpiry - 0.125));
+	TestFalse(TEXT("Ticket reissue is denied at the exact deadline"), Dungeon->TryIssueReconnectTicket(CharA, GraceExpiry, Redispatched));
+	TestFalse(TEXT("Admission rejects a signed pending ticket at the exact deadline"),
+		Dungeon->VerifyAndConsumeJoinTicket(ShortLivedTicket, GraceExpiry));
+	Dungeon->PruneExpiredState(GraceExpiry);
+	TestFalse(TEXT("Post-expiry pruning cannot reopen the grace interval"),
+		Dungeon->TryIssueReconnectTicket(CharA, GraceExpiry + 0.125, Redispatched));
+	TestFalse(TEXT("Post-expiry admission remains closed"), Dungeon->CanAdmitJoinTicket(ShortLivedTicket, GraceExpiry + 0.125));
+
 	// Idempotent clear reward claim.
 	TestTrue(TEXT("First clear reward claim succeeds"), Dungeon->ClaimDungeonClearReward(InstanceId, CharA));
 	TestFalse(TEXT("Duplicate clear reward claim rejected"), Dungeon->ClaimDungeonClearReward(InstanceId, CharA));

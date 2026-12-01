@@ -267,6 +267,13 @@ bool UProject_JModularMeshComponent::IsClothNativeObservationCurrent() const
     return true;
 }
 
+bool UProject_JModularMeshComponent::ShouldRunClothTick() const
+{
+    // A disabled modular garment has no work for either native tick. The
+    // normal engine registration path still handles reactivation and LOD.
+    return !bDisableClothSimulation && Super::ShouldRunClothTick();
+}
+
 void UProject_JModularMeshComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
@@ -274,7 +281,8 @@ void UProject_JModularMeshComponent::TickComponent(float DeltaTime, ELevelTick T
     // its normal engine behavior and is never treated as completion evidence.
     if (!IsInGameThread()) return;
     ResetClothNativeObservation();
-    if (!IsClothExecutionObservationEnabled() || TickType != LEVELTICK_All || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0
+    if (GetClothingSimulationInstances().IsEmpty() || !IsClothExecutionObservationEnabled()
+        || TickType != LEVELTICK_All || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0
         || !IsClothNativeObservationEligible() || !ClothTickFunction.IsCompletionHandleValid()
         || !ClothEndTickFunction.IsCompletionHandleValid()) return;
     // The primary tick has not returned yet, so its native dependents cannot
@@ -333,8 +341,19 @@ void UProject_JModularMeshComponent::ReleaseClothExecutionLease()
 
 void UProject_JModularMeshComponent::SetClothExecutionBudgetAllowed(bool bAllowed)
 {
+	bHasClothExecutionOverride = true;
 	ReleaseClothExecutionLease();
 	bAllowClothExecutionBudget = bAllowed;
+}
+
+bool UProject_JModularMeshComponent::CanUseClothExecutionBudget(bool bBudgetRemoteVariants) const
+{
+	// The authored remote slot explicitly selects the cosmetic mesh for other
+	// players. Keep fallback/original meshes and later explicit opt-outs outside
+	// the automatic policy. Proxy installation already validates role and identity.
+	return bAllowClothExecutionBudget || (bBudgetRemoteVariants && !bHasClothExecutionOverride &&
+		AuthoredPresentationMesh && !RemotePresentationMesh.IsNull() &&
+		GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get());
 }
 
 void UProject_JModularMeshComponent::SetComponentTickEnabled(bool bEnabled)

@@ -22,10 +22,12 @@ public:
 	void SetClothExecutionBudgetAllowed(bool bAllowed);
 	UFUNCTION(BlueprintPure, Category="ModularMesh|Cloth")
 	bool IsClothExecutionBudgetAllowed() const { return bAllowClothExecutionBudget; }
+	bool CanUseClothExecutionBudget(bool bBudgetRemoteVariants) const;
 	virtual void SetSkeletalMesh(USkeletalMesh* NewMesh, bool bReinitPose = true) override;
 	void RefreshRemotePresentationMesh();
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual bool ShouldRunClothTick() const override;
 
 	/** Default-off native pipeline observation; never changes tick/solver/quality settings. */
 	static bool IsClothExecutionObservationEnabled();
@@ -87,6 +89,7 @@ private:
 	UPROPERTY(EditDefaultsOnly, BlueprintGetter=IsClothExecutionBudgetAllowed, BlueprintSetter=SetClothExecutionBudgetAllowed,
 		Category="ModularMesh|Cloth", meta=(AllowPrivateAccess="true"))
 	bool bAllowClothExecutionBudget = false;
+	bool bHasClothExecutionOverride = false;
 	void ReleaseClothExecutionLease();
 	void RefreshAttachParentPose();
 	void RefreshSharedPoseTick();

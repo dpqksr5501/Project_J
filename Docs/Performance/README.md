@@ -6,6 +6,28 @@ Iris 필드 40인·던전 24인 완주와 별도 24인 Iris/Generic 대조는 [�
 
 200인 필드 보스의 목표와 현재 판정, 다음 서버 측정은 [독립 기술 감사 후속 현황](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#200인에서-확인한-사실)을 기준으로 읽는다. 아래 결과는 화면 표시, 서버 실접속, 타격과 틱을 각 실행 조건에 따라 기록한다.
 
+## 스펠블레이드 원격 망토의 본 기반 경량 모션 · 2026-12-01
+
+원격 전용 망토가 로드되고 기존 외형과 공용 스켈레톤을 쓸 때, 예산 밖 망토는 네이티브 천 가중치를 0으로 내린다. 현재 프레임의 네이티브 천 작업과 완료 틱이 모두 끝나면 컴포넌트의 시뮬레이션과 천 틱을 비활성화한다. 일반 `SuspendClothingSimulation()` 경로는 멈춰 있는 천의 기준 본이 움직일 때를 위해 여전히 컨텍스트를 갱신하고 위치를 복사한다. 경량 경로에서는 다섯 망토 본 체인에 이동 속도를 바탕으로 완만한 흔들림을 적용한다. 옷 끝에 가까울수록 흔들림이 커지며, 정지하면 제자리로 돌아온다. 망토를 다시 계산할 때는 네이티브 천의 완료를 확인한 뒤 기존 가중치로 돌아간다. [천 실행 상태](../../Source/Project_JCharacter/Private/Components/Project_JAnimationUpdateCoordinatorComponent.Cloth.cpp) · [본 기반 흔들림](../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.Cloth.cpp)
+
+소유한 캐릭터와 관전 카메라가 따라가는 대상은 기존 천 품질을 유지한다. 경량 모션은 메시 섹션에서 실제로 쓰는 망토 본과 호환되는 리더 포즈를 확인한 경우에 자동 적용한다. 경량 상태에서는 몸체 충돌이나 망토 자체의 충돌을 계산하지 않는다. 일반 Effects 품질 0~3은 호환 원격 망토에 경량 모션을 사용하고 Cinematic 품질은 이전 네이티브 정책을 적용한다. `ProjectJ.ClothBudget.MaxFullRemoteParts`를 늘리면 가까운 원격 캐릭터에도 네이티브 천의 예산을 줄 수 있다. [품질 설정](../../Config/DefaultScalability.ini)
+
+망토의 물리·본 모션 선택, 화면 크기에 따른 메시 LOD, 뷰 거리와 중요도에 따른 애니메이션 예산은 각각 기존 런타임 경로에서 처리한다. 50체 밀집 비교의 경량화 구간 194표본에서 몸체 50개는 모두 LOD0이었다. 따라서 이 구간의 이득은 몸체 LOD를 낮춘 데서 생기지 않았다. 다른 의상과 머리카락은 연결된 에셋과 각 보조 물리 설정을 사용한다. [플레이어 로코모션과 LOD](../Animation/Architecture/Player_Locomotion_Architecture.md)
+
+Epic의 Cloth 문서는 렌더 메시와 저해상도 시뮬레이션 메시를 분리하는 기존 구성을 설명한다. AnimDynamics의 가벼운 본 기반 표현, Ubisoft의 천 계산 경로와 원거리 비용 자료, 본으로 표면 변형을 근사하는 스키닝 연구를 참고해 런타임에 이미 존재하는 본을 재사용했다. [Epic Panel Cloth](https://dev.epicgames.com/documentation/unreal-engine/panel-cloth-editor-overview) · [Epic AnimDynamics](https://dev.epicgames.com/documentation/en-us/unreal-engine/animdynamics?application_version=4.27) · [Ubisoft GDC 발표](https://media.gdcvault.com/gdc2015/presentations/Vaisse_Alexis_Ubisoft%20Cloth%20Simulation.pdf) · [Le와 Deng의 스키닝 연구](https://graphics.cs.uh.edu/wp-content/papers/2012/2012_SA_SSDR_preprint.pdf)
+
+같은 PC의 Iris 루프백 6연결에서 Effects 2의 일반 설정으로 공격 피해 6건과 정상 접속 종료를 확인했다. 렌더 클라이언트의 타격 전후 전체 1,025표본에서 소유 망토의 네이티브 천은 활성 1개, 원격 망토는 비활성 5개였다. 원격 5개에 경량 모션이 실제 적용된 프레임은 176개였다. 정지한 망토는 중립 포즈로 수렴한다. 공격 구간 프레임 중앙값/p95는 4.47/5.57ms였다. 원자료는 `Saved/Validation/Continuation_20261014/UE59RemoteCape_DefaultLoopback6_20261201`의 `verification.json`과 `Rendered/frames.csv`다.
+
+같은 최종 Editor 바이너리로 1280×720 D3D12, 50체 Dense/Strafe, UAF 3을 실행했다. 일반 연결에서 쓰는 원격 메시 교체는 위 루프백에서 확인했고, 이 렌더링 비교는 한 프로세스의 원격 역할 49개에 시험용으로 정지와 본 모션을 허용한다. 동시 공격 2.0~4.4초에서 캐릭터 50개와 몽타주 50개가 잡힌 프레임을 집계하고 캡처 요청 프레임을 뺐다.
+
+| 50체 조건 | 중앙값 | p95 | 표본 | 네이티브 천 계산 |
+| --- | ---: | ---: | ---: | ---: |
+| 전역 천 끔 | 8.79ms | 9.84ms | 270 | 0개 |
+| 원격 본 모션, 소유 천 유지 | 12.14ms | 13.95ms | 194 | 소유 1개 |
+| 가까운 원격 천 2개 유지 | 19.76ms | 23.58ms | 119 | 소유 1개와 원격 2개 |
+
+동일한 50체 워크로드의 초반 비교는 기존 천이 전부 활성일 때 33.29/35.90ms, 네이티브 정지와 본 모션만 썼을 때 27.22/36.79ms였다. 최종 비교에서는 옷 50개의 컴포넌트 상태가 모두 복구됐고, 로컬 가중치나 시뮬레이션 플래그가 바뀐 표본은 없었다. 가까운 원격 2개를 유지한 실행에서 네이티브 천 재준비 단계도 관측했다. 11월 30일 패키지에서 측정한 6.54ms는 이전 Win64 패키지의 전역 천 끔 결과다. 원자료는 `Saved/Validation/WholeProjectAudit_20261013/UE59RemoteCape{Baseline,Budget,FinalOff,Final0,Final2}_20261201`의 `frames.csv`, `arguments.json`, `cloth-execution-restore.json`이다.
+
 ## 스펠블레이드 원격 경량 망토 적용 · 2026-11-24
 
 `BP_Spellblade.Cloak`에 `SK_Spellblade_cloak_remote`를 연결했다. 소유 캐릭터는 기존 망토와 몸체 충돌을 사용한다. 다른 플레이어의 망토는 클라이언트에서 기존 비동기 외형 로더로 읽고 준비 전에는 원본을 표시한다. 엔진 기본 Cloth Tick 설정을 사용한다. 세 Cloth 섹션, 렌더 LOD 0의 정점 2,798개와 인덱스, 스켈레톤과 충돌 에셋을 유지했다. 물리 메시 정점은 2,534→678개다. 적용 전에 보관한 원본 망토·머리카락·치마·망토 충돌 에셋의 SHA-256을 다시 확인했다.

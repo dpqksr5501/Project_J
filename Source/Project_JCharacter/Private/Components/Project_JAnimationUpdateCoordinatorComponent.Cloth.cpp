@@ -10,6 +10,7 @@
 #include "ChaosCloth/ChaosClothConfig.h"
 #include "ChaosCloth/ChaosClothingSimulationInteractor.h"
 #include "HAL/IConsoleManager.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 
 namespace
 {
@@ -22,6 +23,10 @@ TAutoConsoleVariable<int32> ClothExecutionVertices(TEXT("ProjectJ.ClothBudget.Ex
 
 TAutoConsoleVariable<int32> PauseOptInRemoteCloth(TEXT("ProjectJ.ClothBudget.PauseOptInRemote"), 0,
     TEXT("Park opted-in non-local cosmetic cloth with the native fade and drain path. Protected viewpoints and unmanaged garments keep simulation."),
+    ECVF_Scalability);
+
+TAutoConsoleVariable<int32> BudgetRemoteVariants(TEXT("ProjectJ.ClothBudget.ParkRemoteVariants"), 0,
+    TEXT("Keep cloth for the nearest quality grants and fade other eligible remote presentation garments to skinned motion."),
     ECVF_Scalability);
 
 bool HasValidConfig(const UClothingAssetCommon* Asset)
@@ -86,6 +91,14 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Bind(UProject_JM
         Vertices+=LargestLOD;
     }
     MaxLODPhysicsVertices=bKnownCost?TOptional<int64>(Vertices):TOptional<int64>();
+    const USkeletalMesh* const SkinnedMesh=Component->GetSkeletalMeshAsset();
+    const auto* RenderData=SkinnedMesh->GetResourceForRendering();
+    const int32 MiddleCape=SkinnedMesh->GetRefSkeleton().FindBoneIndex(TEXT("phy_cloth_cape_23"));
+    auto* Leader=Cast<UProject_JBudgetedSkeletalMeshComponent>(Component->LeaderPoseComponent.Get());
+    bSupportsSkinnedCapeMotion=Leader && Leader->CacheSkinnedCapeBones() && MiddleCape!=INDEX_NONE &&
+        RenderData && !RenderData->LODRenderData.IsEmpty() &&
+        RenderData->LODRenderData[0].RenderSections.ContainsByPredicate([MiddleCape](const FSkelMeshRenderSection& Section)
+        { return Section.BoneMap.Contains(MiddleCape); });
     Mesh=Component; Asset=Component->GetSkeletalMeshAsset(); Bindings=MoveTemp(NewBindings); bReduced=false;
     return true;
 }
@@ -199,6 +212,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreClothBudget()
 {
     for(auto& Entry:ClothMeshes) Entry.Restore(this);
     ClothMeshes.Reset(); ClothDowngradeSince=-1;
+    if(auto* Source=Cast<UProject_JBudgetedSkeletalMeshComponent>(VisualSource.Get())) Source->SetSkinnedCapeWeight(0.f);
 }
 void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_JBudgetedSkeletalMeshComponent* Source,bool bLocal,float DeltaTime)
 {
@@ -232,7 +246,12 @@ bool UProject_JAnimationUpdateCoordinatorComponent::IsOptionalClothParkingEnable
 
 bool UProject_JAnimationUpdateCoordinatorComponent::IsClothExecutionPolicyEnabled()
 {
-    return IsOptionalClothParkingEnabled() || GetClothExecutionVertexCap() > 0;
+    return IsOptionalClothParkingEnabled() || IsRemoteVariantClothBudgetEnabled() || GetClothExecutionVertexCap() > 0;
+}
+
+bool UProject_JAnimationUpdateCoordinatorComponent::IsRemoteVariantClothBudgetEnabled()
+{
+    return BudgetRemoteVariants.GetValueOnGameThread() != 0;
 }
 
 bool UProject_JAnimationUpdateCoordinatorComponent::IsClothExecutionSource(const USkeletalMeshComponent* Source) const
@@ -247,11 +266,12 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::CanOwnCurrentExe
     static const IConsoleVariable* ClothEnabled=IConsoleManager::Get().FindConsoleVariable(TEXT("p.ClothPhysics"));
     static const IConsoleVariable* InTickWait=IConsoleManager::Get().FindConsoleVariable(TEXT("p.ClothPhysics.WaitForParallelClothTask"));
     return !Part->IsBeingDestroyed() && IsValid(Part->GetOwner()) && !Part->GetOwner()->IsActorBeingDestroyed() &&
-        Part->IsClothExecutionBudgetAllowed() && !bExecutionDeclined &&
+        Part->CanUseClothExecutionBudget(IsRemoteVariantClothBudgetEnabled() && bSupportsSkinnedCapeMotion) && !bExecutionDeclined &&
         MaxLODPhysicsVertices.IsSet() && MaxLODPhysicsVertices.GetValue()>0 && Part->LeaderPoseComponent.IsValid() &&
-        Part->LeaderPoseComponent->GetOwner()==Part->GetOwner() && !Part->IsSimulatingPhysics() &&
+        Part->LeaderPoseComponent->GetOwner()==Part->GetOwner() &&
+        !Part->LeaderPoseComponent->IsSimulatingPhysics() && !Part->IsSimulatingPhysics() &&
         Part->bAllowClothQualityBudget && !Part->ComponentTags.Contains(TEXT("NoVisualBudget")) &&
-        !Part->bDisableClothSimulation && !Part->IsClothBoundToLeaderComponent() && Part->GetAllowClothActors() &&
+        (!Part->bDisableClothSimulation || bLastDisabled) && !Part->IsClothBoundToLeaderComponent() && Part->GetAllowClothActors() &&
         Part->IsComponentTickEnabled() && !Part->bWaitForParallelClothTask &&
         !Part->PrimaryComponentTick.bRunOnAnyThread && !Part->PrimaryComponentTick.bDispatchManually &&
         Part->PrimaryComponentTick.TickInterval==0 && ClothEnabled && ClothEnabled->GetInt()!=0 &&
@@ -261,12 +281,13 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::CanOwnCurrentExe
 bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::HasOwnedExecutionValues() const
 {
     const auto* Part=Mesh.Get();
-    return Part && Part->ClothBlendWeight==LastBlend && Part->IsClothingSimulationSuspended()==bLastSuspended;
+    return Part && Part->ClothBlendWeight==LastBlend && Part->IsClothingSimulationSuspended()==bLastSuspended &&
+        Part->bDisableClothSimulation==bLastDisabled;
 }
 
 void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::ReleaseExecution(bool bDecline)
 {
-    // These two controls live on the component, independently of asset/interactor
+    // These controls live on the component, independently of asset/interactor
     // configuration. Restore only our unchanged last writes on that same component.
     // In particular, never Apply(old garment defaults) to a replacement simulator.
     if(bExecutionOwned)
@@ -274,6 +295,11 @@ void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::ReleaseExecution
         if(auto* Part=Mesh.Get())
         {
             if(Part->ClothBlendWeight==LastBlend) Part->ClothBlendWeight=SavedBlend;
+            if(bLastDisabled && Part->bDisableClothSimulation)
+            {
+                Part->bDisableClothSimulation=false;
+                Part->ForceClothNextUpdateTeleportAndReset();
+            }
             if(Part->IsClothingSimulationSuspended()==bLastSuspended && bLastSuspended!=bSavedSuspended)
             {
                 if(bSavedSuspended) Part->SuspendClothingSimulation();
@@ -281,7 +307,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::ReleaseExecution
             }
         }
     }
-    bExecutionOwned=bExecutionReserved=bExecutionReleaseRequested=false;
+    bExecutionOwned=bExecutionReserved=bExecutionReleaseRequested=bLastDisabled=false;
     bExecutionDeclined|=bDecline;
     bExecutionDesired=true; bExecutionMayResume=false; bExecutionProtected=true;
     Execution=EClothExecution::Active; ExecutionAlpha=1.f;
@@ -297,6 +323,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::ReleaseClothExecution(UProje
         Entry.ReleaseExecution();
         Entry.bExecutionDeclined=false; // Explicit exclusive-ownership handoff/rebind boundary.
     }
+    if(auto* Source=Cast<UProject_JBudgetedSkeletalMeshComponent>(VisualSource.Get())) Source->SetSkinnedCapeWeight(0.f);
 }
 
 FProjectJClothExecutionDemand UProject_JAnimationUpdateCoordinatorComponent::PrepareClothExecutionDemand(bool bEnabled,bool bProtected)
@@ -401,13 +428,16 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothExecution(UProje
     if(!IsClothExecutionPolicyEnabled())
     {
         for(auto& Entry:ClothMeshes) if(Entry.bExecutionOwned) Entry.ReleaseExecution();
+        Source->SetSkinnedCapeWeight(0.f);
         return;
     }
     const bool bEnabled=Source->bAllowProjectBudget;
+    const bool bRemoteVariantBudget=IsRemoteVariantClothBudgetEnabled();
     const bool bProtected=ProjectJ::Animation::IsClothExecutionProtected(Cast<APawn>(GetOwner())) ||
-        (!IsOptionalClothParkingEnabled() && Source->HasFullClothQualityGrant());
+        (!IsOptionalClothParkingEnabled() && !bRemoteVariantBudget && Source->HasFullClothQualityGrant());
     const uint64 PreviousFrame=GFrameCounter>0?GFrameCounter-1:MAX_uint64;
     const float Step=FMath::IsFinite(DeltaTime) && DeltaTime>0?FMath::Min(DeltaTime/.2f,1.f):0.f;
+    float SkinnedCapeWeight=0.f;
     for(auto& Entry:ClothMeshes)
     {
         if(!Entry.bExecutionOwned) continue;
@@ -421,11 +451,29 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothExecution(UProje
         const bool bWanted=Entry.bExecutionDesired || Entry.bExecutionProtected;
         if(Entry.Execution==EClothExecution::Parked)
         {
-            if(bWanted && Entry.bExecutionMayResume && !Entry.DrainTickCompletion.IsValid() && !Entry.DrainEndCompletion.IsValid())
+            if(bRemoteVariantBudget && Entry.bSupportsSkinnedCapeMotion) SkinnedCapeWeight=1.f;
+            const bool bDrained=!Entry.DrainTickCompletion.IsValid() && !Entry.DrainEndCompletion.IsValid();
+            if(bWanted && Entry.bExecutionMayResume && bDrained)
             {
+                if(Entry.bLastDisabled) Part->bDisableClothSimulation=false;
                 Part->ResumeClothingSimulation(); Part->ForceClothNextUpdateTeleportAndReset();
-                Entry.bLastSuspended=false; Entry.ResumeFrame=GFrameCounter;
+                Entry.bLastSuspended=Entry.bLastDisabled=false; Entry.ResumeFrame=GFrameCounter;
                 Entry.Execution=EClothExecution::Warming;
+            }
+            else if(bDrained && bRemoteVariantBudget && Entry.bSupportsSkinnedCapeMotion && !Entry.bLastDisabled)
+            {
+                // Suspension still refreshes the native cloth context and copies simulated
+                // positions. After both native tasks drain, use the engine's disabled path
+                // to bypass those copies while retaining the simulator for a later warm-up.
+                Part->bDisableClothSimulation=true;
+                Part->ResumeClothingSimulation();
+                Entry.bLastDisabled=true; Entry.bLastSuspended=false;
+            }
+            else if(bDrained && !bRemoteVariantBudget && Entry.bLastDisabled)
+            {
+                Part->SuspendClothingSimulation();
+                Part->bDisableClothSimulation=false;
+                Entry.bLastDisabled=false; Entry.bLastSuspended=true;
             }
             continue;
         }
@@ -433,7 +481,11 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothExecution(UProje
         {
             if(PreviousFrame!=MAX_uint64 && PreviousFrame>=Entry.ResumeFrame && Part->HasQualifiedClothNativeFrame(PreviousFrame))
                 Entry.Execution=bWanted?EClothExecution::FadeIn:EClothExecution::FadeOut;
-            else continue; // No elapsed-time substitute for a positive native pipeline.
+            else
+            {
+                if(bRemoteVariantBudget && Entry.bSupportsSkinnedCapeMotion) SkinnedCapeWeight=1.f;
+                continue; // No elapsed-time substitute for a positive native pipeline.
+            }
         }
         if(bWanted && Entry.Execution==EClothExecution::FadeOut) Entry.Execution=EClothExecution::FadeIn;
         if(!bWanted && (Entry.Execution==EClothExecution::Active || Entry.Execution==EClothExecution::FadeIn))
@@ -447,6 +499,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothExecution(UProje
             Entry.ExecutionAlpha=FMath::Max(0.f,Entry.ExecutionAlpha-Step);
         Entry.LastBlend=Entry.SavedBlend*Entry.ExecutionAlpha;
         Part->ClothBlendWeight=Entry.LastBlend;
+        if(bRemoteVariantBudget && Entry.bSupportsSkinnedCapeMotion) SkinnedCapeWeight=FMath::Max(SkinnedCapeWeight,1.f-Entry.ExecutionAlpha);
         if(Entry.Execution==EClothExecution::FadeOut && Entry.ExecutionAlpha==0.f &&
             Part->HasQualifiedClothNativeFrame(PreviousFrame) &&
             Part->PrimaryComponentTick.GetPrerequisites().ContainsByPredicate([this](const FTickPrerequisite& Prerequisite)
@@ -464,4 +517,5 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothExecution(UProje
             }
         }
     }
+    Source->SetSkinnedCapeWeight(SkinnedCapeWeight);
 }

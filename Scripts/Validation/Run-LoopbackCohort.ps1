@@ -65,7 +65,7 @@ if ($OwnerOnlyPeers -and (!$BossCombat -or !$LegacyReplication)) { throw 'OwnerO
 if ($RenderedClient -and (!$BossCombat -or $Clients -lt 2 -or $OwnerOnlyPeers)) { throw 'RenderedClient requires at least two boss owners with peer visibility.' }
 $clothExperiment = $PSBoundParameters.ContainsKey('ClothVertexCap')
 if ($VerifyRemoteCloak -and (!$RenderedClient -or $CloakHz -or $RenderedClothProbe -or $clothExperiment)) {
-    throw 'VerifyRemoteCloak requires a rendered client with the default cloth settings.'
+    throw 'VerifyRemoteCloak requires a separate rendered client for the native cloth baseline.'
 }
 if ($CloakHz -and (!$RenderedClient -or $RenderedClothProbe -or $clothExperiment)) { throw 'CloakHz requires a separate rendered client with ordinary cloth quality.' }
 if ($clothExperiment -and !$RenderedClient) { throw 'ClothVertexCap requires RenderedClient.' }
@@ -233,6 +233,9 @@ if ($RenderedClient) {
     $commands = 't.MaxFPS 0,r.VSync 0'
     if ($PSBoundParameters.ContainsKey('RenderedEffectsQuality')) {
         $commands += ",sg.EffectsQuality $RenderedEffectsQuality,sg.EffectsQuality"
+    }
+    if ($VerifyRemoteCloak -or $CloakHz -or $RenderedClothProbe -or $clothExperiment) {
+        $commands += ',ProjectJ.ClothBudget.ParkRemoteVariants 0'
     }
     $renderArgs = @("127.0.0.1:$Port", '-game', '-DisablePython', '-d3d12', '-RenderOffscreen', '-windowed',
         '-ForceRes', '-ResX=1280', '-ResY=720', '-SaveToUserDir', '-Seconds=145', "-ProjectJCohortRenderedOutput=$report/Rendered")

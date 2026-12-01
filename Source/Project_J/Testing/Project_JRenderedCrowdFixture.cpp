@@ -464,7 +464,8 @@ void UProject_JRenderedCrowdFixture::RestoreClothExecutionOverrides()
 			Part->SetClothExecutionBudgetAllowed(Original.bAllowed);
 			++Restored;
 			Mismatches+=Part->IsClothExecutionBudgetAllowed()!=Original.bAllowed ||
-				Part->ClothBlendWeight!=Original.Blend || Part->IsClothingSimulationSuspended()!=Original.bSuspended;
+				Part->ClothBlendWeight!=Original.Blend || Part->IsClothingSimulationSuspended()!=Original.bSuspended ||
+				Part->bDisableClothSimulation!=Original.bDisabled;
 		}
 		else ++Missing;
 	}
@@ -482,6 +483,7 @@ void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerChar
 			Original.Mesh=Part; Original.Blend=Part->ClothBlendWeight;
 			Original.bAllowed=Part->IsClothExecutionBudgetAllowed();
 			Original.bSuspended=Part->IsClothingSimulationSuspended(); Original.bLocal=bWithLocalPlayer && Index==0;
+			Original.bDisabled=Part->bDisableClothSimulation;
 			ClothExecutionOriginals.Add(Original);
 			Part->SetClothExecutionBudgetAllowed(true); // Transient fixture opt-in in both OFF/ON arms.
 		}
@@ -583,6 +585,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 UnknownClothCostParts=0,QualifiedClothNativeFrames=0;
 	FProjectJClothExecutionStats ClothExecutionStats;
 	int32 ClothExecutionOptedIn=0,ClothExecutionSuspended=0,LocalClothAuthoringMismatches=0;
+	int32 SkinnedCapeMotionActors=0,LocalSkinnedCapeMotion=0;
 	if(bClothExecutionExperiment) for(const auto& Original:ClothExecutionOriginals)
 	{
 		const auto* Part=Original.Mesh.Get();
@@ -590,9 +593,10 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		ClothExecutionOptedIn+=Part->IsClothExecutionBudgetAllowed();
 		ClothExecutionSuspended+=Part->IsClothingSimulationSuspended();
 		if(Original.bLocal && (!FMath::IsNearlyEqual(Part->ClothBlendWeight,Original.Blend) ||
-			Part->IsClothingSimulationSuspended()!=Original.bSuspended)) ++LocalClothAuthoringMismatches;
+			Part->IsClothingSimulationSuspended()!=Original.bSuspended || Part->bDisableClothSimulation!=Original.bDisabled))
+			++LocalClothAuthoringMismatches;
 	}
-	if(LocalClothAuthoringMismatches) { Finish(false,TEXT("Local cloth execution changed authored blend/suspension")); return false; }
+	if(LocalClothAuthoringMismatches) { Finish(false,TEXT("Local cloth execution changed authored blend or simulation flags")); return false; }
 	int32 ClothSimulations=0,ClothSubsteps1=0,ClothSubsteps3=0,RemoteMaxIterations=0,LocalClothSubsteps=0,LocalClothIterations=0;
 	int32 WeaponMeshes=0, VisibleWeapons=0, RenderedWeapons=0, AutoLODWeapons=0, MatchingWeapons=0;
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
@@ -628,6 +632,15 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	{
 		auto* Player=Players[Index].Get();
 		if (!IsValid(Player)) { Finish(false, TEXT("Authored actor disappeared")); return false; }
+		if (bClothExecutionExperiment)
+		{
+			const auto* Source=Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
+			if (Source && Source->WasSkinnedCapeMotionApplied())
+			{
+				++SkinnedCapeMotionActors;
+				LocalSkinnedCapeMotion+=bWithLocalPlayer && Index==0;
+			}
+		}
 		if (bNetworkObserver && (Player->HasAuthority() || Player->GetWorld() != World ||
 			Player->GetLocalRole() != (Index == 0 ? ROLE_AutonomousProxy : ROLE_SimulatedProxy) ||
 			Player->IsLocallyControlled() != (Index == 0) || !Player->GetPlayerState() ||
@@ -937,11 +950,12 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
  Rows.RemoveFromEnd(TEXT("\n"));
  Rows+=FString::Printf(TEXT(",%lld,%d,%d\n"),ClothVertexCost,UnknownClothCostParts,QualifiedClothNativeFrames);
  Rows.RemoveFromEnd(TEXT("\n"));
- Rows+=FString::Printf(TEXT(",%d,%d,%d,%lld,%lld,%lld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
+ Rows+=FString::Printf(TEXT(",%d,%d,%d,%lld,%lld,%lld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
   ClothExecutionOptedIn,ClothExecutionSuspended,LocalClothAuthoringMismatches,
   ClothExecutionStats.Eligible,ClothExecutionStats.Reserved,ClothExecutionStats.Protected,ClothExecutionStats.Unknown,
   ClothExecutionStats.Active,ClothExecutionStats.FadeOut,ClothExecutionStats.Parked,ClothExecutionStats.Warming,ClothExecutionStats.FadeIn,
-  ClothExecutionStats.Unmanaged,ClothExecutionStats.Draining,ClothExecutionStats.Desired,ClothExecutionStats.MayResume);
+  ClothExecutionStats.Unmanaged,ClothExecutionStats.Draining,ClothExecutionStats.Desired,ClothExecutionStats.MayResume,
+  SkinnedCapeMotionActors,LocalSkinnedCapeMotion);
 	if (bNPCMetrics)
 	{
 		const auto* Decisions = World->GetSubsystem<UProject_JNPCDecisionSubsystem>();

@@ -18,6 +18,7 @@
 #include "Engine/LocalPlayer.h"
 #include "SceneView.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 #include "IAnimationBudgetAllocator.h"
 #include "UObject/UObjectIterator.h"
 #include "ProfilingDebugging/CountersTrace.h"
@@ -192,13 +193,14 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		FProjectJClothExecutionDemand Demand;
 		double Score=0;
 		uint32 Id=0;
-		bool bProtected=true, bDesired=false;
+		bool bProtected=true, bPriority=false;
 	};
 	TArray<FExecutionCandidate,TInlineAllocator<16>> ExecutionCandidates;
 	const int64 ExecutionCap=UProject_JAnimationUpdateCoordinatorComponent::GetClothExecutionVertexCap();
 	const bool bParkOptional=UProject_JAnimationUpdateCoordinatorComponent::IsOptionalClothParkingEnabled();
-	const bool bExecutionEnabled=(bParkOptional || ExecutionCap>0) && GetWorld() && !bEnding &&
-		!GetWorld()->bIsTearingDown && GetWorld()->GetNetMode()!=NM_DedicatedServer;
+	const bool bBudgetRemoteVariants=UProject_JAnimationUpdateCoordinatorComponent::IsRemoteVariantClothBudgetEnabled();
+	const bool bExecutionEnabled=(bParkOptional || bBudgetRemoteVariants || ExecutionCap>0) && GetWorld() && !bEnding &&
+		!GetWorld()->bIsTearingDown && FApp::CanEverRender() && GetWorld()->GetNetMode()!=NM_DedicatedServer;
 	for (int32 Index = Meshes.Num() - 1; Index >= 0; --Index)
 	{
 		auto* Mesh = Meshes[Index].Get();
@@ -236,7 +238,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				}
 			}
 		}
-		if(Coordinator && bExecutionEnabled && Coordinator->IsClothExecutionSource(Mesh))
+		if(Coordinator && bExecutionEnabled && Coordinator->GetManagedClothCount()>0 && Coordinator->IsClothExecutionSource(Mesh))
 		{
 			FExecutionCandidate Candidate;
 			Candidate.Coordinator=Coordinator; Candidate.Source=Mesh; Candidate.Id=Mesh->GetUniqueID();
@@ -327,7 +329,9 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	{
 		auto* Coordinator=Candidate.Coordinator.Get(); auto* Source=Candidate.Source.Get();
 		if(!Coordinator || !Source) continue;
-		Candidate.bProtected|=(!bParkOptional && Source->HasFullClothQualityGrant()) ||
+		const bool bFullQuality=!bParkOptional && Source->HasFullClothQualityGrant();
+		Candidate.bPriority=bBudgetRemoteVariants && bFullQuality;
+		Candidate.bProtected|=(!bBudgetRemoteVariants && bFullQuality) ||
 			ProjectJ::Animation::IsClothExecutionProtected(Cast<APawn>(Source->GetOwner()));
 		Candidate.Demand=Coordinator->PrepareClothExecutionDemand(bExecutionEnabled && Source->bAllowProjectBudget,Candidate.bProtected);
 		ProtectedCost=SumCost(ProtectedCost,Candidate.Demand.Protected);
@@ -343,16 +347,16 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	{
 		auto* Coordinator=Candidate.Coordinator.Get();
 		if(!Coordinator) continue;
-		Candidate.bDesired=Candidate.bProtected ||
+		const bool bDesired=Candidate.bProtected || Candidate.bPriority ||
 			(!bParkOptional && Candidate.Demand.Eligible>0 && Candidate.Demand.Eligible<=DesiredRemaining);
-		if(!Candidate.bProtected && Candidate.bDesired) DesiredRemaining-=Candidate.Demand.Eligible;
-		const bool bMayResume=Candidate.bProtected || (Candidate.bDesired && UnknownParts==0 && Candidate.Demand.Resume<=ResumeRemaining);
+		if(!Candidate.bProtected && bDesired) DesiredRemaining-=FMath::Min(DesiredRemaining,Candidate.Demand.Eligible);
+		const bool bMayResume=Candidate.bProtected || Candidate.bPriority || (bDesired && UnknownParts==0 && Candidate.Demand.Resume<=ResumeRemaining);
 		if(!Candidate.bProtected && bMayResume)
 		{
-			ResumeRemaining-=Candidate.Demand.Resume;
+			ResumeRemaining-=FMath::Min(ResumeRemaining,Candidate.Demand.Resume);
 			ReservedCost=SumCost(ReservedCost,Candidate.Demand.Resume);
 		}
-		Coordinator->SetClothExecutionGrant(Candidate.bDesired,bMayResume,Candidate.bProtected);
+		Coordinator->SetClothExecutionGrant(bDesired,bMayResume,Candidate.bProtected);
 	}
 	TRACE_COUNTER_SET(ClothExecutionReserved,bExecutionEnabled?ReservedCost:0);
 	TRACE_COUNTER_SET(ClothExecutionProtected,bExecutionEnabled?ProtectedCost:0);

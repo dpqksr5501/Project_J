@@ -34,6 +34,8 @@ public:
 	FSimpleMulticastDelegate OnPostTickPose;
 	virtual void TickPose(float DeltaTime, bool bNeedsValidRootMotion) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual void FinalizeBoneTransform() override;
+	bool WasSkinnedCapeMotionApplied() const { return bAppliedSkinnedCapeMotion && SkinnedCapeWeight > 0.f; }
 	/** GT observation shared by animation consumers; never writes gameplay/AI significance. */
 	float GetAnimationDistanceTier() const;
 	/** Actual local-view observation only. Unknown remains unknown to optional cosmetic consumers. GT only. */
@@ -73,6 +75,22 @@ private:
     void RetireSharedPhysicsBounds();
     mutable Project_J::Bounds::FEntry SharedPhysicsBounds;
     bool bChangingSharedBoundsSource=false;
+	struct FCapeBone
+	{
+		int32 Index;
+		int32 Anchor;
+		float Weight;
+	};
+	void SetSkinnedCapeWeight(float Weight);
+	bool CacheSkinnedCapeBones();
+	void ApplySkinnedCapeMotion();
+	TWeakObjectPtr<USkeletalMesh> SkinnedCapeMesh;
+	TWeakObjectPtr<UPhysicsAsset> SkinnedCapePhysics;
+	TArray<FCapeBone> SkinnedCapeBones;
+	FVector SkinnedCapeDrag = FVector::ZeroVector;
+	double SkinnedCapeLastTime = -1.;
+	float SkinnedCapeWeight = 0.f;
+	bool bAppliedSkinnedCapeMotion = false;
 	void EnterBudget();
 	void LeaveBudget();
 	void DetachService();

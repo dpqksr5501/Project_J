@@ -3,9 +3,12 @@ param([Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Name,
  [ValidatePattern('^([A-Za-z_][A-Za-z0-9_]*(\+[A-Za-z_][A-Za-z0-9_]*)*)?$')][string]$Modules='',
  [switch]$DiagnoseIncremental,
  [switch]$NoSharedPCH,
- [ValidateSet('Development','Shipping')][string]$Configuration='Development')
+ [ValidateSet('Development','Shipping')][string]$Configuration='Development',
+ [string]$EngineRoot)
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path "$PSScriptRoot/../..").Path
+. "$PSScriptRoot/Continuation-EnginePaths.ps1"
+$buildTool = Resolve-ContinuationEngineTool -EngineRoot $EngineRoot -Tool Build
 if($Target -eq 'Project_JEditor' -and $Configuration -ne 'Development'){throw 'Editor target requires Development; Shipping applies to the Game target.'}
 $out = Join-Path $projectRoot "Saved/Validation/Continuation_20261014/$Name"
 $active = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(UnrealEditor|Project_J|UnrealBuildTool|dotnet|LiveCoding|MSBuild|ShaderCompileWorker|Uba).*' })
@@ -42,7 +45,7 @@ if ($DiagnoseIncremental) {
 }
 $arguments | ConvertTo-Json | Set-Content -LiteralPath "$out/arguments.json" -Encoding utf8
 $started = Get-Date
-& 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe' @arguments
+& $buildTool @arguments
 $buildExit = $LASTEXITCODE
 if ($DiagnoseIncremental) { Capture-IncrementalState 'After' }
 [ordered]@{exitCode=$buildExit; elapsedSeconds=((Get-Date)-$started).TotalSeconds; directUBT=$true; target=$Target; configuration=$Configuration; moduleScope=$Modules; fullTarget=(!$Modules)} | ConvertTo-Json | Set-Content -LiteralPath "$out/process.json" -Encoding utf8

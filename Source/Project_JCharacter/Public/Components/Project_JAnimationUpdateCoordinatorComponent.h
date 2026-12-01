@@ -70,6 +70,7 @@ public:
 	static int64 GetClothExecutionVertexCap();
 	static bool IsOptionalClothParkingEnabled();
 	static bool IsClothExecutionPolicyEnabled();
+	static bool IsRemoteVariantClothBudgetEnabled();
 	bool IsClothExecutionSource(const USkeletalMeshComponent* Source) const;
 	/** Read only; measurement must never call PrepareClothExecutionDemand. */
 	FProjectJClothExecutionStats GetClothExecutionStats() const;
@@ -113,11 +114,13 @@ private:
 		bool bExecutionReleaseRequested = false;
 		bool bExecutionDesired = true, bExecutionMayResume = false, bExecutionProtected = true;
 		bool bSavedSuspended = false, bLastSuspended = false;
+		bool bLastDisabled = false;
 		bool CanOwnCurrentExecution() const;
 		bool HasOwnedExecutionValues() const;
 		void ReleaseExecution(bool bDecline = false);
 		bool bReduced = false, bAppliedDiscrete = false, bAddedCoordinatorPrerequisite = false;
 		bool IsCurrent() const;
+		bool bSupportsSkinnedCapeMotion = false;
 		bool Bind(class UProject_JModularMeshComponent* Component);
 		bool Apply(bool bReduce);
 		void Restore(UActorComponent* Coordinator = nullptr);

@@ -49,6 +49,9 @@ jobs:
         run: python Scripts/Validation/Validate-MMOArchitecture.py
       - name: Existing tool regressions
         run: python -m unittest discover -s Scripts/Tests -p "test_*.py"
+      - name: Portable Unreal runner paths
+        shell: pwsh
+        run: ./Scripts/Tests/Test-ContinuationEnginePaths.ps1
       - name: Backend migrations and transactional regressions
         shell: pwsh
         run: |

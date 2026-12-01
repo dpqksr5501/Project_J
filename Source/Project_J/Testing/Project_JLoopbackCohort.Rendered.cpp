@@ -1,6 +1,7 @@
 #include "Testing/Project_JLoopbackCohort.h"
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
@@ -29,6 +30,7 @@ struct FRenderedFrame
 	double At, Frame, Game, Draw, GPU;
 	int32 Replicated, OnScreen, Unsuspended, Suspended, ClothIntervalTicks;
 	int32 OwnerOriginalCloaks, RemoteProxyCloaks;
+	int32 OwnerClothActive, RemoteClothInactive, RemoteSkinnedCapeMotion;
 	bool bCaptureAdjacent;
 };
 }
@@ -60,6 +62,7 @@ struct FProject_JRenderedBossSample
 	bool bVerifyRemoteCloak = false;
 	int32 OwnerOriginalCloaks = 0;
 	int32 RemoteProxyCloaks = 0;
+	int32 OwnerClothActive = 0, RemoteClothInactive = 0, RemoteSkinnedCapeMotion = 0;
 	TMap<TWeakObjectPtr<UProject_JModularMeshComponent>, double> IntervalCloths;
 	bool bVerifyClothRestore = false;
 	bool bClothRestoreRequested = false;
@@ -93,7 +96,8 @@ struct FProject_JRenderedBossSample
 
 	void Finish(const TCHAR* Failure) const
 	{
-		FString Rows = TEXT("seconds_from_strike,frame_ms,game_ms,draw_ms,gpu_ms,replicated_players,on_screen_players,cloth_unsuspended,cloth_suspended,capture_adjacent,cloth_interval_ticks\n");
+		FString Rows = TEXT("seconds_from_strike,frame_ms,game_ms,draw_ms,gpu_ms,replicated_players,on_screen_players,cloth_unsuspended,cloth_suspended,capture_adjacent,cloth_interval_ticks,")
+			TEXT("owner_cloth_active,remote_cloth_inactive,remote_skinned_cape_motion\n");
 		int32 Count = 0;
 		int32 TimedClothTicks = 0;
 		int32 MinReplicated = ExpectedPlayers;
@@ -105,9 +109,10 @@ struct FProject_JRenderedBossSample
 			{
 				const double Offset = Frame.At - StrikeAt;
 				if (Offset < -PreStrikeSeconds || Offset > PostStrikeSeconds) continue;
-				Rows += FString::Printf(TEXT("%.5f,%.5f,%.5f,%.5f,%.5f,%d,%d,%d,%d,%d,%d\n"),
+				Rows += FString::Printf(TEXT("%.5f,%.5f,%.5f,%.5f,%.5f,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
 					Offset, Frame.Frame, Frame.Game, Frame.Draw, Frame.GPU, Frame.Replicated, Frame.OnScreen,
-					Frame.Unsuspended, Frame.Suspended, Frame.bCaptureAdjacent, Frame.ClothIntervalTicks);
+					Frame.Unsuspended, Frame.Suspended, Frame.bCaptureAdjacent, Frame.ClothIntervalTicks,
+					Frame.OwnerClothActive, Frame.RemoteClothInactive, Frame.RemoteSkinnedCapeMotion);
 				TimedClothTicks += Frame.ClothIntervalTicks;
 				MinReplicated = FMath::Min(MinReplicated, Frame.Replicated);
 				MinOwnerOriginal = FMath::Min(MinOwnerOriginal, Frame.OwnerOriginalCloaks);
@@ -206,11 +211,18 @@ void AProject_JCohortController::PlayerTick(float DeltaTime)
 		Sample.NextCoverageSample = Now + CoverageSampleSeconds;
 		Sample.Replicated = Sample.OnScreen = Sample.Unsuspended = Sample.Suspended = 0;
 		Sample.OwnerOriginalCloaks = Sample.RemoteProxyCloaks = 0;
+		Sample.OwnerClothActive = Sample.RemoteClothInactive = Sample.RemoteSkinnedCapeMotion = 0;
 		int32 Width, Height;
 		GetViewportSize(Width, Height);
 		for (TActorIterator<AProject_JPlayerCharacter> It(GetWorld()); It; ++It)
 		{
 			if (It->GetLocalRole() != ROLE_AutonomousProxy && It->GetLocalRole() != ROLE_SimulatedProxy) continue;
+			const bool bLocal = *It == LocalAvatar;
+			if (!bLocal)
+			{
+				const auto* Leader = Cast<UProject_JBudgetedSkeletalMeshComponent>(It->GetMesh());
+				Sample.RemoteSkinnedCapeMotion += Leader && Leader->WasSkinnedCapeMotionApplied();
+			}
 			++Sample.Replicated;
 			FVector2D Screen;
 			const bool bInView = ProjectWorldLocationToScreen(It->GetActorLocation(), Screen) &&
@@ -232,10 +244,15 @@ void AProject_JCohortController::PlayerTick(float DeltaTime)
 					Mesh->SetClothExecutionBudgetAllowed(true);
 				}
 				const bool bSuspended = Mesh->IsClothingSimulationSuspended();
-				if (Sample.bVerifyRemoteCloak && Mesh->GetFName() == TEXT("Cloak") && !bSuspended &&
-					Mesh->UsesNativeClothCadenceForTest() && !Mesh->GetClothingSimulationInstances().IsEmpty())
+				const bool bNativeActive = !bSuspended && !Mesh->bDisableClothSimulation && !Mesh->GetClothingSimulationInstances().IsEmpty();
+				if (Mesh->GetFName() == TEXT("Cloak"))
 				{
-					const bool bLocal = *It == LocalAvatar;
+					Sample.OwnerClothActive += bLocal && bNativeActive;
+					Sample.RemoteClothInactive += !bLocal && !bNativeActive;
+				}
+				if (Sample.bVerifyRemoteCloak && Mesh->GetFName() == TEXT("Cloak") && bNativeActive &&
+					Mesh->UsesNativeClothCadenceForTest())
+				{
 					const TCHAR* Expected = bLocal
 						? TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_cloak.SK_Spellblade_cloak")
 						: TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_cloak_remote.SK_Spellblade_cloak_remote");
@@ -277,6 +294,7 @@ void AProject_JCohortController::PlayerTick(float DeltaTime)
 			FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime),
 			FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), Sample.Replicated, Sample.OnScreen,
 			Sample.Unsuspended, Sample.Suspended, ClothTicks, Sample.OwnerOriginalCloaks, Sample.RemoteProxyCloaks,
+			Sample.OwnerClothActive, Sample.RemoteClothInactive, Sample.RemoteSkinnedCapeMotion,
 			Sample.CaptureFramesToMark > 0});
 	}
 	if (Sample.CaptureFramesToMark > 0) --Sample.CaptureFramesToMark;
