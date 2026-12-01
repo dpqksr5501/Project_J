@@ -270,7 +270,8 @@ void AProject_JNetworkLoadController::ObserveParty()
     if (ForeignRows != 0 || (PlayerStateAudienceEnabled() && ForeignPrivate != 0)
         || State->GetPlayerId() == FixtureListenObserverPlayerId || ObserverStates > 1) bPartyViolation = true;
     const int32 Presented = PartyUI->GetPresentedPartyMemberCount();
-    bool Ready = !bPartyViolation && Members.Num() == Expected && Presented == Expected && RemotePawns == (Near ? 1 : 0);
+    const bool bLivePartyPeer = !PartyUsesGridReference() && Expected > 1 && CurrentStage < 27;
+    bool Ready = !bPartyViolation && Members.Num() == Expected && Presented == Expected && RemotePawns == (Near || bLivePartyPeer ? 1 : 0);
     if (PlayerStateAudienceEnabled()) Ready &= ForeignStates == ExpectedForeignStates && Linked && (!Near || FMath::IsNearlyEqual(RemoteHealth, LocalSlot == 0 ? 60.f : 80.f));
     if (PlayerStateAudienceLifetimeEnabled())
     {
@@ -407,6 +408,8 @@ void AProject_JNetworkLoadGameMode::StartPartyStage(int32 Phase)
     Stage = Phase; StageStarted = FPlatformTime::Seconds();
     if (Phase == 20)
     {
+        if (UProject_JCrowdDensityNetObjectFilter::IsCrowdDensityFilterEnabled() == PartyUsesGridReference())
+        { Finish(false, TEXT("Party fixture requires the selected replication policy before actors spawn")); return; }
         for (int32 Slot = 0; Slot < 2; ++Slot)
         {
             auto* Player = CastChecked<AProject_JPlayerCharacter>(Clients[Slot]->GetPawn());

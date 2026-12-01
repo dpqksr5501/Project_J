@@ -4,10 +4,13 @@ param(
     [ValidateRange(1025,65535)][int]$DestinationPort = 17952,
     [ValidateRange(0,65535)][int]$SiblingPort = 0,
     [switch]$Reconnect,
+    [ValidateRange(0,135)][int]$ReconnectDelaySeconds = 0,
     [ValidatePattern('^/(?:Game|Engine)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$')][string]$SourceMap = '/Engine/Maps/Entry',
-    [ValidatePattern('^/(?:Game|Engine)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$')][string]$DestinationMap = '/Engine/Maps/Entry'
+    [ValidatePattern('^/(?:Game|Engine)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$')][string]$DestinationMap = '/Engine/Maps/Entry',
+    [string]$UnrealEditor = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 )
 $ErrorActionPreference = 'Stop'
+if ($ReconnectDelaySeconds -gt 0 -and !$Reconnect) { throw 'ReconnectDelaySeconds requires -Reconnect.' }
 if ($SourcePort -eq $DestinationPort) { throw 'Choose two distinct loopback ports.' }
 $ports = @($SourcePort, $DestinationPort)
 if ($SiblingPort) {
@@ -22,13 +25,13 @@ foreach ($port in $ports) {
     if (Get-NetUDPEndpoint -LocalPort $port -ErrorAction SilentlyContinue) { throw "Loopback port $port is in use." }
 }
 $projectRoot = (Resolve-Path "$PSScriptRoot/../..").Path.Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
+$exe = (Resolve-Path -LiteralPath $UnrealEditor).Path
 . "$PSScriptRoot/../Audit/Continuation-ScratchPaths.ps1"
 $scratchContext = Get-ContinuationScratchContext $projectRoot
 $scratch = New-ContinuationScratchRun $scratchContext $RunName
 $output = "$projectRoot/Saved/Validation/Continuation_20261014/$RunName"
 if (Test-Path -LiteralPath $output) { throw 'Choose an unused evidence directory.' }
 New-Item -ItemType Directory -Path $output | Out-Null
-$exe = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 $runId = [guid]::NewGuid().ToString()
 
 function Start-FixtureProcess($role, $target, $roleArguments) {
@@ -43,8 +46,8 @@ function Start-FixtureProcess($role, $target, $roleArguments) {
     return $process
 }
 
-function Wait-FixtureMarker($role, $marker, $process) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(75)
+function Wait-FixtureMarker($role, $marker, $process, $timeoutSeconds = 75) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     $log = "$output/$role.log"
     while (!(Test-Path -LiteralPath $log) -or !(Select-String -LiteralPath $log -SimpleMatch $marker -Quiet)) {
         if ($process.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw "No $marker marker in $log." }
@@ -55,7 +58,7 @@ function Wait-FixtureMarker($role, $marker, $process) {
 $fixtureMode = '?game=/Script/Project_J.Project_JLocalDungeonFixture'
 $shared = @('-server', "-ProjectJLocalDungeonRun=$runId", "-ProjectJLocalDungeonDirectory=$($scratch.Root)",
     "-ProjectJLocalDungeonSourcePort=$SourcePort", "-ProjectJLocalDungeonDestinationPort=$DestinationPort")
-if ($Reconnect) { $shared += '-ProjectJLocalDungeonReconnect' }
+if ($Reconnect) { $shared += @('-ProjectJLocalDungeonReconnect', "-ProjectJLocalDungeonReconnectDelay=$ReconnectDelaySeconds") }
 if ($SiblingPort) { $shared += "-ProjectJLocalDungeonSiblingPort=$SiblingPort" }
 $source = Start-FixtureProcess Source ($SourceMap + $fixtureMode) ($shared + @('-ProjectJLocalDungeonRole=Source', "-port=$SourcePort"))
 Wait-FixtureMarker Source "DUNGEON_FIXTURE_READY Source map=$SourceMap" $source
@@ -72,10 +75,15 @@ $client = Start-FixtureProcess Client "127.0.0.1:$SourcePort" @('-game')
 Write-Output "Started local dungeon travel $($source.Id) → $($destination.Id), client PID $($client.Id)"
 Wait-FixtureMarker Destination 'DUNGEON_FIXTURE_DESTINATION_JOINED' $destination
 $reconnectedClient = $null
+$secondsDisconnectedBeforeTicket = $null
 if ($Reconnect) {
     Wait-FixtureMarker Client 'DUNGEON_FIXTURE_CLIENT_DISCONNECTED' $client
-    Wait-FixtureMarker Destination 'DUNGEON_FIXTURE_RECONNECT_TICKET_READY' $destination
     if (!$client.WaitForExit(15000) -or $client.ExitCode -ne 0) { throw 'First client did not disconnect cleanly.' }
+    Wait-FixtureMarker Destination 'DUNGEON_FIXTURE_RECONNECT_TICKET_READY' $destination (75 + $ReconnectDelaySeconds)
+    $delayReceipt = Select-String -LiteralPath "$output/Destination.log" -Pattern 'DUNGEON_FIXTURE_RECONNECT_TICKET_READY disconnected_s=([0-9]+\.[0-9]+)' -ErrorAction Stop
+    if (@($delayReceipt).Count -ne 1) { throw 'Missing or ambiguous destination reconnect timing receipt.' }
+    $secondsDisconnectedBeforeTicket = [double]::Parse($delayReceipt.Matches[0].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
+    if ($secondsDisconnectedBeforeTicket -lt ($ReconnectDelaySeconds - 1)) { throw 'Server issued the reconnect ticket before the requested disconnect interval.' }
     $reconnectUrl = (Get-Content -LiteralPath (Join-Path $scratch.Root 'reconnect.url') -Raw).Trim()
     if (!$reconnectUrl.StartsWith("127.0.0.1:$DestinationPort" + '?TicketInstance=')) { throw 'Unexpected reconnect destination.' }
     $reconnectedClient = Start-FixtureProcess ReconnectedClient $reconnectUrl @('-game')
@@ -96,6 +104,8 @@ foreach ($process in $completed) {
     destinationTicketAccepted = $true; originalAnchorRestored = $true
     returnServer = $returnServerRole; returnServerExit = $returnServer.ExitCode
     reconnectedDuringGrace = $Reconnect.IsPresent
+    reconnectDelaySecondsRequested = if ($Reconnect) { $ReconnectDelaySeconds } else { $null }
+    secondsDisconnectedBeforeTicket = $secondsDisconnectedBeforeTicket
     reconnectedClientExit = if ($Reconnect) { $returnClient.ExitCode } else { $null } } |
     ConvertTo-Json | Set-Content -LiteralPath "$output/verification.json" -Encoding UTF8
 Write-Output "Local dungeon travel and return passed. $output"

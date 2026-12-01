@@ -25,6 +25,7 @@ param(
     [switch]$PlayerStateAudienceLifetime,
     [switch]$PlayerStateAudienceOwnerView,
     [switch]$PartyUI,
+    [switch]$PartyGridReference,
     [switch]$NoTrace,
     [switch]$ServerBaseline,
     [ValidateRange(0,200)][int]$PacketLag = 0,
@@ -117,6 +118,8 @@ if ($PlayerStateAudienceLifetime -and !$PlayerStateAudience) { throw 'PlayerStat
 if ($PlayerStateAudienceOwnerView -and !$PlayerStateAudienceLifetime) { throw 'PlayerStateAudienceOwnerView requires the existing PlayerStateAudienceLifetime cohort.' }
 if ($CraftingJobs -and ($ClientCount -ne 2 -or !$NoTrace -or $Animation -or $CombatInput -or $Cleave -or $Companion -or $EquipmentInterest -or $PartyRoster -or $Quests -or $AttributeAudience -or $RenderedCrowd)) { throw 'CraftingJobs requires exactly2 NoTrace clients in its separate no-provider cohort.' }
 if ($PartyUI -and !$PartyRoster) { throw 'PartyUI renders/captures only the explicit PartyRoster cohort.' }
+if ($PartyGridReference -and !$PartyRoster) { throw 'PartyGridReference requires PartyRoster.' }
+$usePartyGridReference = $PartyGridReference -or $PlayerStateAudience
 if ($RenderedCrowd -and (!$Animation -or !$NoTrace -or $ClientCount -ne 2 -or $Cleave -or $CombatInput -or $Companion -or $EquipmentInterest -or $PartyRoster -or $Quests -or $AttributeAudience -or $MoverBuffers)) { throw 'RenderedCrowd requires two authored owners, NoTrace, and a separate cohort without buffer capture.' }
 if ($RenderedClientCSV -and !$RenderedCrowd) { throw 'RenderedClientCSV requires the existing RenderedCrowd/NoTrace cohort.' }
 if ($RenderedClientTrace -and !$RenderedCrowd) { throw 'RenderedClientTrace requires RenderedCrowd.' }
@@ -220,6 +223,7 @@ if ($Companion) { $common += '-ProjectJCompanionAudienceFixture' }
 if ($EquipmentInterest) { $common += '-ProjectJEquipmentInterestFixture' }
 if ($CraftingJobs) { $common += '-ProjectJCraftingJobsFixture' }
 if ($PartyRoster) { $common += '-ProjectJPartyRosterFixture' }
+if ($usePartyGridReference) { $common += '-ProjectJPartyGridReference' }
 if ($PlayerStateAudience) { $common += '-ProjectJPlayerStateAudience' }
 if ($PlayerStateAudienceLifetime) { $common += '-ProjectJPlayerStateAudienceLifetime' }
 if ($PlayerStateAudienceOwnerView) { $common += '-ProjectJPlayerStateAudienceOwnerView' }
@@ -275,6 +279,7 @@ function Start-Fixture($arguments) {
 $serverMap = if($CanonicalMeleeMovingRecipient){'/Game/Tests/Combat/L_CanonicalNetwork?game=/Script/Project_J.Project_JNetworkLoadGameMode'}else{'/Engine/Maps/Entry?game=/Script/Project_J.Project_JNetworkLoadGameMode'}
 if ($Executable) { $serverMap += '?listen' }
 $serverArgs = $common + @($serverMap,"-port=$Port","-ABSLOG=$runRoot/Server.log","-ProjectJDOutput=$runRoot/Server","-tracefile=$runRoot/Server.utrace","-UserDir=$serverUserDirectory/")
+if ($usePartyGridReference) { $serverArgs += '-ini:Engine:[ConsoleVariables]:ProjectJ.Net.EnableIrisCrowdDensityFilter=0' }
 if (!$Executable) { $serverArgs += '-server' }
 # Supported engine process policy, server argv only. Default and client argv remain unchanged.
 if ($ServerPerformanceThreads) { $serverArgs += '-useperfthreads' }
@@ -788,7 +793,9 @@ if($PartyRoster){
         $seen=@{}
         foreach($row in $summary){
             $phase=[int]$row.phase;$count=Get-PartyExpectedCount $phase $slot
-            $valid=$valid -and !$seen.ContainsKey($phase) -and $phase -in (@(20..$last)+$extraPartyPhases) -and [int]$row.owner_rows -eq $count -and [int]$row.panel_rows -eq $count -and $row.foreign_rows -ceq '0' -and [int]$row.remote_pawns -eq $(if($PlayerStateAudience -and ($phase -eq 28 -or ($PlayerStateAudienceLifetime -and $phase -eq 30))){1}else{0}) -and $row.passed -ceq '1'
+            $peerInScope = (($phase -lt 27) -and (!$usePartyGridReference) -and ($count -gt 1)) -or
+                ($PlayerStateAudience -and ($phase -eq 28 -or ($PlayerStateAudienceLifetime -and $phase -eq 30)))
+            $valid=$valid -and !$seen.ContainsKey($phase) -and $phase -in (@(20..$last)+$extraPartyPhases) -and [int]$row.owner_rows -eq $count -and [int]$row.panel_rows -eq $count -and $row.foreign_rows -ceq '0' -and [int]$row.remote_pawns -eq [int]$peerInScope -and $row.passed -ceq '1'
             $seen[$phase]=$true
         }
         $expectedData=@($authority|Where-Object {[int]$_.observer_slot -eq $slot})
@@ -898,7 +905,7 @@ if($PartyRoster){
                 }
             }
         }
-        $partyValidation+=[ordered]@{client=$client;observerSlot=$slot;passed=$valid;summaryRows=$summary.Count;memberRows=$rows.Count;authorityRows=$expectedData.Count;scope=$(if($PlayerStateAudienceOwnerView){'Deliberate detached-camera owner-Pawn scope contract: phase29 slot1 client and authority stored cache exceed2xcull for8seconds while own current Pawn/State/ASC/controller/role remain valid; phase31 current-Pawn view restored before old destruction. Existing privacy/gear/RetiredSource assertions retained. Not LifetimeLoss1 reproduction or a production fix.'}elseif($PlayerStateAudienceLifetime){'Actual retained-old Avatar replacement, persistent State/GAS/private owner coherence, near/far old Pawn scope, explicit RetiredSource broad fallback preserved after old destruction. One explicit late old Pawn PS callback injection on each actual client at near phase30 must preserve State.Pawn/current ASC tuple/revision and reject old ASC/attributes/private manager. Callback probe, not packet-reordering evidence. Containment remains; no retirement ACK/mount/CCU/backend claim.'}elseif($PlayerStateAudience){'Actual assigned spatial PS audience; far/near/far PS-Pawn-ASC linkage, latest public health, private data and owner roster/native HUD, disconnect. No mount/replacement/loss/CCU or backend claim.'}else{'Actual owner FastArray/private GUID values, native local-screen row counts, no foreign PS roster, no foreign Pawn at authored CDO cull, join/health/leave/rejoin/offline8/disconnect. No global presence/backend/capacity claim.'})}
+        $partyValidation+=[ordered]@{client=$client;observerSlot=$slot;passed=$valid;summaryRows=$summary.Count;memberRows=$rows.Count;authorityRows=$expectedData.Count;pawnPolicy=$(if($usePartyGridReference){'NativeGridReference'}else{'ProjectCrowdDensity'});scope=$(if($PlayerStateAudienceOwnerView){'Deliberate detached-camera owner-Pawn scope contract: phase29 slot1 client and authority stored cache exceed2xcull for8seconds while own current Pawn/State/ASC/controller/role remain valid; phase31 current-Pawn view restored before old destruction. Existing privacy/gear/RetiredSource assertions retained. Not LifetimeLoss1 reproduction or a production fix.'}elseif($PlayerStateAudienceLifetime){'Actual retained-old Avatar replacement, persistent State/GAS/private owner coherence, near/far old Pawn scope, explicit RetiredSource broad fallback preserved after old destruction. One explicit late old Pawn PS callback injection on each actual client at near phase30 must preserve State.Pawn/current ASC tuple/revision and reject old ASC/attributes/private manager. Callback probe, not packet-reordering evidence. Containment remains; no retirement ACK/mount/CCU/backend claim.'}elseif($PlayerStateAudience){'Actual assigned spatial PS audience; far/near/far PS-Pawn-ASC linkage, latest public health, private data and owner roster/native HUD, disconnect. No mount/replacement/loss/CCU or backend claim.'}else{'Actual owner FastArray/private GUID values, native local-screen row counts, zero foreign private roster rows, Pawn scope under the selected policy, and join/health/leave/rejoin/offline8/disconnect.'})}
     }
     if(@($observers|Sort-Object -Unique).Count -ne 2){foreach($row in $partyValidation){$row.passed=$false}}
     if($PartyUI){

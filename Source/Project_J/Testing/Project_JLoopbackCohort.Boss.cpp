@@ -1,6 +1,8 @@
 #include "Testing/Project_JLoopbackCohort.h"
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "Combat/Project_JAttackDefinition.h"
+#include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JGameplayAbility_Melee.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/Project_JCombatHitValidationComponent.h"
@@ -27,7 +29,14 @@
 namespace
 {
 const TCHAR* BossClassPath = TEXT("/Game/DataAssetSets/MMO/BP_FieldBoss_Test.BP_FieldBoss_Test_C");
-const TCHAR* AvatarClassPath = TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
+const TCHAR* SpellbladeClassPath = TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
+const TCHAR* GreatswordClassPath = TEXT("/Game/Character_BPs/GreatSword/BP_Greatsword.BP_Greatsword_C");
+const TCHAR* GreatswordAttackPath = TEXT("/Game/DataAssetSets/AttackDefinition/GreatSword/DA_Attack_Greatsword_LMB1.DA_Attack_Greatsword_LMB1");
+
+bool UsesGreatswordBossAvatar()
+{
+	return FParse::Param(FCommandLine::Get(), TEXT("ProjectJCohortGreatsword"));
+}
 
 bool FindBossCohortGround(const UWorld& World, const FVector& Origin, FVector& Ground)
 {
@@ -48,6 +57,11 @@ bool AProject_JLoopbackCohort::PrepareBossCombat()
 {
 	bStableBossLayout = FParse::Param(FCommandLine::Get(), TEXT("ProjectJCohortStableBossLayout"));
 	bBossHitDiagnostics = FParse::Param(FCommandLine::Get(), TEXT("ProjectJCohortBossHitDiagnostics"));
+	if (UsesGreatswordBossAvatar() && (Expected != 2 || FParse::Param(FCommandLine::Get(), TEXT("ProjectJCohortGroundPulse"))))
+	{
+		UE_LOG(LogTemp, Error, TEXT("The Greatsword boss fixture requires two owners using their normal melee input."));
+		return false;
+	}
 	if (bStableBossLayout)
 	{
 		if (Expected < 32 || Expected > 64) return false;
@@ -80,7 +94,7 @@ bool AProject_JLoopbackCohort::PrepareBossCombat()
 	}
 	const auto BossClass = PlacedEncounter ? PlacedEncounter->NPCClass.LoadSynchronous() :
 		LoadClass<AProject_JNPCCharacter>(nullptr, BossClassPath);
-	BossPlayerClass = LoadClass<AProject_JPlayerCharacter>(nullptr, AvatarClassPath);
+	BossPlayerClass = LoadClass<AProject_JPlayerCharacter>(nullptr, UsesGreatswordBossAvatar() ? GreatswordClassPath : SpellbladeClassPath);
 	if (!BossClass || !BossPlayerClass) return false;
 	FVector Ground;
 	const FVector Arena = PlacedEncounter ? PlacedEncounter->GetActorLocation() : FVector(3850, 0, 100);
@@ -153,7 +167,8 @@ bool AProject_JLoopbackCohort::SpawnBossParticipant(AProject_JCohortController& 
 	}
 	Avatar->FinishSpawning(SpawnPose);
 	Player.Possess(Avatar);
-	State->SetPublicCharacterSnapshot(TEXT("Spellblade"), 1);
+	const bool bGreatsword = UsesGreatswordBossAvatar();
+	State->SetPublicCharacterSnapshot(bGreatsword ? TEXT("GreatSword") : TEXT("Spellblade"), 1);
 	// Keep a same-party peer exempt while allowing other parties to exercise Iris Top-K.
 	const FName Party = FParse::Param(FCommandLine::Get(), TEXT("ProjectJCohortCrowdGroups"))
 		? FName(*FString::Printf(TEXT("Cohort.PvE.%d"), Slot / 2)) : FName(TEXT("Cohort.PvE"));
@@ -163,6 +178,18 @@ bool AProject_JLoopbackCohort::SpawnBossParticipant(AProject_JCohortController& 
 	auto* Weapon = Equipment->GetEquippedItemInSlot(EProject_JEquipmentSlot::Weapon);
 	auto* ASC = Cast<UProject_JAbilitySystemComponent>(Avatar->GetAbilitySystemComponent());
 	if (!IsValid(Avatar) || Player.GetPawn() != Avatar || !ASC || !IsValid(Weapon)) return false;
+	if (bGreatsword)
+	{
+		const auto* Attack = LoadObject<UProject_JAttackDefinition>(nullptr, GreatswordAttackPath);
+		const auto* Attacks = Weapon->CombatStyleDefinition ? Weapon->CombatStyleDefinition->GetRuntimeAttackSet() : nullptr;
+		if (!Attack || !Attack->bMontageDriven || !Attack->Montage || !Attack->DamageEffect ||
+			Attack->MeleeTrajectory.bEnabled || !Attacks || Attacks->FindAttack(Attack->AttackTag) != Attack)
+		{
+			UE_LOG(LogTemp, Error, TEXT("The equipped Greatsword style must select the saved live-socket LMB1. Avatar=%s Weapon=%s"),
+				*GetNameSafe(Avatar->GetClass()), *GetNameSafe(Weapon));
+			return false;
+		}
+	}
 	if (Slot == 0)
 	{
 		UE_LOG(LogTemp, Display, TEXT("COHORT_BOSS_LOADOUT avatar=%s weapon=%s"),
@@ -236,6 +263,19 @@ void AProject_JLoopbackCohort::ObserveBossDamage(const FProject_JConfirmedHealth
 	Timing.ConfirmedAt = ConfirmedAt;
 	Timing.ConfirmedHealth = Loss.NewValue;
 	const auto* Validation = Avatar->FindComponentByClass<UProject_JCombatHitValidationComponent>();
+	if (UsesGreatswordBossAvatar())
+	{
+		const auto* Attack = Validation ? Validation->GetActiveAttackDefinition() : nullptr;
+		if (!Attack || Attack->MeleeTrajectory.bEnabled || Attack->GetPathName() != GreatswordAttackPath)
+		{
+			++StrikeViolations;
+			UE_LOG(LogTemp, Error, TEXT("Greatsword health change had the wrong active attack. Avatar=%s Attack=%s"),
+				*GetNameSafe(Avatar), *GetNameSafe(Attack));
+			return;
+		}
+		UE_LOG(LogTemp, Display, TEXT("COHORT_GREATSWORD_LMB1 confirmed avatar=%s old_health=%.3f new_health=%.3f"),
+			*Avatar->GetName(), Loss.OldValue, Loss.NewValue);
+	}
 	const double HitWindowAt = Validation ? Validation->ReadHitWindowTelemetry() : 0.;
 	if (HitWindowAt >= SentAt && HitWindowAt <= ConfirmedAt)
 	{

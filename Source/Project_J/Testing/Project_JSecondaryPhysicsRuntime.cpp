@@ -33,6 +33,12 @@ namespace
 // animation lifecycle are never replaced or reset by this quality fixture.
 class FSecondaryPhysicsEquivalence : public IAutomationLatentCommand
 {
+	struct FFinalizedPoses
+	{
+		int32 Reference = 0;
+		int32 Candidate = 0;
+	};
+
 	FAutomationTestBase* Test;
 	UWorld* World = nullptr;
 	AProject_JPlayerCharacter* Player = nullptr;
@@ -40,6 +46,9 @@ class FSecondaryPhysicsEquivalence : public IAutomationLatentCommand
 	USkeletalMeshComponent* Candidate = nullptr;
 	FAnimNode_RetargetPoseFromMesh* RetargetA = nullptr;
 	FAnimNode_RetargetPoseFromMesh* RetargetB = nullptr;
+	TSharedRef<FFinalizedPoses> FinalizedPoses = MakeShared<FFinalizedPoses>();
+	FDelegateHandle ReferenceFinalizeHandle;
+	FDelegateHandle CandidateFinalizeHandle;
 	TArray<USkeletalMeshComponent*> Components;
 	TArray<TStrongObjectPtr<UPhysicsAsset>> Copies;
 	bool bHairTrial = false;
@@ -54,6 +63,14 @@ class FSecondaryPhysicsEquivalence : public IAutomationLatentCommand
 	void Cleanup()
 	{
 		if (!World) return;
+		if (IsValid(Reference) && ReferenceFinalizeHandle.IsValid())
+		{
+			Reference->UnregisterOnBoneTransformsFinalizedDelegate(ReferenceFinalizeHandle);
+		}
+		if (IsValid(Candidate) && CandidateFinalizeHandle.IsValid())
+		{
+			Candidate->UnregisterOnBoneTransformsFinalizedDelegate(CandidateFinalizeHandle);
+		}
 		World->BeginTearingDown(); World->EndPlay(EEndPlayReason::Quit);
 		World->DestroyWorld(false); GEngine->DestroyWorldContext(World); World = nullptr;
 	}
@@ -152,6 +169,10 @@ class FSecondaryPhysicsEquivalence : public IAutomationLatentCommand
 			}
 		}
 		Test->TestEqual(TEXT("Hair and skirt participate without a duplicate cape solver"), Copies.Num(), 2);
+		ReferenceFinalizeHandle = Reference->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateLambda([Counts = FinalizedPoses] { ++Counts->Reference; }));
+		CandidateFinalizeHandle = Candidate->RegisterOnBoneTransformsFinalizedDelegate(
+			FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateLambda([Counts = FinalizedPoses] { ++Counts->Candidate; }));
 		// Reproduce InitAnim's immediate zero-delta evaluation only after both
 		// complete data sets are installed. There is no mid-history PA swap.
 		Reference->TickAnimation(0.f,false); Reference->RefreshBoneTransforms();
@@ -238,12 +259,15 @@ public:
 	{
 		if (!World && !Setup()) { Test->AddError(TEXT("Secondary physics fixture setup failed")); Cleanup(); return true; }
 		if (FPlatformTime::Seconds()>Deadline) { Test->AddError(TEXT("Secondary physics fixture timed out")); Cleanup(); return true; }
-		const uint32 RevisionA=Reference->GetBoneTransformRevisionNumber(), RevisionB=Candidate->GetBoneTransformRevisionNumber();
 		AdvanceInput();
 		const int32 ExpectedLOD=Frame<240 || Frame>=720 ? 0 : Frame<480 ? FMath::Min(1,MeshLODCount-1) : MeshLODCount-1;
 		if (bHairTrial) Reference->SetForcedLOD(ExpectedLOD+1);
 		Candidate->SetForcedLOD(ExpectedLOD+1);
 		for (auto* Component : Components) Component->SetLastRenderTime(World->GetTimeSeconds());
+		// UE 5.9 updates the render bone revision for teleport motion-vector
+		// resets as well. Count completed poses during the simulated tick.
+		const int32 BeforeReference = FinalizedPoses->Reference;
+		const int32 BeforeCandidate = FinalizedPoses->Candidate;
 		World->Tick(LEVELTICK_All,1.f/60);
 		if(MeshLODCount>1)
 		{
@@ -259,7 +283,15 @@ public:
 				Audit+=FString::Printf(TEXT("ActualMeshLOD Frame=%d LOD=%d EnabledDynamics=%d\n"),Frame,Candidate->GetPredictedLODLevel(),EnabledDynamics);
 			}
 		}
-		if (Frame>0 && (!Test->TestTrue(TEXT("Both paired poses are newly finalized"),Reference->GetBoneTransformRevisionNumber()!=RevisionA && Candidate->GetBoneTransformRevisionNumber()!=RevisionB))) { Cleanup(); return true; }
+		const int32 ReferenceCompleted = FinalizedPoses->Reference - BeforeReference;
+		const int32 CandidateCompleted = FinalizedPoses->Candidate - BeforeCandidate;
+		if (Frame > 0 && (ReferenceCompleted == 0 || CandidateCompleted == 0))
+		{
+			Test->AddError(FString::Printf(TEXT("Both paired poses must finalize during fixture frame %d (reference=%d, candidate=%d)."),
+				Frame, ReferenceCompleted, CandidateCompleted));
+			Cleanup();
+			return true;
+		}
 		Compare();
 		if (++Frame<900) return false;
 		Test->TestEqual(TEXT("Nine hundred paired pose samples"),Samples,900);

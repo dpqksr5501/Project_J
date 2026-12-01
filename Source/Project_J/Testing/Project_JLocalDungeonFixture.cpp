@@ -7,6 +7,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerStart.h"
 #include "HAL/PlatformMisc.h"
+#include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -100,14 +101,21 @@ void AProject_JLocalDungeonFixture::BeginPlay()
 		FPlatformMisc::RequestExitWithStatus(false, 2);
 		return;
 	}
-	bTestReconnect = bDestination && FParse::Param(Cmd, TEXT("ProjectJLocalDungeonReconnect"));
+	const bool bReconnectRequested = FParse::Param(Cmd, TEXT("ProjectJLocalDungeonReconnect"));
+	FParse::Value(Cmd, TEXT("ProjectJLocalDungeonReconnectDelay="), ReconnectDelaySeconds);
+	if (ReconnectDelaySeconds < 0 || ReconnectDelaySeconds > 135 || (ReconnectDelaySeconds > 0 && !bReconnectRequested))
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 2);
+		return;
+	}
+	bTestReconnect = bDestination && bReconnectRequested;
 	bRequireDungeonTicket = bDestination;
 	Account = Run;
 	Character = FGuid(Run.A ^ 0x72933245, Run.B, Run.C, Run.D);
 	auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
 	Dungeon->SetLocalFixtureSigningSecret(Run.ToString(EGuidFormats::DigitsWithHyphens));
 	if (bSibling) Dungeon->SetLocalFixtureChannel(2);
-	GetWorldTimerManager().SetTimer(Watchdog, this, &ThisClass::StopFixture, 90.0f, false);
+	GetWorldTimerManager().SetTimer(Watchdog, this, &ThisClass::StopFixture, 90.0f + ReconnectDelaySeconds, false);
 
 	auto* Floor = GetWorld()->SpawnActor<AActor>();
 	auto* Box = NewObject<UBoxComponent>(Floor);
@@ -244,20 +252,41 @@ void AProject_JLocalDungeonFixture::Logout(AController* Exiting)
 	if (bAwaitingReconnect)
 	{
 		bAwaitingReconnect = false;
-		auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
-		FProject_JDungeonJoinTicket Ticket;
-		if (Dungeon->TryIssueReconnectTicket(Character, Dungeon->GetCurrentUtcEpochSeconds(), Ticket))
+		DisconnectedAtSeconds = FPlatformTime::Seconds();
+		if (ReconnectDelaySeconds > 0)
 		{
-			bIssuedReconnect = FFileHelper::SaveStringToFile(UProject_JMMOClientBridgeComponent::BuildDungeonTravelURL(Ticket),
-				*(RunDirectory / TEXT("reconnect.url")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-			if (bIssuedReconnect)
-				UE_LOG(LogProjectJLocalDungeonFixture, Display, TEXT("DUNGEON_FIXTURE_RECONNECT_TICKET_READY"));
+			GetWorldTimerManager().SetTimer(ReconnectTimer, this, &ThisClass::PublishReconnectTicket, ReconnectDelaySeconds, false);
+		}
+		else
+		{
+			PublishReconnectTicket();
 		}
 		return;
 	}
 	if (bDestination || bSibling || (bOutbound && (SiblingPort != 0
 		|| !GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>()->HasActiveDungeonInstance(Character))))
 		FPlatformMisc::RequestExit(false);
+#endif
+}
+
+void AProject_JLocalDungeonFixture::PublishReconnectTicket()
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
+	FProject_JDungeonJoinTicket Ticket;
+	if (Dungeon->TryIssueReconnectTicket(Character, Dungeon->GetCurrentUtcEpochSeconds(), Ticket))
+	{
+		bIssuedReconnect = FFileHelper::SaveStringToFile(UProject_JMMOClientBridgeComponent::BuildDungeonTravelURL(Ticket),
+			*(RunDirectory / TEXT("reconnect.url")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+	if (!bIssuedReconnect)
+	{
+		UE_LOG(LogProjectJLocalDungeonFixture, Error, TEXT("DUNGEON_FIXTURE_RECONNECT_TICKET_FAILED"));
+		FPlatformMisc::RequestExitWithStatus(false, 4);
+		return;
+	}
+	UE_LOG(LogProjectJLocalDungeonFixture, Display, TEXT("DUNGEON_FIXTURE_RECONNECT_TICKET_READY disconnected_s=%.3f"),
+		FPlatformTime::Seconds() - DisconnectedAtSeconds);
 #endif
 }
 

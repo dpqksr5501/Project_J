@@ -208,7 +208,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJControllerUIPlayReuseTest,
     "ProjectJ.Reaudit.ControllerUIPlayReuse", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJControllerUIPlayReuseTest::RunTest(const FString&)
 {
-    AddExpectedError(TEXT("does not have a valid PlayerInput object. Failed to load user settings."),EAutomationExpectedErrorFlags::Contains,1);
     auto* GameInstance=NewObject<UGameInstance>(GEngine);GameInstance->InitializeStandalone();
     auto* World=GameInstance->GetWorld();
     auto* Context=GEngine->GetWorldContextFromWorld(World);
@@ -219,9 +218,13 @@ bool FProjectJControllerUIPlayReuseTest::RunTest(const FString&)
     auto* LocalPlayer=GameInstance->CreateLocalPlayer(0,PlayerError,false);
     if(!TestNotNull(TEXT("Engine creates an initialized LocalPlayer with its correct outer"),LocalPlayer)){return false;}
     if(!TestNotNull(TEXT("Actual LocalPlayer supplies its required layout subsystem"),LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>())){return false;}
+    // CommonUI's controller-change notification looks up Enhanced Input through
+    // the world's controller list. Register the actor before assigning the player.
+    World->InitializeActorsForPlay(FURL());
     auto* Controller=World->SpawnActor<APlayerController>();Controller->SetAsLocalPlayerController();Controller->SetPlayer(LocalPlayer);
+    if(!TestEqual(TEXT("Local player resolves its controller in the fixture world"),LocalPlayer->GetPlayerController(World),Controller)){return false;}
     auto* UI=NewObject<UProject_JPlayerUIComponent>(Controller);Controller->AddInstanceComponent(UI);UI->RegisterComponent();
-    World->InitializeActorsForPlay(FURL());World->GetWorldSettings()->NotifyBeginPlay();World->GetWorldSettings()->NotifyMatchStarted();
+    World->GetWorldSettings()->NotifyBeginPlay();World->GetWorldSettings()->NotifyMatchStarted();
     UI->RefreshSources();
     auto* FirstModel=UI->GetInventoryModel();
     if(!TestNotNull(TEXT("A valid actual local player creates the first UI projection"),FirstModel)){return false;}

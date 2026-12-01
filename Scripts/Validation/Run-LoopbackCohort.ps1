@@ -4,6 +4,7 @@
     [switch]$LegacyReplication,
     [switch]$MeasureCombat,
     [switch]$BossCombat,
+    [switch]$Greatsword,
     [switch]$StableBossLayout,
     [switch]$BossHitDiagnostics,
     [switch]$GroundWarningProbe,
@@ -44,6 +45,7 @@ $ErrorActionPreference = 'Stop'
 if ($SplitGenerators -and (!$MeasureCombat -or $Clients -lt 2)) { throw 'Split measurement requires at least two combat clients.' }
 if ($PSBoundParameters.ContainsKey('CloseBatchSize') -and !$MeasureCombat) { throw 'CloseBatchSize requires MeasureCombat.' }
 if ($BossCombat -and !$MeasureCombat) { throw 'The authored boss workload requires MeasureCombat.' }
+if ($Greatsword -and (!$BossCombat -or $Clients -ne 2 -or $GroundPulse)) { throw 'Greatsword requires two BossCombat owners using their normal melee input.' }
 if ($MaxBurstTickIntervalP95Ms -and !$MeasureCombat) { throw 'A tick interval budget requires MeasureCombat.' }
 if ($VerifyCrowdCap -and (!$BossCombat -or $LegacyReplication -or !$ServerMetricsPort -or
     $RenderedClient -or $VerifyCrowdCap -ge ($Clients - 1))) {
@@ -142,6 +144,7 @@ if ($UsePerfThreads) { $serverArgs += '-useperfthreads' }
 if ($ServerMetricsPort) { $serverArgs += "-ProjectJMetricsPort=$ServerMetricsPort" }
 if ($MeasureCombat) { $serverArgs += @("-ProjectJCohortCombatMetrics=$report", "-ProjectJCohortCloseBatchSize=$CloseBatchSize") }
 if ($BossCombat) { $serverArgs += '-ProjectJCohortBossCombat' }
+if ($Greatsword) { $serverArgs += '-ProjectJCohortGreatsword' }
 if ($StableBossLayout) { $serverArgs += '-ProjectJCohortStableBossLayout' }
 $abilityDiagnostics = 'LogAbilitySystem VeryVerbose,LogProjectJCombatCombo Verbose'
 if ($BossHitDiagnostics) {
@@ -423,7 +426,8 @@ if ($MeasureCombat) {
         }
         $steady = if ($BossCombat) { $phases.Drain } else { $phases.Sustained }
         $combat = [ordered]@{
-            scope = if ($GroundPulse) { 'Client-owned Spellblade class grant, Ground Pulse tagged input, authoritative boss health loss and replicated owner mana/cooldown.' }
+            scope = if ($Greatsword) { 'Two real Greatsword owners use authored LMB1 with live sockets. The dedicated server confirms GAS health loss, both clients observe replicated health and disconnect.' }
+                    elseif ($GroundPulse) { 'Client-owned Spellblade class grant, Ground Pulse tagged input, authoritative boss health loss and replicated owner mana/cooldown.' }
                     elseif ($EncounterMap) { 'Placed world encounter class and arena in a dedicated fixture, with independent game clients and confirmed GAS health loss.' }
                     elseif ($RenderedClient) { 'Dedicated NullRHI server, one RHI player and headless peer owners. One synchronized authored melee attack per owner with confirmed GAS health loss.' }
                     elseif ($FieldArena) { 'NullRHI loopback in Test_MMO_Sandbox with its authored boss class and arena placement. Client-owned attacks, native validation and GAS health loss.' }
@@ -471,6 +475,12 @@ if ($EncounterMap) {
 }
 if ($BossCombat) {
     $passed = $passed -and [bool](Select-String -LiteralPath "$report/Server.log" -SimpleMatch "COHORT_BOSS_AIM accepted=$Clients expected=$Clients" -Quiet)
+}
+$greatswordConfirmed = $null
+if ($Greatsword) {
+    $greatswordConfirmed = @(Select-String -LiteralPath "$report/Server.log" -Pattern 'COHORT_GREATSWORD_LMB1 confirmed avatar=(\S+)' |
+        ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique).Count
+    $passed = $passed -and $greatswordConfirmed -eq $Clients
 }
 if ($VerifyCrowdCap) { $passed = $passed -and [bool]$crowdSample }
 if ($MaxBurstTickIntervalP95Ms) {
@@ -560,6 +570,7 @@ if ($RenderedClient) {
     dungeonArena = [bool]$DungeonCombat; fieldArena = [bool]$FieldArena; stableBossLayout = [bool]$StableBossLayout; renderedClient = $rendered
     encounterMap = $EncounterMap; encounterId = $EncounterId; encounterReplicationVerified = $encounterReplicationVerified
     groundPulse = [bool]$GroundPulse
+    greatswordLiveSocketConfirmations = $greatswordConfirmed
     requestedEffectsQuality = if ($PSBoundParameters.ContainsKey('RenderedEffectsQuality')) { $RenderedEffectsQuality } else { $null }
     bossHitDiagnostics = [bool]$BossHitDiagnostics; memoryReserveMiB = $MemoryReserveMiB
     thinClient = [bool]$ThinClient; usePerfThreads = [bool]$UsePerfThreads

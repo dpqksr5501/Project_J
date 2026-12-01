@@ -37,10 +37,13 @@ public:
 
 private:
 	void StopFixture();
+	void PublishReconnectTicket();
 	FString RunDirectory;
 	int32 SourcePort = 0;
 	int32 DestinationPort = 0;
 	int32 SiblingPort = 0;
+	int32 ReconnectDelaySeconds = 0;
+	double DisconnectedAtSeconds = 0.0;
 	bool bEnabled = false;
 	bool bReady = false;
 	bool bOutbound = false;
@@ -51,4 +54,5 @@ private:
 	bool bIssuedReconnect = false;
 	FGuid Account, Character, Allocation;
 	FTimerHandle Watchdog;
+	FTimerHandle ReconnectTimer;
 };

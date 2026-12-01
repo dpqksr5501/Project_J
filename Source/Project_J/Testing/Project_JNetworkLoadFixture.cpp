@@ -1,6 +1,7 @@
 #include "Testing/Project_JNetworkLoadFixture.h"
 #include "Algo/Count.h"
 #include "Network/Project_JPlayerStateAudienceFilter.h"
+#include "Network/Project_JCrowdDensityNetObjectFilter.h"
 #include "Network/Project_JOwnedPawnScopeComponent.h"
 #include "AIController.h"
 #include "NavigationSystem.h"
@@ -166,6 +167,7 @@ bool EquipmentInterestStage(int32 Phase) { return (Phase >= 16 && Phase <= 19) |
 bool CraftingJobsEnabled() { return Enabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJCraftingJobsFixture")); }
 bool PartyRosterEnabled() { return AnimationEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJPartyRosterFixture")); }
 bool PlayerStateAudienceEnabled() { return PartyRosterEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJPlayerStateAudience")); }
+bool PartyUsesGridReference() { return FParse::Param(FCommandLine::Get(), TEXT("ProjectJPartyGridReference")); }
 bool PlayerStateAudienceLifetimeEnabled() { return PlayerStateAudienceEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJPlayerStateAudienceLifetime")); }
 bool PlayerStateAudienceOwnerViewEnabled() { return PlayerStateAudienceLifetimeEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJPlayerStateAudienceOwnerView")); }
 bool PartyOwnerViewDetached(AProject_JNetworkLoadController* PC, APawn* Retired);
@@ -1924,7 +1926,12 @@ void AProject_JNetworkLoadGameMode::StartStage(int32 NewStage)
 		if (APawn* Pawn = PC->GetPawn())
 		{
 			const double LaneY = bUseEntryLanes ? AuthoredFixtureLaneY(Slot, EntryLaneRadius) : 0.0;
-			const FVector Target((Stage == 2 ? 1 - Slot % 2 : Slot % 2) * 20000, LaneY, Pawn->GetActorLocation().Z);
+			const int32 Cluster = Stage == 2 ? 1 - Slot % 2 : Slot % 2;
+			// Keep each observer within its 80 m probe cluster while the authored
+			// pawns remain within their 150 m scope during the animation checks.
+			// The later party stages still exercise the saved far-pawn cull radius.
+			const double TargetX = PartyRosterEnabled() ? 5000.0 + Cluster * 10000.0 : Cluster * 20000.0;
+			const FVector Target(TargetX, LaneY, Pawn->GetActorLocation().Z);
             if(auto* Player=Cast<AProject_JPlayerCharacter>(Pawn))
             {
                 auto Teleport=MakeShared<FTeleportEffect>();Teleport->TargetLocation=Target;
