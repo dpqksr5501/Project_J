@@ -1,4 +1,4 @@
-# Project J · 무료/초저비용 UE 5.8 소스 빌드(256+ 슬롯) · Linux DS · 로컬 K3s/Agones 실행 가이드
+# Project J · Linux 전용 서버와 로컬 K3s/Agones 실행 가이드
 
 이 가이드는 대학생·1인 개발 환경에서 **상용 클라우드 고정비 없이** 대기업급 다중 서버 운영과 100~200인 호스트 분리 실측을 수행하는 절차를 정리합니다.
 
@@ -19,17 +19,23 @@ docker compose -f Infra/docker-compose.yml --profile observability up -d
 - **UE Dedicated Server 메트릭**은 기본 루프백입니다. 호스트의 Prometheus에는 `-useperfthreads -ProjectJMetricsPort=9100`을 사용합니다. Docker의 `host.docker.internal`에서 수집하려면 `-ProjectJMetricsBindAddress=0.0.0.0`을 명시하고 호스트 방화벽으로 스크래퍼 접근을 제한합니다.
 - 기본 Nakama 컨테이너는 JS 모듈을 사용합니다. Go/Valkey 플러그인은 Nakama 3.25.0의 동일 Linux 빌드 환경으로 별도 빌드·로드해야 하는 선택 항목입니다. PostgreSQL이 로그인 티켓의 권위입니다.
 
-## 2. UE 5.8 소스 빌드 전환 (256~512 슬롯 Iris + Linux Dedicated Server, 무료)
+## 2. 소스 엔진과 Linux 전용 서버 빌드
 
-설치형(Launcher) UE 5.8은 기본 Iris 커넥션 슬롯 상한과 `Server` 타깃 빌드가 제한됩니다. Epic Games GitHub 연동(무료)으로 소스를 받아 아래 3단계를 수행합니다:
+프로젝트 기준 엔진은 UE 5.9 Preview 2 (CL 60738873)입니다. Launcher 설치본에는 `Project_JServer`의 Server 타깃 지원이 없습니다. Linux `Project_JServer`는 SQLiteCore 설정을 위해 독립 빌드 환경을 사용하므로 프로젝트와 호환되는 소스 엔진을 준비합니다. [Epic 전용 서버 요구사항](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) · [Installed Build의 WithServer 옵션](https://dev.epicgames.com/documentation/unreal-engine/create-an-installed-build-of-unreal-engine)
 
-1. `git clone --branch 5.8 --depth 1 https://github.com/EpicGames/UnrealEngine.git`
-2. Iris 최대 커넥션 슬롯 확장은 별도 엔진 변경으로 다룹니다. 목표 인원에 맞춰 NetDriver 정원, Iris 연결 ID 및 할당 배열, 필터·우선순위 메모리, 프로토콜 비트 폭을 대조한 뒤 단계적으로 실측합니다. 이 배포 팩의 정적 검증만으로 256~512슬롯을 승인하지 않습니다.
-3. Windows에서 Linux Cross-Compile Toolchain 설치 (Epic 공식 `v23/v25 clang` 무료 설치) 후:
+1. Epic Games GitHub에 접근 권한을 연결하고 프로젝트 기준과 호환되는 소스를 준비합니다. 엔진의 `Engine/Build/Build.version`과 프로젝트의 [Mover·NetworkPrediction 패치 기준](../../../README.md#59에서-사용할-수-있는-기능)을 확인합니다.
+2. 기본 Iris의 Project J 입장 한도는 127입니다. 슬롯 확장은 별도 엔진 변경으로 다룹니다. NetDriver 정원, Iris 연결 ID와 할당 배열, 필터·우선순위 메모리, 프로토콜 비트 폭을 대조한 뒤 목표 인원을 단계적으로 실측합니다.
+3. Windows 호스트에 해당 엔진이 요구하는 Linux 크로스 컴파일 도구를 설치합니다. 저장소 루트에서 `$engineRoot`를 준비한 소스 엔진의 루트로 지정합니다. 실행 중인 빌드와 에디터가 모두 종료된 상태에서 직접 UBT를 실행하고, 성공한 바이너리로 Cook·Stage를 진행합니다.
    ```powershell
-   RunUAT.bat BuildCookRun -project="c:\Users\I\Documents\GitHub\Project_J\Project_J.uproject" `
+   $projectFile = (Resolve-Path './Project_J.uproject').Path
+   & "$engineRoot/Engine/Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.exe" `
+     Project_JServer Linux Development "-Project=$projectFile" -WaitMutex
+   if ($LASTEXITCODE) { throw 'Project_JServer build failed.' }
+   & "$engineRoot/Engine/Build/BatchFiles/RunUAT.bat" BuildCookRun "-project=$projectFile" `
      -platform=Linux -target=Project_JServer -server -noclient -serverconfig=Development `
+     -skipbuild -nocompile -nocompileuat `
      -cook -stage -pak -archive -archivedirectory="Saved/StagedBuilds"
+   if ($LASTEXITCODE) { throw 'Linux server packaging failed.' }
    docker build -f Infra/deploy/Dockerfile.ue-server -t project-j-server:latest ./Saved/StagedBuilds/LinuxServer
    ```
 

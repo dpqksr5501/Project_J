@@ -1,6 +1,8 @@
 # Project J 프로젝트 맥락
 
-**2026-11-30 · 플레이어 UAF.** `UE5.9/UAF`의 클라이언트 기본 포즈 평가값은 `ProjectJ.Animation.UAFBlendStack 3`이다. 마스터와 링크드 ABP는 상태·재생·레이어를 소유하며 호환 포즈는 UAF로, 비호환 포즈와 전용 서버의 판정은 기존 경로로 평가한다. 메시 공간 조준 합성의 기본값은 엔진 노드다. 새 외형은 공용 마스터를 재사용하고 새 직업·라이더는 선택한 레이어와 프로필을 검증한다. Win64 Development의 50·200명 패키지 비교와 실제 스펠블레이드 2클라이언트 타격, 대검 라이브 소켓 수명을 검증했다. 물리 래그돌 복구, 대검 2클라이언트 피해 확정, LOD1 이상 몸체 품질과 대형 실접속은 후속 검증이다. [제작·에이전트 작업 순서](../Animation/Authoring/UAF_Presentation_Authoring.md) · [실행·성능 근거](../Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)
+**2026-12-01 · 5.9 통합 감사 후속.** `5.9`의 Windows Editor·Game 빌드와 로컬 실행에서 대검 2연결의 권위 피해, 던전 120초 지연 재접속과 180초 만료 회귀, 스펠블레이드 몸체 LOD0~2, 파티 HUD를 확인했다. 근거리 50체에서 몸체 LOD0과 소유 망토의 천 물리를 유지하고, 호환 원격 망토를 본 모션으로 표현한다. 전신 래그돌 기상과 운영 환경 검증은 후속 항목이다. [UE 5.9 Preview 2 통합 감사](../Review/Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-01-로컬-후속) · [원격 망토 성능](../Performance/README.md#스펠블레이드-원격-망토의-본-기반-경량-모션--2026-12-01)
+
+**2026-11-30 · 플레이어 UAF.** `5.9`의 클라이언트 기본 포즈 평가값은 `ProjectJ.Animation.UAFBlendStack 3`이다. 마스터와 링크드 ABP는 상태·재생·레이어를 소유하며 호환 포즈는 UAF로, 비호환 포즈와 전용 서버의 판정은 기존 경로로 평가한다. 메시 공간 조준 합성의 기본값은 엔진 노드다. 새 외형은 공용 마스터를 재사용하고 새 직업·라이더는 선택한 레이어와 프로필을 검증한다. Win64 Development의 50·200명 패키지 비교와 실제 스펠블레이드 2클라이언트 타격, 대검 라이브 소켓 수명을 검증했다. [제작·에이전트 작업 순서](../Animation/Authoring/UAF_Presentation_Authoring.md) · [실행·성능 근거](../Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)
 
 **2026-11-29 · 5.9 브랜치.** UE 5.9 Preview 2(CL 60738873)에서 Editor와 Win64 Development 게임을 빌드했다. 프로젝트 블루프린트 80개를 컴파일했고, 한국어 플레이어 회귀 155개, 이동·복제·스트리밍 집중 검사 25개, D3D12 의상·PSO·Iris 검사 3개가 각각 통과했다. 검사 모음 사이에 중복 항목이 있다. MMO 샌드박스에서 탑승·비행 47.35m·UI 복원을 확인했다. 시작 맵·메인 월드·샌드박스를 포함해 3,373개 패키지를 오류·경고 없이 Windows용으로 쿠킹한 뒤 패키징했고, 패키지에서 D3D12 메인 월드 진입과 정상 종료를 확인했다.
 
