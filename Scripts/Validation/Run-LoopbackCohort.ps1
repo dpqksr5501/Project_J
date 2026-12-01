@@ -107,7 +107,9 @@ if ($DungeonCombat) { $map = '/Game/Maps/Test_MMO_Dungeon?game=/Script/Project_J
 if ($FieldArena) { $map = '/Game/Maps/Test_MMO_Sandbox?game=/Script/Project_J.Project_JLoopbackCohort' }
 if ($EncounterMap) { $map = "$EncounterMap" + '?game=/Script/Project_J.Project_JLoopbackCohort' }
 $common = @("$root/Project_J.uproject", '-unattended', '-nosound', '-nop4', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-    '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', '-multihome=127.0.0.1')
+    '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',
+    '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False',
+    '-multihome=127.0.0.1')
 if ($LegacyReplication) { $common += '-UseIrisReplication=0' }
 if ($MemoryReserveMiB) { $common += "-ProjectJCohortMemoryReserveMiB=$MemoryReserveMiB" }
 if ($EncounterId) { $common += "-ProjectJCohortEncounterId=$EncounterId" }

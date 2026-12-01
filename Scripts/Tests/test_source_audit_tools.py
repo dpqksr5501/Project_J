@@ -3,6 +3,7 @@
 Run: python -m unittest discover -s Scripts/Tests -p test_source_audit_tools.py
 """
 import importlib.util
+import io
 import json
 from pathlib import Path
 import runpy
@@ -11,8 +12,86 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class McpSessionTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('audit_mcp', ROOT / 'Scripts/Editor/World-MCP.py')
+        self.mcp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mcp)
+        self.connection = Mock()
+        self.connect = self.enterContext(patch.object(self.mcp, 'HTTPConnection', return_value=self.connection))
+
+    @staticmethod
+    def response(text='', status=200, session=None):
+        response = Mock(status=status)
+        response.read.return_value = text.encode('utf-8')
+        response.getheader.side_effect = lambda _key, default: session or default
+        return response
+
+    def initialized(self, session):
+        return self.response('{"id":1,"result":{"protocolVersion":"2025-06-18"}}', session=session)
+
+    def test_sequential_calls_each_own_and_release_a_session(self):
+        result = self.response('event: message\ndata: {"id":2,"result":{"tools":[]}}\n\n')
+        accepted = self.response(status=202)
+        self.connection.getresponse.side_effect = [
+            self.initialized('first'), accepted, result, accepted,
+            self.initialized('second'), accepted, result, accepted,
+        ]
+
+        for _ in range(2):
+            self.assertEqual(self.mcp.invoke(8001, 'tools/list', {}), {'id': 2, 'result': {'tools': []}})
+
+        requests = self.connection.request.call_args_list
+        self.assertEqual(len(requests), 8)
+        for start, session in ((0, 'first'), (4, 'second')):
+            init, ready, tool, close = (item.args for item in requests[start:start + 4])
+            self.assertEqual([init[0], ready[0], tool[0], close[0]], ['POST', 'POST', 'POST', 'DELETE'])
+            self.assertEqual([json.loads(item[2])['method'] for item in (init, ready, tool)],
+                             ['initialize', 'notifications/initialized', 'tools/list'])
+            self.assertNotIn('id', json.loads(ready[2]))
+            self.assertNotIn('Mcp-Session-Id', init[3])
+            for item in (ready, tool, close):
+                self.assertEqual(item[3]['Mcp-Session-Id'], session)
+                self.assertEqual(item[3]['Mcp-Protocol-Version'], '2025-06-18')
+            self.assertEqual(close[1:3], ('/mcp', None))
+        self.assertEqual(self.connect.call_args_list,
+                         [call('127.0.0.1', 8001, timeout=180)] * 3 + [call('127.0.0.1', 8001, timeout=5)]
+                         + [call('127.0.0.1', 8001, timeout=180)] * 3 + [call('127.0.0.1', 8001, timeout=5)])
+        self.assertEqual(self.connection.close.call_count, 8)
+
+    def test_failed_call_is_not_retried_and_cleanup_preserves_the_error(self):
+        self.connection.getresponse.side_effect = [self.initialized('session'), self.response(status=202),
+                                                   self.response('editor failure', 503),
+                                                   self.response('cleanup failure', 500)]
+        warnings = io.StringIO()
+        with redirect_stderr(warnings), self.assertRaisesRegex(RuntimeError, 'MCP HTTP 503: editor failure'):
+            self.mcp.invoke(8000, 'tools/call', {'name': 'test_fixture'})
+        self.assertEqual(self.connection.request.call_count, 4)
+        self.assertEqual(self.connection.request.call_args.args[0], 'DELETE')
+        self.assertIn('MCP HTTP 500: cleanup failure', warnings.getvalue())
+
+    def test_cleanup_failure_does_not_hide_successful_call(self):
+        self.connection.getresponse.side_effect = [self.initialized('session'), self.response(status=202),
+                                                   self.response('{"id":2,"result":{"isError":false}}'),
+                                                   self.response(status=500)]
+        warnings = io.StringIO()
+        with redirect_stderr(warnings):
+            self.assertEqual(self.mcp.invoke(8000, 'tools/call', {'name': 'test_fixture'}),
+                             {'id': 2, 'result': {'isError': False}})
+        self.assertIn('MCP session cleanup failed', warnings.getvalue())
+
+    def test_initialize_probe_closes_session_without_a_second_call(self):
+        self.connection.getresponse.side_effect = [self.initialized('session'), self.response(status=202),
+                                                   self.response(status=202)]
+        self.assertEqual(self.mcp.invoke(8000, 'initialize', {})['result']['protocolVersion'], '2025-06-18')
+        self.assertEqual(self.connection.request.call_count, 3)
+        self.assertEqual(self.connection.request.call_args.args[0], 'DELETE')
 
 
 class SourceAuditToolsTests(unittest.TestCase):

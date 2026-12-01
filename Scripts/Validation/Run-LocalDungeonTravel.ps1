@@ -35,6 +35,7 @@ function Start-FixtureProcess($role, $target, $roleArguments) {
     $arguments = @("$projectRoot/Project_J.uproject", $target, '-unattended', '-nop4', '-nosound',
         '-NoLiveCoding', '-NoDDCCleanup', '-NullRHI', '-DisablePython', '-multihome=127.0.0.1',
         '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',
+        '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False',
         "-UserDir=$($scratch.UserDirectory)/$role", "-ABSLOG=$output/$role.log") + $roleArguments
     $process = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -ArgumentList (
         ($arguments | ForEach-Object { '"' + $_ + '"' }) -join ' ')

@@ -7,7 +7,7 @@
 - `Starter-*`: 지형 좌표, 건축·다리·습지 기하, 공간 계약 등 공통 제작 함수다.
 - `Verify-*`: 저장본과 Source의 연결·기존 공간 계약을 확인한다. 수치 통과는 시각 품질 합격이 아니다.
 - `WorldVisualHarness.py <새 label> --cameras panorama montane user_far`: 고정 Editor 화면과 설정 기록. `Capture-StarterPerformance.py`는 PIE 성능 캡처이며 별도 실행 조건이 있다.
-- MCP 연결과 콘솔 입력은 `Scripts/Editor/World-MCP.py`, `WorldEditorConsole.py`를 사용한다. 연결 상태와 실행 완료는 별개다.
+- MCP 연결과 콘솔 입력은 `Scripts/Editor/World-MCP.py`, `WorldEditorConsole.py`를 사용한다. 에디터가 실행 중이면 `python Scripts/Editor/World-MCP.py --method tools/list` 또는 `Scripts/Editor/Invoke-LocalUnrealMcp.ps1 -Method tools/list`로 로컬 연결을 확인할 수 있다. 두 명령은 같은 클라이언트로 각 호출의 세션을 열고 닫는다. 콘솔 입력 제출 후에는 제작기의 실행 결과를 확인한다.
 
 2026-11-18에 완료된 최초 설정 스크립트 두 개를 퇴역했다. `Scripts/World/Configure-StarterPCG.py`는 숲 롤아웃 전 팔레트 설정용이었다. 현재 숲 제작기는 저장된 `PCG_MainWorldForest` 그래프를 사용한다. `Scripts/Editor/Migrate-WorldEnvironment.py`는 `Map_Resource`로 이관할 때 사용했으며, 전용 `AssetStaging` 프로젝트는 폐기됐다. 두 스크립트 원본은 Git `f379c739`의 기존 경로에서 확인할 수 있다.
 

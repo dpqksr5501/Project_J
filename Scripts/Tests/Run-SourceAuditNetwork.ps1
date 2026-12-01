@@ -38,6 +38,7 @@ $packets=switch($Condition){
 $fixtureExecCommands=if($WarningOnly -or $NPCAssemblyOnly){'t.MaxFPS 30,Log LogProjectJCombatPresentation Verbose'}else{'t.MaxFPS 30,Log LogProjectJCombatHitValidation Verbose'}
 $common=@("$root/Project_J.uproject",'-game','-unattended','-nop4','-nosplash','-nosound','-NoLiveCoding','-NoDDCCleanup','-SaveToUserDir',
  '-ProjectJAuditNetwork','-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry','-DisablePython',
+ '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False',
  "-ProjectJAuditOutput=$out","-ProjectJDOutput=$out","-ExecCmds=$fixtureExecCommands")+$packets
 if($Montage){$common+="-ProjectJAuditMontage=$Montage"}
 if($SSROnly){$common+='-ProjectJAuditSSROnly'}

@@ -14,6 +14,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
+$mcpAutoStartOff = '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
 . "$root/Scripts/Audit/Continuation-ScratchPaths.ps1"
 $context = Get-ContinuationScratchContext $root
 $scratch = (New-ContinuationScratchRun $context ('NativeBackend-' + [guid]::NewGuid().ToString('N'))).Root
@@ -137,6 +138,7 @@ function Invoke-UnrealClaim([string]$Character, [string]$Mail, [string]$Key) {
     try {
         $report = Join-Path $scratch 'UnrealReport'
         $arguments = @("$root/Project_J.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
+            $mcpAutoStartOff,
             "-UserDir=$scratch/UnrealUser", "-ABSLOG=$scratch/Unreal.log", "-ReportExportPath=$report",
             "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
             '-TestExit=Automation Test Queue Empty', '-ExecCmds=Automation RunTests ProjectJ.MMO.Integration.NakamaRealMailClaim; Quit')
@@ -229,7 +231,8 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
     $role = if ($Drain) { 'Drain' } else { 'Login' }
     $map = '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture'
     $common = @("$root/Project_J.uproject", $map, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
+        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff,
+        '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
     if ($Drain) { $common += '-ProjectJOnlineDrainFixture' }
     else { $common += '-ProjectJVerifyOnlineQuest' }
     $serverArgs = $common + @('-server', "-port=$port", "-UserDir=$scratch/${role}Server", "-ABSLOG=$scratch/${role}Server.log",
@@ -327,7 +330,7 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
     $port = 17993
     $map = '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture'
     $common = @("$root/Project_J.uproject", $map, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', '-multihome=127.0.0.1',
+        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1',
         '-ProjectJOnlineLoginFixture', '-ProjectJOnlineChatFixture', '-corelimit=2', '-ExecCmds=t.MaxFPS 30')
     $serverArgs = $common + @('-server', "-port=$port", "-UserDir=$scratch/ChatServer", "-ABSLOG=$scratch/ChatServer.log",
         "-ProjectJChatSender=$Sender", "-ProjectJChatReceiver=$Receiver", "-ProjectJOnlineOutboxPath=$scratch/ChatOutbox.sqlite",
@@ -403,7 +406,8 @@ function Invoke-PublicRegionTravel([string]$Character, [string]$AccessToken) {
         @{zone='L_RidgeRoute03';map='/Game/World/Validation/RidgeRoute03/L_RidgeRoute03';port=17995;visits=1}
     )
     $common = @("$root/Project_J.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', '-ProjectJOnlineLoginFixture', '-multihome=127.0.0.1')
+        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff,
+        '-ProjectJOnlineLoginFixture', '-multihome=127.0.0.1')
     function Start-PublicRole([string]$Role, [string[]]$Options, [hashtable]$Environment) {
         $arguments = $common + $Options + @("-UserDir=$scratch/Public$Role", "-ABSLOG=$scratch/Public$Role.log")
         $child = Start-Process -FilePath $UnrealEditor -WindowStyle Hidden -PassThru -Environment $Environment `
@@ -463,7 +467,7 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
     $dungeonId = if ($VerifyAuthoredSandbox) { 'Dungeon_Starter' } else { 'LocalOnlineDungeon' }
     $common = @("$root/Project_J.uproject",
         '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup', '-DisablePython',
-        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
+        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
     if ($VerifyAuthoredSandbox) {
         $common += '-ProjectJOnlineAuthoredSandbox'
     }

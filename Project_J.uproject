@@ -149,7 +149,8 @@
     },
     {
       "Name": "AIAssistant",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
     },
     {
       "Name": "ModelContextProtocol",
@@ -160,11 +161,13 @@
     },
     {
       "Name": "EditorToolset",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
     },
     {
       "Name": "AutomationTestToolset",
-      "Enabled": true
+      "Enabled": true,
+      "TargetAllowList": ["Editor"]
     },
     {
       "Name": "KnowledgeBaseToolset",

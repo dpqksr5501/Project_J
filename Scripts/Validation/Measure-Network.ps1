@@ -243,6 +243,7 @@ $disabledEditorToolsets = @()
 if (!$Executable) {
     $disabledEditorToolsets = @('EditorToolset','AutomationTestToolset','ToolsetRegistry')
     $common += "-DisablePlugins=$($disabledEditorToolsets -join ',')"
+    $common += '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
     # ToolsetRegistry can be compiled into the Editor host despite plugin selection.
     $common += '-DisablePython'
 }

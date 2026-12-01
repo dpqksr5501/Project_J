@@ -23,7 +23,10 @@ $mode=if($Executable){'ListenServer'}else{'DedicatedServer'}
 [ordered]@{schema=1;run=$RunName;cohort='NP lifecycle only, not performance';networkMode=$mode;socketClients=2;npModels=1;referenceActors=6;encoder=$Encoder;serverNPObjectDeltaClassRequested='/Script/NetworkPrediction.NetworkPredictionComponent';packetLoss=$PacketLoss;packetLag=$PacketLag;trace=$false;sourceProvenance=$before} |
  ConvertTo-Json -Depth 7 | Set-Content -LiteralPath "$runRoot/manifest.json" -Encoding utf8
 $common=@('-game','-unattended','-nop4','-nosplash','-NullRHI','-nosound','-NoLiveCoding','-NoDDCCleanup','-SaveToUserDir','-ProjectJNetworkFixture','-ProjectJNPBlobLifecycle',"-PktLag=$PacketLag","-PktLoss=$PacketLoss")
-if(!$Executable){$common=@("$projectRoot/Project_J.uproject")+$common+@('-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry','-DisablePython')}
+if (!$Executable) {
+ $common = @("$projectRoot/Project_J.uproject") + $common + @('-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry','-DisablePython',
+  '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False')
+}
 function Start-NPProbe([string]$Role,[string[]]$Arguments){
  $argv=$common+$Arguments+@("-ABSLOG=$runRoot/$Role.log","-ProjectJDOutput=$runRoot/$Role","-UserDir=$runRoot/${Role}User/")
  $argv|ConvertTo-Json|Set-Content -LiteralPath "$runRoot/$Role-arguments.json" -Encoding utf8

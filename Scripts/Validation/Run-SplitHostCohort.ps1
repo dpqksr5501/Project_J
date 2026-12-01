@@ -174,7 +174,9 @@ function Start-CohortProcess([string]$ProcessRole) {
     New-Item -ItemType Directory -Path $dir | Out-Null
     $log = Join-Path $dir "$ProcessRole.log"
     $launch = @("$root/Project_J.uproject", '-unattended', '-nosound', '-nop4', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', "-multihome=$LocalAddress",
+        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',
+        '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False',
+        "-multihome=$LocalAddress",
         '-ProjectJCohortSplitHost', "-ProjectJCohortPeerIpv4=$PeerAddress", "-ProjectJCohortRunId=$RunName",
         "-ProjectJCohort=$Clients", "-UserDir=$scratch/$ProcessRole", "-ABSLOG=$log")
     if ($LegacyReplication) { $launch += '-UseIrisReplication=0' }
