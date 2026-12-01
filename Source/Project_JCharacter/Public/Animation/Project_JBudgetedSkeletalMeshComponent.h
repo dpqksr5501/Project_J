@@ -44,6 +44,9 @@ public:
 	bool HasFullClothQualityGrant() const { return ObservedFullClothQuality.Get(true); }
 	/** Requested tick state is distinct from the allocator's current scheduled tick. */
 	bool GetRequestedTickEnabled() const { return bRequestedTick; }
+	/** Suspend this mesh's render proxy and tick while its ambient instance represents it. */
+	void SetAmbientRepresentationActive(bool bActive);
+	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
 	bool CanUseBudget() const;
 	/** Cached owner coordinator lookup to avoid O(N*C) FindComponentByClass scans per frame in 200-player crowds. */
 	UProject_JAnimationUpdateCoordinatorComponent* GetCachedAnimationUpdateCoordinator();
@@ -118,6 +121,7 @@ private:
 	TOptional<bool> ObservedFullClothQuality;
 	bool bManaged = false, bCombatCritical = false, bEnding = false;
 	bool bSavedURO = false, bRequestedTick = true;
+	bool bAmbientRepresentationActive = false;
 };
 
 namespace Project_J::Anim

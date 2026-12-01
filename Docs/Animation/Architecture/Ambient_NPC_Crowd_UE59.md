@@ -8,7 +8,7 @@
 
 일반 주민의 이동과 복제는 기존 Mover가 담당한다. 두 관찰자가 같은 주민을 서로 다른 표현으로 볼 수 있다. 전투·게임플레이에 필요한 포즈, 몽타주, 공중·물리 상태, 소켓 장착물·모듈러 메시 또는 렌더링 경로와 호환되지 않는 몸체에는 기존 메시를 사용한다. 공급자 에셋은 로컬 월드에서 경로당 한 번 비동기로 불러오며, 해당 공급자의 마지막 주민이 떠나면 로드 요청과 배치를 정리한다. 로딩이나 렌더 준비 중에는 기존 메시가 표시된다. 기존 CMC 기반 Mass 이동·VAT 경로에는 자체 이동 소유권이 있다.
 
-원거리 재생 좌표는 Mover의 실제 평면 속도에서 얻는다. `UMassCharacterInstancedAnimationProcessor`가 인스턴스의 BlendSpace 입력을 계산한다. 기존 표시에 복귀할 때 GPU 트랙의 재생 위치로 ABP의 BlendSpace 재생 위치를 맞춘다. 근거리 Control Rig가 다시 평가되므로 재생 위치 측정과 접지 화면 검증이 각각 필요하다. 머티리얼 슬롯이 클래스 기본과 달라지면 원거리에서도 원본 메시로 복귀하고, 기본 머티리얼이 돌아오면 다시 인스턴스화할 수 있다. 서버에 생성되는 주민 수, AI, 복제 비용은 이번 군중 표시 경로의 범위 밖이다.
+원거리 재생 좌표는 Mover의 실제 평면 속도에서 얻는다. `UMassCharacterInstancedAnimationProcessor`가 인스턴스의 BlendSpace 입력을 계산한다. 기존 표시에 복귀할 때 GPU 트랙의 재생 위치로 ABP의 BlendSpace 재생 위치를 맞춘다. 근거리 Control Rig가 다시 평가되므로 재생 위치 측정과 접지 화면 검증이 각각 필요하다. 원거리 표현은 원본 메시의 렌더 프록시와 실제 틱을 중지한다. 원본의 가시성, `HiddenInGame`, 틱 요청과 소재가 바뀌면 인스턴스를 해제하고 원본 요청을 적용한다. 서버에 생성되는 주민 수, AI, 복제 비용은 이번 군중 표시 경로의 범위 밖이다.
 
 전용 메시, 머티리얼과 트랜스폼 공급자는 `Scripts/Authoring/Configure-AmbientCrowdProvider.py`로 생성한다. 원거리 전용 메시에는 Physics Asset을 할당하지 않고, 공급자의 바운드는 `Conservative`로 지정한다. 5.9에서 Physics Asset과 `Per Sequence` 바운드를 함께 사용하면 렌더러 접근 위반이 재현된다. 충돌과 물리는 기존 주민 메시에서 처리한다. 별도 모션매칭 그래프와 소켓에 장착물이 연결된 주민은 기존 표현으로 보낸다. [5.9 독립 재현 사례](https://forums.unrealengine.com/t/5-9-instanced-skinned-mesh-astpd-crashes-with-mesh-physics-asset-unless-bounds-quality-is-conservative/2856855)
 
@@ -16,7 +16,7 @@
 
 `Scripts/Validation/Measure-RenderedCrowd.ps1`에서 `-AmbientNPCOnly -AmbientNPCMode Independent -AmbientNPCCount 50 -Count 50 -CrowdDistance Far -CrowdLayout Dense -CrowdLocomotion OTM -Movement -LocalPlayer -DisableEditorPython -ForceResolution`으로 실제 RHI를 실행한다. 인원수 두 인수를 함께 50·100·200으로 바꾸고, `Dense`와 `Dispersed`를 각각 사용한다. `-AmbientNPCBaseline`은 전 구간을 기존 표현으로 실행한다. 두 표현 비교 모드에서는 같은 실행의 홀수 구간이 MassCharacters이고 짝수 구간이 일반 메시다. `ambient_npc_pose.csv`에서 실제 인스턴스 전환 인원을, `frames.csv`에서 프레임·게임 스레드·GPU 시간을 확인한다. 최초 구간의 워밍업과 전환·캡처 프레임은 분석에서 제외한다.
 
-`Scripts/Validation/Validate-AmbientCrowdPIE.py`는 렌더링 편집기에서 `-ProjectJAmbientCrowdPIE`와 `-ExecutePythonScript`로 실행한다. `PROJECT_J_AMBIENT_PIE_REPORT`는 `Saved/Validation` 아래의 새 JSON 경로, `PROJECT_J_AMBIENT_PIE_LOG`는 `-ABSLOG`와 같은 경로로 지정한다. `PROJECT_J_AMBIENT_PIE_BACKEND`와 `ProjectJ.NPC.AmbientCrowd`는 동일한 값을 준다. `PROJECT_J_AMBIENT_PIE_CHECK_MATERIAL=1`은 Mass 사용 중인 원거리 관찰자에서 머티리얼 변경과 복구를 추가로 검증한다. 실행 중 설정한 PIE 네트워크 설정과 테스트 바닥·카메라는 저장 대상에서 제외한다.
+`Scripts/Validation/Validate-AmbientCrowdPIE.py`는 렌더링 편집기에서 `-ProjectJAmbientCrowdPIE`와 `-ExecutePythonScript`로 실행한다. `PROJECT_J_AMBIENT_PIE_REPORT`는 프로젝트의 `Saved/Validation` 아래에서 에디터의 실제 `ProjectSavedDir/Validation`에도 속하는 새 JSON 경로를 사용한다. `-UserDir`을 프로젝트 `Saved/Validation` 아래에 지정했다면 그 디렉터리의 `Saved/Validation`에 보고서와 캡처를 둔다. `PROJECT_J_AMBIENT_PIE_LOG`는 `-ABSLOG` 경로를 사용한다. `PROJECT_J_AMBIENT_PIE_BACKEND`와 `ProjectJ.NPC.AmbientCrowd`는 동일한 값을 준다. `PROJECT_J_AMBIENT_PIE_CHECK_MATERIAL=1`은 Mass 사용 중인 원거리 관찰자에서 머티리얼 변경과 복구를 검사한다. `PROJECT_J_AMBIENT_PIE_CHECK_VISIBILITY=1`은 독립 가시성, 숨김, 틱 변경과 인스턴스 복귀를 검사한다. 실행 중 설정한 PIE 네트워크 설정과 테스트 바닥·카메라는 저장 대상에서 제외한다.
 
 에디터의 값 `2`와 `-AmbientNPCUAF`는 UAFMass의 컴포넌트 경로를 시험한다. Mover의 평면 속도와 메시 위치를 Mass trajectory에 쓰고, UAFMass의 `CharacterTrajectoryToUAFProcessor`가 주민별 UAF 컴포넌트에 전달한다. 프로젝트는 네이티브 trajectory 입력과 BlendSpace 그래프 변수를 분리하고, 평가 중인 그래프에 속도를 쓴다. 근거리에서는 UAF 재생 위치를 받아 기존 ABP를 재개한다. 이 경로는 기존 스켈레탈 메시를 사용한다. Preview 2에서 Mass 엔티티의 개별 포즈를 GPU 인스턴스에 전달하는 경로는 검증 범위 밖이다.
 

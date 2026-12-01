@@ -29,6 +29,8 @@ report = {'passed': False, 'samples': [], 'probes': {}}
 backend = int(os.environ.get('PROJECT_J_AMBIENT_PIE_BACKEND', '1'))
 report['backend'] = ('Original', 'MassCharacters', 'UAFMass')[backend]
 check_material = backend == 1 and os.environ.get('PROJECT_J_AMBIENT_PIE_CHECK_MATERIAL') == '1'
+check_visibility = backend == 1 and os.environ.get('PROJECT_J_AMBIENT_PIE_CHECK_VISIBILITY') == '1'
+visibility_start = 10.4 if check_material else 9.
 uaf_type = u.load_class(None, '/Script/UAF.UAFComponent') if backend == 2 else None
 assert backend != 2 or uaf_type
 restores = []
@@ -40,11 +42,19 @@ last_probe = -1
 last_camera = -1.
 shots = []
 material_step = 0
+visibility_step = 0
 original_material = None
 
 
 def command(world, pc, cmd):
     u.SystemLibrary.execute_console_command(world, cmd, pc)
+
+
+def probe(key, local_player, npc, expected_backend, **expected):
+    world, pc, _ = local_player
+    report['probes'][key] = dict(world=world.get_path_name(), world_name=world.get_name(),
+                                 npc=npc.get_name(), far=expected_backend, **expected)
+    command(world, pc, f'ProjectJ.NPC.AmbientCrowd.Dump {key}')
 
 
 def finish(error=None):
@@ -60,18 +70,15 @@ def finish(error=None):
 def verify():
     assert len(report['samples']) > 100, 'Insufficient PIE samples'
     observed = {}
-    marker = None
-    record = re.compile(r'AmbientCrowd (?:probe=(\w+) )?world=(\S+) npc=(\S+) instance=(\d+) rendered=(\d+) swaps=(\d+) velocity=([0-9.]+) pos_delta=([0-9.]+) phase_delta=([0-9.]+)(?: uaf_inputs=(\d+) uaf_speed=([0-9.]+))?')
+    record = re.compile(r'AmbientCrowd probe=(\w+) world=(\S+) npc=(\S+) instance=(\d+) rendered=(\d+) swaps=(\d+) '
+                        r'velocity=([0-9.]+) pos_delta=([0-9.]+) phase_delta=([0-9.]+) '
+                        r'uaf_inputs=(\d+) uaf_speed=([0-9.]+)(?: source_proxy=(\d+) source_visible=(\d+) source_tick=(\d+))?')
     with log_path.open(encoding='utf-8', errors='replace') as log:
         for line in log:
-            tag = re.search(r'ProjectJ\.NPC\.AmbientCrowd\.Dump (\w+)', line)
-            if tag:
-                marker = tag[1]
             match = record.search(line)
             if not match:
                 continue
-            probe, world, name, instances, rendered, swaps, speed, dist, phase, uaf_inputs, uaf_speed = match.groups()
-            key = probe or marker
+            key, world, name, instances, rendered, swaps, speed, dist, phase, uaf_inputs, uaf_speed, proxy, visible, tick = match.groups()
             if key not in report['probes']:
                 continue
             expected = report['probes'][key]
@@ -79,17 +86,23 @@ def verify():
                 continue
             observed[key] = dict(instanced=int(instances), rendered=int(rendered), swaps=int(swaps),
                                     speed=float(speed), mount_delta_cm=float(dist), phase_delta=float(phase),
-                                    uaf_input_frames=int(uaf_inputs or 0), uaf_speed=float(uaf_speed or 0.))
+                                    uaf_input_frames=int(uaf_inputs), uaf_speed=float(uaf_speed),
+                                    source_proxy=None if proxy is None else int(proxy),
+                                    source_visible=None if visible is None else int(visible),
+                                    source_tick=None if tick is None else int(tick))
     assert set(observed) == set(report['probes']), (observed, report['probes'])
     report['results'] = observed
     for key, expected in report['probes'].items():
         sample = observed[key]
         assert sample['instanced'] == expected['far'], (key, sample, expected)
+        for field in ('source_proxy', 'source_visible', 'source_tick'):
+            if field in expected:
+                assert sample[field] == expected[field], (key, sample, expected)
         if expected['far']:
             assert sample['rendered'] == 1, (key, sample)
         if expected['far'] == 2:
             assert sample['uaf_input_frames'] > 0, (key, 'No evaluated UAFMass trajectory data', sample)
-        if backend and int(key[1]) > 0 and not expected['far']:
+        if backend and expected.get('capture') and int(key[1]) > 0 and not expected['far']:
             assert sample['swaps'] >= 2, (key, sample)
             if backend == 1:
                 assert sample['mount_delta_cm'] < 75. and sample['phase_delta'] < .001, (key, sample)
@@ -103,7 +116,8 @@ def verify():
         # Capture readbacks happen after 2.3 seconds in each stage. Check the
         # approaches independently so a queued network update after a capture is not
         # mistaken for a presentation handoff.
-        handoffs = [(a, b) for a, b in zip(samples, samples[1:]) if a['t'] >= 3. and .2 <= a['t'] % 3. <= 1.4]
+        handoffs = [(a, b) for a, b in zip(samples, samples[1:])
+                    if 3. <= a['t'] < 9. and .2 <= a['t'] % 3. <= 1.4]
         assert handoffs, 'No sampled approach frames'
         handoff_step = max(math.dist(a[side]['position'], b[side]['position']) for a, b in handoffs)
         travel = max(math.dist(positions[0], p) for p in positions)
@@ -156,11 +170,12 @@ def verify():
     if backend == 2:
         assert max(s['uaf_speed'] for s in observed.values()) > 80., ('UAFMass did not receive the moving speed', observed)
         assert not failures, failures
-    assert all(output.with_name(output.stem + '_' + key + '.png').is_file() for key in observed), 'Missing direct PIE scene captures'
+    assert all(output.with_name(output.stem + '_' + key + '.png').is_file()
+               for key, expected in report['probes'].items() if expected.get('capture')), 'Missing direct PIE scene captures'
 
 
 def tick(_dt):
-    global epoch, host_npc, witness_name, last_probe, last_camera, material_step, original_material
+    global epoch, host_npc, witness_name, last_probe, last_camera, material_step, visibility_step, original_material
     try:
         assert time.monotonic() - started < 125, 'Timed out waiting for two PIE worlds'
         worlds = u.EditorLevelLibrary.get_pie_worlds(False)
@@ -203,28 +218,54 @@ def tick(_dt):
             epoch = now
         t = now - epoch
         stage = min(int(t / 3.), 2)
-        if t >= (10.35 if check_material else 8.9):
+        stage_elapsed = t - stage * 3.
+        finish_time = visibility_start + 3.7 if check_visibility else (10.35 if check_material else 8.9)
+        if t >= finish_time:
             assert not check_material or material_step == 3, 'Incomplete material override check'
+            assert not check_visibility or visibility_step == 7, 'Incomplete visibility ownership check'
             verify()
             report['passed'] = True
             finish()
             return
+        client_mesh = npcs[1].get_editor_property('mesh')
         if check_material and t >= 8.85:
-            client_mesh = npcs[1].get_editor_property('mesh')
             if material_step == 0:
-                assert client_mesh.get_editor_property('hidden_in_game'), 'Expected remote Mass mesh'
+                probe('material_before', client, npcs[1], 1, source_proxy=0, source_visible=1)
                 original_material = client_mesh.get_material(0)
                 assert client_mesh.create_dynamic_material_instance(0)
                 material_step = 1
             elif material_step == 1 and t >= 9.2:
-                assert not client_mesh.get_editor_property('hidden_in_game'), 'Material override did not restore the ABP mesh'
+                probe('material_override', client, npcs[1], 0, source_proxy=1, source_visible=1)
                 assert client_mesh.get_material(0) != original_material
                 client_mesh.set_material(0, original_material)
                 material_step = 2
             elif material_step == 2 and t >= 10.15:
-                assert client_mesh.get_editor_property('hidden_in_game'), 'Restoring the original material did not restore Mass'
-                report['material_override'] = {'restored_abp': True, 'returned_to_mass': True}
+                probe('material_restored', client, npcs[1], 1, source_proxy=0, source_visible=1)
                 material_step = 3
+        if check_visibility and t >= visibility_start + .5 * visibility_step and visibility_step < 7:
+            client_npc = npcs[1]
+            if visibility_step == 0:
+                probe('visibility_before', client, client_npc, 1, source_proxy=0, source_visible=1, source_tick=0)
+                client_mesh.set_visibility(False)
+            elif visibility_step == 1:
+                probe('visibility_off', client, client_npc, 0, source_proxy=0, source_visible=0)
+                client_mesh.set_visibility(True)
+            elif visibility_step == 2:
+                probe('visibility_on', client, client_npc, 1, source_proxy=0, source_visible=1)
+                client_mesh.set_hidden_in_game(True)
+            elif visibility_step == 3:
+                assert client_mesh.get_editor_property('hidden_in_game'), 'Restoring the ABP cleared the authored hide request'
+                probe('hidden_in_game', client, client_npc, 0, source_proxy=0, source_visible=0)
+                client_mesh.set_hidden_in_game(False)
+            elif visibility_step == 4:
+                probe('hidden_cleared', client, client_npc, 1, source_proxy=0, source_visible=1)
+                client_mesh.set_component_tick_enabled(False)
+            elif visibility_step == 5:
+                probe('tick_disabled', client, client_npc, 0, source_proxy=1, source_visible=1, source_tick=0)
+                client_mesh.set_component_tick_enabled(True)
+            else:
+                probe('tick_restored', client, client_npc, 1, source_proxy=0, source_visible=1, source_tick=0)
+            visibility_step += 1
         host_npc.set_walk(t < 6.)
         host_npc.set_move_intent(u.Vector2D(0, 1 if t % 2.4 < 1.2 else -1))
         near = (280., 3400., 280.)
@@ -232,9 +273,9 @@ def tick(_dt):
         if t - last_camera > .12:
             for i, (w, pc, _) in enumerate(local):
                 distance = (near if i == 0 else far)[stage]
-                if stage and t % 3. < 1.15:
+                if stage and stage_elapsed < 1.15:
                     prior = (near if i == 0 else far)[stage - 1]
-                    distance = prior + (distance - prior) * (t % 3.) / 1.15
+                    distance = prior + (distance - prior) * stage_elapsed / 1.15
                 command(w, pc, f'ProjectJ.NPC.AmbientCrowd.TestView {distance:.0f} {witness_name}')
             last_camera = t
         row = {'t': t}
@@ -255,13 +296,12 @@ def tick(_dt):
         if shots:
             w, pc, shot = shots.pop(0)
             command(w, pc, f'ProjectJ.NPC.AmbientCrowd.TestCapture "{shot.as_posix()}"')
-        if stage != last_probe and t % 3. > 2.3:
+        if stage != last_probe and stage_elapsed > 2.3:
             last_probe = stage
             for i, ((w, pc, _), npc) in enumerate(zip(local, npcs)):
                 key = f's{stage}_{i}'
-                report['probes'][key] = {'world': w.get_path_name(), 'world_name': w.get_name(),
-                                         'npc': npc.get_name(), 'far': backend if (near if i == 0 else far)[stage] > 2200. else 0}
-                command(w, pc, f'ProjectJ.NPC.AmbientCrowd.Dump {key}')
+                expected = backend if (near if i == 0 else far)[stage] > 2200. else 0
+                probe(key, local[i], npc, expected, capture=True)
                 shot = output.with_name(output.stem + '_' + key + '.png')
                 shots.append((w, pc, shot))
     except Exception:

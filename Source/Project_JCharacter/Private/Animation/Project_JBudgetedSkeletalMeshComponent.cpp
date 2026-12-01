@@ -328,7 +328,8 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanUseBudget() const
 	const auto* Pawn = Cast<APawn>(GetOwner());
 	const auto* Anim = GetAnimInstance();
 	const bool bLocalPlayer = ProjectJ::Animation::IsLocalPlayerAvatar(Pawn);
-	return !bEnding && bAllowProjectBudget && !IsCombatCritical() && !bUpdateOverride && bRequestedTick && IsRegistered() && HasBegunPlay()
+	return !bEnding && !bAmbientRepresentationActive && bAllowProjectBudget && !IsCombatCritical() && !bUpdateOverride
+		&& bRequestedTick && IsRegistered() && HasBegunPlay()
 		// ABA enables external control itself. A pre-existing foreign controller
 		// must retain ownership; do not reject our own active ABA registration.
 		&& (bManaged || !IsUsingExternalTickRateControl())
@@ -363,7 +364,7 @@ void UProject_JBudgetedSkeletalMeshComponent::LeaveBudget()
 	}
 	bManaged = false;
 	bEnableUpdateRateOptimizations = bSavedURO;
-	PrimaryComponentTick.SetTickFunctionEnable(bRequestedTick);
+	PrimaryComponentTick.SetTickFunctionEnable(bRequestedTick && !bAmbientRepresentationActive);
 }
 
 void UProject_JBudgetedSkeletalMeshComponent::SetCombatCritical(bool bCritical)
@@ -460,7 +461,22 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 void UProject_JBudgetedSkeletalMeshComponent::SetComponentTickEnabled(bool bEnabled)
 {
 	bRequestedTick = bEnabled;
-	Super::SetComponentTickEnabled(bEnabled);
+	Super::SetComponentTickEnabled(bEnabled && !bAmbientRepresentationActive);
+}
+
+void UProject_JBudgetedSkeletalMeshComponent::SetAmbientRepresentationActive(bool bActive)
+{
+	check(IsInGameThread());
+	if (bAmbientRepresentationActive == bActive) return;
+	bAmbientRepresentationActive = bActive;
+	if (bActive) LeaveBudget();
+	Super::SetComponentTickEnabled(bRequestedTick && !bActive);
+	MarkRenderStateDirty();
+}
+
+FPrimitiveSceneProxy* UProject_JBudgetedSkeletalMeshComponent::CreateSceneProxy()
+{
+	return bAmbientRepresentationActive ? nullptr : Super::CreateSceneProxy();
 }
 
 void UProject_JBudgetedSkeletalMeshComponent::DetachService()

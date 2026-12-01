@@ -58,7 +58,7 @@ struct FAmbientProviderLoad
 
 struct FAmbientResident
 {
-	TWeakObjectPtr<USkeletalMeshComponent> Source;
+	TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Source;
 	TWeakObjectPtr<UAnimInstance> SourceAnim;
 	TWeakObjectPtr<UInstancedSkinnedMeshComponent> Batch;
 	FSoftObjectPath ProviderPath;
@@ -78,7 +78,9 @@ struct FAmbientResident
 	float LastPositionError = 0.f;
 	double WaitingSince = 0.;
 	uint32 Swaps = 0;
+#if WITH_EDITOR
 	bool bSavedMeshTick = false;
+#endif
 	bool bMeshOverridden = false;
 	bool bRenderUnsupported = false;
 	int32 Backend = 0;
@@ -111,15 +113,14 @@ float CycleLength(const UBlendSpace& Space, float Speed)
 	return Space.GetAnimationLengthFromSampleData(Samples);
 }
 
-bool CanUseInstance(AProject_JNPCCharacter& NPC, USkeletalMeshComponent& Mesh, const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh)
+bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh, const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh)
 {
 	const UAnimInstance* Anim = Mesh.GetAnimInstance();
 	const auto* SourceMesh = Mesh.GetSkeletalMeshAsset();
 	const auto* ClassMesh = NPC.GetClass()->GetDefaultObject<AProject_JNPCCharacter>()->GetMesh();
 	const auto* InstanceMesh = Data.GetSkinnedAsset();
-	const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(&Mesh);
 	if (!Anim || NPC.IsHidden() || NPC.IsPlayerControlled() || NPC.BrainDefinition || NPC.HasCombatActions() || NPC.IsDead_Implementation()
-		|| (BudgetMesh && BudgetMesh->IsCombatCritical()) || Mesh.LeaderPoseComponent.IsValid() || !Mesh.IsRegistered()
+		|| Mesh.IsCombatCritical() || !Mesh.IsVisible() || !Mesh.ShouldRender() || Mesh.LeaderPoseComponent.IsValid() || !Mesh.IsRegistered()
 		|| Mesh.GetAttachParent() != NPC.GetRootComponent() || Mesh.IsUsingAbsoluteLocation() || Mesh.IsUsingAbsoluteRotation()
 		|| Anim->IsA<UProject_JPlayerAnimInstance>() || Anim->IsAnyMontagePlaying() || Mesh.IsSimulatingPhysics()
 		|| Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything
@@ -131,6 +132,8 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, USkeletalMeshComponent& Mesh, c
 	}
 	if (bInstancedMesh)
 	{
+		if (!Mesh.bEnableAnimation || !Mesh.GetRequestedTickEnabled()
+			|| (Mesh.IsUsingExternalTickRateControl() && !Mesh.IsManagedByBudget())) return false;
 		const int32 MaterialCount = Mesh.GetNumMaterials();
 		if (InstanceMesh->GetNumMaterials() != MaterialCount) return false;
 		for (int32 Index = 0; Index < MaterialCount; ++Index)
@@ -164,23 +167,20 @@ namespace
 void RestoreUAFSource(FAmbientResident& Resident, USkeletalMeshComponent& Mesh, bool bSeedPose)
 {
 	Mesh.SetEnableAnimation(true);
+	Mesh.SetComponentTickEnabled(Resident.bSavedMeshTick);
 	const TOptional<float> Phase = Resident.UAFReadback->GetPhase();
-	if (!bSeedPose || !Phase.IsSet() || !Resident.bSavedMeshTick || !Mesh.IsRegistered())
-	{
-		Mesh.SetComponentTickEnabled(Resident.bSavedMeshTick);
-		return;
-	}
+	if (!bSeedPose || !Phase.IsSet() || !Resident.bSavedMeshTick || !Mesh.IsRegistered()) return;
 
-	// SetEnableAnimation applies after world ticking and can reinitialize the ABP.
-	// Seed its player after that engine operation and before restarting the mesh tick.
+	// The engine applies SetEnableAnimation on the core ticker before this phase seed.
 	FTSTicker::GetCoreTicker().AddTicker(TEXT("ProjectJAmbientUAFRestore"), 0.f,
-		[WeakMesh = Resident.Source, Space = Resident.BlendSpace, Phase = Phase.GetValue()](float)
+		[WeakMesh = Resident.Source, WeakAnimation = Resident.SourceAnim, Space = Resident.BlendSpace, Phase = Phase.GetValue()](float)
 	{
 		auto* Source = WeakMesh.Get();
 		if (!Source || !Source->IsRegistered() || !IsValid(Source->GetOwner()) || Source->GetOwner()->IsActorBeingDestroyed()) return false;
-		if (!Source->bEnableAnimation) return true;
+		const auto* World = Source->GetWorld();
+		if (!World || World->bIsTearingDown || !Source->bEnableAnimation || !Source->GetRequestedTickEnabled()
+			|| !WeakAnimation.IsValid() || Source->GetAnimInstance() != WeakAnimation.Get()) return false;
 		if (auto* Player = FindGroundPlayer(*Source, Space.Get())) Player->SetAccumulatedTime(Phase);
-		Source->SetComponentTickEnabled(true);
 		return false;
 	});
 }
@@ -222,13 +222,12 @@ void RestoreActor(FProjectJAmbientCrowdState& State, FAmbientResident& Resident,
 				if (Batch && Batch->GetInstanceTransform(Resident.Instance, Prior, true))
 					Resident.LastPositionError = FVector::Distance(Prior.GetLocation(), Mesh->GetComponentLocation());
 			}
-			Mesh->SetComponentTickEnabled(Resident.bSavedMeshTick);
-			if (bRestorePose && Resident.bSavedMeshTick)
+			Mesh->SetAmbientRepresentationActive(false);
+			if (bRestorePose && Mesh->GetRequestedTickEnabled())
 			{
 				Mesh->TickAnimation(0.f, false);
 				Mesh->RefreshBoneTransforms();
 			}
-			Mesh->SetHiddenInGame(false);
 		}
 	}
 #if WITH_EDITOR
@@ -264,15 +263,6 @@ void EnsureEntityManager(FProjectJAmbientCrowdState& State, UObject& Owner)
 	PRAGMA_ENABLE_DEPRECATION_WARNINGS
 #endif
 	State.Entities->Initialize(Params);
-}
-
-void OverrideMeshTick(FAmbientResident& Resident, USkeletalMeshComponent& Mesh)
-{
-	const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(&Mesh);
-	Resident.bSavedMeshTick = BudgetMesh ? BudgetMesh->GetRequestedTickEnabled() : Mesh.IsComponentTickEnabled();
-	Mesh.SetComponentTickEnabled(false);
-	Resident.bMeshOverridden = true;
-	++Resident.Swaps;
 }
 
 FAutoConsoleCommandWithWorldAndArgs AmbientCrowdDump(TEXT("ProjectJ.NPC.AmbientCrowd.Dump"),
@@ -489,11 +479,11 @@ void UProject_JAmbientCrowdSubsystem::DumpPresentation(const TCHAR* Probe) const
 				UAFSpeed = Row.UAFReadback->Speed.Load();
 			}
 #endif
-			UE_LOG(LogTemp, Display, TEXT("AmbientCrowd probe=%s world=%s npc=%s instance=%d rendered=%d swaps=%u velocity=%.3f pos_delta=%.4f phase_delta=%.7f uaf_inputs=%u uaf_speed=%.3f"),
+			UE_LOG(LogTemp, Display, TEXT("AmbientCrowd probe=%s world=%s npc=%s instance=%d rendered=%d swaps=%u velocity=%.3f pos_delta=%.4f phase_delta=%.7f uaf_inputs=%u uaf_speed=%.3f source_proxy=%d source_visible=%d source_tick=%d"),
 				Probe, *GetWorld()->GetPathName(), *NPC->GetName(), Row.bMeshOverridden ? Row.Backend : 0,
 				Batch ? Batch->WasRecentlyRendered() : Mesh && Mesh->WasRecentlyRendered(),
 				Row.Swaps, NPC->GetVelocity().Size2D(), Row.LastPositionError, Row.LastPhaseError,
-				UAFInputFrames, UAFSpeed);
+				UAFInputFrames, UAFSpeed, Mesh && Mesh->GetSceneProxy(), Mesh && Mesh->IsVisible(), Mesh && Mesh->IsComponentTickEnabled());
 		}
 #endif
 }
@@ -533,7 +523,7 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 			It.RemoveCurrent();
 			continue;
 		}
-		auto* Mesh = NPC->GetMesh();
+		auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(NPC->GetMesh());
 		const bool bAlternate = Resident.Backend != 0;
 		const double Threshold = bAlternate ? 1500. : 2200.;
 		const bool bRemote = bEnabled && !Views.ContainsByPredicate([&](const FVector& View)
@@ -552,7 +542,7 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		}
 		if (!bAlternate)
 		{
-			if (Admitted >= 4 || Mesh->bHiddenInGame || !Mesh->IsVisible() || !Mesh->bEnableAnimation) continue;
+			if (Admitted >= 4 || !Mesh->bEnableAnimation) continue;
 #if WITH_EDITOR
 			if (Mode == 2 && Resident.bUAFUnsupported) continue;
 #endif
@@ -586,7 +576,10 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 				Resident.LastSpeed = Speed;
 				Resident.WaitingSince = World->GetTimeSeconds();
 				Resident.InitialBoneRevision = Mesh->GetBoneTransformRevisionNumber();
-				OverrideMeshTick(Resident, *Mesh);
+				Resident.bSavedMeshTick = Mesh->GetRequestedTickEnabled();
+				Mesh->SetComponentTickEnabled(false);
+				Resident.bMeshOverridden = true;
+				++Resident.Swaps;
 				Mesh->SetEnableAnimation(false);
 				++State->ActiveUAF;
 				++Admitted;
@@ -666,8 +659,9 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		{
 			if (const auto* Batch = Resident.Batch.Get(); Batch && Batch->GetSceneProxy())
 			{
-				Mesh->SetHiddenInGame(true);
-				OverrideMeshTick(Resident, *Mesh);
+				Mesh->SetAmbientRepresentationActive(true);
+				Resident.bMeshOverridden = true;
+				++Resident.Swaps;
 			}
 			else if (World->GetTimeSeconds() - Resident.WaitingSince > 1.0)
 			{
