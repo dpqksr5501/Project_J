@@ -249,7 +249,13 @@ Longblade 장비 → Longblade 전투 스타일 → `DA_Spellblade_Longblade_Wea
 
 Z·X·C는 `Greatsword_A`의 원본 모션을 실제 Spellblade 몸체로 직접 리타깃한 시퀀스에서 작성한다. `GreatSword_Test`는 원본 메시·리그의 출처다. 시전은 원본과 리타깃의 흉추 기준 머리 속도를 비교했고 두 결과의 최대치가 유사했다. 이전 몽타주의 구간별 가속은 이 움직임을 최대 4.6배로 재생했다. `-ApplyDirectBodyUpperMontages`는 목과 머리 궤적을 흉추 기준으로 다듬은 `AS_LongbladeCast_*`를 `CastUpperBody`에 1배속 단일 구간으로 연결한다. 준비 자세에서 0.38초에 걸쳐 들어가고 복귀 블렌드는 0.40초다. 원본 및 리타깃 원자료는 제작 비교에 사용한다. `-VerifyDirectBodyUpperMontages`는 실제 스타일의 발도·납도·시전 경로를 다시 연다.
 
-`-ApplyCastLayer`는 시전 슬롯을 마스터 그래프의 이동 기울기와 조준 오프셋 뒤, 최종 포즈 캐시 앞에 설치한다. `spine_01`부터 20%씩 올려 상부 흉추와 쇄골·팔·목에는 시전 포즈를 적용하고, 회전은 캐릭터의 루트 기준으로 합성한다. 골반과 다리는 이동 포즈가 구동하고 접촉 솔버는 최종 몸체에서 실행된다. `UpperBody`는 발도·납도 및 해당 슬롯을 쓰는 공격을 담당한다. 제작 시 `-VerifyCastLayer`와 `-VerifyDirectBodyUpperMontages`로 구조와 참조를 함께 확인한다. [Lyra 상하체 레이어](https://dev.epicgames.com/documentation/unreal-engine/animation-in-lyra-sample-game-in-unreal-engine), [ALS Refactored 제작자의 합성 설명](https://github.com/Sixze/ALS-Refactored/discussions/19), [GASP와 Mover를 사용한 커뮤니티 구현](https://github.com/SAM-tak/GASP-ALS-R), [상체 합성 회전 재현 사례](https://forums.unrealengine.com/t/layered-blend-per-bone-rotation-issues/1033630)
+`-ApplyCastLayer`는 시전 슬롯을 마스터 그래프의 이동 기울기와 조준 오프셋 뒤, 최종 포즈 캐시 앞에 설치한다. `spine_01`부터 20%씩 올려 상부 흉추와 쇄골·팔·목에는 시전 포즈를 적용하고, 회전은 캐릭터의 루트 기준으로 합성한다. 골반과 다리는 이동 포즈가 구동하고 접촉 솔버는 최종 몸체에서 실행된다. `UpperBody`는 공중 내려베기처럼 해당 슬롯을 쓰는 공격에 남겨둔다. 제작 시 `-VerifyCastLayer`와 `-VerifyDirectBodyUpperMontages`로 구조와 참조를 함께 확인한다. [Lyra 상하체 레이어](https://dev.epicgames.com/documentation/unreal-engine/animation-in-lyra-sample-game-in-unreal-engine), [ALS Refactored 제작자의 합성 설명](https://github.com/Sixze/ALS-Refactored/discussions/19), [GASP와 Mover를 사용한 커뮤니티 구현](https://github.com/SAM-tak/GASP-ALS-R), [상체 합성 회전 재현 사례](https://forums.unrealengine.com/t/layered-blend-per-bone-rotation-issues/1033630)
+
+발도·납도는 같은 몽타주 그룹의 `WeaponArms` 슬롯을 사용한다. 최종 캐시 직전의 `ProjectJ_PreWeaponArms` 포즈를 슬롯과 베이스가 공유한다. 양쪽 쇄골부터 손가락까지 깊이 0의 로컬 회전 필터를 적용하고, 머리·척추·다리와 기본 커브는 기존 움직임을 유지한다. 스타일의 왼손 운반 그립 해제 목록에 이 슬롯을 포함한다. 장착 시각은 원래 무기 노티파이가 결정한다.
+
+`Project_JSpellbladePolish -ApplyWeaponArms`로 제작하고 새 슬롯에는 [UAF 레이어 준비](UAF_Presentation_Authoring.md)를 수행한다. `-VerifyWeaponArms`로 저장한 연결과 시전 메타데이터를 재검사한다. `Scripts/Validation/Measure-WeaponActionsPIE.py`는 `PROJECT_J_ACTION_MODE` 값 3 또는 0에서 정지·이동·장착 전환과 실제 스킬 입력을 기록한다. `PROJECT_J_HUNT_PACK_REPORT`에 JSON 출력 경로를 지정한다.
+
+대검은 제작·검사 명령에 `-IncludeGreatsword`를 추가한다. Manny Simple과 현재 대검의 등·오른손 그립을 기준으로 원본을 보존하고 `Anim_Assets/Great_Sword/Animations/Sword/Montage`의 `AS_DGS_GetSword_Contact`, `AS_DGS_PutSword_Contact`에 오른팔 보정 키를 작성한다. 기존 노티파이의 장착 전환 시각은 각각 0.343초와 0.760초다. 전환 전후 0.045초 동안 그립을 맞추고 0.215초까지 부드럽게 원본에 연결한다. 실시간 IK를 추가하지 않는다. 몸체나 무기 소켓이 바뀌면 `PROJECT_J_ACTION_GREAT=1`로 등과 손의 그립 간격을 다시 측정한다. 이미 연결한 보정본은 제작 명령을 반복해도 덮어쓰지 않는다.
 
 이전 `Idle02` 수정 및 발도·납도 목 배분의 표본은 중앙 ArchiveStore의 INDEX에서 `UpperBody`로, 원본 준비 자세 및 시전 시간 비교는 `LongbladeMotion`으로 찾을 수 있다. 교체 전 에셋 복원 매핑은 `LongbladeMotionBefore_*`를 사용한다.
 
@@ -291,7 +297,7 @@ Z·X·C는 `Greatsword_A`의 원본 모션을 실제 Spellblade 몸체로 직접
 
 Caps 확장 7개 타격 시퀀스와 E Flurry 4타·복귀는 `Project_JSpellbladePolish -ApplyAttackTravel`로 별도 제작한다. 원본 최상위 본의 XY를 첫 프레임 기준으로 추출하고, 원본의 높이와 회전은 루트 바로 아래 본에 옮긴다. Mover가 캡슐을 이동시키는 동안 메시 루트는 고정된다. Mover의 추출은 자연 블렌드아웃이 시작되면 끝나므로, 마지막 발걸음까지 이동이 있는 몽타주는 마지막 키에서 블렌딩을 시작한다. E 1~3타는 이미 있던 58/36/26cm 이동 키에 공격 데이터의 정책을 맞췄다. F 발차기는 시작과 종료의 지지 위치가 비슷해서 체중 이동을 포즈에 유지한다. `-VerifyAttackTravel`은 활성 공격의 데이터 정책과 몽타주가 일치하는지, 새 이동이 수평으로 추출되는지 확인한다.
 
-공중 공격은 `State.Movement.InAir`로 선택한다. 공중 좌·우클릭은 상체 슬롯의 수평 이동과 Mover의 중력·착지를 사용한다. 공중 V의 `Project_JMontageVerticalMotion` 메타데이터는 원본 하강 구간만 Mover에 넘긴다. 기존 낙하 모드의 충돌·착지 판정은 계속 실행되고, 루트 구간 이후 아직 공중이면 중력이 다시 이어진다. 원본의 착지 후 웅크림과 일어나는 높이 변화는 포즈에 남긴다. 시각 무기는 오른손 포즈에서 구동한다. 검 판정은 Leader의 `hand_r`에 붙은 `PalmGrip_R`과 Longblade 그립 기준의 칼끝 오프셋을 사용한다. 서버는 기존 melee sphere sweep을 평가한다. 기존 대검의 `ik_hand_gun` 기반 소켓은 대검에서 계속 사용한다.
+공중 공격은 `State.Movement.InAir`로 선택한다. 공중 좌·우클릭은 상체 슬롯의 수평 이동과 Mover의 중력·착지를 사용한다. 공중 우클릭의 `Project_JMontageAirLift`는 팔이 벌어지는 약 0.515초 지점에서 한 차례 상승 속도를 보정한다. 상승 목표는 13cm이고, 낙하 모드를 벗어나면 보정을 종료한다. 공중 V의 `Project_JMontageVerticalMotion` 메타데이터는 원본 하강 구간만 Mover에 넘긴다. 기존 낙하 모드의 충돌·착지 판정은 계속 실행되고, 루트 구간 이후 아직 공중이면 중력이 다시 이어진다. 원본의 착지 후 웅크림과 일어나는 높이 변화는 포즈에 남긴다. 시각 무기는 오른손 포즈에서 구동한다. 검 판정은 Leader의 `hand_r`에 붙은 `PalmGrip_R`과 Longblade 그립 기준의 칼끝 오프셋을 사용한다. 서버는 기존 melee sphere sweep을 평가한다. 기존 대검의 `ik_hand_gun` 기반 소켓은 대검에서 계속 사용한다.
 
 디딤을 검수할 때는 접지 후보 발의 바닥 기준 변위와 캡슐 이동을 함께 본다. 여러 시퀀스를 일괄 샘플링한 뒤, 발볼이 낮은 상태가 연속된 구간을 후보로 모아 같은 구간에서 수정 전후를 비교한다. 발볼 높이만으로 발이 고정된 순간을 확정할 수는 없다. 발을 바꿔 딛거나 발끝으로 회전하는 구간은 별도로 본다. 경사, 장애물에 막힌 발, 회전 중 디딤은 플레이에서 별도로 확인한다.
 

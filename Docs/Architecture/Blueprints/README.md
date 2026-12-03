@@ -6,6 +6,8 @@
 
 이 디렉터리는 [2026-11-22 전면 감사 및 작업 계획](../Planning/Project_J_MMO_Hardening_And_Blueprint_2026-11-22.md)의 **길 B(Phase 1–3)** 상세 설계 청사진과 **실제 콘텐츠 제작·연결 실전 가이드** 모음이다. 모든 시스템은 현재 저장소의 **실제 8개 C++ 모듈 DAG와 기존 계약(`IRepository`, `IServicePort`, `UProject_JMoverComponent`, `UProject_JWorldStreamingComponent`, `AProject_JWorldEncounter`, `UProject_JMassRepresentationSubsystem` 등)**을 재사용·확장해 구현·배선되었다.
 
+아래의 8×8km 조건과 단계별 게이트는 당시 청사진의 제작·검증 목표다. 현재 레벨 제작은 [맵 신설·교체 절차](../../World/World_Map_Authoring_and_Replacement.md)에서, 일반 사냥의 구현 범위는 [몬스터·사냥터·필드 보스 제작 구조](Content_Authoring_Integration_Guide.md#22-몬스터사냥터필드-보스)에서 확인한다.
+
 ---
 
 ## 1. 문서 구성 (실전 가이드 + 청사진 6종)

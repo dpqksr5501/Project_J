@@ -6,6 +6,8 @@ Basic 대검은 `BP_Greatsword`, `ABP_Greatsword_Basic`, `GreatSword` 직업 ID�
 
 This guide covers the Basic Greatsword assets and their combo, skill, and aerial attack setup. The [Longblade combat kit](../../Animation/Authoring/Spellblade_CombatKit.md) documents the Longblade command set, attack and transition montages, and VFX. Both sets use the shared `GA_Spellblade` (`UProject_JGameplayAbility_Melee`).
 
+현재 검기와 피해 판정은 [전투 이펙트 아키텍처](../Architecture/CombatVFXArchitecture.md)에서 확인한다. 공격 후 새 복귀 구간을 제작할 때는 양 직업의 동작 기준과 검증 항목을 확인한다. [복귀 재작업 기준](../../Animation/Authoring/Spellblade_Skill_Handoff.md#복귀-재작업-기준)
+
 ## Ownership
 
 신규 무기의 공통 해상도·압축·스트리밍과 예외 판단은 [무기 메시·텍스처 제작 규격](Weapon_Asset_Standards.md)을 따른다. BaseColor/Normal 최대 2K, ORM 최대 1K가 기본이다.
@@ -304,6 +306,12 @@ Project_J.Combat.WeaponPresentationDebug 1
 ```
 
 The `LogProjectJWeaponPresentation` output logs the actual spawned weapon class, character SkeletalMesh, attach parent/socket/bone, socket world transform, weapon root relative/world transforms, every StaticMesh component transform, and active montage position. Leave combat and enter it again after enabling the command so the initial `DrawAttach` line is emitted. It then samples every 0.5 seconds while the weapon is drawn. Disable it with `Project_J.Combat.WeaponPresentationDebug 0` when finished.
+
+## Damage on released effects
+
+Run the existing skill authoring recipe with `-ProjectJBindEffectContacts` after changing a detached crescent or a directed skill. It reads each equipped presentation mapping, writes attack-specific contact notifies at the visual release times, checks the imported mesh against its three floor sockets and rebakes affected canonical melee paths. A shared montage can serve multiple definitions.
+
+The bright crescent bands, kick impact and elbow plume use server contact samples. The sword sweep and released accent share the per-attack victim set. The world-space elbow snapshots its release frame for both stations. Ground waves use the terrain path. Expanding circular bursts share the radius and spread time in `radial_bursts`, use four server samples, and consume at most one hit per victim. `User.Scale_All` fits the visible front to the authored radius. The separate delayed ground pulse shows its impact at the warning's radius. The four beats on Twin2 sample targets independently. Smoke, glints and fading afterimages are cosmetic, so cosmetic culling and overlap never change damage. Tune Twin2's `twin_size` together with its strike radius in `Scripts/Authoring/Bind-SkillEffects.py`.
 
 ## New Weapon/Job Checklist
 

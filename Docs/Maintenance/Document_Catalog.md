@@ -178,6 +178,8 @@
 | [Combat Draw/Sheathe 중 stale one-shot 차단 (2026-08-12)](../Combat/Reports/CombatIntro_StaleOneShot_Resolution_2026-08-12.md) | 시점별 보고·검증 | Combat/Reports/CombatIntro_StaleOneShot_Resolution_2026-08-12.md |
 | [Combat Strafe implementation status - 2026-08-04](../Combat/Reports/CombatStrafe_Implementation_2026-08-04.md) | 시점별 보고·검증 | Combat/Reports/CombatStrafe_Implementation_2026-08-04.md |
 | [Combat Strafe Turn In Place 구현 가이드 (2026-08-12)](../Combat/Reports/CombatStrafe_TurnInPlace_Implementation_2026-08-12.md) | 시점별 보고·검증 | Combat/Reports/CombatStrafe_TurnInPlace_Implementation_2026-08-12.md |
+| [사냥과 전투 스킬 적용 현황](../Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) | 시점별 보고·검증 | Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md |
+| [검기 구현 자료 조사](../Combat/Reports/Extended_Slash_Research_2026-12-01.md) | 시점별 조사 | Combat/Reports/Extended_Slash_Research_2026-12-01.md |
 | [대검 콤보 블렌드아웃 구간 복구](../Combat/Reports/Combo_BlendOut_Recovery_2026-10-10.md) | 시점별 보고·검증 | Combat/Reports/Combo_BlendOut_Recovery_2026-10-10.md |
 
 ### 게임플레이
@@ -207,9 +209,10 @@
 | [MMORPG Lv.1~30 첫 번째 8×8km 오픈월드: Codex 패키지 v3](../World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/README_START_HERE.md) | 구조·계약 | World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/README_START_HERE.md |
 | [실제 게임 스크린샷 레퍼런스 — 개별 원본 링크](../World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/REAL_GAME_REFERENCES.md) | 구조·계약 | World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/REAL_GAME_REFERENCES.md |
 | [Unreal Engine 5.8 — MMORPG Lv.1~30 시작 권역 8×8km 구축 마스터 프롬프트 (v3)](../World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/WorldGen_Prompt_v3.md) | 당시 작업 요청 | World/MMORPG_Starter_8x8km_Lv1-30_Codex_Pack_v3/WorldGen_Prompt_v3.md |
-| [Project_J — 8×8km MMORPG 시작 권역 전체 제작 및 차기 권역 확장 아키텍처 (Codex 실행 지시서 v4)](../World/Project_J_8x8km_WorldGen_Completion_Expansion_v4.md) | 구조·계약 | World/Project_J_8x8km_WorldGen_Completion_Expansion_v4.md |
-| [Project_J — 8×8km 시작 권역 비주얼 품질·원경·수계·메모리 통합 개선 실행 지시서 (Codex v5)](../World/Project_J_World_Visual_Quality_Recovery_Codex_v5.md) | 구조·계약 | World/Project_J_World_Visual_Quality_Recovery_Codex_v5.md |
-| [메인 오픈 월드 제작](../World/README.md) | 목차·문서 관리 | World/README.md |
+| [Project_J — 8×8km MMORPG 시작 권역 전체 제작 및 차기 권역 확장 아키텍처 (Codex 실행 지시서 v4)](../World/Project_J_8x8km_WorldGen_Completion_Expansion_v4.md) | 당시 작업 요청 | World/Project_J_8x8km_WorldGen_Completion_Expansion_v4.md |
+| [Project_J — 8×8km 시작 권역 비주얼 품질·원경·수계·메모리 통합 개선 실행 지시서 (Codex v5)](../World/Project_J_World_Visual_Quality_Recovery_Codex_v5.md) | 당시 작업 요청 | World/Project_J_World_Visual_Quality_Recovery_Codex_v5.md |
+| [오픈월드 제작](../World/README.md) | 목차·문서 관리 | World/README.md |
+| [산악룡 필드 보스](../World/MountainDragon_FieldBoss.md) | 구조·계약 | World/MountainDragon_FieldBoss.md |
 | [권위 월드 이벤트 실행](../World/World_Event_Runtime.md) | 구조·계약 | World/World_Event_Runtime.md |
 | [월드 작업 인수인계 — 2026-10-18](../World/WORLD_HANDOFF_2026-10-18.md) | 구조·계약 | World/WORLD_HANDOFF_2026-10-18.md |
 | [오픈월드 맵을 새로 만들거나 교체할 때](../World/World_Map_Authoring_and_Replacement.md) | 구조·계약 | World/World_Map_Authoring_and_Replacement.md |

@@ -24,9 +24,10 @@
 | 현재 단발→MM 구조·느린 회전·Master 정리 | [통합 재생](Animation/Planning/Unified_Locomotion_Implementation_2026-10-12.md) → [지속 곡선 판정](Animation/Planning/Sustained_Curve_And_Master_Cleanup_2026-10-12.md) |
 | 200명 시각 예산·기존 병렬 구조·성능 비교 | [2026-10-12 구현과 검증](Animation/Planning/Crowd_Visual_Presentation_Budget_2026-10-12.md) |
 | 측정 원자료 수신·압축 검증·복원 | [Git LFS 검증 자료 보관소](../Archives/Validation/README.md) |
-| 공격·콤보·전투 VFX 제작 | [전투](Combat/README.md) |
+| 공격·콤보·전투 VFX 제작과 복귀 자세 | [전투](Combat/README.md) · [현재 사냥·스킬 검증](Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) |
 | 직업·스킬·장비·탈것 확장 | [게임플레이](Gameplay/README.md) |
-| 새 지역 제작·메인 맵 교체·기존 8×8km 월드 편집 | [맵 신설·교체 절차](World/World_Map_Authoring_and_Replacement.md) · [기존 월드 제작 자료](World/README.md) |
+| 새 지역 제작·메인 맵 교체·기존 임시 맵 자료 | [맵 신설·교체 절차](World/World_Map_Authoring_and_Replacement.md) · [월드 제작 목차](World/README.md) |
+| 몬스터·사냥터·필드 보스·처치 보상 | [몬스터와 사냥 시스템 제작 구조](Architecture/Blueprints/Content_Authoring_Integration_Guide.md#22-몬스터사냥터필드-보스) |
 | 자유 비행 오픈 월드·강·마을·이전 A 지역 이력 | [레벨 설계와 확장 계획](Gameplay/Planning/Open_World_Level_Design.md) → [조사 자료](Gameplay/Planning/Open_World_Research_References.md) |
 | HUD·가방·장비 조작과 UI 아트 교체 | [UI](UI/README.md) |
 | 런타임 책임과 MMO 확장 기반 확인 | [아키텍처](Architecture/README.md) |

@@ -2,12 +2,14 @@
 
 새 맵의 이름은 디자이너가 정할 수 있다. UE는 그 맵에 저장한 World Partition(WP) 셀과 HLOD를 스트리밍하고, Project J는 플레이어 컨트롤러와 지역 정의에서 이동 예측과 도착 절차를 연결한다. 예를 들어 숲을 통째로 다시 만들면 새 나무의 원경 프록시는 다시 생성해야 한다. 기존 탈것의 이동 코드는 그대로 사용할 수 있다.
 
+`L_MainWorld`는 교체 가능한 임시 맵이다. 기존 8×8km 기획, 장소 수, 레벨 구간과 보스 콘셉트는 [당시 기획 기록](README.md#당시-기획과-제작-기록)으로 참고한다. 새 맵의 지형과 배치는 레벨 디자이너가 결정하고, 전투 시스템은 [몬스터·사냥터·필드 보스 제작 구조](../Architecture/Blueprints/Content_Authoring_Integration_Guide.md#22-몬스터사냥터필드-보스)대로 연결한다.
+
 ## 어떤 작업을 하는가
 
 | 작업 | 재사용할 것 | 다시 정할 것 |
 |---|---|---|
 | 같은 맵에서 지형·숲만 수정 | 맵 경로, 기존 WorldState와 지역 정의, 유효한 장소·조우 ID | 바뀐 경계·노면·Nav·스폰·저장 위치, 식생 포함 범위와 프록시. 빈 맵에 가깝게 지웠으면 상시 액터와 입구도 다시 확인한다. |
-| 다른 맵으로 같은 메인 지역을 대체 | 같은 지역·장소·배치를 가리키는 ID와 연결 의미. 기존 지역 정의를 유지할 경우 경계와 위치를 수정한다. | 새 패키지 경로를 사용하는 포털·서버 목적지·Cook 목록, 기존 캐릭터 복귀, 맵 경로가 들어가는 영속 키. 전환을 확인할 때까지 기존 맵으로 돌아갈 경로를 확보한다. |
+| 다른 맵으로 같은 메인 지역을 대체 | 의미와 용도가 이어지는 지역·장소·조우의 ID. 기존 지역 정의를 재사용하면 경계와 위치를 갱신한다. | 새 역할에는 새 ID를 부여한다. 포털·서버 목적지·Cook 목록, 기존 캐릭터 복귀, 맵 경로가 들어가는 영속 키를 확인한다. 전환을 확인할 때까지 기존 맵으로 돌아갈 경로를 확보한다. |
 | 독립된 야외 지역을 추가 | 기본 게임 모드·컨트롤러, 공통 제작·검사 도구 | 새 지역 정의와 고유 ID, 진입·복귀 지점, 이 지역의 가시 거리·예측 범위, 배포할 지도 목록 |
 | 마을을 Level Instance로 만들거나 별도 실내 던전을 추가 | 반복 배치는 호스트의 원경 정책을 사용할 수 있다. 별도 던전은 기존 던전 정의·입장 절차를 사용한다. | 하위 레벨에 호스트 WorldState를 복제하지 않는다. 독립 목적지에는 포털과 귀환을 연결한다. 소형 non-WP 실내에는 아래의 야외 WP 검사를 적용하지 않는다. |
 
@@ -17,14 +19,14 @@
 2. **월드가 사용하는 데이터를 연결한다.** 야외 호스트에 런타임 `Project_JWorldState` 하나를 두고 `Is Spatially Loaded`를 끈다. 런타임 Data Layer 밖에 둔다. `Definition`에 해당 지역의 WorldDefinition DA를 연결하고 지역 경계, 장소, 연결, 도착 좌표와 예측 거리를 확인한다. 현재 Asset Manager는 `/Game/World` 아래에서 이 타입을 찾는다. 원래 MainWorld의 8×8km 좌표나 생성용 manifest를 새 지역에 그대로 적용할 필요는 없다. [지역 정의](../../Source/Project_J/World/Project_JWorldDefinition.h) · [검색·Cook 설정](../../Config/DefaultGame.ini)
 3. **먼 곳에서 남길 모습을 정한다.** 예를 들어 산등성이 수관은 원본 셀이 내려가도 형태가 보여야 하고, 길가의 작은 풀은 가까이서만 보여도 된다. 수관에는 인스턴싱에 맞는 유효 레이어, 성채 같은 랜드마크에는 실루엣에 맞는 빌더를 사용한다. 맵 기본 레이어를 상속해도 된다. Runtime Hash Set의 해당 파티션에 레이어가 등록됐는지 확인한다. 근경 전용 메시 역할 또는 컴포넌트 태그 `ProjectJ.World.NearOnly`는 검사에 의도를 알린다. 실제 표시 거리와 HLOD 참여는 엔진 설정으로 편집한다. [원경 역할](../../Source/Project_JCore/Public/World/Project_JDistantMeshPolicy.h) · [배치 검사](../../Source/Project_JCharacterEditor/Private/Validation/Project_JCrossAssetEditorValidator.cpp)
 4. **저장하고 다시 연다.** 지형·식생·Level Instance 또는 셀 구성이 달라졌으면 해당 맵의 HLOD 설정과 빌드를 갱신한다. 큰 숲은 대표 구역으로 빌드 메모리와 결과를 먼저 살핀다. WP 맵 복제·이름 변경은 에디터의 WP 지원 절차를 사용한다. 맵, 외부 액터·오브젝트, 레이어, 생성 프록시가 함께 저장되고 다시 열리는지 확인한다. 레벨 파일 하나만 복사하면 외부에 저장된 배치가 빠질 수 있다.
-5. **플레이 입구에서 왕복한다.** 일반 시작점이나 실제 포털로 입장해 스폰 발밑의 충돌, NPC 이동 경로, 문·입구·조우·귀환을 바뀐 장소에서 확인한다. 전투 장소는 보스 클래스, 공격과 보상 배치까지 연결한다. 원경 대상은 가까이→중간→멀리→복귀하는 같은 카메라 경로에서 확인한다. 화면, 원본 셀 언로드, 프록시 전환을 함께 보면 ‘배치 누락’과 ‘대체물이 안 보임’을 가를 수 있다. [공간 연결](../WorldGen/07_GAMEPLAY_SPATIAL_INTEGRATION.md) · [필드 이벤트](World_Event_Runtime.md)
+5. **플레이 입구에서 왕복한다.** 일반 시작점이나 실제 포털로 입장해 스폰 발밑의 충돌, NPC 이동 경로, 문·입구·조우·귀환을 바뀐 장소에서 확인한다. 전투 장소에는 실제 캡슐로 통과할 수 있는 스폰·귀환 경로와 비전투 통행로를 만들고, 공격 범위와 보상 연결을 확인한다. 원경 대상은 가까이→중간→멀리→복귀하는 같은 카메라 경로에서 확인한다. 화면, 원본 셀 언로드, 프록시 전환을 함께 보면 ‘배치 누락’과 ‘대체물이 안 보임’을 가를 수 있다. [MainWorld의 공간 연결 사례](../WorldGen/07_GAMEPLAY_SPATIAL_INTEGRATION.md) · [필드 이벤트](World_Event_Runtime.md)
 
 ## 작업 규모에 맞는 검사
 
-소품 하나를 바꿨으면 열린 맵에서 해당 액터를 선택해 **Validate**를 실행한다. 새 야외 맵이나 WorldState·레이어 구성을 바꿨으면 저장한 맵도 검사한다. 아래는 기존 MainWorld를 대상으로 한 예다. 저장소 루트의 새 PowerShell 창에서 `PROJECT_J_STREAMING_MAP` 값을 검사할 맵의 패키지명으로 바꾼다.
+소품 하나를 바꿨으면 열린 맵에서 해당 액터를 선택해 **Validate**를 실행한다. 새 야외 맵이나 WorldState·레이어 구성을 바꿨으면 저장한 맵도 검사한다. 아래는 UE 5.9에서 기존 MainWorld를 검사하는 예다. 저장소 루트의 PowerShell에서 에디터 경로를 설치 위치에 맞추고 `PROJECT_J_STREAMING_MAP`에 검사할 맵의 패키지명을 지정한다.
 
 ```powershell
-$editor = 'C:/Program Files/Epic Games/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
+$editor = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 $project = (Resolve-Path './Project_J.uproject').Path
 $check = (Resolve-Path './Scripts/World/Validate-StreamingWorld.py').Path
 $env:PROJECT_J_STREAMING_MAP = '/Game/World/MainWorld/Maps/L_MainWorld'

@@ -20,6 +20,8 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 ## 2. 캐릭터·구매 에셋·모션
 
+일반 사냥 몬스터 두 팩은 2026-12-01 현재 계정의 Fab 라이브러리에서 Personal 보유를 확인하고 UE 5.9 Fab 도구로 UE 5.8 에셋 팩을 반입했다. 숲 정령 원본은 `Content/ROG_Creatures/Stickman`과 공용 의존성, 바위 골렘 원본은 `Content/StoneGolem`에 있다. 게임용 파생 BP·ABP·몽타주와 설정은 `Content/NPCs/Hunting`에서 관리한다. Stickman 판매 설명에는 무료 개인 사용 문구가 있다. 원본의 공개 Git/LFS 배포 권한은 미확인이다. [Atlant Games의 Stickman](https://www.fab.com/listings/d36ddd1b-8139-427d-8f8a-6a91469dc6b8) · [Alexander Lenski의 Armored Stone Golem](https://www.fab.com/listings/e40713f0-ebea-4f4d-ad9b-b577db4432d5)
+
 폴더는 관련 파일의 검토 범위다. 같은 폴더의 모든 파일을 동일 출처·라이선스로 분류한 것은 아니다. 현존 파일과 이전 경로는 [경로 부록](Docs/Reference/Asset_Review_Paths_2026-11-01.md)에 있다.
 
 | ID · 콘텐츠 | 경로·출처 | 권리 확인과 다음 조치 |
@@ -34,6 +36,10 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 | **A08 · SlashTrail** | `Content/SlashTrail_SoftTofu/` | **`Unverified`**. 원 상품·제작자·취득 조건 필요. Niagara뿐 아니라 재질·리본/노이즈 텍스처도 확인 |
 | **A09 · 템플릿·맵·미디어** | `Content/ThirdPerson/`, `Content/Input/Touch/`, `Content/Level/`, `Content/World/MainWorld/`, `Content/__ExternalActors__/`, `Content/__ExternalObjects__/`, `Docs/Media/ProjectJ_Video_Thumbnail.jpg`와 비교 이미지 | **`Needs Review`**. 템플릿·프로젝트 저작·외부 파생 자원을 구분. 맵·blend의 포함 데이터, 영상·이미지의 외부 아트·상표·음원도 해당 조건 확인 |
 | **A10 · Winger 캐릭터와 제작 원본** | 원격 작업 브랜치의 `Content/Characters/Winger/`, `SourceArt/Characters/Winger/UE5/`. 원작은 넥슨 **마비노기 영웅전(Vindictus)**의 **레지나(Regina)**. 작성자가 Project J의 Winger에 사용한 원작 캐릭터를 확인함. [국내 공식 업데이트](https://heroes.nexon.com/guide/update_view?no=44), [글로벌 공식 레이드 소개](https://vindictus.nexon.net/news/2784/season-3-episode-1) | **`Needs Review`**. 개별 FBX·SMD·텍스처의 최초 배포처와 취득 조건, 외부 게임 사용 및 원본·수정본 공개 Git/LFS 재배포 허락은 미확인. |
+
+2026-12-01 전투 VFX에 [Free Magic Niagara (Fab)](https://www.fab.com/listings/d0fe50c4-6ebe-40d5-b78a-56960832f49e)의 UE 5.8 배포본을 UE 5.9 프로젝트의 `Content/Free_Magic/`에 설치했다. 잡몹용 `Content/Effects/ProjectJ/Combat/Trails/NS_HuntSwing`은 로컬 A08 굴절 궤적에서 파생했다. Fab 원본 파일의 공개 Git/LFS 재배포 허락은 별도 확인 대상이다.
+
+전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
 ### Black Desert 콘텐츠의 출처와 사용 범위
 

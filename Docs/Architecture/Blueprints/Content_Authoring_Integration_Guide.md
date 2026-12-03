@@ -29,19 +29,47 @@
   - `MaxHealth`: 탈것 체력(0이 되면 자동으로 `ForceStopFlightToFalling()` + `DismountRider(true)` 실행되어 공중 부유 방지).
   - **애니메이션**: 탈것은 **비-모션매칭** 유지(`UProject_JFlyingMountAnimInstance` / BlendSpace에서 `GetMountMover()->GetLatestMountSyncState()`의 `AirSpeed`, `PitchDeg`, `BankDeg`, `FlightState` 소비).
 
-### 2.2 새 일반 몬스터 & 거대 필드 보스 제작 (`BP04` / `BP05`)
-- **부모 클래스**: `AProject_JNPCCharacter` (`UProject_JThreatComponent` + `UProject_JCCResistanceComponent` 기본 내장. ⚠️ **NPC AnimBP에 PoseSearch/Chooser 연결 절대 금지** — `UProject_JCrossAssetEditorValidator`가 저장 시 자동 차단).
-- **일반 몬스터 필수 구성**:
-  1. `UProject_JNPCBrainDefinition` DataAsset 복제 (`SightRadiusCm`, `LeashRadiusCm`, `MaxChaseZDeltaCm` 설정).
-  2. BP의 `BrainDefinition` 프로퍼티에만 지정 → `BeginPlay` 시 자동으로 `ThreatComponent`, `HomeLocation`, `OnConfirmedHealthGELoss`(모든 GAS 데미지 자동 어그로/기여도 누적)가 연결된다.
-- **거대 필드 보스 추가 구성**:
+### 2.2 몬스터·사냥터·필드 보스
+
+기존 MainWorld는 검증 사례로 사용한다. 몬스터의 외형·공격·보상 규칙은 여러 지역에서 재사용할 수 있게 정하고, 실제 위치·무리 구성·안전 동선은 배치할 맵에서 정한다. 새 맵에는 [맵 신설·교체 절차](../../World/World_Map_Authoring_and_Replacement.md)를 적용한다.
+
+#### 현재 재사용할 몬스터 전투와 보스 조우
+
+- `AProject_JNPCCharacter`와 비모션매칭 AnimBP를 사용한다. 몬스터별로 캡슐, 스켈레톤, 이동·공격·피격·사망 표현을 맞춘다. `BrainDefinition`을 지정하면 `BeginPlay`에서 귀환 기준 위치를 잡고 권위 GAS 체력 감소를 관측해 피해 기여와 보스 페이즈를 기록한다. 실제 전투는 `NPCActivationDefinition`과 `AttackDefinition`을 연결해 시작한다. 추적, 경로 요청, 공격 실행은 기존 NPC 경로를 재사용한다. 리쉬 판정과 초기화 함수가 있으며, 일반 사냥터의 귀환·리셋은 실행 경로를 연결해 검증해야 한다. [NPC 생성과 피해 관측](../../../Source/Project_JCharacter/Private/Project_JNPCCharacter.cpp) · [NPC 추적과 공격](../../../Source/Project_JCharacter/Private/Components/Project_JNPCActionComponent.cpp) · [리쉬와 기여 기록](../../../Source/Project_JCharacter/Private/AI/Project_JThreatComponent.cpp)
+- 필드 보스는 기존 `AProject_JWorldEncounter`가 한 배치의 준비·활성·처치·보상 대기·재생성을 관리한다. 거대 보스를 제작할 때 다음을 연결한다.
   1. `Content/DataAssetSets/MMO/DA_NPCBrain_FieldBoss_Starter` 복제 (`IsGiantBoss = true`, `BossPhaseHealthThresholds = {0.70, 0.35}`) 후 BP의 `BrainDefinition`에 지정 → `CCResistanceComponent->bIsBossCCImmune = true` 자동 설정.
   2. `UProject_JMultiPartHitComponent` 부착 → 최대 8개 부위(`Head` 약점 `2.0x`, `Body` `1.0x`, `Tail` 등) 소켓/반경 설정 (30Hz 소켓 히스토리 자동 기록, 미부착 시 저장 검증기 경고).
   3. 월드에 `AProject_JWorldEncounter` 배치 → `EncounterId` 고유값, `NPCClass`, `bUseSchedule`/`StartUtc`/`EndUtc`(UTC 스케줄), **`BossLootTable = DA_LootTable_FieldBoss_Starter`**(복제본), 선택 `QuestKillEventId` 연결.
   4. **보상과 카메라**: 인카운터가 전투 중 카메라 요청을 소유하고 종료 시 회수한다. 수령자는 전투 기여자와 처치 위치의 `PartyRewardRadiusCm` 안에 있는 자격 충족 파티원이다. `ActivationRadius`는 스폰 준비에 사용한다. 온라인 보상은 처치 ID를 담은 서버 명령으로 제출해 지급 결과를 확인한다. 퀘스트 처치 기록과 우편 소유권을 각 실행의 결과에서 확인한다.
   5. **공격과 위험 경고**: 인카운터의 `CombatDefinition`, NPC의 비모션매칭 AnimBP, 경고와 타격 시간이 연결된 몽타주를 지정한다. 활성 `ActiveWarningCues`는 원격 장식 VFX의 드롭·불투명도 제한에서 제외한다. 저장된 테스트 맵에서는 실제 마커의 생성·해제를 확인했다. 200인 화면의 가독성·메시 가림·개별 FX 품질은 실제 장면에서 확인한다.
 
-MainWorld B01은 기존 테스트 보스 모델·클리브·경고와 초기 골드 보상 테이블을 재사용한다. 단독 PIE에서는 테스트 플레이어의 배치와 체력만 명령으로 준비한 뒤, 실제 입력 10회로 보스를 처치하고 개인 우편과 300초 재등장 대기 진입을 확인했다. 최종 보스 에셋·Nav 추적과 리셋·재등장 완료·온라인 재접속·다인원 교전은 별도 검증이 필요하다. [저장 연결과 전투 근거](../../WorldGen/07_GAMEPLAY_SPATIAL_INTEGRATION.md)
+기존 MainWorld B01은 테스트 모델·클리브·경고와 초기 골드 테이블을 쓰는 검증 사례다. 단독 PIE에서 실제 처치, 개인 우편, 300초 재등장 대기 진입을 확인했다. 새 보스에서는 실제 메시의 공격 소켓과 캡슐, 바닥 높이, 몽타주의 경고와 판정 시간, 전용 서버의 타격, 멀리서 진입한 클라이언트의 경고를 다시 본다. 페이즈별 공격, 약점, 비행·착지는 각 보스 설계에서 필요한 경우 연결한다. [저장 연결과 전투 근거](../../WorldGen/07_GAMEPLAY_SPATIAL_INTEGRATION.md)
+
+#### 일반 사냥 구현 설계
+
+현재 일반 사냥터에는 스폰 후보와 공간 제작 데이터가 있다. NPC 전투와 성장·퀘스트 기반을 재사용해 **무리의 스폰부터 처치 XP까지** 연결하는 설계다. 아래 항목은 일반 사냥 구현 범위를 정하는 기준이다.
+
+| 책임 | 데이터와 실행 기준 |
+| --- | --- |
+| 몬스터 종류 | 기존 NPC BP, 외형과 AnimBP, 스탯·전투 설정, `AttackDefinition`을 재사용한다. 종류별 XP·드롭·퀘스트 조건은 서버 데이터에서 해석한다. 같은 몬스터를 여러 지역에 배치할 수 있도록 종류 ID와 배치 ID를 따로 둔다. 표시 이름은 기존 로컬라이즈 키를 사용한다. |
+| 사냥터 배치 | 디자이너가 저장된 레벨에서 종류와 수, 배치별 고유 ID, 스폰·귀환 지점, 활성 거리, 추적 경계, 안전 동선, 리스폰 시간을 정한다. 지형·식생은 공간 제작 데이터로 관리하고 게임은 저장된 배치와 기존 정의를 소비한다. |
+| 서버의 스폰과 전투 | 군집 단위로 슬롯·동시 개체 수·리스폰 기한을 소유한다. 관찰자 조회와 비동기 준비·경로 요청은 기존 월드 및 NPC 예산을 활용한다. 활성 거리, 감지 거리, 추적·귀환 경계, 네트워크 관련성, 보상 거리는 각각 용도에 맞게 튜닝한다. |
+| 처치와 보상 | 서버가 확정한 피해·사망을 바탕으로 같은 스폰 수명의 처치를 한 번 확정하고 자격을 기록한다. XP는 플레이어 성장, 퀘스트 카운트는 퀘스트, 아이템·골드는 경제와 인벤토리가 각자의 기존 권위 경로에서 갱신한다. HUD는 확정된 결과를 표시한다. |
+
+**스폰과 귀환.** 실제 캡슐로 지면·충돌·Nav 경로를 검사한 뒤 스폰을 승인한다. 셀이 준비되지 않았거나 슬롯이 막혔으면 재평가하고 실패 원인을 기록한다. 같은 슬롯의 로드·Nav 응답은 현재 스폰 수명에만 적용한다. 타깃 이탈이나 경로 단절로 귀환할 때는 공격을 취소하고 새 기여 적립을 닫는다. 귀환 완료에서 체력·위협도·기여를 초기화한다. 귀환이 막히면 정해진 범위에서 재시도하고, 정리할 경우 처치 보상 없이 퇴역한다. 시체 표현, 슬롯의 재생성 가능 시점, 클라이언트에서 사라지는 시점을 독립적으로 관리한다. 셀 언로드와 월드 종료에서도 준비·타깃·공격을 정리한다.
+
+**보상 자격과 후속 밸런스.** 첫 범위는 처치 시점의 직접 피해 기여자를 기준으로 검증한다. 파티 공유를 열 때는 같은 채널·처치 위치 근처·유효한 기여 파티원 등 자격을 XP·드롭·퀘스트별로 명시한다. 마지막 타격만 한 경우, 기여 후 사망·부활·로그아웃, 펫·소환물의 소유자, 지속 피해와 환경 피해, 레벨 차와 반복 사냥, 공유 몹을 두 파티가 함께 때린 상황을 결정표에 포함한다. 기여로 인정할 피해의 최소 조건과 기간, 만렙에서의 XP 처리, 가방 만석 시 아이템 처리, 퀘스트 카운트의 중복 제거를 확인한다. 처치 XP와 퀘스트 완료 XP는 서로 다른 지급 사유로 기록한다.
+
+**온라인 정산.** `ProgressionComponent`는 기존 XP 계산과 HUD 투영을 재사용한다. 온라인 로그인은 로컬 XP 쓰기를 차단하고, 현재 온라인 XP 반영 근거는 퀘스트 보상의 PostgreSQL 커밋이다. 일반 사냥은 처치 ID·캐릭터 ID·지급 사유를 묶어 재시도 가능한 서버 정산에 연결한다. 같은 처치를 재전송해도 보상을 한 번만 적용하고, 한 지급 단위로 약속한 항목은 함께 확정한다. 퀘스트 수령이나 접속 이전과 동시에 처리될 때는 같은 캐릭터의 성장 리비전과 쓰기 권한을 확인한다. 서버가 저장 요청을 접수한 시점과 DB 확정 시점을 구분해 표시하며, 큐가 가득 찼거나 저장에 실패하면 지급 건을 관측하고 재처리할 수 있게 한다. 이미 확정된 보상은 재접속 시 같은 캐릭터의 최신 상태에서 복원한다. 여러 건을 묶어 처리하더라도 개별 처치의 중복 방지 근거를 유지한다. 현재 저빈도 보스 우편의 지급 형식과 쿨다운은 필드 보스에 적용한다. [온라인 성장 쓰기 권한](../../../Source/Project_J/Game/Project_JGameMode.cpp) · [온라인 퀘스트 보상 커밋](../../../Infra/migrations/013_online_quest_rewards.sql) · [온라인 보스 정산](../../World/World_Event_Runtime.md)
+
+**첫 제작 범위.** 작은 검증 레벨에 잡몹 한 종과 군집 하나를 배치한다. 접근·스폰·추적·실제 공격·처치로 XP와 퀘스트 카운트가 올라가고, 이탈·귀환·재생성까지 한 바퀴를 확인한다. 보스는 기존 검증 조우를 활용해 한 패턴의 경고와 서버 판정부터 연결할 수 있다. 사냥 시스템이 검증되면 새 레벨의 배치로도 같은 흐름을 실행한다.
+
+| 검증 상황 | 확인할 결과 |
+| --- | --- |
+| 안전 통로와 배치 | 안전 동선이 무리의 스폰·추적에 침범당하지 않는다. 막힌 슬롯, 고저차, 월드 셀 이탈·복귀에서도 슬롯마다 유효한 몹 수를 확인한다. |
+| 두 클라이언트의 공유 처치 | 같은 몹의 마지막 타격이 몰려도 처치는 한 번 확정된다. 자격에 맞는 XP·퀘스트 진척만 적용되고, 전투 중 귀환·퇴역에는 지급이 없다. |
+| 저장과 재접속 | 저장 실패·재시도, 패킷 지연, 접속 종료 후 복귀, 만렙, 퀘스트 보상 동시 수령에서 보상 누락과 중복 여부를 확인한다. 온라인 지급 확인에는 실제 서버와 저장소를 사용한다. |
+| 여러 군집 | 활성 개체, 스폰 보류, 경로 대기, 보상 대기 건수와 서버 틱을 본다. 전투 표현과 서버 실행의 병목을 확인한 뒤 풀링이나 Mass 전환을 평가한다. |
 
 ### 2.3 새 던전 콘텐츠 제작 (월드 입구 + 메뉴 UI + 파티 동반 입장, `BP01`)
 1. **던전 정의서(`UProject_JDungeonDefinition`) 생성**:

@@ -1,6 +1,6 @@
 # 메인 오픈 월드 — 레벨 디자이너 인계
 
-이 문서는 2026-10-19 환경 라이브러리 이관 당시의 MainWorld 좌표·ID·제작 자산을 보존한다. 새 맵 제작이나 전면 교체에는 [공통 맵 제작 절차](World_Map_Authoring_and_Replacement.md)를 사용한다. 10월의 보류 항목 중 원경 숲과 B01 전투는 11월에 후속 검증이 이뤄졌다. [10월 제작 이력](WORLD_HANDOFF_2026-10-18.md) · [11월 독립 검증](../Architecture/Planning/Project_J_OpenWorld_Astra_Independent_Review_Handoff_2026-11-26.md#독립-검증-결과)
+이 문서는 교체 가능한 임시 MainWorld의 좌표·ID·제작 자산과 2026-10-19 환경 라이브러리 이관을 기록한다. 새 맵 제작이나 전면 교체에는 [공통 맵 제작 절차](World_Map_Authoring_and_Replacement.md)를 사용한다. 10월의 보류 항목 중 원경 숲과 B01 전투는 11월에 후속 검증이 이뤄졌다. [10월 제작 이력](WORLD_HANDOFF_2026-10-18.md) · [11월 독립 검증](../Architecture/Planning/Project_J_OpenWorld_Astra_Independent_Review_Handoff_2026-11-26.md#독립-검증-결과)
 
 ## 1. 먼저 열어볼 곳과 현재 전환 상태
 

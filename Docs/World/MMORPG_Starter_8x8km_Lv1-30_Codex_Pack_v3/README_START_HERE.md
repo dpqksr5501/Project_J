@@ -1,5 +1,7 @@
 # MMORPG Lv.1~30 첫 번째 8×8km 오픈월드: Codex 패키지 v3
 
+기존 임시 MainWorld의 기획·제작 자료를 보존한 패키지다. 새 맵 제작에는 [맵 신설·교체 절차](../World_Map_Authoring_and_Replacement.md)를 따른다. `ZONE_LAYOUT_LV1_30.json`은 [기존 생성 스크립트](../../../Scripts/World/Generate-StarterWorld.py)의 입력이다.
+
 이 패키지는 검은사막처럼 현실적인 지형·마을 밀도를 목표로 하는 **첫 번째 8×8km 스타팅 월드(Lv.1~30)** 제작을 위한 설계 자료다. 이는 이후 Lv.31~100 권역으로 확장되는 전체 MMORPG의 일부분이다.
 
 ## 새 Codex 대화 전달 방법

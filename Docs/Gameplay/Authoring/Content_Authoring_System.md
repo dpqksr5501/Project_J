@@ -20,6 +20,22 @@
 
 공격·콤보의 무기별 작성 예시는 [대검 작성](../../Combat/Authoring/SpellbladeCombatAuthoringGuide.md), 현재 손 접촉·무기 부착은 [파지 통합](../../Animation/Authoring/Weapon_Hand_Contact_System.md), 스킬·탈것 실행 구조는 [게임플레이 목차](../README.md)를 함께 읽는다. 각 원문의 기준 시점과 구현·보류 범위를 유지한다.
 
+## 콘텐츠 브라우저 배치
+
+| 경로 | 소유하는 콘텐츠 |
+| --- | --- |
+| `/Game/Map_Resource` | 환경 메시, 텍스처, 머티리얼, 폴리지와 레벨 디자인에 쓰는 배치 자원 |
+| `/Game/World/<World>` | 레벨 파일, 월드 정의, 스트리밍과 맵 제작 데이터 |
+| `/Game/Effects/ProjectJ/Combat` | 프로젝트에서 관리하는 전투 연출 자원. `Trails`에는 리본·스케일러빌리티, `ForwardSlash`에는 반달 메시·머티리얼, `Buffs`에는 지속 버프 Niagara를 둔다. |
+| `/Game/DataAssetSets/Presentation/SkillEffects` | 공격 태그에 연결할 시각 연출 프로필. `WeaponSlashes`는 검기, `SkillBursts`는 공중기·지면기 등 개별 스킬 연출, `BuffCasts`는 버프 시전 프로필용이다. |
+| `/Game/DataAssetSets/AbilitySets` | 직업·전투 스타일이 참조하는 공용 AbilitySet |
+| `/Game/Animation_Logic/Compression` | 여러 캐릭터 애니메이션이 공유하는 압축 설정 |
+| `/Game/NPCs/Hunting/<Species>`, `/Game/NPCs/FieldBosses/<Species>` | 개체 고유의 BP·ABP·몽타주·전투·연출 데이터 |
+
+Fab 반입분은 공급자 패키지 루트에서 찾는다. Free Magic과 SoftTofu의 전투 Niagara는 콘텐츠 브라우저의 공유 컬렉션 `VFX_Fab_Combat`에서 함께 볼 수 있다. 프로젝트에서 별도로 만든 효과는 프로젝트가 관리하는 위치에 배치하고, 출처 원본의 기본 경로를 기록한다. 새 월드 폴더와 환경 라이브러리 운용은 [레벨 디자인 가이드](../../World/LEVEL_DESIGNER_GUIDE.md)를 따른다.
+
+이동 전 Reference Viewer와 Asset Registry에서 해당 에셋의 hard·soft 참조를 확인한다. Config, 코드·스크립트 경로, Asset Manager/Cook 범위, 기존 Content Browser 컬렉션도 함께 검색한다. 이동은 Unreal Editor에서 실행하고 에셋 및 이름이 갱신된 참조 패키지를 함께 저장한다. 월드 파티션 레벨과 외부 액터의 이동은 월드 이전 절차로 관리한다. 새 에디터 세션에서 대상 패키지와 실제 소비자를 연 다음 필요한 리디렉터를 판단한다. 기존 문자열 호환성이 필요한 경로에는 정확한 에셋 경로의 별칭을 사용한다. 변경 범위의 리디렉터만 점검한다.
+
 ---
 
 <a id="data"></a>
