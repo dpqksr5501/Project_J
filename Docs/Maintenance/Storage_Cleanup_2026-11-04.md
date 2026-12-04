@@ -55,6 +55,16 @@ $entry = Get-Content './Saved/StorageCleanup_20261104/Compressed.jsonl' | Select
 & './Saved/StorageCleanup_20261104/Restore-File.ps1' -OriginalPath $entry.original
 ```
 
+## 2026-12-04 후속 정리
+
+| 대상 | 확인한 생성·복구 근거 | 정리 중 관측한 C: 여유 공간 증가 |
+| --- | --- | --- |
+| 이전 Stage 9회에서 생성된 파일 221개 | 완료된 UAT 영수증과 Stage 로그를 대조했다. 대표 패키지, 설정·저장 데이터, 진단 로그와 장부에 등재된 파일은 보존했다. | 약 7.51 GiB |
+| Win64 Shipping PCH 2개와 가상 텍스처 캐시 1,287개 | Shipping UBT와 에셋 원본이 재생성한다. 에디터·Development 증분 빌드 캐시는 보존했다. | 약 2.24 GiB |
+| 별도 로컬 도구의 추출 MongoDB 디버그 심볼 2개 | 원본 ZIP 항목과 각각의 SHA-256이 일치했다. 복원에는 동일 ZIP 항목을 사용한다. | 약 1.97 GiB |
+
+원래 경로와 해시, 완료 영수증, 기록은 기존 `Saved/StorageCleanup_20261104` 장부의 `SupersededScratchStages`, `RetiredLocalUnrealCaches`, `MongoSymbols` 기록에 있다. 정리는 완료된 생성물과 검증한 복제본에 한정했다. Git/LFS 객체, 소스·에셋, 진단 보존본, 사용 중인 Python 플러그인과 OS 가상 메모리 파일은 보존했다.
+
 ## 외부 보관 판단
 
 이번 정리로 공간을 확보했으므로 별도 GitHub 저장소를 즉시 만들 필요는 없다. 소스/에셋 버전 관리와 대형 진단/복구 아카이브를 구분해 보관한다. GitHub는 Git을 백업 도구로 권장하지 않고 일반 파일100MiB 제한을 둔다([공식 안내](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)). 장기 보관이 필요하면 별도 드라이브나 백업 저장소에 원본 에셋/저장소와 보관 명세·압축본·보존 payload를 함께 복사하고 복원 검증 뒤 로컬 보관량을 결정한다. 현재 원격 백업 여부와 다른 디스크 전체의 정리 가능 여부는 검증하지 않았다.

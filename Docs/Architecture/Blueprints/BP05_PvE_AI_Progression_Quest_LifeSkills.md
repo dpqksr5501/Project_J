@@ -2,6 +2,12 @@
 
 > 연계 코드: [Project_JWorldEncounter.h](../../../Source/Project_J/World/Project_JWorldEncounter.h), [Project_JAttributeSet.cpp](../../../Source/Project_JGAS/Private/Project_JAttributeSet.cpp), [Project_JNPCPathSubsystem.h](../../../Source/Project_JCharacter/Public/System/Project_JNPCPathSubsystem.h), [Project_JQuestHistoryStorage.h](../../../Source/Project_J/Backend/Project_JQuestHistoryStorage.h).
 
+## 현재 메인월드 적용 범위
+
+- 일반 사냥의 스틱맨과 바위 골렘은 `AProject_JWorldEncounter`와 `AProject_JHuntMonster`를 통해 기존 NPC 판단·경로 컴포넌트와 GAS를 사용한다. 적별 바인딩, 재생성, 도주·귀환, 경직 면역과 몰이 시험은 실행 문서에 기록한다. [월드 이벤트 실행](../../World/World_Event_Runtime.md#메인월드-일반-사냥)
+- 일반 사냥은 서버가 확인한 피해를 캐릭터 단위로 기여 처리해 경험치·적용 가능한 퀘스트 목표를 지급한다. 산악룡의 보상은 개인 우편과 기존 파티 기여 규칙을 사용한다. 삼인칭 허수아비는 피해량을 기록하는 개발용 표적이다. [온라인 처치 정산](../../World/World_Event_Runtime.md#온라인-처치-정산) · [산악룡](../../World/MountainDragon_FieldBoss.md) · [사냥·전투 검증 기준](../../Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md)
+- 아래 청사진의 StateTree 전환, 일반 몬스터 루트백, 대규모 필드 보스 부하 수치, 무력화 게이지는 확장 목표로 읽는다. 현재 사냥 구현과 검증 범위는 위 실행 문서를 기준으로 판단한다.
+
 ---
 
 ## 1. 데이터 주도 AI 아키텍처 (`StateTree`, NPC 비-모션매칭)

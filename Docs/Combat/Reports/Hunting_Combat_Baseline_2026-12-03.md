@@ -1,6 +1,6 @@
 # 사냥과 전투 스킬 적용 현황
 
-2026-12-03 · 공격 후 새 복귀 포즈를 제작하기 전에 대조할 현재 실행 기준이다. 저장된 에셋이 선택되는 경로와 실제 검증 범위를 함께 기록한다.
+2026-12-03 실행 기록 · 2026-12-04 사냥·보스·연습 대상의 저장 에셋, 소스와 근거를 재대조한 기준이다. 공격 후 복귀의 최신 채택 기준은 스펠블레이드 인계 문서에 기록한다.
 
 ## 월드에서 사냥하기
 
@@ -9,7 +9,7 @@
 | 메인월드 | `/Game/World/MainWorld/Maps/L_MainWorld`은 교체 가능한 제작·검증 맵이다. B01은 기존 배치와 조우를 찾는 키다. | 새 지형·동선·사냥터는 레벨 디자이너가 정한다. 맵 교체 시 Nav, 스폰·귀환, World Partition, HLOD, Cook, 맵·채널·조우에 묶인 영속 키를 점검한다. [맵 신설·교체](../../World/World_Map_Authoring_and_Replacement.md) |
 | 스틱맨·바위 골렘 | 초원에 종별 3개 조우가 있다. 플레이어 접근 시 각 조우가 한 마리씩 활성화하며, 개체별 추적·귀환·재생성·피격·사망을 처리한다. 골렘은 완전무장·경장·투구형 외형을 쓴다. 체력과 처치 경험치는 스틱맨 45/25, 골렘 85/45다. | 실제 체력 피해 기여를 서버가 적립한다. 공격 시 거리·시야와 재경직 간격을 확인하고, 귀환 후 같은 개체의 체력이 회복된다. 사냥과 AI는 기존 실행 예산을 사용하며 먼 사냥터는 회수한다. 골렘 장비는 본체 포즈를 공유한다. 원거리 주민용 Mass는 이 전투 AI를 대체하지 않는다. [일반 사냥과 몰이 회귀](../../World/World_Event_Runtime.md#메인월드-일반-사냥) |
 | 산악룡 | B01의 기본 출현 구간은 한국 시각 21:00부터 15분이다. 채널·조우·회차마다 한 마리다. 위협도와 기여도를 서버에서 관리한다. 체력 70%·35%를 경계로 물기·발톱·숨결 순서가 바뀐다. 머리·몸통·앞발·뒷다리·날개 관절·꼬리 등 본을 따라가는 20개 부위를 사용한다. | 숨결은 지형에 막힌다. 부위 충돌과 이동 캡슐이 분리돼 있고, 근거리 LOD에 발 접지 IK를 적용한다. 처치 보상은 기존 개인 우편과 파티 거리 규칙을 사용한다. [산악룡 상세 설정](../../World/MountainDragon_FieldBoss.md) |
-| 삼인칭 연습 대상 | `/Game/ThirdPerson/Lvl_ThirdPerson`의 시작점 가까이에 `BP_TrainingDummy`가 있다. 실제 GAS 피해량과 타격 수를 보여 주고 피격 흔들림과 효과를 재생한다. | 기준 체력은 무제한 연습용으로 유지된다. 피해량 기록은 처치·경험치·퀘스트 진척에 연결되지 않는다. [허수아비 및 공통 피격 효과](../Architecture/CombatVFXArchitecture.md#third-person-practice-target) |
+| 삼인칭 연습 대상 | `/Game/ThirdPerson/Lvl_ThirdPerson`의 시작점 가까이에 `BP_TrainingDummy`가 있다. 서버 GAS가 마지막 피해량과 타격 수를 기록해 복제하고, 월드 접촉 위치에서 피격 흔들림과 효과를 재생한다. | 기준 체력 100은 피해를 흡수하는 연습용 수치다. 통계와 접촉은 처치·경험치·퀘스트 경로와 독립적으로 처리한다. 관찰 클라이언트에서 `LAST -10 / HITS 1` 표시를 확인했다. [허수아비 및 공통 피격 효과](../Architecture/CombatVFXArchitecture.md#third-person-practice-target) · [제작 스크립트](../../../Scripts/Authoring/Build-TrainingDummy.py) |
 
 ## 장비와 스킬
 
@@ -33,16 +33,19 @@
 - 검기 메시의 밝은 날에서 서버 판정 구간을 생성한다. 후보가 있을 때 실제 몸과 엄폐를 확인하고 검·검기에 같은 적이 닿아도 공격 노드당 한 번 적용한다. 지형 파동은 연결된 표면을 샘플링하며, 원형 폭발은 밝은 부분이 퍼지는 시간에 맞춰 표적을 검사한다. 보스의 영역 판정은 가려진 부위 다음에 노출된 부위도 확인한다. 네 번의 피해가 설계된 Twin2만 각 타격 시점의 대상 집합을 독립적으로 확인한다. [서버 판정과 연출 수명](../Architecture/CombatVFXArchitecture.md#damage-on-the-released-accent)
 - 반달은 보라색 날과 검은 스모그, 반짝임·얇은 파편을 공유 메시와 재질로 묶는다. 무기 리본은 월드에 짧게 남아 사라진다. 임시 휘두르기 오디오를 제거했으며 확정 피격 연출과 사냥 몬스터의 기존 사운드 경로는 사용 중이다. 스킬별 Niagara 변형은 Free Magic, 마스크는 SoftTofu의 기존 로컬 자산을 재사용한다. [에셋 출처와 검토 범위](../../../THIRD_PARTY_ASSETS.md)
 - 전투 프로필은 `/Game/DataAssetSets/Presentation/SkillEffects`, 전투용 효과는 `/Game/Effects/ProjectJ/Combat`, 잡몹과 보스는 `/Game/NPCs`에서 찾는다. `/Game/Map_Resource`는 지형과 환경 제작에 사용한다. 이동이나 이름 변경 뒤에는 실제 BP·DA·몽타주의 하드·소프트 참조, 리디렉터, Asset Manager와 Cook 경로를 확인한다. [전투 에셋 제작 절차](../Authoring/SpellbladeCombatAuthoringGuide.md) · [맵 자원 관리](../../World/World_Map_Authoring_and_Replacement.md)
+- 이번 커밋에는 변경한 게임 에셋에서 확인한 팩 의존성과 제작 스크립트가 사용하는 팩의 제작 자산을 포함한다. 데모 맵과 전용 월드 파티션 액터는 로컬에 보관한다. `ThirdPerson/Maps/ThirdPersonMap` 아래에 들어온 돌골렘 데모 액터도 이 범위에 속한다. 허수아비는 `ThirdPerson/Lvl_ThirdPerson`의 별도 액터다. 팩별 취득 및 공개 상태는 [외부 에셋 기록](../../../THIRD_PARTY_ASSETS.md)에 따른다.
 
 ## 확인한 플레이와 한계
 
 | 검증 | 기록 |
 | --- | --- |
-| 일반 사냥과 보상 | 메인월드의 저장 스폰에서 영상 촬영 중 스틱맨과 골렘을 실제 입력으로 처치했고 XP가 0→25→70으로 올랐다. 별도 2인 PIE에서 원격 플레이어의 처치·관찰자와의 보상 분리·재생성을 확인했다. 24개 지점 회귀의 두 차례 동시 처치는 서버 테스트 피해를 사용했다. [사냥 검증과 재현](../../World/World_Event_Runtime.md#몰이-사냥-회귀) |
+| 일반 사냥과 보상 | 메인월드의 저장 스폰에서 영상 촬영 중 스틱맨과 골렘을 실제 입력으로 처치했고 XP가 0→25→70으로 올랐다. 별도 2인 PIE에서 원격 플레이어의 처치·관찰자와의 보상 분리·재생성을 확인했다. 24개 지점 회귀의 두 차례 동시 처치는 서버 테스트 피해를 사용했다. 온라인 Outbox와 SQL 회귀는 별도 경로다. [사냥 검증과 재현](../../World/World_Event_Runtime.md#몰이-사냥-회귀) · [온라인 처치 정산](../../World/World_Event_Runtime.md#온라인-처치-정산) |
 | 산악룡 | 2인 PIE에서 실제 기본 공격으로 꼬리 접촉을 확인했다. 페이즈·처치 확인에는 테스트 피해도 사용했으며 두 플레이어에게 개인 우편이 한 통씩 지급됐다. 부위 엄폐와 중복 방지는 자동화로 확인했다. [산악룡 재검증](../../World/MountainDragon_FieldBoss.md#수정-위치와-재검증) |
 | 명중과 연속 입력 | 기본 반달의 바깥쪽, F의 발 연장, G 전방, Ground Pulse의 몸체 접촉을 삼인칭 PIE에서 재현했다. G 벽 뒤는 0 피해였고 2인 PIE에서는 약 3.86m 앞 대상에 10 피해가 한 번 복제됐다. 허수아비는 누적 140 피해 이후에도 살아 있었다. [접촉 검증](../../../Scripts/Validation/Verify-EffectContactsPIE.py) · [허수아비](../../../Scripts/Validation/Verify-TrainingDummyPIE.py) |
 | 지형과 다단히트 | Q 후속타가 단차·경사 위 두 대상을 차례로 맞혔다. 벽·낭떠러지·별도 다리 위 대상에는 피해가 들어가지 않았다. T의 0.5초 광선은 약 3.11m, 피해 반경은 3.15m였다. Twin2는 골렘 HP가 85→82.5→80→77.5→75로 줄었고, 2타 직후 중단 시 나머지 피해는 발생하지 않았다. [지형](../../../Scripts/Validation/Verify-TerrainSkillDamagePIE.py) · [2인 콤보 및 중단](../../../Scripts/Validation/Verify-TwinComboNetworkPIE.py) |
 | 돌아오는 포즈와 영상 | `BasicCut01`·`Bash1`의 정지·이동 하체 인계를 기록했다. 메인월드 스킬 시연에서 질주 공격은 재생했지만 표적에는 빗나갔다. 촬영 중 일부 프레임에서 기존 베이크 경로의 물리 루트 구간을 확보하지 못했다는 로그가 있었다. 해당 장면의 검기 접촉은 별도로 확인했다. [복귀 기준](../../Animation/Authoring/Spellblade_Skill_Handoff.md#복귀-재작업-기준) |
+
+12월 4일 복귀 연장 실험을 되돌린 뒤 에디터를 다시 빌드했다. 콤보 블렌드아웃, 검기 사거리, 연습 피해 계측, 지면 공격 수명과 월드 이벤트 자동화 11건이 통과했다. 에셋 레지스트리는 게임 에셋에서 데모 맵과 데모 외부 액터를 따라가는 의존성을 찾지 않았다. 승마 템플릿의 매니 메시 경로 한 건은 레지스트리에서 해석되지 않아 남겼으며, 이 검사는 전체 Cook이나 운영 서버 재시험을 대체하지 않는다.
 
 12월 3일 변경의 Editor 빌드와 집중 자동화 8개가 통과했다. 최신 전용 서버의 고지연, 대규모 동시 교전, 전체 플랫폼 Cook, 각 공격의 복귀 자세에 대한 시각 승인은 별도 검증 대상이다. 로컬 근거는 `Saved/Validation/EffectContact`, `Saved/Validation/ComboPolish`, `Saved/Validation/Hunting`, `Saved/Validation/MountainDragon`, `Saved/Validation/HuntMovie`의 보고서에 있다. 실제 영상 파일은 발송을 확인한 뒤 로컬에서 삭제했다.
 

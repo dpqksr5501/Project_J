@@ -37,7 +37,7 @@ function kind(file, source) {
   if (source.includes('이 문서의 상세 본문은')) return '통합 문서 안내';
   if (path.basename(file) === 'README.md' || parts[0] === 'Maintenance') return '목차·문서 관리';
   if (file.endsWith('_System.md')) return '통합 상세 가이드';
-  if (file.includes('Prompt')) return '당시 작업 요청';
+  if (file.includes('Prompt') || /^> \*\*당시 작업 요청\*\*/m.test(source.slice(0, 512))) return '당시 작업 요청';
   if (file.includes('Result')) return '시점별 결과';
   if (parts.includes('Planning')) return '계획·제안';
   if (parts.includes('Diagnostics')) return '진단·수정 기록';

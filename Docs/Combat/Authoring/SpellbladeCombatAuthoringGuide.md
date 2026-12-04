@@ -163,7 +163,9 @@ No `IA_LMBRMB` or IMC mapping is needed. The router combines the already-bound `
 
 For ordinary attacks, use `Movement Policy = In Place`. For committed lunges, use `Root Motion Montage`; use `Root Motion + Motion Warping` only for target-relative authored actions.
 
-For a jump/airborne root-motion attack such as the R skill:
+Spellblade's R (`ChargeRelease`) is a grounded committed attack with three detached crescents. It starts on press. Air LMB/RMB and V are the current airborne attack routes. The modifier mappings, stand-alone input and input from a running combo are documented together with their saved montage names. [Current Longblade inputs](../../Animation/Authoring/Spellblade_Skill_Handoff.md#현재-플레이에서-사용-중)
+
+For a newly authored airborne root-motion attack that explicitly opts into a temporary Flying mode:
 
 1. Set `Movement Policy` to `Root Motion Montage`.
 2. Enable `Use Flying Movement Mode For Root Motion`.
@@ -173,9 +175,17 @@ For a jump/airborne root-motion attack such as the R skill:
    - `Keep Flying`: for attacks that enter a persistent aerial/flying state; the next ability or state system owns the eventual exit from Flying.
 4. Ensure the source animation itself contains vertical root motion on its root bone and the montage uses root motion.
 
-The shared melee ability changes CharacterMovement to `Flying` only while this opted-in root-motion attack is active. This prevents Walking floor constraint from discarding the authored Z movement. On normal completion it follows the selected end policy; on interruption/cancellation it always returns to `Falling` so gravity resumes. Do not enable this option for ground-only root-motion strikes.
+The shared melee ability requests `Flying` through the movement bridge while the opted-in attack is active. When that ability forced the movement mode, normal completion follows the saved end policy and interruption returns control to `Falling`. The current Spellblade aerial moves use the existing airborne montage movement, landing and vertical-motion metadata as applicable. Air RMB also has the authored lift window during the arm-spread pose. Ground F uses its own attack locomotion lock through completion or cancellation. [Aerial mover](../../../Source/Project_JCore/Private/Movement/Project_JAirborneMontageMove.cpp) · [F kick validation](../../Animation/Authoring/Spellblade_Skill_Handoff.md#f-발차기-이동-잠금)
 
 The Animation Blueprint should remain configured as **Root Motion from Montages Only**. If an aerial montage still never rises after enabling the option, inspect the source animation/montage root-motion preview: it likely contains no positive Z root translation.
+
+### Grounded recovery and movement handoff
+
+The equipped Spellblade is the runtime reference. Record its last attack frame, settled combat guard, attached weapon sockets, elbows and support feet before changing a recovery. A visual gap around the blade is only one check. Inspect both arms against the visible chest and armour and look for a foot sliding as the body returns to guard. Use the retained attack-specific sequences and [UAF authoring procedure](../../Animation/Authoring/UAF_Presentation_Authoring.md) for equivalent evaluation under modes 0 and 3.
+
+`MontageLocomotionHandoff` defines the phase where Mover can resume ground locomotion and the animation graph can blend locomotion into the legs. Metadata validates the existing notify windows and available blend time. An authored moving return uses a separate non-looping final root-motion segment and can release on movement input. Keep scoring and gameplay windows tied to the existing Montage/GAS lifetime. The recovery portions can be authored in the per-attack source sequence, and moving players can recover into the existing locomotion layer. [Metadata validation](../../../Source/Project_JCore/Private/Movement/Project_JMontageLocomotionHandoff.cpp) · [Player animation handoff](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp)
+
+Compare the actual visible mesh in stable top and side views at normal speed. Exercise stationary return after each combo stop, continued combo input, movement held during the return, direction reversal, airborne landing and interruption when relevant. Compare the weapon contact/hit samples after a source edit and validate the saved selected packages. The short training-dummy and multiplayer fixtures exercise contact and follow-up separately from the visual review. Retained examples and rejected trials are tracked in the [Spellblade handoff](../../Animation/Authoring/Spellblade_Skill_Handoff.md#복귀-재작업-기준).
 
 ## Independent Weapon Motion and Ground Contact
 

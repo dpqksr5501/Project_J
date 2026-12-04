@@ -4,8 +4,8 @@
 
 ## 출현과 보상
 
-- 기본 출현 시각은 매일 한국 시각 21시다. 서버는 UTC 12시부터 15분 동안 지형 로드와 출현을 시도한다. 처치하면 같은 회차에는 다시 나오지 않는다. 출현 구간이 끝나도 주변에 플레이어가 있는 전투는 계속된다.
-- 회차 식별자는 월드·채널·조우·UTC 시작 시각으로 구성된다. 게임 서버는 `Saved/WorldEvents`의 회차 디렉터리를 원자적으로 생성한다. 재시작 후 같은 월드와 채널이 같은 영속 볼륨을 사용해야 한다. PIE는 세션 메모리에서 예약한다. 서로 독립적인 채널에는 각각 한 마리가 출현한다.
+- 기본 출현 시각은 매일 한국 시각 21시다. 서버는 UTC 12시부터 15분 동안 주변에 플레이어가 없어도 아레나 스트리밍과 출현을 시도한다. 출현 구간이 끝나면 주변에 플레이어가 있는 동안 전투가 이어지고 관측 범위가 비면 회수한다.
+- 회차 식별자는 월드·채널·조우·UTC 시작 시각으로 구성된다. 게임 서버는 유효한 개체가 전투를 시작할 수 있게 준비된 뒤 `Saved/WorldEvents`의 회차 디렉터리를 원자적으로 생성하고 활성 상태를 게시한다. 같은 회차에 이미 예약이 있으면 다시 출현시키지 않는다. 재시작 후 같은 월드와 채널은 같은 영속 볼륨을 사용해야 한다. PIE는 세션 메모리에서 예약한다. 서로 독립적인 채널에는 각각 한 마리가 출현한다. [회차 예약과 스폰](../../Source/Project_J/World/Project_JWorldEncounter.cpp)
 - 탐지는 33m, 이탈 기준은 48m다. 실제 피해를 서버 위협도에 반영하고 기존 도발과 대상 전환 규칙을 사용한다. 귀환에 성공하면 체력·페이즈·공격 순서·기여 기록을 초기화한다.
 - 개인 보상은 기존 필드 보스 전리품과 우편 경로를 사용한다. 직접 기여한 캐릭터와 기존 파티 거리 규칙을 통과한 동료를 캐릭터 ID로 합친다. 일반 몬스터의 처치 경험치 경로는 보스에서 실행하지 않는다.
 
@@ -31,10 +31,10 @@
 
 ## 수정 위치와 재검증
 
-- `Content/NPCs/FieldBosses/MountainDragon`의 BP는 공격 순환·브레스·피격·사망 에셋을, Brain DA는 체력 경계와 추적 거리를, 각 공격 DA와 몽타주는 피해·판정 반경·접촉 시간을 소유한다.
+- `Content/NPCs/FieldBosses/MountainDragon`의 BP는 공격 순환·브레스·피격·사망 에셋을, Brain DA는 체력 경계와 추적 거리를, 각 공격 DA와 몽타주는 피해·판정 반경·접촉 시간을 소유한다. 원본 스켈레톤과 모션은 `Content/QuadrapedCreatures/MountainDragon`에 있다. BP의 피격·사망 소리는 사냥 골렘 에셋을, 피격은 공통 `NS_HuntContact` 효과를 참조한다. [제작 연결](../../Scripts/Authoring/Build-MountainDragon.py) · [에셋 출처](../../THIRD_PARTY_ASSETS.md)
 - `Content/World/MainWorld/Source/MainWorld.bosses.json`에서 B01 시간·전투·보상을 설정한다. 제작 스크립트는 `Scripts/Authoring/Build-MountainDragon.py`다. UE Python 커맨드릿으로 제작할 때 머티리얼 컴파일에 D3D12와 `-AllowCommandletRendering`이 필요하다.
 - 에디터 자동화 `ProjectJ.FieldBoss.MountainDragon`은 자정 경계, 패턴 진입, 네 신체 부위의 물리 접촉과 체력 감소, 캡슐 접촉 거부, 중복 피해, 가려진 부위 뒤의 노출 부위 및 전체 차폐를 검사한다. `Scripts/Validation/Verify-MountainDragonPIE.py`는 B01 출현 시각을 테스트 세션에서만 옮겨 두 플레이어와 전투·우편을 확인한다.
-- 2인 PIE의 꼬리 근접 검사는 실제 플레이어 기본 공격 입력을 사용한다. 페이즈 경계와 처치를 빠르게 재현하는 구간은 두 캐릭터의 ASC에서 테스트 피해를 적용한다. 세션 결과와 숨결 렌더 캡처는 `Saved/Validation/MountainDragon`에 기록한다.
+- 2인 PIE의 꼬리 근접 검사는 실제 플레이어 기본 공격으로 체력이 840→830이 되는 것을 확인했다. 페이즈 경계와 처치를 빠르게 재현하는 구간은 두 캐릭터의 ASC에서 테스트 피해를 적용했으며 개인 보상 우편이 각각 한 통 지급됐다. `Binding.json`은 B01의 BP·공격 설정·전리품 바인딩, 지면 지지, B02와 맵 패키지의 SHA-256을 대조한다. B02는 공간 블록아웃 상태다. 세션 결과 `PIE.json`과 숨결 렌더 캡처는 `Saved/Validation/MountainDragon`에 있다. 재시작은 파일 기반 회차 예약과 Outbox 코드로 확인했고, 운영 서버 재시작과 다중 호스트 경합은 별도 실행 검증이 필요하다.
 
 오닉시아의 세 단계 전투와 위치 변경에서 체력별 압박의 아이디어를 가져왔다. 산악룡의 70%·35% 기준과 공격 순서는 이 프로젝트의 원본 클립에 맞춘 값이다. [Blizzard의 오닉시아 전투 소개](https://worldofwarcraft.blizzard.com/en-us/news/24303009/world-of-warcraft-forever-raid-overview-locations-raid-sizes-and-attunement)
 

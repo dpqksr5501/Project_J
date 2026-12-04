@@ -2,6 +2,12 @@
 
 > 연계 모듈: `Project_JMMO`([Repository.h](../../../Source/Project_JMMO/Public/MMO/Repository.h), [ServicePort.h](../../../Source/Project_JMMO/Public/MMO/ServicePort.h)), `Project_J`([Project_JGatewaySubsystem.h](../../../Source/Project_J/Backend/Project_JGatewaySubsystem.h), [Project_JHandoverManager.h](../../../Source/Project_J/Backend/Project_JHandoverManager.h), [Project_JWorldEncounter.h](../../../Source/Project_J/World/Project_JWorldEncounter.h), [Project_JWorldPortal.h](../../../Source/Project_J/World/Project_JWorldPortal.h), [Project_JSocialSubsystem.h](../../../Source/Project_J/Social/Project_JSocialSubsystem.h)).
 
+## 현재 사냥과 필드 보스 영속 경로
+
+일반 사냥의 온라인 경험치와 처치 퀘스트는 `World/Hunt` Outbox에서 Nakama `j_world_hunt`로 이어진다. 운영 DB의 스키마 적용에는 016 마이그레이션을 포함한다. SQL 회귀는 XP 이월·상한, 같은 명령 재실행, 다른 본문의 동일 키 거절, 퀘스트 입력 오류, 혼합 6마리 보상의 두 수령자 및 로컬 DB 재개방 후 역순 재전송을 대상으로 한다. [사냥 정산](../../World/World_Event_Runtime.md#온라인-처치-정산) · [016 마이그레이션](../../../Infra/migrations/016_hunt_rewards.sql) · [SQL 회귀](../../../Infra/scripts/check-mmo-commands.mjs)
+
+B01 산악룡의 출현 예약은 같은 월드와 채널이 공유하는 `Saved/WorldEvents` 영속 볼륨을 사용한다. 처치 후 보상은 기존 우편·Outbox 계약에서 정산한다. 채널 여러 대가 전역 보스를 공유하는 운영 구성은 별도 목표로 둔다. [산악룡의 출현 및 보상](../../World/MountainDragon_FieldBoss.md#출현과-보상)
+
 ---
 
 ## 1. 핵심 설계 목표와 스택 확정
@@ -20,7 +26,7 @@
 
 ## 2. Dedicated Server 독립 타깃 및 에셋 스트리핑 (`A08`)
 
-현재 저장소에는 `Project_J.Target.cs`와 `Project_JEditor.Target.cs`만 존재하며, Dedicated Server 전용 타깃 및 클라이언트 전용 시각 리소스 제외 규칙이 미구축 상태다.
+저장소에는 게임·에디터와 함께 `Project_JServer.Target.cs`가 있다. 아래의 세부 스트리핑 규칙과 서버 메모리 목표는 별도 목표로 관리하고, 적용 여부는 실제 대상에서 Cook과 실행을 확인한다. [서버 타깃](../../../Source/Project_JServer.Target.cs)
 
 ### 2.1 `Source/Project_JServer.Target.cs` 구성
 - `Type = TargetType.Server;`

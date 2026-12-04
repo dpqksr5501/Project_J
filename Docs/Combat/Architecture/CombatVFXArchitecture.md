@@ -2,11 +2,12 @@
 
 ## Runtime boundary
 
-Combat gameplay remains `AttackDefinition`, montage, hit validation, and GameplayEffect driven. VFX never contributes damage geometry, hit timing, or server authority.
+The server owns hit geometry and timing through `AttackDefinition`, montage notifies, and hit validation. The authoring recipe derives the crescent contact samples and the visible mesh from the same guide. At runtime saved contact data drives gameplay independently of Niagara simulation, culling and individual particle lifetimes.
 
 ```text
 AttackTag -> CombatPresentationSet -> AttackPresentationProfile -> Cue definition
-Montage Notify State -> CombatPresentationComponent -> Niagara or world mesh burst
+Montage presentation notify -> CombatPresentationComponent -> Niagara or world mesh burst
+Montage hit/release notify -> AttackDefinition contact data -> Server validation -> GameplayEffect
 ```
 
 `UProject_JCombatPresentationComponent` is non-ticking. Niagara components never replicate; the server sends only a compact active-attack/loop-cue recovery state plus unreliable cue events for responsive remote presentation. It guarantees cleanup when an attack changes, ends, is cancelled, or the owner is destroyed.
@@ -37,7 +38,7 @@ Left or right Ctrl with LMB uses the equipped style's existing RMB sword combo a
 
 Spellblade air left click places Attack1 at the release-time aim point. Air right click places Area1 at the locked aim point, with a horizontal reach of 550 cm. A locally authoritative caster can sample the screen center at RMB input. For remote casters the server uses the bounded camera sample when available and the pawn viewpoint as a fallback. T places Area2 500 cm forward. F uses Hit1 at the kicking foot. G releases Attack2 from the authored actor-space offset (+110 cm forward, −4 cm vertical). Local +X points along the strike. Both damage stations use the same frozen frame.
 
-Focus, Mend and Haste share the persistent GAS cue `GameplayCue.Spellblade.BuffTrail`. It attaches one project-owned local-space copy of Slash to the character for the duration of the active effects. Losing the last effect, dying or tearing down the cue retires it. The older cast-only colored cue is removed. Run `Scripts/Validation/Verify-DirectedSkillEffectsPIE.py` to verify the real input routes, ground placement and buff lifetime in MainWorld.
+Focus, Mend and Haste share the persistent GAS cue `GameplayCue.Spellblade.BuffTrail`. It attaches the project-owned local-space `/Game/Effects/ProjectJ/Combat/Buffs/NS_SpellbladeBuffSlash` to the character for the duration of the active effects. Losing the last effect, dying or tearing down the cue retires it. Run `Scripts/Validation/Verify-DirectedSkillEffectsPIE.py` to verify the real input routes, ground placement and buff lifetime in MainWorld.
 
 Use `bFinishTrailInPlace` for finite weapon trails that initialize position on spawn and finish existing particles on deactivation. The cue captures its stop policy on activation. Normal ends, combos and interruptions detach the source at its world transform before releasing it to Niagara. The physical ribbon keeps its 85 ms tail. Smoke overlaps the rim of the detached crescent and fades with that mesh. Niagara returns pooled components on completion. A new swing gets an independent trail. During active tracking only, a transform listener on the displayed character mesh cuts off sharp turns (55 degrees of accumulated turn above a 720 degrees/s allowance). A position step over 100 cm, presentation refresh or teardown immediately removes the tracked trail. A tail already detached finishes independently. These decisions stay local to the viewer.
 
@@ -81,9 +82,27 @@ The attack definition’s GroundStrike field owns placement, reach, path length 
 
 The wave samples eight intervals with midpoint checks. The last supported interval ends at a wall or excessive drop. Authority samples once at release and a listen server reuses those points for rendering. The existing cue event carries the authoritative origin and heading to the owning client and observers, including when the load governor suppresses optional broadcasts. Distance, visibility and per-view spawn budgets still control remote rendering. An admitted remote view fits the short-lived particles to its locally resident terrain. A moving platform can have a different pose on each machine. The spike, smoke, debris and detail materials read the height profile from Niagara custom primitive data slots 16–31. Pool reuse overwrites it before activation.
 
+The cue multicast payload includes the ground contact. Use matching builds for server and client when checking this release. The project realtime protocol is 18 in the current source. [Cue RPC](../../../Source/Project_JCharacter/Public/Components/Project_JCombatPresentationComponent.h#L166) · [Realtime protocol](../../../Source/Project_J/Project_J.h#L15)
+
 Verify-TerrainSkillDamagePIE.py casts equipped skills at measured GAS dummies in the Third Person map. The fixtures include multi-target waves, off-axis targets, a ramp, a step, a wall and a drop. The temporary terrain exists only in PIE.
 
 GroundStrike, the air attacks and T project a single anchor onto a walkable surface. GroundPulse reuses the authority warning's location and normal for the impact. Body strikes, weapon ribbons, crescents and buff followers use their own designated frames. Run `Verify-GroundLinePIE.py` with `-ForceLogFlush` to check flat ground, steps, a ramp, an obstruction, a drop and an overhead platform. Epic documents the collision hit data and the tradeoff between per-particle updates and sharing instance data in its Lyra example. [Trace results](https://dev.epicgames.com/documentation/en-us/unreal-engine/traces-in-unreal-engine---overview) · [Niagara Systems as a Service](https://dev.epicgames.com/documentation/en-us/unreal-engine/niagara-systems-as-a-service)
+
+### Package locations and relocation checks
+
+The authored trail systems and EffectTypes live in `/Game/Effects/ProjectJ/Combat/Trails`. Project-owned followers, contact systems and effect accents live under `Buffs`, `Impacts`, `ForwardSlash` and `SkillDetails` within the same combat folder. The Free Magic and SoftTofu packages supply the source Niagara graphs, textures or masks. Account for their direct and soft references when reviewing the dependency chain. [Binding recipe](../../../Scripts/Authoring/Bind-SkillEffects.py) · [Asset provenance](../../../THIRD_PARTY_ASSETS.md)
+
+The recorded relocation check loaded 49 destination packages, inspected hard, soft and management references, and loaded seven legacy paths. It also confirmed the `AS_Greatsword_Base` and `AS_Humanoid_Core` primary asset IDs after both moved to `/Game/DataAssetSets/AbilitySets`. The project-owned curve compression settings live under `/Game/Animation_Logic/Compression`. Keep the package redirects and saved referencers together when committing a move. A same-named package at a former path requires a reference check before it can be retired. The saved verification is `Saved/Validation/TipSlash/ContentOrganization_Verify4.json`. [Package redirects](../../../Config/DefaultEngine.ini) · [AbilitySet scan](../../../Config/DefaultGame.ini)
+
+### Playback and authority evidence
+
+| Coverage | Reproduction and evidence |
+| --- | --- |
+| Detached crescent and weapon trail | `Verify-SwingContinuityPIE.py` checks overlap and slot reuse, fixed world transforms, pooled and unpooled tails, sharp turns, and refresh. `TipSlash/ApprovedVFXWakeFinal.json` recorded two simultaneous Flurry 2 accents with zero drift. |
+| Contact, aim and terrain | `Verify-EffectContactsPIE.py`, `Verify-DirectedSkillEffectsPIE.py` and `Verify-TerrainSkillDamagePIE.py` cover the bright-edge contact, F and G release, RMB aim, and ground waves. `EffectContact/ContactsFinal.json` and the combat baseline describe the tested targets. |
+| Remote release and interrupted multi-hit | `Verify-TerrainStrikeNetworkPIE.py` compares server and viewer origin and contact. `Verify-TwinComboNetworkPIE.py` records four hits on normal Twin2 and two after interruption following the second strike. |
+
+PIE and saved-asset checks cover the recorded fixtures. High latency, long-running simultaneous combat, active GPU cost and packaged inclusion require separate measurements. [Implemented skills and tested scenarios](../Reports/Hunting_Combat_Baseline_2026-12-03.md#확인한-플레이와-한계)
 
 ## Confirmed impacts
 
