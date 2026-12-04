@@ -19,6 +19,8 @@ FProject_JHealthGEExecutionProof CaptureHealthGEProof(const FGameplayEffectModCa
 	Proof.TargetOwner = Data.Target.GetOwnerActor(); Proof.TargetAvatar = Data.Target.GetAvatarActor();
 	if (const auto* ASC = Cast<UProject_JAbilitySystemComponent>(&Data.Target)) Proof.TargetEpoch = ASC->GetActorInfoRevision();
 	const auto& Context = Data.EffectSpec.GetContext();
+	if (const FHitResult* Hit = Context.GetHitResult(); Hit && Hit->GetActor() == Proof.TargetAvatar.Get() && !Hit->ImpactPoint.ContainsNaN())
+		Proof.ImpactPoint = Hit->ImpactPoint;
 	Proof.Instigator = Context.GetOriginalInstigator(); Proof.EffectCauser = Context.GetEffectCauser();
 	Proof.EffectDefinition = Data.EffectSpec.Def.Get();
 	if (auto* Source = Context.GetOriginalInstigatorAbilitySystemComponent())
@@ -152,6 +154,24 @@ bool UProject_JAttributeSet::PreGameplayEffectExecute(FGameplayEffectModCallback
 			const float Base = ASC->GetNumericAttributeBase(GetHealthAttribute());
 			if (FAggregator::StaticExecModOnBaseValue(Base, Data.EvaluatedData.ModifierOp, Data.EvaluatedData.Magnitude) < Base)
 				return false;
+		}
+	}
+	if (HealthDamageMeasurement.IsBound())
+	{
+		const AActor* Owner = Data.Target.GetOwnerActor();
+		if (IsValid(Owner) && Owner->HasAuthority() && !Owner->IsActorBeingDestroyed())
+		{
+			const float Base = Data.Target.GetNumericAttributeBase(GetHealthAttribute());
+			const double Damage = Data.EvaluatedData.ModifierOp == EGameplayModOp::Additive
+				? -double(Data.EvaluatedData.Magnitude)
+				: double(Base) - FAggregator::StaticExecModOnBaseValue(Base, Data.EvaluatedData.ModifierOp, Data.EvaluatedData.Magnitude);
+			if (Damage > 0.)
+			{
+				const auto Proof = CaptureHealthGEProof(Data);
+				auto Receiver = HealthDamageMeasurement;
+				Receiver.ExecuteIfBound(Proof, float(FMath::Min(Damage, double(TNumericLimits<float>::Max()))));
+				return false;
+			}
 		}
 	}
 	bool bObserve = OnConfirmedHealthGELoss.IsBound() || OnHealthGEObservationFailed.IsBound();

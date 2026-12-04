@@ -67,6 +67,8 @@
 #include "Misc/Paths.h"
 #include "Movement/Project_JMontageVerticalMotion.h"
 #include "Movement/Project_JMontageLocomotionHandoff.h"
+#include "Animation/Project_JAnimNotify_WeaponPresentation.h"
+#include "../Animation/Project_JUAFPresentationAuthoring.h"
 #include "NiagaraSystem.h"
 #include "PhysicsAssetUtils.h"
 #include "PhysicsEngine/PhysicsAsset.h"
@@ -629,6 +631,7 @@ bool AuthorBuffCasts(UProject_JCombatStyleDefinition& Style, UInputMappingContex
 		Attack->PlayRate = 1.f;
 		Attack->MovementPolicy = EProject_JAttackMovementPolicy::InPlace;
 		Attack->bUseLocomotionFacing = true;
+		Attack->bAllowJumpDuringAction = true;
 		Attack->DamageEffect = nullptr;
 		Attack->SelfEffectOnCompletion = Cast.Effect;
 		Attack->HitSpec = {};
@@ -942,7 +945,7 @@ bool ApplyBasicCut03Trail()
 bool PolishSwingTrailsAndCastFacing(bool bApply)
 {
 	auto* Style = Asset<UProject_JCombatStyleDefinition>(StylePath);
-	const FString TrailPath = TEXT("/Game/Effects/ProjectJ/Combat/NS_CombatTrail");
+	const FString TrailPath = TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail");
 	auto* TrailSystem = Asset<UNiagaraSystem>(TrailPath);
 	if (!Style || !Style->ComboDefinition || !Style->CombatPresentationSet || !TrailSystem) { return false; }
 	const FGameplayTag TrailTag = Tag(TEXT("PresentationCue.Combat.Trail"));
@@ -1136,6 +1139,58 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 		UE_LOG(LogTemp, Error, TEXT("Spellblade polish assets could not be loaded"));
 		return 1;
 	}
+	if (FParse::Param(*Params, TEXT("ApplyGroundActionRecovery")))
+	{
+		if (!PrepareCastLayer(true) || !PrepareActionHandoffGraph(true)) return 66;
+		TSet<UAnimMontage*> Visited;
+		for (const auto& Node : Style->ComboDefinition->Nodes)
+		{
+			const auto* Attack = Node.AttackDefinition.Get();
+			auto* M = Attack ? Attack->Montage.Get() : nullptr;
+			if (!M || Visited.Contains(M) || !M->IsValidSlot(TEXT("DefaultSlot")) ||
+				!Attack->DamageEffect || M->CompositeSections.Num() != 1 ||
+				!M->CompositeSections[0].NextSectionName.IsNone() || M->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>() ||
+				M->FindMetaDataByClass<UProject_JMontageVerticalMotion>() || M->FindMetaDataByClass<UProject_JMontageAirLift>() ||
+				Attack->bUseFlyingMovementModeForRootMotion || Node.NodeTag.ToString().Contains(TEXT(".Air."))) continue;
+			Visited.Add(M);
+			const float End = M->GetPlayLength();
+			float Start = 0.f;
+			for (const auto& Event : M->Notifies)
+				Start = FMath::Max(Start, Event.GetEndTriggerTime());
+			const float LastEvent = Start;
+			// Keep actual authored travel. Search backward for a stationary tail,
+			// comparing against its end so slow cumulative travel cannot slip through.
+			if (M->HasRootMotion())
+				for (float Time = End; Time > Start; Time -= 1.f / 120.f)
+				{
+					const auto Travel = M->ExtractRootMotionFromTrackRange(Time, End, FAnimExtractContext());
+					if (Travel.GetTranslation().Size() > .045 || Travel.GetRotation().AngularDistance(FQuat::Identity) > FMath::DegreesToRadians(.045))
+					{
+						Start = Time + 1.f / 120.f;
+						break;
+					}
+				}
+			Start += .015f;
+			bool bConditionalReturn = false;
+			if (End - Start < .17f)
+			{
+				if (!M->HasRootMotion() || M->SlotAnimTracks.Num() != 1 || M->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() < 2) continue;
+				const auto& Return = M->SlotAnimTracks[0].AnimTrack.AnimSegments.Last();
+				Start = FMath::Max(LastEvent, Return.StartPos) + .015f;
+				if (End - Start < .17f) continue;
+				bConditionalReturn = true;
+			}
+			auto* Handoff = NewObject<UProject_JMontageLocomotionHandoff>(M);
+			Handoff->bKeepReturnTravelUntilMoveInput = bConditionalReturn;
+			Handoff->RecoveryStart = Start;
+			if (!Handoff->GetValidationFailure(*M).IsEmpty()) continue;
+			M->Modify();
+			M->AddMetaData(Handoff);
+			if (!Save(M)) return 66;
+			UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery %s %.3f / %.3f"), *M->GetName(), Start, End);
+		}
+		return 0;
+	}
 	if (FParse::Param(*Params, TEXT("AuditTravel"))) { return AuditAttackTravel(*Style) ? 0 : 21; }
 	if (FParse::Param(*Params, TEXT("ApplyActionHandoffGraph")) || FParse::Param(*Params, TEXT("VerifyActionHandoffGraph")))
 	{
@@ -1176,6 +1231,11 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	if (FParse::Param(*Params, TEXT("VerifyCarryContact"))) { return PrepareCarryContact(false) ? 0 : 41; }
 	if (FParse::Param(*Params, TEXT("ApplyCastLayer"))) { return PrepareCastLayer(true) ? 0 : 42; }
 	if (FParse::Param(*Params, TEXT("VerifyCastLayer"))) { return PrepareCastLayer(false) ? 0 : 43; }
+	if (FParse::Param(*Params, TEXT("ApplyWeaponArms")) || FParse::Param(*Params, TEXT("VerifyWeaponArms")))
+	{
+		return PrepareWeaponArms(*Style, FParse::Param(*Params, TEXT("ApplyWeaponArms")),
+			FParse::Param(*Params, TEXT("IncludeGreatsword"))) ? 0 : 90;
+	}
 	if (FParse::Param(*Params, TEXT("ApplyWeaponCarryLayerBlend")) || FParse::Param(*Params, TEXT("VerifyWeaponCarryLayerBlend")))
 	{
 		return PrepareWeaponCarryLayerBlend(FParse::Param(*Params, TEXT("ApplyWeaponCarryLayerBlend"))) ? 0 : 53;

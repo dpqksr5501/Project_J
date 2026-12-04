@@ -67,6 +67,9 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyBegin(USkeletalMeshComponent* Mes
 	// Other clients already receive attack presentation through its own notify/replication path.
 	AActor* OwnerActor = MeshComp->GetOwner();
 	if (!CanProduceMeleeContacts(OwnerActor)) { return; }
+	auto* HitValidation = OwnerActor->FindComponentByClass<UProject_JCombatHitValidationComponent>();
+	const auto* Attack = HitValidation ? HitValidation->GetActiveAttackDefinition() : nullptr;
+	if (Attack && !Attack->UsesWeaponSweep()) { return; }
 	if (SocketName.IsNone() || !MeshComp->DoesSocketExist(SocketName))
 	{
 		UE_LOG(LogTemp, Warning, TEXT("Melee Hit Trace requires Leader mesh socket '%s' on %s; hit window will not open."),
@@ -85,9 +88,6 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyBegin(USkeletalMeshComponent* Mes
 			if (It.Value().WindowToken && (!It.Value().Validation.IsValid() || !It.Value().Validation->IsHitWindowCurrent(It.Value().WindowToken))) { It.RemoveCurrent(); }
 		}
 	}
-	auto* HitValidation = OwnerActor->FindComponentByClass<UProject_JCombatHitValidationComponent>();
-
-	const auto* Attack = HitValidation ? HitValidation->GetActiveAttackDefinition() : nullptr;
 	const bool bAuthored = Attack && Attack->MeleeTrajectory.bEnabled;
 	const FProject_JMeleeTrajectory* Path = nullptr;
 	if (bAuthored)
@@ -196,8 +196,18 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyTick(USkeletalMeshComponent* Mesh
 	const FTraceState Execution = *State;
 	const int32 InstanceID = EventReference.GetNotifyInstanceID();
 	float EffectiveTraceRadius = TraceRadius;
-	if (AttackDefinition) { EffectiveTraceRadius = AttackDefinition->HitSpec.TraceRadius; }
+	if (AttackDefinition)
+	{
+		const auto& Spec = AttackDefinition->HitSpec;
+		EffectiveTraceRadius = Spec.GetSweepRadius();
+		if (!Spec.bUseCanonicalBladeTipOffset)
+		{
+			TraceStart = FProject_JMeleeTrajectory::GetSlashCenter(TraceStart, OwnerActor->GetActorLocation(), Spec.SlashReachCm);
+			TraceEnd = FProject_JMeleeTrajectory::GetSlashCenter(TraceEnd, OwnerActor->GetActorLocation(), Spec.SlashReachCm);
+		}
+	}
 
+	AdjustLiveSweep(*MeshComp, TraceStart, TraceEnd);
 	if (OwnerActor->HasAuthority() && HitValidation)
 	{
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
@@ -286,9 +296,9 @@ void UProject_JAnimNotifyState_MeleeHit::TickAuthoredPath(USkeletalMeshComponent
     if (Mesh->GetOwner()->HasAuthority()) Validation->ObserveHitWindowForTelemetry();
 #endif
     TArray<FProject_JAuthoritativeTraceSegment> Segments;
-    if (!State.AuthoredPath.BuildWorldSegments(PreviousTime,CurrentTime,From,To,PreviousRoot,CurrentRoot,MeshToRoot,Segments))
+    if (!State.AuthoredPath.BuildWorldSegments(PreviousTime,CurrentTime,From,To,PreviousRoot,CurrentRoot,MeshToRoot,Segments,Attack->HitSpec.SlashReachCm))
     { Retire(TEXT("Invalid or overflowing authored interval")); return; }
-    const float Radius=Attack->HitSpec.TraceRadius;
+    const float Radius=Attack->HitSpec.GetSweepRadius();
     if (!FMath::IsFinite(Radius) || Radius<0) { Retire(TEXT("Invalid authored radius")); return; }
     State.ConsumedMontageTime=To; // Detach the entire cursor before queries or any gameplay callback.
     const uint64 Token=State.WindowToken,Spatial=State.SpatialRevision;
@@ -335,7 +345,9 @@ void UProject_JAnimNotifyState_MeleeHit::TickAuthoredPath(USkeletalMeshComponent
             }
             // Coalesce the first eligible contact, not a blocked earlier piece.
             // Otherwise splitting this same path over frames changes NPC hits.
-            const bool bBlocked=Validation->IsTargetObstructedFrom(Victim,Segments[I].TraceStart);
+            const bool bBlocked = !Hit.BoneName.IsNone()
+                ? Validation->IsTargetObstructedFromLocation(Victim, Segments[I].TraceStart, Hit.ImpactPoint)
+                : Validation->IsTargetObstructedFrom(Victim, Segments[I].TraceStart);
             if (!IsCurrent()) return;
             if (bBlocked) continue;
             SeenActors.Add(Victim); FContact& Contact=Contacts.AddDefaulted_GetRef(); Contact.Hit=Hit; Contact.Segment=I;
@@ -376,7 +388,7 @@ FVector UProject_JAnimNotifyState_MeleeHit::ResolveTraceLocation(USkeletalMeshCo
 {
 	if (!MeshComp) return FVector::ZeroVector;
 	const FVector LocalTip = AttackDefinition && AttackDefinition->HitSpec.bUseCanonicalBladeTipOffset
-		? AttackDefinition->HitSpec.CanonicalBladeTipOffset : FVector::ZeroVector;
+		? AttackDefinition->HitSpec.GetSweepTipOffset() : FVector::ZeroVector;
 	return MeshComp->GetSocketTransform(SocketName, RTS_World).TransformPosition(LocalTip);
 }
 

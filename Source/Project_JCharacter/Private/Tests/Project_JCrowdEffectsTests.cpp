@@ -49,8 +49,8 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(CrowdCueExtra7, "ProjectJ.Tests.Crowd.Extra7");
 
 namespace
 {
-constexpr const TCHAR* OwnedTrailSystemPath=TEXT("/Game/Effects/ProjectJ/Combat/NS_CombatTrail.NS_CombatTrail");
-constexpr const TCHAR* OwnedTrailTypePath=TEXT("/Game/Effects/ProjectJ/Combat/NET_CombatTrail.NET_CombatTrail");
+constexpr const TCHAR* OwnedTrailSystemPath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail");
+constexpr const TCHAR* OwnedTrailTypePath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.NET_CombatTrail");
 constexpr const TCHAR* TrailProfilePath=TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_AP_Greatsword.DA_AP_Greatsword");
 bool HasOwnedTrailPolicy(const UNiagaraSystem* System,const UNiagaraEffectType* Type,const UNiagaraSystem* Vendor)
 {

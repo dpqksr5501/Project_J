@@ -708,7 +708,7 @@ void AProject_JAuditNetworkController::SendCueDelta(AProject_JAuditCueProbe* P,b
  // Deliberately send the real multicast before the full
  // replicated property. The omitted A delta models one lost cue independently
  // of the packet simulator's additional actual lag/loss/reordering.
- P->Presentation->MulticastPlayPresentationCue(AuditNodeA,AuditCueB,bStart,Order,Instance,Snapshot);
+ P->Presentation->MulticastPlayPresentationCue(AuditNodeA,AuditCueB,bStart,Order,Instance,Snapshot,{});
 }
 void AProject_JAuditNetworkController::PublishCueState(AProject_JAuditCueProbe* P,const FProject_JReplicatedCombatPresentationState& State){P->Presentation->ReplicatedPresentationState=State;P->ForceNetUpdate();}
 AProject_JAuditNetworkGameMode::AProject_JAuditNetworkGameMode(){PrimaryActorTick.bCanEverTick=true;PlayerControllerClass=AProject_JAuditNetworkController::StaticClass();DefaultPawnClass=nullptr;bRequireTrustedSessions=AuditSessionEnabled();}

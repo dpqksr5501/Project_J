@@ -278,6 +278,7 @@ void UProject_JProjectileManagerSubsystem::Tick(float DeltaSeconds)
 void UProject_JProjectileManagerSubsystem::PrepareSweep(const FProject_JActiveProjectile& Proj)
 {
 	ReusableQueryParams.ClearIgnoredSourceObjects();
+	ReusableQueryParams.ClearIgnoredComponents();
 	if (AActor* Owner = Proj.Instigator.Get())
 	{
 		ReusableQueryParams.AddIgnoredActor(Owner);
@@ -330,19 +331,19 @@ bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 	}
 
 	constexpr int32 MaxFriendlyPassesPerStep = 8;
-	for (int32 Passes = 0; bHit && Cast<APawn>(Hit.GetActor()) && Proj.Instigator.IsValid()
-		&& !Project_J::Combat::CanAffectCombatTarget(Proj.Instigator.Get(), Hit.GetActor(), nullptr); ++Passes)
+	for (int32 Passes = 0; bHit && Cast<APawn>(Hit.GetActor()) && Proj.Instigator.IsValid(); ++Passes)
 	{
+		const auto* Parts = Hit.GetActor()->FindComponentByClass<UProject_JMultiPartHitComponent>();
+		const bool bMovementShape = Parts && Parts->bRequirePartContact && !Parts->GetPhysicalContact(Hit.GetComponent(), Hit.BoneName);
+		if (!bMovementShape && Project_J::Combat::CanAffectCombatTarget(Proj.Instigator.Get(), Hit.GetActor(), nullptr)) break;
 		if (Passes == MaxFriendlyPassesPerStep)
 		{
 			Proj.Location = Hit.Location;
 			return true;
 		}
-		if (bParamsPrepared)
-		{
-			ReusableQueryParams.AddIgnoredActor(Hit.GetActor());
-		}
-		Proj.AlreadyHitActors.Add(Hit.GetActor());
+		if (!bParamsPrepared) { PrepareSweep(Proj); bParamsPrepared = true; }
+		if (bMovementShape) ReusableQueryParams.AddIgnoredComponent(Hit.GetComponent());
+		else { ReusableQueryParams.AddIgnoredActor(Hit.GetActor()); Proj.AlreadyHitActors.Add(Hit.GetActor()); }
 		bHit = SweepSync();
 	}
 

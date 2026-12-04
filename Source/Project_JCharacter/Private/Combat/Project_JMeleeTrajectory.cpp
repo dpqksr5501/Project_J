@@ -60,7 +60,7 @@ FString FProject_JMeleeTrajectory::GetValidationFailure() const
 }
 bool FProject_JMeleeTrajectory::BuildWorldSegments(float PreviousMontageTime,float CurrentMontageTime,float From,float To,
     const FTransform& PreviousRoot,const FTransform& CurrentRoot,const FTransform& MeshToRoot,
-    TArray<FProject_JAuthoritativeTraceSegment>& OutSegments) const
+    TArray<FProject_JAuthoritativeTraceSegment>& OutSegments, float SlashReachCm) const
 {
     OutSegments.Reset();
     if (!bEnabled || !GetValidationFailure().IsEmpty() || !FMath::IsFinite(PreviousMontageTime) || !FMath::IsFinite(CurrentMontageTime) ||
@@ -78,6 +78,16 @@ bool FProject_JMeleeTrajectory::BuildWorldSegments(float PreviousMontageTime,flo
         const FTransform Root(FQuat::Slerp(PreviousRoot.GetRotation(),CurrentRoot.GetRotation(),RootAlpha).GetNormalized(),
             FMath::Lerp(PreviousRoot.GetLocation(),CurrentRoot.GetLocation(),RootAlpha),PreviousRoot.GetScale3D());
         Out=Root.TransformPosition(MeshToRoot.TransformPosition(FMath::Lerp(A.MeshPosition,B.MeshPosition,LocalAlpha)));
+        if (SlashReachCm > 0.f)
+        {
+            if (bUseBladeTipOffset)
+            {
+                if (!A.BladeDirection.IsNormalized() || !B.BladeDirection.IsNormalized()) return false;
+                const FVector Direction = FMath::Lerp(A.BladeDirection,B.BladeDirection,LocalAlpha);
+                Out += Root.TransformVectorNoScale(MeshToRoot.TransformVectorNoScale(Direction)) * (SlashReachCm * .5f);
+            }
+            else Out=GetSlashCenter(Out,Root.GetLocation(),SlashReachCm);
+        }
         return !Out.ContainsNaN();
     };
     FVector Previous;

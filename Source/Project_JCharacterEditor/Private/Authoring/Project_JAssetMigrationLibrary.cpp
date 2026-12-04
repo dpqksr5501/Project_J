@@ -21,6 +21,85 @@
 #include "Misc/PackageName.h"
 #include "UObject/PerPlatformProperties.h"
 #include "UObject/UnrealType.h"
+#include "NiagaraEmitter.h"
+#include "NiagaraEmitterHandle.h"
+#include "NiagaraSystem.h"
+#include "Combat/Project_JBladeClearance.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
+#include "StaticMeshAttributes.h"
+
+bool UProject_JAssetMigrationLibrary::BakeBladeFloorSockets(UStaticMesh* Mesh)
+{
+	if (!IsValid(Mesh) || !Mesh->GetPathName().StartsWith(TEXT("/Game/Effects/ProjectJ/Combat/ForwardSlash/")) ||
+		(GEditor && GEditor->PlayWorld)) return false;
+	const FMeshDescription* Description = Mesh->GetMeshDescription(0);
+	if (!Description) return false;
+	const FStaticMeshConstAttributes Attributes(*Description);
+	const auto UVs = Attributes.GetVertexInstanceUVs();
+	const auto Positions = Attributes.GetVertexPositions();
+	if (!UVs.GetNumChannels()) return false;
+	FVector Low[3];
+	bool Found[3] = {};
+	for (const auto ID : Description->VertexInstances().GetElementIDs())
+	{
+		const float U = UVs.Get(ID,0).X;
+		if (U < 0.f || U > 1.f) continue; // Other UV islands are smoke and glints.
+		const int32 Index = FMath::Min(2, FMath::FloorToInt(U*3));
+		const FVector Point(Positions[Description->GetVertexInstanceVertex(ID)]);
+		if (!Found[Index] || Point.Z < Low[Index].Z) Low[Index] = Point;
+		Found[Index] = true;
+	}
+	for (bool bFound : Found) if (!bFound) return false;
+	const auto Names = ProjectJBladeClearance::Sockets();
+	for (int32 Index = 0; Index < Names.Num(); ++Index)
+	{
+		auto* Socket = Mesh->FindSocket(Names[Index]);
+		if (Socket && Socket->RelativeLocation.Equals(Low[Index],.01)) continue;
+		Mesh->Modify();
+		if (!Socket)
+		{
+			Socket = NewObject<UStaticMeshSocket>(Mesh);
+			Socket->SocketName = Names[Index];
+			Mesh->AddSocket(Socket);
+		}
+		Socket->Modify();
+		Socket->RelativeLocation = Low[Index];
+		Mesh->MarkPackageDirty();
+	}
+	return true;
+}
+
+bool UProject_JAssetMigrationLibrary::ConfigureLocalSpaceNiagara(UNiagaraSystem* System)
+{
+    if (!IsValid(System) || !System->GetPathName().StartsWith(TEXT("/Game/Effects/ProjectJ/"))
+        || (GEditor && GEditor->PlayWorld)) { return false; }
+    for (const auto& Handle : System->GetEmitterHandles())
+    {
+        const auto Instance = Handle.GetInstance();
+        if (!Instance.Emitter || Instance.Emitter->GetOutermost() != System->GetOutermost() || !Handle.GetEmitterData())
+        {
+            return false;
+        }
+    }
+    bool bChanged = false;
+    for (const auto& Handle : System->GetEmitterHandles())
+    {
+        auto* Data = Handle.GetEmitterData();
+        if (Data->bLocalSpace) { continue; }
+        System->Modify();
+        Handle.GetInstance().Emitter->Modify();
+        Data->bLocalSpace = true;
+        bChanged = true;
+    }
+    if (bChanged)
+    {
+        System->RequestCompile(true);
+        System->WaitForCompilationComplete(true, false);
+        System->MarkPackageDirty();
+    }
+    return !System->GetEmitterHandles().IsEmpty();
+}
 
 bool UProject_JAssetMigrationLibrary::AddMontageGameplayWarning(UAnimMontage* Montage, FGameplayTag CueTag, float Start, float End)
 {

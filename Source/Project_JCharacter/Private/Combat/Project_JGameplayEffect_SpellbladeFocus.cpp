@@ -7,12 +7,14 @@
 UE_DEFINE_GAMEPLAY_TAG_STATIC(SpellbladeFocus, "State.Spellblade.Focus");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(SpellbladeMend, "State.Spellblade.Mend");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(SpellbladeHaste, "State.Spellblade.Haste");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(SpellbladeBuffTrail, "GameplayCue.Spellblade.BuffTrail");
 
 UProject_JGameplayEffect_SpellbladeBuff::UProject_JGameplayEffect_SpellbladeBuff()
 {
 	DurationPolicy = EGameplayEffectDurationType::HasDuration;
 	DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(6.f));
 	GEComponents.Add(CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("BuffTag")));
+	GameplayCues.Emplace(SpellbladeBuffTrail, 0.f, 0.f);
 }
 
 void UProject_JGameplayEffect_SpellbladeBuff::SetRecovery(FGameplayAttribute Attribute, float PerSecond)

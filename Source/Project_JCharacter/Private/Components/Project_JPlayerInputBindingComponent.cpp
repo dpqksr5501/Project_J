@@ -12,6 +12,9 @@
 #include "Project_JPlayerCharacter.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "Components/Project_JSkillInputRouterComponent.h"
+#include "Components/Project_JCombatHitValidationComponent.h"
+#include "Combat/Project_JAttackDefinition.h"
+#include "Movement/Project_JMovementQueries.h"
 #include "Mount/Project_JMountComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "KeyState.h"
@@ -468,6 +471,16 @@ void UProject_JPlayerInputBindingComponent::HandleSecondarySkillPressed()
 		if (const auto* PC = Cast<APlayerController>(BoundPlayerCharacter->GetController()); PC && PC->bShowMouseCursor) return;
 	if (BoundPlayerCharacter && BoundPlayerCharacter->SkillInputRouterComponent)
 	{
+		if (BoundPlayerCharacter->IsCombatModeActive() && Project_J::Movement::IsInAir(BoundPlayerCharacter))
+		{
+			if (auto* Hit = BoundPlayerCharacter->GetCombatHitValidationComponent())
+			{
+				static const FGameplayTag AirHeavy = FGameplayTag::RequestGameplayTag(TEXT("Attack.Spellblade.Air.Heavy"));
+				const auto* Style = BoundPlayerCharacter->GetCombatStyleDefinition();
+				const auto* Set = Style ? Style->GetRuntimeAttackSet() : nullptr;
+				if (const auto* Attack = Set ? Set->FindAttack(AirHeavy) : nullptr) Hit->CaptureGroundAim(*Attack);
+			}
+		}
 		BoundPlayerCharacter->SkillInputRouterComponent->HandleButtonPressed(EProject_JSkillInputButton::RMB);
 	}
 }

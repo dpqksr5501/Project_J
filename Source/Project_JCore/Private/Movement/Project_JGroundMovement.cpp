@@ -82,6 +82,12 @@ void UProject_JGroundMovementLibrary::GenerateGroundMove(USmoothWalkingMode* Mod
 	const auto* Mover=Cast<UProject_JMoverComponent>(Mode->GetOuter());
 	if (!ensure(Mover)) return;
 	const auto* Intent=StartState.InputCmd.InputCollection.FindDataByType<FProject_JMoverInputs>();
+	if (Intent && Intent->bLockGroundLocomotion)
+	{
+		InOutAngularVelocityDegrees=FVector::ZeroVector;
+		InOutVelocity=FVector::ZeroVector;
+		return;
+	}
 	const auto* Input=StartState.InputCmd.InputCollection.FindDataByType<FCharacterDefaultInputs>();
 	FProject_JGroundMoveParams Params;
 	Params.Tuning=Mover->GroundMovementSettings;

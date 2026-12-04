@@ -16,6 +16,10 @@ public:
 	UPROPERTY(EditAnywhere, Category="Locomotion Handoff", meta=(ClampMin="-1.0", Units="s"))
 	float RecoveryStart = -1.f;
 
+	/** Keep authored planar return travel until the player steers during the recovery segment. */
+	UPROPERTY(EditAnywhere, Category="Locomotion Handoff")
+	bool bKeepReturnTravelUntilMoveInput = false;
+
 	/** Blend time when releasing the legs to locomotion, in montage seconds. */
 	UPROPERTY(EditAnywhere, Category="Locomotion Handoff", meta=(ClampMin="0.01", Units="s"))
 	float RecoveryBlendTime = .10f;

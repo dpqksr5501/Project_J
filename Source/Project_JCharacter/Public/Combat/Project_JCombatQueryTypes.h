@@ -59,6 +59,9 @@ struct PROJECT_JCHARACTER_API FProject_JHitQuerySpec
 	/** Existing shape queries allow contact with a small body margin. Ground warnings use center membership. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Query", meta = (ClampMin = "0.0", ClampMax = "100.0"))
 	float TargetPaddingCm = 45.0f;
+
+	/** Against current bodies, intersect the actual capsule with the attack volume. */
+	bool bTestBodyVolume = false;
 };
 
 /** Server-clamped Motion Warping attack target (prevents client warp-distance cheats). */
@@ -107,6 +110,57 @@ namespace Project_J::Combat
 {
 	PROJECT_JCHARACTER_API bool CanAffectCombatTarget(const AActor* Source, const AActor* Target, const UAbilitySystemComponent* TargetASC);
 	inline double GetCircleHalfHeight(double Radius) { return FMath::Max(150.0, Radius); }
+	inline bool ClosestAreaPoint(const FProject_JHitQuerySpec& Spec, const FVector& Center, FVector& Out)
+	{
+		const auto Kind = Spec.Kind;
+		const double Outer = Spec.OuterRadius;
+		if (Outer < 0 || !FMath::IsFinite(Outer) || Spec.Origin.ContainsNaN()) return false;
+		const FVector Forward = Spec.ForwardDir.GetSafeNormal2D();
+		const FVector Right(-Forward.Y, Forward.X, 0);
+		if ((Kind == EProject_JHitQueryKind::AoECone || Kind == EProject_JHitQueryKind::AoERectangle) && Forward.IsNearlyZero()) return false;
+		const double Angle = FMath::DegreesToRadians(double(FMath::Clamp(Spec.HalfAngleDeg, 1.f, 180.f)));
+		const FVector Delta = Center - Spec.Origin;
+		const FVector Flat(Delta.X, Delta.Y, 0);
+		FVector XY;
+		double HalfHeight = 250;
+		switch (Kind)
+		{
+		case EProject_JHitQueryKind::AoECircle:
+			XY = Flat.GetClampedToMaxSize(Outer);
+			HalfHeight = Project_J::Combat::GetCircleHalfHeight(Outer);
+			break;
+		case EProject_JHitQueryKind::AoEDonut:
+		{
+			if (Spec.InnerRadius > Outer) return false;
+			const double Distance = Flat.Size();
+			XY = (Distance > UE_SMALL_NUMBER ? Flat / Distance : FVector::ForwardVector)
+				* FMath::Clamp(Distance, FMath::Max(0., double(Spec.InnerRadius)), Outer);
+			break;
+		}
+		case EProject_JHitQueryKind::AoECone:
+		{
+			const double Side = Flat.Dot(Right);
+			if (FMath::Abs(FMath::Atan2(Side, Flat.Dot(Forward))) <= Angle)
+				XY = Flat.GetClampedToMaxSize(Outer);
+			else
+			{
+				const FVector Edge = Forward * FMath::Cos(Angle) + Right * FMath::CopySign(FMath::Sin(Angle), Side);
+				XY = Edge * FMath::Clamp(Flat.Dot(Edge), 0., Outer);
+			}
+			break;
+		}
+		case EProject_JHitQueryKind::AoERectangle:
+			if (Spec.HalfExtents.GetMin() < 0) return false;
+			XY = Forward * FMath::Clamp(Flat.Dot(Forward), -Spec.HalfExtents.X, Spec.HalfExtents.X)
+				+ Right * FMath::Clamp(Flat.Dot(Right), -Spec.HalfExtents.Y, Spec.HalfExtents.Y);
+			HalfHeight = Spec.HalfExtents.Z;
+			break;
+		default: return false;
+		}
+		Out = Spec.Origin + XY + FVector(0, 0, FMath::Clamp(Delta.Z, -HalfHeight, HalfHeight));
+		return true;
+	}
+
 	/** Pure geometric membership test for AoECircle / AoECone / AoERectangle / AoEDonut. */
 	inline bool IsPointInsideAoESpec(const FProject_JHitQuerySpec& Spec, const FVector& TargetPoint, float TargetRadius = 0.0f)
 	{

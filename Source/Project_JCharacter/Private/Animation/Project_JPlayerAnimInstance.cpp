@@ -118,19 +118,26 @@ void UProject_JPlayerAnimInstance::UpdateActionLocomotionHandoff(FProject_JAnimT
 	if (HandoffMontageInstanceId != Instance->GetInstanceID())
 	{
 		HandoffMontageInstanceId = Instance->GetInstanceID();
-		GraphStationaryCastLegWeight = 0.f;
+		GraphRecoveryLocomotionWeight = GraphStationaryCastLegWeight = 0.f;
+		bRecoveryHasHandedOffLegs = false;
 		bCastHasHandedOffLegs = false;
 	}
 	const float Position = Instance->GetPosition();
 	Data.Montage.bReleasedLocomotion = Handoff->RecoveryStart >= 0.f && Position >= Handoff->RecoveryStart
 		&& !Data.Movement.bHasGameplayRootMotion;
-	GraphRecoveryLocomotionWeight = Data.Montage.bReleasedLocomotion
-		? FMath::SmoothStep(0.f, 1.f, (Position - Handoff->RecoveryStart) / FMath::Max(.01f, Handoff->RecoveryBlendTime))
-		: 0.f;
+	// Root travel can create apparent speed even with no movement request. Observe
+	// motion only after Mover has released it, and latch only within this montage visit.
+	const bool bMoving = Data.Air.bIsInAir || Data.Input.bHasMoveInput || Data.Movement.GroundSpeed >= 20.f;
+	// The optional authored return can still carry planar velocity after root ownership ends.
+	const bool bHasIntent = Data.Air.bIsInAir || Data.Input.bHasMoveInput;
+	bRecoveryHasHandedOffLegs |= Data.Montage.bReleasedLocomotion
+		&& (Handoff->bKeepReturnTravelUntilMoveInput ? bHasIntent : bMoving);
+	const float Target = bRecoveryHasHandedOffLegs ? 1.f : 0.f;
+	const float Rate = FMath::Abs(Instance->GetPlayRate() * Instance->Montage->RateScale);
+	GraphRecoveryLocomotionWeight = FMath::FInterpConstantTo(GraphRecoveryLocomotionWeight, Target, Data.DeltaTime,
+		Rate / FMath::Max(.01f, Handoff->RecoveryBlendTime));
 
-	// A settled locomotion foot may be planted elsewhere than the authored cast foot.
-	// Once locomotion takes over, it retains the legs until this cast ends.
-	bCastHasHandedOffLegs |= Data.Air.bIsInAir || Data.Input.bHasMoveInput || Data.Movement.GroundSpeed >= 20.f;
+	bCastHasHandedOffLegs |= bMoving;
 	const bool bStationaryPose = !bCastHasHandedOffLegs
 		&& Position >= Handoff->StationaryPoseWindow.X && Position < Handoff->StationaryPoseWindow.Y;
 	const float CastTarget = bStationaryPose ? FMath::Clamp(Handoff->StationaryPoseWeight, 0.f, 1.f) : 0.f;

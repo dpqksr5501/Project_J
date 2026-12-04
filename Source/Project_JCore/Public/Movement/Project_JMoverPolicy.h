@@ -9,6 +9,7 @@ struct FProject_JMoverPolicy
  bool bStrafe=false;
  bool bSprint=false;
  bool bAllowJump=false;
+ bool bLockGroundLocomotion=false;
  // Player commands cannot select a solver branch; native navigation can use Velocity.
  bool bRequireDirectionalIntent=false;
 };

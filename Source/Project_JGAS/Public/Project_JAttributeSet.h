@@ -14,6 +14,7 @@ struct FProject_JHealthGEExecutionProof
 	TWeakObjectPtr<UAbilitySystemComponent> TargetASC, SourceASC;
 	TWeakObjectPtr<AActor> TargetOwner, TargetAvatar, SourceOwner, SourceAvatar, Instigator, EffectCauser;
 	TWeakObjectPtr<const UGameplayEffect> EffectDefinition;
+	TOptional<FVector> ImpactPoint;
 	uint64 TargetEpoch = 0, SourceEpoch = 0;
 };
 struct FProject_JConfirmedHealthGELoss
@@ -54,6 +55,9 @@ public:
 	DECLARE_MULTICAST_DELEGATE_TwoParams(FOnHealthGEObservationFailed, const FProject_JHealthGEExecutionProof&, EProject_JHealthGEObservationFailure);
 	FOnConfirmedHealthGELoss OnConfirmedHealthGELoss;
 	FOnHealthGEObservationFailed OnHealthGEObservationFailed;
+	/** Optional sink for a practice target. Reports evaluated damage without committing a Health loss. */
+	DECLARE_DELEGATE_TwoParams(FOnMeasuredHealthDamage, const FProject_JHealthGEExecutionProof&, float);
+	void SetHealthDamageMeasurement(FOnMeasuredHealthDamage Receiver) { HealthDamageMeasurement = MoveTemp(Receiver); }
 	static constexpr int32 MaxObservedHealthGEExecutions = 8;
 	uint64 GetHealthGEObservationFailures() const { return HealthGEObservationFailures; }
 	void ReleaseUnusedHealthGEObservationStorage();
@@ -123,6 +127,7 @@ public:
 private:
 	UPROPERTY(Transient)
 	bool bDefaultsInitialized = false;
+	FOnMeasuredHealthDamage HealthDamageMeasurement;
 
 	struct FHealthGEExecution
 	{

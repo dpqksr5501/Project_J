@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/Project_JCombatTypes.h"
+#include "Combat/Project_JGroundStrikeTypes.h"
 #include "Combat/Project_JMeleeTrajectory.h"
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
@@ -108,6 +109,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	bool bUseLocomotionFacing = false;
 
+	/** Suppress player locomotion input until the active attack node completes or is cancelled. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
+	bool bLockLocomotionDuringAction = false;
+
+	/** In-place actions can leave jumping to the normal grounded Mover policy. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement")
+	bool bAllowJumpDuringAction = false;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement")
 	bool bFaceMoveInput = false;
 
@@ -124,6 +133,18 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit")
 	FProject_JComboHitSpec HitSpec;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hit")
+	FProject_JGroundStrikeSpec GroundStrike;
+
+	/** Detached circular strike. Each notify samples eligible victims again at the release location. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hit", meta=(ClampMin="0", ClampMax="240", Units="cm"))
+	float PulseRadiusCm = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Hit", meta=(ClampMin="0", ClampMax="240", Units="cm", EditCondition="PulseRadiusCm > 0"))
+	float PulseForwardOffsetCm = 0.f;
+
+	bool UsesWeaponSweep() const { return PulseRadiusCm <= 0.f && GroundStrike.Placement == EProject_JCombatGroundPlacement::None; }
 
 	/** Optional authored gameplay path. Disabled retains live source-pose traces. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit")
@@ -142,6 +163,10 @@ public:
 	 * Counts unique validated targets attempted by one attack, including immunity/failed effects. Captured at activation. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit|NPC", meta = (ClampMin = "1", ClampMax = "32"))
 	int32 NPCMaxMeleeTargets = 1;
+
+	/** Optional preferred commit range (cm) for a creature with different reach per attack. Zero inherits its action component. */
+	UPROPERTY(EditDefaultsOnly, Category="Hit|NPC", meta=(ClampMin="0", ClampMax="2000"))
+	float NPCCommitRangeCm = 0;
 
 	static constexpr int32 MaxNPCMeleeTargets = 32;
 

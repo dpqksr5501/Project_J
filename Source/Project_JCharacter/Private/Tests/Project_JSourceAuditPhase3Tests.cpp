@@ -199,12 +199,12 @@ bool FProjectJAudit3CueDeltaRecoveryTest::RunTest(const FString&) {
     const auto Cue=FProject_JGameplayTags::Get().InputTag_Weapon_RMB;
     FProject_JReplicatedCombatPresentationState Snapshot;
     Snapshot.ActiveAttackTag=Attack;Snapshot.AttackInstance=1;Snapshot.Revision=3;Snapshot.EventOrder=4;
-    C->MulticastPlayPresentationCue_Implementation(Attack,Cue,true,5,1,Snapshot);
+    C->MulticastPlayPresentationCue_Implementation(Attack,Cue,true,5,1,Snapshot,{});
     C->ReplicatedPresentationState=Snapshot;
     C->ApplyReplicatedState();
     TestEqual(TEXT("Later cue delta cannot suppress a useful complete snapshot"),C->LastAppliedPresentationRevision,3);
     Snapshot.Revision=4;Snapshot.EventOrder=7;
-    C->MulticastPlayPresentationCue_Implementation(Attack,Cue,false,8,1,Snapshot);
+    C->MulticastPlayPresentationCue_Implementation(Attack,Cue,false,8,1,Snapshot,{});
     C->ReplicatedPresentationState=Snapshot;
     C->ApplyReplicatedState();
     TestEqual(TEXT("Stop delta cannot suppress other loops' complete snapshot"),C->LastAppliedPresentationRevision,4);

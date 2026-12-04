@@ -664,7 +664,7 @@ bool FProjectJGameplayWarningTest::RunTest(const FString&)
     TestEqual(TEXT("Cold profile baseline issues no asset load"), S.Assets->GetStats().Accepted, uint64(0));
 
     // Native cosmetic payload remains separately optional/budgeted, including its authored EffectType.
-    S.SetCue(FSoftObjectPath(TEXT("/Game/Effects/ProjectJ/Combat/NS_CombatTrail.NS_CombatTrail")), true);
+    S.SetCue(FSoftObjectPath(TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail")), true);
     S.Cue->BasePresentationSet = S.Set;
     const auto* LateCue = S.Cue->ResolveCue(TestCueTag);
     if (!TestNotNull(TEXT("Late profile resolves the real cosmetic cue"), LateCue)) return false;

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "Components/ActorComponent.h"
+#include "Combat/Project_JGroundStrikeTypes.h"
 #include "Project_JCombatPresentationComponent.generated.h"
 
 class UNiagaraComponent;
@@ -84,6 +85,21 @@ public:
 	FGameplayTag GetActiveAttackTag() const { return ActiveAttackTag; }
 
 private:
+	/** Slot 1 is allocated only for overlapping strokes on nearby attackers. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> WorldBursts[2];
+	FTimerHandle WorldBurstExpiry[2];
+	int32 LatestWorldBurst = 0;
+	void ShowWorldBurst(const FProject_JCombatVFXCueDefinition& Cue);
+	void HideWorldBurst(int32 Slot);
+	FGameplayTagContainer AttachedTrailTags;
+	TWeakObjectPtr<USceneComponent> TrailFrame;
+	FDelegateHandle TrailMotionHandle;
+	FTransform LastTrailFrame;
+	double LastTrailUpdate = 0.;
+	double RapidTurnDegrees = 0.;
+	void WatchTrailMotion();
+	void UnwatchTrailMotion();
 	friend class UProject_JPresentationBudgetSubsystem;
 	friend class FProjectJPresentationRecoveryTest;
     friend class FProjectJGameplayWarningTest;
@@ -102,10 +118,14 @@ private:
     void UpdateWarningMarker();
     void EndWarningCue(FGameplayTag CueTag);
 	const FProject_JCombatVFXCueDefinition* ResolveCue(FGameplayTag CueTag) const;
+	const FProject_JCombatVFXCueDefinition* ResolveCueForAttack(FGameplayTag AttackTag, FGameplayTag CueTag) const;
+	FProject_JCombatCueGroundContact ResolveCueGroundContact(const FProject_JCombatVFXCueDefinition& Cue) const;
+	FProject_JCombatCueGroundContact LockedAttackGround;
 	float GetCueOpacityMultiplier(FGameplayTag CueTag) const;
-	void PlayCueLocal(FGameplayTag CueTag, bool bBudgetGranted = false);
+	void PlayCueLocal(FGameplayTag CueTag, bool bBudgetGranted = false,
+		const FProject_JCombatCueGroundContact* GroundContact = nullptr);
 	bool ShouldBudgetRemoteSpawn(const FProject_JCombatVFXCueDefinition& Cue) const;
-	void StopCueLocal(FGameplayTag CueTag);
+	void StopCueLocal(FGameplayTag CueTag, bool bForceImmediate = false);
 	void StopAllCues(bool bKeepWarnings = false);
 	void RetirePresentation();
 	friend class UProject_JWeaponPresentationComponent;
@@ -129,9 +149,9 @@ private:
 	TMap<FGameplayTag, FPendingLoop> PendingLoopingCues;
 	uint32 VisualAssetRevision = 0;
 	uint32 ResetVisualAssetLeases();
-	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false);
+	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false);
 	void PreloadVisualAssets();
-	void OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset);
+	void OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset, bool bExpectMesh = false);
 	void QueueReadyLoopApplications();
 	void CancelReadyLoopApplications();
 	void ApplyBudgetedReadyLoop(uint64 Revision);
@@ -143,7 +163,9 @@ private:
 	void ApplyReplicatedState();
 
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastPlayPresentationCue(FGameplayTag AttackTag, FGameplayTag CueTag, bool bStart, int32 EventOrder, uint32 AttackInstance, const FProject_JReplicatedCombatPresentationState& RecoveryState);
+	void MulticastPlayPresentationCue(FGameplayTag AttackTag, FGameplayTag CueTag, bool bStart, int32 EventOrder,
+		uint32 AttackInstance, const FProject_JReplicatedCombatPresentationState& RecoveryState,
+		const FProject_JCombatCueGroundContact& GroundContact);
 
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastEndAttackPresentation(int32 EventOrder);

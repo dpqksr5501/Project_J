@@ -488,7 +488,9 @@ bool BuildCompatibleRawKeys(const FCanonicalSource& Source,USkeletalMesh& Mesh,c
         const FTransform Trace=Source.SocketLocal*FinalCS.GetComponentSpaceTransform(TraceIndex);
         const FVector Position=Trace.TransformPosition(Tip);
         if (Trace.ContainsNaN() || !IsFiniteVector(Position)) return Fail(TEXT("Retargeted RAW trace is not finite."));
-        FProject_JMeleeTrajectoryKey Key;Key.MontageTime=MontageTime;Key.MeshPosition=Position;Built.Add(Key);
+        FProject_JMeleeTrajectoryKey Key;Key.MontageTime=MontageTime;Key.MeshPosition=Position;
+        Key.BladeDirection=Trace.TransformVector(Tip).GetSafeNormal();
+        Built.Add(Key);
     }
     OutKeys=MoveTemp(Built);return true;
 }
@@ -498,7 +500,11 @@ FString MakeOutputStamp(const FCanonicalSource& Source,const FProject_JMeleeTraj
     FBufferArchive Bytes; FString Metadata=Source.MetadataStamp; Bytes<<Metadata;
     // Bind stored samples as well as input metadata; arbitrary key edits require an explicit re-bake.
     int32 Count=Path.Keys.Num(); Bytes<<Count;
-    for (const auto& Key:Path.Keys) { float Time=Key.MontageTime;FVector Position=Key.MeshPosition;Bytes<<Time<<Position; }
+    for (const auto& Key:Path.Keys)
+    {
+        float Time=Key.MontageTime; FVector Position=Key.MeshPosition; Bytes<<Time<<Position;
+        if (!Key.BladeDirection.IsZero()) { FVector Direction=Key.BladeDirection; Bytes<<Direction; }
+    }
     return LexToString(FBlake3::HashBuffer(Bytes.GetData(),Bytes.Num()));
 }
 
@@ -625,7 +631,9 @@ bool Project_J::CanonicalMeleeAuthoring::BuildCandidate(const UProject_JAttackDe
             UAnimPoseExtensions::GetBonePose(Pose,Source.SocketName,EAnimPoseSpaces::World);
         const FVector Position=Trace.TransformPosition(Candidate.BladeTipOffset);
         if (Trace.ContainsNaN() || !IsFiniteVector(Position)) return Fail(TEXT("Evaluated gameplay sample is not finite."));
-        FProject_JMeleeTrajectoryKey Key;Key.MontageTime=MontageTime;Key.MeshPosition=Position;Candidate.Keys.Add(Key);
+        FProject_JMeleeTrajectoryKey Key;Key.MontageTime=MontageTime;Key.MeshPosition=Position;
+        Key.BladeDirection=Trace.TransformVector(Candidate.BladeTipOffset).GetSafeNormal();
+        Candidate.Keys.Add(Key);
     }
     }
     Candidate.SourceStamp=MakeOutputStamp(Source,Candidate);

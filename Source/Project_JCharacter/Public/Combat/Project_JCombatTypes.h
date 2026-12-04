@@ -56,6 +56,16 @@ struct FProject_JComboHitSpec
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Trace", meta = (ClampMin = "0.0"))
 	float TraceRadius = 50.0f;
 
+	/** Extra outer reach of a rounded slash, in cm. Zero keeps the original contact path. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Combat|Trace", meta=(ClampMin="0", ClampMax="60"))
+	float SlashReachCm = 0.f;
+
+	float GetSweepRadius() const { return TraceRadius + SlashReachCm * .5f; }
+	FVector GetSweepTipOffset() const
+	{
+		return CanonicalBladeTipOffset + CanonicalBladeTipOffset.GetSafeNormal() * (SlashReachCm * .5f);
+	}
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Impulse")
 	float KnockbackImpulse = 200.0f;
 

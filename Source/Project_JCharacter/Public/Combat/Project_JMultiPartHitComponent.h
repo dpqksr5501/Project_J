@@ -30,6 +30,8 @@ struct PROJECT_JCHARACTER_API FProject_JBossHitPartSpec
 };
 
 class USkeletalMeshComponent;
+class USphereComponent;
+struct FProject_JHitQuerySpec;
 
 struct FProject_JBossPartSample
 {
@@ -47,13 +49,22 @@ class PROJECT_JCHARACTER_API UProject_JMultiPartHitComponent : public UActorComp
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 MaxParts = 8;
+	static constexpr int32 MaxParts = 20;
+	static constexpr ECollisionChannel PartObjectChannel = ECC_GameTraceChannel1;
 	static constexpr int32 MaxHistoryFrames = 18; // ~0.6s at 30Hz
 
 	UProject_JMultiPartHitComponent();
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Boss|HitParts")
 	TArray<FProject_JBossHitPartSpec> HitParts;
+
+	/** Make named bone volumes the exclusive physical combat target. Movement collision remains independent. */
+	UPROPERTY(EditDefaultsOnly, Category="Boss|HitParts") bool bRequirePartContact = false;
+	bool GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name) const;
+	bool MatchArea(const FProject_JHitQuerySpec& Spec, FVector& Point,
+		TFunctionRef<bool(const FVector&)> AcceptContact = [](const FVector&) { return true; }) const;
+	float GetPartExtent() const;
+	void DisablePartCollision();
 
 	virtual void BeginPlay() override;
 	virtual void OnRegister() override;
@@ -90,6 +101,7 @@ private:
 
 	mutable TWeakObjectPtr<USkeletalMeshComponent> CachedMesh;
 	mutable bool bMeshLookupAttempted = false;
+	UPROPERTY(Transient) TArray<TObjectPtr<USphereComponent>> QueryShapes;
 	FProject_JBossPartSample HistoryRing[MaxHistoryFrames];
 	int32 HistoryStart = 0;
 	int32 HistoryCount = 0;

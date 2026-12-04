@@ -89,7 +89,7 @@ FProject_JMoverPolicy ApplyGameplayPolicy(UMoverComponent* Mover,const FMoverTic
  // commands into target velocities skips braking and clamps jump momentum to
  // AirControlPercentage * requested speed on the first falling frame.
  if (auto* Settings=Mover->FindSharedSettings_Mutable<UCommonLegacyMovementSettings>()) Settings->MaxSpeed=Policy.MaxSpeed;
- if (Intent){Intent->bStrafe=Policy.bStrafe;Intent->bSprint=Policy.bSprint;}
+ if (Intent){Intent->bStrafe=Policy.bStrafe;Intent->bSprint=Policy.bSprint;Intent->bLockGroundLocomotion=Policy.bLockGroundLocomotion;}
  if (auto* Input=Start.InputCmd.InputCollection.FindMutableDataByType<FCharacterDefaultInputs>())
  {
   const float MaxSpeed=FMath::Max(0.f,Policy.MaxSpeed);
@@ -135,7 +135,8 @@ void UProject_JMoverComponent::OnPreSimulate(const FMoverTimeStep& Step,const FM
 void UProject_JMoverComponent::OnPostSimulate(const FMoverTimeStep& Step,const FMoverTickStartData& Start,FMoverTickEndData& End)
 {
  FProject_JMoverPolicy Accepted;
- if(const auto* Intent=Start.InputCmd.InputCollection.FindDataByType<FProject_JMoverInputs>()) {Accepted.bStrafe=Intent->bStrafe;Accepted.bSprint=Intent->bSprint;}
+ const auto* Intent=Start.InputCmd.InputCollection.FindDataByType<FProject_JMoverInputs>();
+ if(Intent) {Accepted.bStrafe=Intent->bStrafe;Accepted.bSprint=Intent->bSprint;}
  StoreGameplayPolicy(End,Accepted);
  auto& Life=End.SyncState.SyncStateCollection.FindOrAddMutableDataByType<FProject_JMoverLifecycle>();
  const auto* Previous=Start.SyncState.SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
@@ -143,10 +144,11 @@ void UProject_JMoverComponent::OnPostSimulate(const FMoverTimeStep& Step,const F
  if(End.SyncState.MovementMode==DefaultModeNames::Walking)
  {
   End.SyncState.SyncStateCollection.FindOrAddMutableDataByType<FProject_JMoverLifecycle>().bJumpEpisode=false;
-  if (Start.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>() &&
-      !End.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>())
+  const bool bDashEnded=Start.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>() &&
+                        !End.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>();
+  if (bDashEnded || (Intent && Intent->bLockGroundLocomotion))
   {
-   // Walking's internal spring tracked a proposed move that the dash overrode.
+   // The action overrode walking's proposal, which can leave an old spring velocity.
    // Let SmoothWalking recreate it from the collision-resolved locomotion state.
    static const UScriptStruct* SpringState=FindObject<UScriptStruct>(nullptr,TEXT("/Script/Mover.SmoothWalkingState"));
    if (SpringState) End.SyncState.SyncStateCollection.RemoveDataByType(SpringState);
@@ -426,13 +428,15 @@ void UProject_JMoverComponent::FollowGameplayMontage(UAnimMontage* Montage)
  if (DashSettings && (EffectiveRate<=0.f || Start>=DashSettings->TravelEndPosition))
  { StopGameplayMontageRootMotion(); return; }
  const auto* Vertical=DashSettings ? nullptr : Montage->FindMetaDataByClass<UProject_JMontageVerticalMotion>();
+ const auto* AirLift=DashSettings || Vertical || EffectiveRate<=0.f ? nullptr : Montage->FindMetaDataByClass<UProject_JMontageAirLift>();
  const float VerticalEnd=Vertical?FMath::Min(Vertical->EndTime,Montage->GetPlayLength()):0.f;
  if (Vertical && (EffectiveRate<=0.f || !FMath::IsFinite(VerticalEnd) || Start>=VerticalEnd))
  { StopGameplayMontageRootMotion(); return; }
- const auto* Handoff = !DashSettings && !Vertical && EffectiveRate > 0.f
+ const auto* Handoff = !DashSettings && !Vertical && !AirLift && EffectiveRate > 0.f
   ? Montage->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>() : nullptr;
  const float RecoveryStart = Handoff ? Handoff->RecoveryStart : -1.f;
- const bool bReleaseForRecovery = RecoveryStart >= 0.f && RecoveryStart < Montage->GetPlayLength();
+ const bool bConditionalReturn = Handoff && Handoff->bKeepReturnTravelUntilMoveInput;
+ const bool bReleaseForRecovery = !bConditionalReturn && RecoveryStart >= 0.f && RecoveryStart < Montage->GetPlayLength();
  if (bReleaseForRecovery && Start >= RecoveryStart)
  { StopGameplayMontageRootMotion(); return; }
  if (!bSameInstance)
@@ -454,7 +458,8 @@ void UProject_JMoverComponent::FollowGameplayMontage(UAnimMontage* Montage)
   Move=Dash;
   bRootMotionDash=true;
  }
- else if (Vertical && Vertical->bAirborneOnly) Move=MakeShared<FProject_JAirborneMontageMove>();
+ else if (AirLift || (Vertical && Vertical->bAirborneOnly)) Move=MakeShared<FProject_JAirborneMontageMove>();
+ else if (bConditionalReturn) Move=MakeShared<FProject_JGroundRecoveryMove>();
  else Move=MakeShared<FLayeredMove_AnimRootMotion>();
  Move->MontageState.Montage=Montage;
  Move->MontageState.PlayRate=Rate;
@@ -473,7 +478,7 @@ void UProject_JMoverComponent::FollowGameplayMontage(UAnimMontage* Montage)
  {
   const float End = bReleaseForRecovery ? RecoveryStart : Montage->GetPlayLength();
   Move->DurationMs=(Rate>0.f?End-Start:Start)/FMath::Abs(EffectiveRate)*1000.f;
-  Move->MixMode=EMoveMixMode::OverrideAll;
+  Move->MixMode=AirLift ? EMoveMixMode::OverrideVelocity : EMoveMixMode::OverrideAll;
  }
  QueueLayeredMove(Move);
 }

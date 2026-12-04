@@ -31,6 +31,7 @@ public:
 	bool IsComboWindowCurrent(uint64 Token) const { return ComboWindows.Contains(Token); }
 	const class UProject_JCombatStyleDefinition* GetExecutingCombatStyle() const { return ActiveGameplayStyle; }
 	bool LocksFacingDuringSwing() const;
+	bool AllowsLocomotionJump() const;
 	bool AcceptsComboInput(FGameplayTag InputTag) const;
 	bool HasComboTransition(FGameplayTag InputTag) const;
 	void ReconcileCombatConfiguration();

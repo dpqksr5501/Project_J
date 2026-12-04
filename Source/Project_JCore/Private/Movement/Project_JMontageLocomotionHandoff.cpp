@@ -19,18 +19,25 @@ FString UProject_JMontageLocomotionHandoff::GetValidationFailure(const UAnimMont
 		return TEXT("Stationary cast legs require an in-place montage and a valid stationary pose interval.");
 	}
 	if (RecoveryStart < 0.f) { return {}; }
-	if (!Montage.HasRootMotion() || Montage.FindMetaDataByClass<UProject_JMontageVerticalMotion>()
+	if (Montage.FindMetaDataByClass<UProject_JMontageVerticalMotion>()
 		|| RecoveryBlendTime <= 0.f || RecoveryStart + RecoveryBlendTime >= End
 		|| Montage.CompositeSections.Num() != 1 || !Montage.CompositeSections[0].NextSectionName.IsNone())
 	{
-		return TEXT("Recovery handoff requires a non-looping, single-section root-motion montage with room to blend.");
+		return TEXT("Recovery handoff requires a non-looping, single-section montage with room to blend.");
+	}
+	if (bKeepReturnTravelUntilMoveInput)
+	{
+		const auto* Track = Montage.SlotAnimTracks.Num() == 1 ? &Montage.SlotAnimTracks[0].AnimTrack : nullptr;
+		if (!Track || Track->AnimSegments.Num() < 2 || RecoveryStart < Track->AnimSegments.Last().StartPos || !Montage.HasRootMotion())
+			return TEXT("An input-releasable moving recovery must be a separate final root-motion segment.");
 	}
 	const int32 Samples = FMath::CeilToInt((End - RecoveryStart) * 120.f);
 	for (int32 Index = 1; Index <= Samples; ++Index)
 	{
 		const float Position = FMath::Lerp(RecoveryStart, End, static_cast<float>(Index) / Samples);
 		const FTransform Delta = Montage.ExtractRootMotionFromTrackRange(RecoveryStart, Position, FAnimExtractContext());
-		if (Delta.GetTranslation().SizeSquared() > FMath::Square(.1f)
+		if ((bKeepReturnTravelUntilMoveInput ? FMath::Abs(Delta.GetTranslation().Z) > 2.f :
+			Delta.GetTranslation().SizeSquared() > FMath::Square(.1f))
 			|| Delta.GetRotation().AngularDistance(FQuat::Identity) > FMath::DegreesToRadians(.1f))
 		{
 			return TEXT("Recovery handoff would cut authored root motion.");

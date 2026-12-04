@@ -1,6 +1,8 @@
 #include "Combat/Project_JMultiPartHitComponent.h"
 #include "Combat/Project_JCombatSpatialHistorySubsystem.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SphereComponent.h"
+#include "Combat/Project_JCombatQueryTypes.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Project_JBaseCharacter.h"
@@ -23,7 +25,64 @@ void UProject_JMultiPartHitComponent::ResetHistory()
 void UProject_JMultiPartHitComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (bRequirePartContact)
+	{
+		auto* Mesh = ResolveOwnerMesh();
+		for (const auto& Part : MakeArrayView(HitParts).Left(FMath::Min(HitParts.Num(), MaxParts)))
+		{
+			if (!ensure(Mesh && Mesh->DoesSocketExist(Part.SocketOrBoneName) && Part.SphereRadius > 0 && !Part.PartName.IsNone())) continue;
+			auto* Shape = NewObject<USphereComponent>(GetOwner());
+			Shape->SetAbsolute(false, false, true);
+			Shape->InitSphereRadius(Part.SphereRadius);
+			Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+			Shape->SetCollisionObjectType(PartObjectChannel);
+			Shape->SetCollisionResponseToAllChannels(ECR_Ignore);
+			Shape->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+			Shape->SetGenerateOverlapEvents(false);
+			Shape->SetCanEverAffectNavigation(false);
+			Shape->ComponentTags.Add(Part.PartName);
+			Shape->SetupAttachment(Mesh, Part.SocketOrBoneName);
+			Shape->SetRelativeLocation(Part.LocalOffset);
+			Shape->RegisterComponent();
+			QueryShapes.Add(Shape);
+		}
+	}
 	StartHistoryCapture();
+}
+
+void UProject_JMultiPartHitComponent::DisablePartCollision()
+{
+	for (USphereComponent* Part : QueryShapes) Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SetComponentTickEnabled(false);
+}
+
+bool UProject_JMultiPartHitComponent::GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name) const
+{
+	for (const USphereComponent* Part : QueryShapes)
+		if (Part == Shape && Part->IsQueryCollisionEnabled()) { Name = Part->ComponentTags[0]; return true; }
+	return false;
+}
+
+float UProject_JMultiPartHitComponent::GetPartExtent() const
+{
+	if (const auto* Mesh = ResolveOwnerMesh())
+		return FMath::Min(4000.f, float(Mesh->Bounds.SphereRadius + FVector::Dist(Mesh->Bounds.Origin, GetOwner()->GetActorLocation())));
+	return 0;
+}
+
+bool UProject_JMultiPartHitComponent::MatchArea(const FProject_JHitQuerySpec& Spec, FVector& Point,
+	TFunctionRef<bool(const FVector&)> AcceptContact) const
+{
+	for (const USphereComponent* Shape : QueryShapes)
+	{
+		if (!Shape->IsQueryCollisionEnabled()) continue;
+		const FVector Center = Shape->GetComponentLocation();
+		FVector Closest;
+		if (!Project_J::Combat::ClosestAreaPoint(Spec, Center, Closest)) return false;
+		if (FVector::DistSquared(Closest, Center) <= FMath::Square(Shape->GetScaledSphereRadius()) && AcceptContact(Closest))
+		{ Point = Closest; return true; }
+	}
+	return false;
 }
 
 void UProject_JMultiPartHitComponent::OnRegister()

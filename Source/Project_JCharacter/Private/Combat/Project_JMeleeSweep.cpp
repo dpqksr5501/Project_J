@@ -1,4 +1,5 @@
 #include "Combat/Project_JMeleeSweep.h"
+#include "Combat/Project_JMultiPartHitComponent.h"
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
@@ -20,7 +21,14 @@ void Project_J::Combat::SweepMeleeSphere(UWorld& World, const FCollisionQueryPar
 {
  check(IsInGameThread());
  OutHits.Reset();
- const FCollisionObjectQueryParams ObjectParams(ECC_Pawn);
+ FCollisionObjectQueryParams ObjectParams(ECC_Pawn);
+ ObjectParams.AddObjectTypesToQuery(UProject_JMultiPartHitComponent::PartObjectChannel);
  World.SweepMultiByObjectType(OutHits, Start, End, FQuat::Identity, ObjectParams,
   FCollisionShape::MakeSphere(Radius), Params);
+ OutHits.RemoveAll([](FHitResult& Hit)
+ {
+     const auto* Actor = Hit.GetActor();
+     const auto* Parts = Actor ? Actor->FindComponentByClass<UProject_JMultiPartHitComponent>() : nullptr;
+     return Parts && Parts->bRequirePartContact && !Parts->GetPhysicalContact(Hit.GetComponent(), Hit.BoneName);
+ });
 }

@@ -2,12 +2,18 @@
 #include "Optimization/Project_JServerLoadGovernorSubsystem.h"
 
 #include "Combat/Project_JCombatPresentationSet.h"
+#include "Combat/Project_JGroundPath.h"
+#include "Components/Project_JCombatHitValidationComponent.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
+#include "Combat/Project_JAttackDefinition.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "TimerManager.h"
 #include "System/Project_JVisualAssetSubsystem.h"
 #include "System/Project_JPresentationBudgetSubsystem.h"
 #include "NiagaraFunctionLibrary.h"
@@ -24,9 +30,35 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Engine/World.h"
 #include "Engine/EngineTypes.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/GameViewportClient.h"
+#include "Math/RotationMatrix.h"
+#include "SceneView.h"
 #include "Misc/App.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJCombatPresentation, Log, All);
+
+namespace
+{
+	FGameplayTag AirHeavyAttackTag()
+	{
+		static const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(TEXT("Attack.Spellblade.Air.Heavy"));
+		return Tag;
+	}
+
+	FGameplayTag AccentCueTag()
+	{
+		static const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(TEXT("PresentationCue.Combat.Accent"));
+		return Tag;
+	}
+
+	FProject_JCombatCueGroundContact ResolveGroundContact(const AActor& Owner, const FProject_JCombatVFXCueDefinition& Cue)
+	{
+		return ProjectJGroundPath::Resolve(Owner, Cue.GroundPlacement, Cue.GroundRangeCm, Cue.GroundPathLengthCm);
+	}
+}
 
 namespace ProjectJCombatPresentationDebug
 {
@@ -86,9 +118,15 @@ namespace ProjectJCombatPresentationDebug
 		return false;
 	}
 
-	static void StopComponent(UNiagaraComponent* Component, bool bImmediate)
+	static void StopComponent(UNiagaraComponent* Component, bool bImmediate, bool bFinishInPlace = false)
 	{
 		if (!IsValid(Component)) { return; }
+		if (bFinishInPlace && !bImmediate)
+		{
+			// Freeze the source before deactivation. Even local-space points and
+			// late emitter updates must not read the following swing's socket.
+			Component->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		}
 		if (Component->PoolingMethod == ENCPoolMethod::ManualRelease)
 		{
 			// Manual ownership prevents a completed tracked loop from being recycled
@@ -208,6 +246,15 @@ void UProject_JCombatPresentationComponent::BeginAttackPresentation(const FGamep
 		ActiveAttackTag = AttackTag;
 		StopAllCues();
 		if (!CanAcceptPresentation() || ActiveAttackInstance != Instance || ActiveAttackTag != AttackTag) { return; }
+		LockedAttackGround = {};
+		if (AttackTag == AirHeavyAttackTag())
+		{
+			const auto* Cue = ResolveCue(AccentCueTag());
+			if (Cue && Cue->GroundPlacement == EProject_JCombatGroundPlacement::LockedCameraCenter)
+			{
+				LockedAttackGround = ResolveCueGroundContact(*Cue);
+			}
+		}
 		if (UProject_JWeaponPresentationComponent* Weapon = GetCachedWeaponPresentation())
 		{
 			Weapon->SetActiveAttackPresentation(AttackTag);
@@ -241,6 +288,7 @@ void UProject_JCombatPresentationComponent::EndAttackPresentation()
 			*GetNameSafe(GetOwner()), *ActiveAttackTag.ToString(), GetOwner() && GetOwner()->HasAuthority() ? 1 : 0);
 	}
 	ActiveAttackTag = FGameplayTag();
+	LockedAttackGround = {};
 	StopAllCues();
 	if (ActiveAttackInstance != Instance || ActiveAttackTag.IsValid()) { return; }
 	if (UProject_JWeaponPresentationComponent* Weapon = GetCachedWeaponPresentation())
@@ -273,7 +321,7 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 
 	const FProject_JCombatVFXCueDefinition* Cue = ResolveCue(CueTag);
 	const bool bWarning = ActiveWarningCues.HasTagExact(CueTag);
-	if ((!Cue || Cue->NiagaraSystem.IsNull()) && !bWarning)
+	if ((!Cue || Cue->PayloadPath().IsNull()) && !bWarning)
 	{
 		if (ProjectJCombatPresentationDebug::IsEnabled())
 		{
@@ -282,10 +330,16 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 		}
 		return;
 	}
+	if (Cue && Cue->GroundPlacement != EProject_JCombatGroundPlacement::None && !GetOwner()->HasAuthority())
+	{
+		// A replicated montage can reach the notify before the cue event.
+		// Only the latter carries the authority's already resolved position.
+		return;
+	}
 	if (ProjectJCombatPresentationDebug::IsEnabled())
 	{
 		UE_LOG(LogProjectJCombatPresentation, Log, TEXT("[CombatVFX] PlayCue Owner=%s Attack=%s Cue=%s System=%s Authority=%d"),
-			*GetNameSafe(GetOwner()), *ActiveAttackTag.ToString(), *CueTag.ToString(), *(Cue ? Cue->NiagaraSystem.ToSoftObjectPath().ToString() : FString()),
+			*GetNameSafe(GetOwner()), *ActiveAttackTag.ToString(), *CueTag.ToString(), *(Cue ? Cue->PayloadPath().ToString() : FString()),
 			GetOwner() && GetOwner()->HasAuthority() ? 1 : 0);
 	}
 
@@ -318,14 +372,17 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 		// A listen server is both the authority and a local viewer.  The multicast
 		// handler deliberately skips authority to avoid duplicate effects, so play
 		// the cosmetic locally before notifying remote clients.
-		PlayCueLocal(CueTag);
+		const FProject_JCombatCueGroundContact Ground = Cue ? ResolveCueGroundContact(*Cue) : FProject_JCombatCueGroundContact{};
+		PlayCueLocal(CueTag, false, &Ground);
 		// A Niagara activation callback can end or replace the attack. Do not
 		// stamp the outgoing cue with the new attack or a newer recovery state.
 		if (CanAcceptPresentation() && GetOwner() == Owner.Get() && Owner->HasAuthority() &&
 			ActiveAttackInstance == Instance && ActiveAttackTag == Attack && ReplicatedPresentationState.Revision == Revision)
 		{
 			bool bThrottleCosmeticBroadcast = false;
-			if (!bWarning && (!Cue || !Cue->bLooping))
+			// Ground strikes replace the weapon contact. The caster needs the server's
+			// impact point even under load. Remote render budgets still apply.
+			if (!bWarning && Ground.State == FProject_JCombatCueGroundContact::Unset && (!Cue || !Cue->bLooping))
 			{
 				if (UGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr)
 				{
@@ -338,7 +395,7 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 			}
 			if (!bThrottleCosmeticBroadcast)
 			{
-				MulticastPlayPresentationCue(Attack, CueTag, true, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState);
+				MulticastPlayPresentationCue(Attack, CueTag, true, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState, Ground);
 			}
 		}
 		return;
@@ -365,7 +422,8 @@ float UProject_JCombatPresentationComponent::GetCueOpacityMultiplier(FGameplayTa
 	return FMath::Clamp(ProjectJCombatPresentationDebug::CVarOtherPlayerOpacityScale.GetValueOnGameThread(), 0.f, 1.f);
 }
 
-void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueTag, bool bBudgetGranted)
+void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueTag, bool bBudgetGranted,
+	const FProject_JCombatCueGroundContact* GroundContact)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_Spawn);
 	if (!CanAcceptPresentation()) { return; }
@@ -404,7 +462,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	}
 
 	const FProject_JCombatVFXCueDefinition* Cue = ResolveCue(CueTag);
-	if (!Cue || Cue->NiagaraSystem.IsNull())
+	if (!Cue || Cue->PayloadPath().IsNull())
 	{
 		if (!ActiveWarningCues.HasTagExact(CueTag) && ProjectJCombatPresentationDebug::IsEnabled())
 		{
@@ -418,7 +476,9 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	// Copy authored values before async admission or Niagara callbacks. The array
 	// storage and currently selected profile may be replaced by reentrant code.
 	const FProject_JCombatVFXCueDefinition CueValues = *Cue;
-	const FSoftObjectPath SystemPath = CueValues.NiagaraSystem.ToSoftObjectPath();
+	const FSoftObjectPath SystemPath = CueValues.PayloadPath();
+	const bool bMeshBurst = CueValues.NiagaraSystem.IsNull();
+	if (bMeshBurst && (CueValues.bLooping || CueValues.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World)) { return; }
 	// GameplayWarning cues (boss telegraphs, danger zones) are never subject to remote cosmetic drop queues.
 	const bool bRemoteBudget = ShouldBudgetRemoteSpawn(CueValues);
 	if (bRemoteBudget && !CueValues.bLooping && Cast<AProject_JPlayerCharacter>(GetOwner()))
@@ -445,7 +505,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	TStrongObjectPtr<AActor> PinnedOwner(GetOwner());
 	TStrongObjectPtr<UWorld> PinnedWorld(GetWorld());
 	TStrongObjectPtr<UNiagaraSystem> PinnedSystem(CueValues.NiagaraSystem.Get());
-	if (!PinnedSystem.IsValid())
+	if (bMeshBurst ? !CueValues.WorldBurstMesh.IsValid() : !PinnedSystem.IsValid())
 	{
 		if (CueValues.bLooping)
 		{
@@ -458,7 +518,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 			// The authored instant has passed. Warm subsequent uses, never replay
 			// this one-shot late or once more when prediction meets the multicast.
 			StartedCueTags.AddTag(CueTag);
-			EnsureVisualAsset(SystemPath, true);
+			EnsureVisualAsset(SystemPath, true, bMeshBurst);
 		}
 		return;
 	}
@@ -469,7 +529,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		// callback can remove it and prevent this spawn from being published.
 		PendingLoopingCues.Add(CueTag, { SystemPath, ActiveAttackInstance });
 	}
-	EnsureVisualAsset(SystemPath, true); // Cue demand may replace an unused warm lease.
+	EnsureVisualAsset(SystemPath, true, bMeshBurst); // Cue demand may replace an unused warm lease.
 	if (bRemoteBudget && !bBudgetGranted)
 	{
 		if (CueValues.bLooping)
@@ -482,6 +542,12 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		StartedCueTags.AddTag(CueTag);
 		auto* Budget = GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
 		if (!Budget || !Budget->TryAcquireOneShot(this)) { return; }
+	}
+	if (bMeshBurst)
+	{
+		StartedCueTags.AddTag(CueTag);
+		ShowWorldBurst(CueValues);
+		return;
 	}
 	const uint32 SpawnRevision = VisualAssetRevision;
 	const uint32 SpawnInstance = ActiveAttackInstance;
@@ -528,7 +594,17 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	SpawnParams.bIsPlayerEffect = bForceLocalPlayerEffect;
 	if (CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World)
 	{
-		const FTransform SpawnTransform = CueValues.RelativeTransform * PinnedOwner->GetActorTransform();
+		FTransform SpawnTransform = CueValues.RelativeTransform * PinnedOwner->GetActorTransform();
+		if (CueValues.GroundPlacement != EProject_JCombatGroundPlacement::None)
+		{
+			const FProject_JCombatCueGroundContact Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
+				? *GroundContact : ResolveCueGroundContact(CueValues);
+			if (Contact.State != FProject_JCombatCueGroundContact::HasSurface) { return; }
+			SpawnTransform.SetLocation(Contact.Point);
+			const FVector Heading = FRotator(0., FRotator::DecompressAxisFromShort(Contact.HeadingYaw), 0.).Vector();
+			SpawnTransform.SetRotation(CueValues.GroundPathLengthCm > 0.f ? Heading.ToOrientationQuat() :
+				FRotationMatrix::MakeFromZX(Contact.Normal, Heading).ToQuat());
+		}
 		SpawnParams.Location = SpawnTransform.GetLocation();
 		SpawnParams.Rotation = SpawnTransform.Rotator();
 		SpawnParams.Scale = SpawnTransform.GetScale3D();
@@ -539,6 +615,20 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		SpawnParams.AttachToComponent = AttachComponent;
 		SpawnParams.AttachPointName = CueValues.AttachSocketName;
 		SpawnParams.Location = CueValues.RelativeTransform.GetLocation();
+		if (!CueValues.BladeBaseSocket.IsNone() && PinnedAttachment->DoesSocketExist(CueValues.BladeBaseSocket)
+			&& PinnedAttachment->DoesSocketExist(CueValues.AttachSocketName))
+		{
+			const auto* Player = Cast<AProject_JPlayerCharacter>(PinnedOwner.Get());
+			const auto* Style = Player ? Player->GetCombatStyleDefinition() : nullptr;
+			const auto* Set = Style ? Style->GetRuntimeAttackSet() : nullptr;
+			const auto* Attack = Set ? Set->FindAttack(SpawnAttack) : nullptr;
+			if (Attack && Attack->HitSpec.SlashReachCm > 0.f)
+			{
+				const FTransform Tip = PinnedAttachment->GetSocketTransform(CueValues.AttachSocketName);
+				const FVector Axis = (Tip.GetLocation() - PinnedAttachment->GetSocketLocation(CueValues.BladeBaseSocket)).GetSafeNormal();
+				SpawnParams.Location += Tip.InverseTransformVector(Axis * Attack->HitSpec.SlashReachCm);
+			}
+		}
 		SpawnParams.Rotation = CueValues.RelativeTransform.Rotator();
 		SpawnParams.Scale = CueValues.RelativeTransform.GetScale3D();
 		SpawnParams.LocationType = EAttachLocation::KeepRelativeOffset;
@@ -564,6 +654,29 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		// Pool reuse does not reset this flag or User.OpacityScale. Set both directions before any
 		// activation; attached cues always clear force and use live attachment linkage.
 		NiagaraComponent->SetForceLocalPlayerEffect(bForceLocalPlayerEffect);
+		if (CueValues.GroundPathLengthCm > 0.f)
+		{
+			auto* Hit = PinnedOwner->HasAuthority() ? PinnedOwner->FindComponentByClass<UProject_JCombatHitValidationComponent>() : nullptr;
+			const auto* Attack = Hit ? Hit->GetActiveAttackDefinition() : nullptr;
+			const auto* Path = Attack && Attack->AttackTag == SpawnAttack ? Hit->GetGroundPath() : nullptr;
+			ProjectJGroundPath::Apply(*PinnedOwner, *NiagaraComponent, SpawnParams.Location, SpawnParams.Rotation.Vector(), CueValues.GroundPathLengthCm, Path);
+		}
+		else if (CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World)
+		{
+			ProjectJGroundPath::ResetIfUsed(*NiagaraComponent);
+		}
+		// Some authored ribbons expose RGB as a Niagara vec3. A LinearColor of
+		// the same name creates a different parameter and leaves the source tint in use.
+		const auto& Exposed = PinnedSystem->GetExposedParameters();
+		for (const auto& Entry : CueValues.ColorOverrides)
+		{
+			if (Exposed.IndexOf(FNiagaraVariableBase(FNiagaraTypeDefinition::GetColorDef(), Entry.Key)) != INDEX_NONE)
+				NiagaraComponent->SetVariableLinearColor(Entry.Key, Entry.Value);
+			else if (Exposed.IndexOf(FNiagaraVariableBase(FNiagaraTypeDefinition::GetVec3Def(), Entry.Key)) != INDEX_NONE)
+				NiagaraComponent->SetVariableVec3(Entry.Key, FVector(Entry.Value.R, Entry.Value.G, Entry.Value.B));
+		}
+		for (const auto& Entry : CueValues.FloatOverrides)
+			NiagaraComponent->SetVariableFloat(Entry.Key, Entry.Value);
 		static const FNiagaraVariableBase OpacityParameter(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.OpacityScale"));
 		const auto AuthoredOpacity = PinnedSystem->GetExposedParameters().GetParameterOptionalValue<float>(OpacityParameter);
 		if (AuthoredOpacity.IsSet())
@@ -627,6 +740,11 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	if (CueValues.bLooping && NiagaraComponent)
 	{
 		ActiveLoopingCues.Add(CueTag, NiagaraComponent);
+		if (CueValues.bFinishTrailInPlace)
+		{
+			AttachedTrailTags.AddTag(CueTag);
+			WatchTrailMotion();
+		}
 		if (CueValues.bDestroyImmediatelyOnStop)
 		{
 			ImmediateDestroyCueTags.AddTag(CueTag);
@@ -635,6 +753,84 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	if (NiagaraComponent && !CueValues.bLooping)
 	{
 		StartedCueTags.AddTag(CueTag);
+	}
+}
+
+namespace
+{
+	UStaticMeshComponent* MakeWorldBurst(AActor* Owner)
+	{
+		auto* Burst = NewObject<UStaticMeshComponent>(Owner, NAME_None, RF_Transient);
+		Burst->SetMobility(EComponentMobility::Movable);
+		Burst->SetCanEverAffectNavigation(false);
+		Burst->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Burst->SetGenerateOverlapEvents(false);
+		Burst->SetCastShadow(false);
+		Burst->SetAbsolute(true, true, true);
+		Burst->SetVisibility(false);
+		return Burst;
+	}
+}
+
+void UProject_JCombatPresentationComponent::ShowWorldBurst(const FProject_JCombatVFXCueDefinition& Cue)
+{
+	UStaticMesh* Mesh = Cue.WorldBurstMesh.Get();
+	if (!Mesh || !CanAcceptPresentation() || !FMath::IsFinite(Cue.BurstSeconds)) { return; }
+	FTransform Frame = GetOwner()->GetActorTransform();
+	FTransform Stroke = Cue.RelativeTransform;
+	if (Cue.SampledBladeLengthCm > 0.f)
+	{
+		const auto* Character = Cast<AProject_JBaseCharacter>(GetOwner());
+		if (!Character || !IsValid(Character->GetMesh())) { return; }
+		// Snapshot the displayed frame, including proxy smoothing. The sampled stroke
+		// owns its direction even when a remote montage or an LOD pose is late.
+		Frame = Character->GetMesh()->GetComponentTransform();
+		// A detached stroke keeps the authored contact envelope across cosmetic weapon skins.
+	}
+	int32 Slot = 0;
+	const auto Active = [this](int32 Index)
+	{
+		return IsValid(WorldBursts[Index]) && WorldBursts[Index]->IsRegistered();
+	};
+	if (Active(0) || Active(1))
+	{
+		const APawn* Pawn = Cast<APawn>(GetOwner());
+		if ((Pawn && Pawn->IsLocallyViewed()) || ProjectJCombatPresentationDebug::IsWithinLocalViewDistance(
+			GetWorld(), Frame.GetLocation(), 1500.f))
+		{
+			// Prefer an idle slot. With three overlapping swings replace the oldest.
+			Slot = !Active(0) ? 0 : (!Active(1) ? 1 : 1 - LatestWorldBurst);
+		}
+		else if (Active(1))
+		{
+			GetWorld()->GetTimerManager().ClearTimer(WorldBurstExpiry[1]);
+			HideWorldBurst(1);
+		}
+	}
+	LatestWorldBurst = Slot;
+	auto& WorldBurst = WorldBursts[Slot];
+	if (!IsValid(WorldBurst)) { WorldBurst = MakeWorldBurst(GetOwner()); }
+	const float Duration = FMath::Clamp(Cue.BurstSeconds, .05f, 1.f);
+	WorldBurst->SetStaticMesh(Mesh);
+	FTransform Released = Stroke * Frame;
+	if (Cue.SampledBladeLengthCm > 0.f && ProjectJCombatPresentationDebug::IsWithinLocalViewDistance(GetWorld(), Released.GetLocation(), 1500.f))
+		Released.AddToTranslation(FVector(0,0,ProjectJGroundPath::BladeClearance(*GetOwner(), *Mesh, Released)));
+	WorldBurst->SetWorldTransform(Released);
+	WorldBurst->SetCustomPrimitiveDataVector3(0, FVector(GetWorld()->GetTimeSeconds(), Duration, GetCueOpacityMultiplier(Cue.CueTag)));
+	WorldBurst->SetVisibility(true);
+	if (!WorldBurst->IsRegistered()) { WorldBurst->RegisterComponent(); }
+	GetWorld()->GetTimerManager().SetTimer(WorldBurstExpiry[Slot],
+		FTimerDelegate::CreateUObject(this, &ThisClass::HideWorldBurst, Slot), Duration, false);
+}
+
+void UProject_JCombatPresentationComponent::HideWorldBurst(int32 Slot)
+{
+	auto& WorldBurst = WorldBursts[Slot];
+	if (IsValid(WorldBurst))
+	{
+		WorldBurst->SetVisibility(false);
+		// Exclude the old world location from actor bounds after the player moves away.
+		WorldBurst->UnregisterComponent();
 	}
 }
 
@@ -666,14 +862,56 @@ void UProject_JCombatPresentationComponent::StopCue(const FGameplayTag CueTag)
 		if (bWasActiveLoop)
 		{
 			PublishRecoveryState();
-			MulticastPlayPresentationCue(Attack, CueTag, false, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState);
+			MulticastPlayPresentationCue(Attack, CueTag, false, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState, {});
 		}
 		return;
 	}
 	StopCueLocal(CueTag);
 }
 
-void UProject_JCombatPresentationComponent::StopCueLocal(const FGameplayTag CueTag)
+void UProject_JCombatPresentationComponent::WatchTrailMotion()
+{
+	if (TrailMotionHandle.IsValid()) { return; }
+	const auto* Character = Cast<AProject_JBaseCharacter>(GetOwner());
+	USceneComponent* Source = Character ? Character->GetMesh() : GetOwner()->GetRootComponent();
+	if (!IsValid(Source)) { return; }
+	TrailFrame = Source;
+	LastTrailFrame = Source->GetComponentTransform();
+	LastTrailUpdate = GetWorld()->GetTimeSeconds();
+	RapidTurnDegrees = 0.;
+	// Observe only the displayed frame during a live trail. Blade animation
+	// itself may rotate very fast and must not trip this guard.
+	TrailMotionHandle = Source->TransformUpdated.AddWeakLambda(this,
+		[this](USceneComponent* Updated, EUpdateTransformFlags, ETeleportType)
+		{
+			const FTransform Current = Updated->GetComponentTransform();
+			const double Now = GetWorld()->GetTimeSeconds();
+			const double Angle = FMath::RadiansToDegrees(Current.GetRotation().AngularDistance(LastTrailFrame.GetRotation()));
+			const bool bJump = FVector::DistSquared(Current.GetLocation(), LastTrailFrame.GetLocation()) > 10000.;
+			RapidTurnDegrees = FMath::Max(0., RapidTurnDegrees - 720. * FMath::Max(0., Now - LastTrailUpdate)) + Angle;
+			LastTrailUpdate = Now;
+			LastTrailFrame = Current;
+			if (!bJump && RapidTurnDegrees < 55.) { return; }
+			// Before child transforms propagate, finish the old line. Do not
+			// change replicated cues or melee state for a viewer-local correction.
+			const auto Previous = AttachedTrailTags;
+			const uint32 Instance = ActiveAttackInstance;
+			for (const FGameplayTag Tag : Previous)
+			{
+				if (Instance != ActiveAttackInstance) { break; }
+				StopCueLocal(Tag, bJump);
+			}
+		});
+}
+
+void UProject_JCombatPresentationComponent::UnwatchTrailMotion()
+{
+	if (TrailFrame.IsValid()) { TrailFrame->TransformUpdated.Remove(TrailMotionHandle); }
+	TrailFrame.Reset();
+	TrailMotionHandle.Reset();
+}
+
+void UProject_JCombatPresentationComponent::StopCueLocal(const FGameplayTag CueTag, bool bForceImmediate)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatVFX_StopCueLocal);
 	PendingLoopingCues.Remove(CueTag);
@@ -681,10 +919,13 @@ void UProject_JCombatPresentationComponent::StopCueLocal(const FGameplayTag CueT
 	if (TObjectPtr<UNiagaraComponent>* ActiveComponent = ActiveLoopingCues.Find(CueTag))
 	{
 		TStrongObjectPtr<UNiagaraComponent> Previous(ActiveComponent->Get());
-		const bool bImmediate = ImmediateDestroyCueTags.HasTagExact(CueTag);
+		const bool bImmediate = bForceImmediate || ImmediateDestroyCueTags.HasTagExact(CueTag);
+		const bool bTrail = AttachedTrailTags.HasTagExact(CueTag);
+		AttachedTrailTags.RemoveTag(CueTag);
+		if (bTrail && AttachedTrailTags.IsEmpty()) { UnwatchTrailMotion(); }
 		ActiveLoopingCues.Remove(CueTag);
 		ImmediateDestroyCueTags.RemoveTag(CueTag);
-		ProjectJCombatPresentationDebug::StopComponent(Previous.Get(), bImmediate);
+		ProjectJCombatPresentationDebug::StopComponent(Previous.Get(), bImmediate, bTrail);
 	}
 }
 
@@ -720,13 +961,39 @@ void UProject_JCombatPresentationComponent::GatherPresentationSets(FPresentation
 
 const FProject_JCombatVFXCueDefinition* UProject_JCombatPresentationComponent::ResolveCue(const FGameplayTag CueTag) const
 {
-	if (!ActiveAttackTag.IsValid()) { return nullptr; }
+	return ResolveCueForAttack(ActiveAttackTag, CueTag);
+}
+
+FProject_JCombatCueGroundContact UProject_JCombatPresentationComponent::ResolveCueGroundContact(
+	const FProject_JCombatVFXCueDefinition& Cue) const
+{
+	if (Cue.GroundPlacement != EProject_JCombatGroundPlacement::None && GetOwner())
+	{
+		if (auto* Hit = GetOwner()->FindComponentByClass<UProject_JCombatHitValidationComponent>())
+		{
+			const auto* Attack = Hit->GetActiveAttackDefinition();
+			if (Attack && Attack->AttackTag == ActiveAttackTag && Attack->GroundStrike.Placement == Cue.GroundPlacement)
+				return Hit->GetGroundContact();
+		}
+	}
+	if (Cue.GroundPlacement == EProject_JCombatGroundPlacement::LockedCameraCenter &&
+		ActiveAttackTag == AirHeavyAttackTag() && LockedAttackGround.State != FProject_JCombatCueGroundContact::Unset)
+	{
+		return LockedAttackGround;
+	}
+	return GetOwner() ? ResolveGroundContact(*GetOwner(), Cue) : FProject_JCombatCueGroundContact{};
+}
+
+const FProject_JCombatVFXCueDefinition* UProject_JCombatPresentationComponent::ResolveCueForAttack(
+	const FGameplayTag AttackTag, const FGameplayTag CueTag) const
+{
+	if (!AttackTag.IsValid()) { return nullptr; }
 	FPresentationSets Sets;
 	GatherPresentationSets(Sets);
 	const FProject_JCombatVFXCueDefinition* Resolved = nullptr;
 	for (const auto* Set : Sets)
 	{
-		if (const auto* Profile = Set->FindProfile(ActiveAttackTag))
+		if (const auto* Profile = Set->FindProfile(AttackTag))
 		{
 			if (const auto* Cue = Profile->FindCue(CueTag)) { Resolved = Cue; }
 		}
@@ -736,6 +1003,12 @@ const FProject_JCombatVFXCueDefinition* UProject_JCombatPresentationComponent::R
 
 uint32 UProject_JCombatPresentationComponent::ResetVisualAssetLeases()
 {
+	for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(WorldBursts); ++Slot)
+	{
+		if (GetWorld()) { GetWorld()->GetTimerManager().ClearTimer(WorldBurstExpiry[Slot]); }
+		if (IsValid(WorldBursts[Slot])) { WorldBursts[Slot]->DestroyComponent(); }
+		WorldBursts[Slot] = nullptr;
+	}
 	const uint32 Revision = ++VisualAssetRevision;
 	CancelReadyLoopApplications();
 	const auto Previous = MoveTemp(VisualAssetLeases);
@@ -749,7 +1022,7 @@ uint32 UProject_JCombatPresentationComponent::ResetVisualAssetLeases()
 	return Revision;
 }
 
-bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue)
+bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue, bool bExpectMesh)
 {
 	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || !Path.IsValid()) { return false; }
 	if (VisualAssetLeases.Contains(Path))
@@ -799,9 +1072,9 @@ bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectP
 		if (!CanAcceptPresentation() || VisualAssetRevision != Revision) { return false; }
 	}
 	TWeakObjectPtr<ThisClass> WeakThis(this);
-	const uint64 Token = Assets->Request(this, Path, [WeakThis, Path, Revision](UObject* Asset)
+	const uint64 Token = Assets->Request(this, Path, [WeakThis, Path, Revision, bExpectMesh](UObject* Asset)
 	{
-		if (auto* Self = WeakThis.Get()) { Self->OnVisualAssetReady(Path, Revision, Asset); }
+		if (auto* Self = WeakThis.Get()) { Self->OnVisualAssetReady(Path, Revision, Asset, bExpectMesh); }
 	});
 	// The shared subsystem delivers only from its bounded GT tick, never inline.
 	if (Token)
@@ -839,18 +1112,31 @@ void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 				if (!Cue.CueTag.IsValid() || SeenCues.HasTagExact(Cue.CueTag)) { continue; }
 				// A winning empty cue intentionally suppresses a lower set's payload.
 				SeenCues.AddTag(Cue.CueTag);
-				if (!Cue.NiagaraSystem.IsNull()) { EnsureVisualAsset(Cue.NiagaraSystem.ToSoftObjectPath()); }
+				if (!Cue.PayloadPath().IsNull()) { EnsureVisualAsset(Cue.PayloadPath(), false, Cue.NiagaraSystem.IsNull()); }
 			}
 		}
 	}
 }
 
-void UProject_JCombatPresentationComponent::OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset)
+void UProject_JCombatPresentationComponent::OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset, bool bExpectMesh)
 {
 	check(IsInGameThread());
 	if (!CanAcceptPresentation() || VisualAssetRevision != Revision || !VisualAssetLeases.Contains(Path)) { return; }
+	if (auto* Mesh = Cast<UStaticMesh>(Asset); bExpectMesh && IsValid(Mesh))
+	{
+		// Precache the shared material before the local player's short first swing.
+		auto& WorldBurst = WorldBursts[0];
+		const auto* Pawn = Cast<APawn>(GetOwner());
+		if (Pawn && Pawn->IsLocallyControlled() && !IsValid(WorldBurst))
+		{
+			WorldBurst = MakeWorldBurst(GetOwner());
+			WorldBurst->SetStaticMesh(Mesh);
+			WorldBurst->PrecachePSOs();
+		}
+		return;
+	}
 	TStrongObjectPtr<ThisClass> PinnedThis(this);
-	TStrongObjectPtr<UNiagaraSystem> PinnedSystem(Cast<UNiagaraSystem>(Asset));
+	TStrongObjectPtr<UNiagaraSystem> PinnedSystem(bExpectMesh ? nullptr : Cast<UNiagaraSystem>(Asset));
 	if (!PinnedSystem.IsValid())
 	{
 		uint64 Token = 0;
@@ -1017,7 +1303,8 @@ void UProject_JCombatPresentationComponent::OnRep_PresentationState(FProject_JRe
 
 void UProject_JCombatPresentationComponent::MulticastPlayPresentationCue_Implementation(
 	const FGameplayTag AttackTag, const FGameplayTag CueTag, const bool bStart, const int32 EventOrder, const uint32 AttackInstance,
-	const FProject_JReplicatedCombatPresentationState& RecoveryState)
+	const FProject_JReplicatedCombatPresentationState& RecoveryState,
+	const FProject_JCombatCueGroundContact& GroundContact)
 {
 	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || (GetOwner() && GetOwner()->HasAuthority()) ||
 		EventOrder <= LastAppliedPresentationEventOrder)
@@ -1049,7 +1336,7 @@ void UProject_JCombatPresentationComponent::MulticastPlayPresentationCue_Impleme
 			Weapon->SetActiveAttackPresentation(AttackTag);
 		}
 		if (const auto* Cue = ResolveCue(CueTag); Cue && Cue->bLooping) { LastAppliedRecoveryEventOrder = EventOrder; }
-		PlayCueLocal(CueTag);
+		PlayCueLocal(CueTag, false, &GroundContact);
 	}
 	else
 	{
@@ -1111,6 +1398,8 @@ void UProject_JCombatPresentationComponent::StopAllCues(bool bKeepWarnings)
 	PendingLoopingCues.Reset();
 	const auto Previous = MoveTemp(ActiveLoopingCues);
 	const auto PreviousImmediate = MoveTemp(ImmediateDestroyCueTags);
+	const auto PreviousTrails = MoveTemp(AttachedTrailTags);
+	UnwatchTrailMotion();
 	StartedCueTags.Reset();
 	// Niagara stop callbacks may reenter or collect garbage. Detach the whole
 	// previous generation and pin it before calling into the engine.
@@ -1121,7 +1410,10 @@ void UProject_JCombatPresentationComponent::StopAllCues(bool bKeepWarnings)
 	int32 Index = 0;
 	for (const auto& Pair : Previous)
 	{
-		ProjectJCombatPresentationDebug::StopComponent(Pins[Index++].Get(), PreviousImmediate.HasTagExact(Pair.Key));
+		const bool bTrail = PreviousTrails.HasTagExact(Pair.Key);
+		const bool bHardReset = bTrail && (bEndingPresentation || bKeepWarnings);
+		ProjectJCombatPresentationDebug::StopComponent(Pins[Index++].Get(),
+			bHardReset || PreviousImmediate.HasTagExact(Pair.Key), bTrail);
 	}
 }
 
@@ -1129,7 +1421,7 @@ uint64 UProject_JCombatPresentationComponent::BeginCueLease(FGameplayTag CueTag,
 {
 	if (!CanAcceptPresentation()) { return 0; }
 	const auto* Cue = ResolveCue(CueTag);
-	if (!ActiveAttackTag.IsValid() || !CueTag.IsValid() || ((!Cue || Cue->NiagaraSystem.IsNull()) && !bGameplayWarning)) { return 0; }
+	if (!ActiveAttackTag.IsValid() || !CueTag.IsValid() || ((!Cue || Cue->PayloadPath().IsNull()) && !bGameplayWarning)) { return 0; }
 	const uint64 Token = ++NextCueLeaseToken;
 	CueLeases.Add(Token, CueTag);
     if (bGameplayWarning) { WarningCueLeases.Add(Token); ActiveWarningCues.AddTag(CueTag); }

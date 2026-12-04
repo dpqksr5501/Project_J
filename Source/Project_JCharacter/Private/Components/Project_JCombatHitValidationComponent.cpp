@@ -1,6 +1,8 @@
 #include "Components/Project_JCombatHitValidationComponent.h"
 #include "Combat/Project_JMultiPartHitComponent.h"
+#include "Combat/Project_JGroundPath.h"
 #include "Animation/Project_JAnimNotifyState_MeleeHit.h"
+#include "Animation/Project_JAnimNotify_EffectContact.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifyQueue.h"
@@ -11,6 +13,7 @@
 #include "MoverDataModelTypes.h"
 #include "Components/SceneComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/Project_JCommandBudgetComponent.h"
 
 #include "AbilitySystemBlueprintLibrary.h"
@@ -186,13 +189,34 @@ void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag 
 	ActivePredictionKey = PredictionKey;
 	ActiveAttackNodeTag = AttackNodeTag;
 	ActiveAttackDefinition = AttackDefinition;
+	ActiveGroundPath.Reset();
+	ActiveGroundContact = {};
+	bGroundReleased = false;
+	ConsumedPulseMask = 0;
+	ConsumedEffectContacts = 0;
+	EffectReleaseFrame.Reset();
+	if (AttackDefinition && AttackDefinition->PulseRadiusCm > 0.f && GetOwner())
+	{
+		// Freeze the volume when the combo node opens, just as its world-space cue is released.
+		ActivePulseOrigin = GetOwner()->GetActorLocation() + GetOwner()->GetActorForwardVector().GetSafeNormal2D()
+			* FMath::Clamp(AttackDefinition->PulseForwardOffsetCm, 0.f, 240.f);
+	}
+	if (World && AttackDefinition && AttackDefinition->GroundStrike.Placement == EProject_JCombatGroundPlacement::LockedCameraCenter)
+	{
+		const double Age = World->GetTimeSeconds() - PendingGroundTime;
+		if (PendingGroundAttack.Get() == AttackDefinition && Age >= 0. && Age <= .45)
+			ActiveGroundContact = PendingGroundAim;
+		GetGroundContact();
+	}
+	PendingGroundAttack.Reset();
 	ProtectAttackPose();
 	HitWindowTokens.Reset();
 	bManualHitWindowOpen = false;
 	bHitWindowOpen = false;
 	bHasAuthoritativeTrace = false;
 	ServerHitActors.Reset();
-	BeginMeleePoseCapture();
+	if (!AttackDefinition || AttackDefinition->UsesWeaponSweep())
+		BeginMeleePoseCapture();
 }
 
 void UProject_JCombatHitValidationComponent::EndAttack()
@@ -211,6 +235,7 @@ void UProject_JCombatHitValidationComponent::EndAttack()
 	bNodeClockRetired = false;
 	ActiveAttackNodeTag = FGameplayTag();
 	ActiveAttackDefinition = nullptr;
+	ActiveGroundPath.Reset();
 	bHasAuthoritativeTrace = false;
 	ServerHitActors.Reset();
 	RestoreAttackPose();
@@ -220,6 +245,16 @@ void UProject_JCombatHitValidationComponent::ResetSpatialHistory()
 {
 	check(IsInGameThread());
 	++SpatialRevision;
+	ConsumedPulseMask = MAX_uint8;
+	ConsumedEffectContacts = MAX_uint8;
+	EffectReleaseFrame.Reset();
+	PendingGroundAttack.Reset();
+	if (ActiveAttackDefinition && !ActiveAttackDefinition->UsesWeaponSweep())
+	{
+		ActiveGroundPath.Reset();
+		bGroundReleased = true;
+		ActiveGroundContact.State = FProject_JCombatCueGroundContact::NoSurface;
+	}
 	// A discontinuity cannot keep the old source/target clock binding. Only a
 	// fresh BeginAttackNode opens a new visit; recording new geometry is not enough.
 	bClientNodeClockBound = false;
@@ -244,7 +279,12 @@ bool UProject_JCombatHitValidationComponent::CanUseDedicatedServerMontageOnlyPos
 		&& Cast<UProject_JBudgetedSkeletalMeshComponent>(Mesh) != nullptr
 		&& ActiveAttackDefinition != nullptr
 		&& ActiveAttackDefinition->MeleeTrajectory.bEnabled
-		&& ActiveAttackDefinition->GetMeleeTrajectoryFailure(Mesh->GetSkeletalMeshAsset()).IsEmpty();
+		&& ActiveAttackDefinition->GetMeleeTrajectoryFailure(Mesh->GetSkeletalMeshAsset()).IsEmpty()
+		&& ActiveAttackDefinition->Montage && !ActiveAttackDefinition->Montage->Notifies.ContainsByPredicate([this](const FAnimNotifyEvent& Event)
+		{
+			const auto* Contact = Cast<UProject_JAnimNotify_EffectContact>(Event.Notify.Get());
+			return Contact && !Contact->MeshSocket.IsNone() && Contact->Attack.Get() == ActiveAttackDefinition;
+		});
 }
 
 void UProject_JCombatHitValidationComponent::ProtectAttackPose()
@@ -728,7 +768,8 @@ void UProject_JCombatHitValidationComponent::ApplyHitWindowState(const bool bOpe
 
 void UProject_JCombatHitValidationComponent::SubmitPredictedHit(AActor* HitActor, const double ClientTimestamp, const FVector& TraceStart, const FVector& TraceEnd)
 {
-	if (!HitActor || !ActiveAttackNodeTag.IsValid() || !bHitWindowOpen || !HasValidAttackWeapon() || ActivePredictionKey == 0)
+	if ((ActiveAttackDefinition && !ActiveAttackDefinition->UsesWeaponSweep()) ||
+		!HitActor || !ActiveAttackNodeTag.IsValid() || !bHitWindowOpen || !HasValidAttackWeapon() || ActivePredictionKey == 0)
 	{
 		return;
 	}
@@ -759,10 +800,11 @@ bool UProject_JCombatHitValidationComponent::CanProcessAuthorityHit(AActor* HitA
 	check(IsInGameThread());
 	return GetOwner() && GetOwner()->HasAuthority() && IsValid(HitActor) && !HitActor->IsActorBeingDestroyed()
 		&& ActiveAttackNodeTag.IsValid() && bHitWindowOpen && bHasAuthoritativeTrace && HasValidAttackWeapon()
+		&& (!ActiveAttackDefinition || ActiveAttackDefinition->UsesWeaponSweep())
 		&& TargetLimit > 0 && ServerHitActors.Num() < TargetLimit && !ServerHitActors.Contains(HitActor);
 }
 
-bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActor, int32 TargetLimit)
+bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActor, int32 TargetLimit, const FHitResult* PhysicalHit)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_AuthorityHit);
 	if (!CanProcessAuthorityHit(HitActor, TargetLimit))
@@ -792,13 +834,20 @@ bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActo
 			*GetNameSafe(GetOwner()), *GetNameSafe(HitActor));
 		return false;
 	}
-	if (IsTargetObstructed(HitActor))
+	const auto* Parts = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>();
+	if (Parts && Parts->bRequirePartContact)
+	{
+		FName PartName;
+		if (!PhysicalHit || PhysicalHit->GetActor() != HitActor || !Parts->GetPhysicalContact(PhysicalHit->GetComponent(), PartName)
+			|| IsTargetObstructedFromLocation(HitActor, PhysicalHit->TraceStart, PhysicalHit->ImpactPoint)) return false;
+	}
+	else if (IsTargetObstructed(HitActor))
 	{
 		return false;
 	}
 
 	ServerHitActors.Add(HitActor);
-	return ApplyConfirmedHit(HitActor);
+	return ApplyConfirmedHit(HitActor, [] { return true; }, PhysicalHit);
 }
 
 void UProject_JCombatHitValidationComponent::ServerRequestSSRHit_Implementation(AActor* HitActor, double ClientTimestamp, FVector TraceStart, FVector TraceEnd, FGameplayTag AttackNodeTag, int32 RequestSequence, int32 PredictionKey)
@@ -946,7 +995,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 	}
 
 	bool bHitConfirmed = false;
-	const float TraceRadius = ActiveAttackDefinition ? FMath::Max(0.0f, ActiveAttackDefinition->HitSpec.TraceRadius) : 0.0f;
+	const float TraceRadius = ActiveAttackDefinition ? FMath::Max(0.0f, ActiveAttackDefinition->HitSpec.GetSweepRadius()) : 0.0f;
 
 	// One owning dispatch packet; the client hint never chooses or supplies these pieces.
 	if (!bFoundPacket || !Packet.bHitWindowOpen)
@@ -976,7 +1025,9 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 		return;
 	}
 	if (!IsCurrent()) return;
-	if (const UProject_JMultiPartHitComponent* MultiPart = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>())
+	const UProject_JMultiPartHitComponent* MultiPart = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>();
+	FHitResult PartHit;
+	if (MultiPart)
 	{
 		for (const auto& Segment : Packet.Segments)
 		{
@@ -985,10 +1036,15 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 			FVector PartCenter = FVector::ZeroVector;
 			if (MultiPart->VerifyRewoundSegmentHit(ClientTimestamp, Segment.TraceStart, Segment.TraceEnd, TraceRadius, HitPartName, PartMult, PartCenter) &&
 				!IsTargetObstructedFromLocation(HitActor, Segment.TraceStart, PartCenter))
-			{ bHitConfirmed = true; break; }
+			{
+				bHitConfirmed = true;
+				PartHit = FHitResult(HitActor, nullptr, FMath::ClosestPointOnSegment(PartCenter, Segment.TraceStart, Segment.TraceEnd), FVector::ZeroVector);
+				PartHit.BoneName = HitPartName;
+				break;
+			}
 		}
 	}
-	if (!bHitConfirmed)
+	if (!bHitConfirmed && !(MultiPart && MultiPart->bRequirePartContact))
 	{
 		if (UProject_JServerSideRewindComponent* SSRComp = HitActor->FindComponentByClass<UProject_JServerSideRewindComponent>())
 		{
@@ -1031,7 +1087,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 
 	ServerHitActors.Add(HitActor);
 	if (!IsCurrent()) return;
-	const bool bSpecSubmitted = ApplyConfirmedHit(HitActor, IsCurrent);
+	const bool bSpecSubmitted = ApplyConfirmedHit(HitActor, IsCurrent, PartHit.BoneName.IsNone() ? nullptr : &PartHit);
 	// Application delegates may retire/collect actors. Log only call-local values.
 	UE_LOG(LogProjectJCombatHitValidation, Verbose, TEXT("SSR decision=%s Reason=%s Sequence=%d PredictionKey=%d Query=%.17g SourceQuery=%.17g Selected=%.17g ActiveStart=%.17g ClientStart=%.17g NodeVisit=%d"),
 		bSpecSubmitted ? TEXT("Accepted") : TEXT("Rejected"), bSpecSubmitted ? TEXT("SpecSubmitted") : TEXT("SpecUnavailable"), RequestSequence, PredictionKey,
@@ -1040,7 +1096,8 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 
 EProject_JCombatHitValidationFailure UProject_JCombatHitValidationComponent::ValidateActiveAttack(const FProject_JCombatHitRequest& Request, bool bCheckLiveTraceLOS)
 {
-	if (!ActiveAttackNodeTag.IsValid() || !HasValidAttackWeapon())
+	if (!ActiveAttackNodeTag.IsValid() || !HasValidAttackWeapon() ||
+		(ActiveAttackDefinition && !ActiveAttackDefinition->UsesWeaponSweep()))
 	{
 		return EProject_JCombatHitValidationFailure::NoActiveAttack;
 	}
@@ -1067,7 +1124,7 @@ EProject_JCombatHitValidationFailure UProject_JCombatHitValidationComponent::Val
 		? 2.0f * ActiveAttackDefinition->HitSpec.CanonicalBladeTipOffset.Size() : 0.0f;
 	if (ActiveAttackDefinition &&
 		FVector::DistSquared(Request.TraceStart, Request.TraceEnd) > FMath::Square(FMath::Max(0.0f,
-			ActiveAttackDefinition->HitSpec.TraceDistance + TipRotationAllowance + ActiveAttackDefinition->HitSpec.TraceRadius)))
+			ActiveAttackDefinition->HitSpec.TraceDistance + TipRotationAllowance + ActiveAttackDefinition->HitSpec.SlashReachCm + ActiveAttackDefinition->HitSpec.GetSweepRadius())))
 	{
 		return EProject_JCombatHitValidationFailure::TraceTooLong;
 	}
@@ -1159,18 +1216,18 @@ bool UProject_JCombatHitValidationComponent::IsTargetObstructedFromLocation(cons
 	return true;
 }
 
-bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor)
+bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit)
 {
-	return ApplyConfirmedHit(HitActor, [] { return true; });
+	return ApplyHitEffect(HitActor, ActiveAttackDefinition ? ActiveAttackDefinition->DamageEffect : nullptr, IsCurrent, PhysicalHit);
 }
 
-bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent)
+bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TSubclassOf<UGameplayEffect> DamageEffect,
+	TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ApplyEffect);
 	if (!IsCurrent()) return false;
 	TStrongObjectPtr<UAbilitySystemComponent> OwnerASC(ResolveOwnerAbilitySystemComponent());
 	if (!IsCurrent()) return false;
-	const TSubclassOf<UGameplayEffect> DamageEffect = ActiveAttackDefinition ? ActiveAttackDefinition->DamageEffect : nullptr;
 	if (!HitActor || !DamageEffect || !IsValid(OwnerASC.Get()))
 	{
 		return false;
@@ -1185,6 +1242,7 @@ bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor,
 	FGameplayEffectContextHandle EffectContext = OwnerASC->MakeEffectContext();
 	if (!IsCurrent()) return false;
 	EffectContext.AddInstigator(GetOwner(), GetOwner());
+	if (PhysicalHit) EffectContext.AddHitResult(*PhysicalHit);
 	const FGameplayEffectSpecHandle SpecHandle = OwnerASC->MakeOutgoingSpec(DamageEffect, 1.0f, EffectContext);
 	if (SpecHandle.IsValid() && IsCurrent())
 	{
@@ -1445,8 +1503,9 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 	const TArray<AActor*>& CandidateTargets,
 	TArray<AActor*>& OutHitActors,
 	TArray<float>& OutDamageMultipliers,
-	double QueryTimeSeconds) const
+	double QueryTimeSeconds, TArray<FVector>* OutBodyContacts) const
 {
+	if (OutBodyContacts) OutBodyContacts->Reset();
 	OutHitActors.Reset();
 	OutDamageMultipliers.Reset();
 	const AActor* Owner = GetOwner();
@@ -1473,6 +1532,11 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 		float Multiplier = 1.0f;
 		FVector CheckLocation = Target->GetActorLocation();
 		bool bMatched = false;
+		bool bVisibilityTested = false;
+		const auto Visible = [&](const FVector& Point)
+		{
+			return !Spec.bRequireLineOfSight || !IsTargetObstructedFromLocation(Target, Spec.Origin, Point);
+		};
 
 		if (Spec.Kind == EProject_JHitQueryKind::MultiPartBoss)
 		{
@@ -1486,6 +1550,25 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 					HitPartName, Multiplier, CheckLocation);
 			}
 		}
+		else if (const auto* Parts = Target->FindComponentByClass<UProject_JMultiPartHitComponent>();
+			Parts && Parts->bRequirePartContact)
+		{
+			// A covered head cannot veto an exposed wing or tail in the same burst.
+			bMatched = Parts->MatchArea(Spec, CheckLocation, Visible);
+			bVisibilityTested = true;
+		}
+		else if (const auto* Body = Cast<UCapsuleComponent>(Target->GetRootComponent());
+			Spec.bTestBodyVolume && Body && FMath::Abs(Body->GetUpVector().Z) > .999 &&
+			(Spec.Kind == EProject_JHitQueryKind::AoECircle || Spec.Kind == EProject_JHitQueryKind::AoERectangle))
+		{
+			// Ground strikes and pulse volumes touch the actual upright body, including rounded ends.
+			const double Radius = Body->GetScaledCapsuleRadius();
+			const double HalfAxis = Body->GetScaledCapsuleHalfHeight_WithoutHemisphere();
+			FVector Axis = Body->GetComponentLocation();
+			Axis.Z += FMath::Clamp(Spec.Origin.Z-Axis.Z, -HalfAxis, HalfAxis);
+			bMatched = Body->IsQueryCollisionEnabled() && Project_J::Combat::ClosestAreaPoint(Spec, Axis, CheckLocation)
+				&& FVector::DistSquared(CheckLocation, Axis) <= FMath::Square(Radius);
+		}
 		else
 		{
 			bMatched = Project_J::Combat::IsPointInsideAoESpec(Spec, CheckLocation, FMath::Clamp(Spec.TargetPaddingCm, 0.0f, 100.0f));
@@ -1495,7 +1578,7 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 		{
 			continue;
 		}
-		if (Spec.bRequireLineOfSight && IsTargetObstructedFromLocation(Target, Spec.Origin, CheckLocation))
+		if (!bVisibilityTested && !Visible(CheckLocation))
 		{
 			continue;
 		}
@@ -1503,6 +1586,7 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 		SeenTargets.Add(Target);
 		OutHitActors.Add(Target);
 		OutDamageMultipliers.Add(Multiplier);
+		if (OutBodyContacts) OutBodyContacts->Add(CheckLocation);
 	}
 	return OutHitActors.Num();
 }

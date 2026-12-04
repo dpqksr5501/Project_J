@@ -3,9 +3,12 @@
 #include "CoreMinimal.h"
 #include "Combat/Project_JCombatHitValidation.h"
 #include "Combat/Project_JCombatQueryTypes.h"
+#include "Combat/Project_JGroundStrikeTypes.h"
 #include "Project_JCCResistanceComponent.h"
 #include "Components/ActorComponent.h"
 #include "Project_JCombatHitValidationComponent.generated.h"
+
+namespace ProjectJGroundPath { struct FSurfacePath; }
 
 class UAbilitySystemComponent;
 class UProject_JAttackDefinition;
@@ -64,6 +67,13 @@ public:
 	/** Called by the authoritative/predicted melee ability when a new combo node starts. */
 	void BeginAttackNode(FGameplayTag AttackNodeTag, UProject_JAttackDefinition* AttackDefinition, int32 PredictionKey = 0);
 	void EndAttack();
+	void CaptureGroundAim(const UProject_JAttackDefinition& Attack);
+	FProject_JCombatCueGroundContact GetGroundContact();
+	const ProjectJGroundPath::FSurfacePath* GetGroundPath();
+	void ReleaseGroundStrike();
+	void ReleaseStrikePulse(uint8 Index);
+	void ReleaseEffectContact(const class UProject_JAnimNotify_EffectContact& Contact, USkeletalMeshComponent& Mesh);
+
 	/** Retire pre-teleport geometry while preserving attack identity, windows and duplicate suppression. */
 	void ResetSpatialHistory();
 	uint64 GetSpatialRevision() const { return SpatialRevision; }
@@ -119,7 +129,7 @@ public:
 	/** Cheap GT admission only; final authority/geometry checks remain in ProcessAuthorityHit. No callbacks. */
 	bool CanProcessAuthorityHit(AActor* HitActor, int32 TargetLimit = MAX_int32) const;
 	/** Authority/AI path. A finite limit uses the existing per-attack dedup set, reserving a slot before effect callbacks. */
-	bool ProcessAuthorityHit(AActor* HitActor, int32 TargetLimit = MAX_int32);
+	bool ProcessAuthorityHit(AActor* HitActor, int32 TargetLimit = MAX_int32, const FHitResult* PhysicalHit = nullptr);
 
 	FGameplayTag GetActiveAttackNodeTag() const { return ActiveAttackNodeTag; }
 	const UProject_JAttackDefinition* GetActiveAttackDefinition() const { return ActiveAttackDefinition.Get(); }
@@ -151,7 +161,7 @@ public:
 		const TArray<AActor*>& CandidateTargets,
 		TArray<AActor*>& OutHitActors,
 		TArray<float>& OutDamageMultipliers,
-		double QueryTimeSeconds = -1.0) const;
+		double QueryTimeSeconds = -1.0, TArray<FVector>* OutBodyContacts = nullptr) const;
 
 	/** Routes CC duration and boss stagger through target's UProject_JCCResistanceComponent (BP04). */
 	float ApplyValidatedCC(AActor* Target, EProject_JCCCategory Category, float BaseDurationSeconds, float BossStaggerDamage = 0.0f) const;
@@ -161,6 +171,21 @@ protected:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 
 private:
+	bool ApplyHitEffect(AActor* Target, TSubclassOf<class UGameplayEffect> DamageEffect, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit);
+	struct FReleasedGroundStrike;
+	void AdvanceGroundStrike(TSharedRef<FReleasedGroundStrike> Strike);
+	TSharedPtr<ProjectJGroundPath::FSurfacePath> ActiveGroundPath;
+	FProject_JCombatCueGroundContact ActiveGroundContact;
+	FProject_JCombatCueGroundContact PendingGroundAim;
+	TWeakObjectPtr<const UProject_JAttackDefinition> PendingGroundAttack;
+	double PendingGroundTime = -1.;
+	bool bGroundReleased = false;
+	uint8 ConsumedPulseMask = 0;
+	uint8 ConsumedEffectContacts = 0;
+	TOptional<FTransform> EffectReleaseFrame;
+	FVector ActivePulseOrigin = FVector::ZeroVector;
+	void ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent, TSubclassOf<UGameplayEffect> Damage,
+		TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent);
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	double HitWindowTelemetryAt = -1.;
 #endif
@@ -232,8 +257,7 @@ private:
 		const FProject_JCombatHitRequest& Request, double& OutTimestamp) const;
 	bool bRequiresWeapon = false;
 	UAbilitySystemComponent* ResolveOwnerAbilitySystemComponent() const;
-	bool ApplyConfirmedHit(AActor* HitActor);
-	bool ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent);
+	bool ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit);
 	EProject_JCombatHitValidationFailure ValidateActiveAttack(const FProject_JCombatHitRequest& Request, bool bCheckLiveTraceLOS = true);
 	bool IsTargetObstructed(const AActor* HitActor) const;
 

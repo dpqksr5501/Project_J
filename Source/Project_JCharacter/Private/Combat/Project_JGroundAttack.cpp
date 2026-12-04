@@ -4,12 +4,13 @@
 #include "AbilitySystemGlobals.h"
 #include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JCombatQueryTypes.h"
+#include "Combat/Project_JAreaContacts.h"
 #include "Components/Project_JCombatHitValidationComponent.h"
 #include "Components/Project_JGameplayWarningMarkerComponent.h"
 #include "Components/SceneComponent.h"
-#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
@@ -248,36 +249,25 @@ void UProject_JGameplayAbility_GroundAttack::Resolve()
 	Query.Origin = HitOrigin;
 	Query.OuterRadius = RadiusCm;
 	Query.TargetPaddingCm = 0.0f;
+	const auto* Caster = Cast<APawn>(Source);
+	Query.bTestBodyVolume = Caster && Caster->IsPlayerControlled();
 	Query.MaxTargets = MaxTargets;
-	TArray<FOverlapResult> Overlaps;
-	World->OverlapMultiByObjectType(Overlaps, HitOrigin, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeBox(FVector(RadiusCm, RadiusCm, Project_J::Combat::GetCircleHalfHeight(RadiusCm))),
-		FCollisionQueryParams(SCENE_QUERY_STAT(ProjectJGroundAttack), false, Source));
-	TArray<AActor*> Candidates;
-	for (const FOverlapResult& Overlap : Overlaps)
-	{
-		if (auto* Candidate = Overlap.GetActor()) Candidates.AddUnique(Candidate);
-	}
-	Candidates.Sort([&](const AActor& A, const AActor& B)
-	{
-		const double ADistance = FVector::DistSquared(A.GetActorLocation(), HitOrigin);
-		const double BDistance = FVector::DistSquared(B.GetActorLocation(), HitOrigin);
-		return ADistance == BDistance ? A.GetUniqueID() < B.GetUniqueID() : ADistance < BDistance;
-	});
 	TArray<AActor*> Targets;
-	TArray<float> Multipliers;
-	Hit->ServerExecuteHitQuery(Query, Candidates, Targets, Multipliers, -1.0);
+	TArray<FVector> Contacts;
+	const FVector Extent(RadiusCm, RadiusCm, Project_J::Combat::GetCircleHalfHeight(RadiusCm));
+	const int32 Candidates = Project_J::Combat::CollectAreaContacts(*Hit, Query, Extent, Targets, Contacts);
 	UE_LOG(LogProjectJGroundAttack, Verbose, TEXT("pulse caster=%s origin=%s caster_location=%s facing=%s candidates=%d targets=%d"),
 		*GetNameSafe(Source), *HitOrigin.ToCompactString(), *Source->GetActorLocation().ToCompactString(),
-		*Source->GetActorForwardVector().ToCompactString(), Candidates.Num(), Targets.Num());
-	for (auto* Target : Targets)
+		*Source->GetActorForwardVector().ToCompactString(), Candidates, Targets.Num());
+	for (int32 Index = 0; Index < Targets.Num(); ++Index)
 	{
 		if (!IsCurrent()) break;
+		auto* Target = Targets[Index];
 		auto* TargetASC = IsValid(Target) ? UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Target) : nullptr;
-		if (!TargetASC || TargetASC->GetAvatarActor() != Target
-			|| !Project_J::Combat::IsPointInsideAoESpec(Query, Target->GetActorLocation())
-			|| !Project_J::Combat::CanAffectCombatTarget(Source, Target, TargetASC)) continue;
-		const auto Context = ASC->MakeEffectContext();
+		if (!TargetASC || TargetASC->GetAvatarActor() != Target) continue;
+		if (!Project_J::Combat::CanAffectCombatTarget(Source, Target, TargetASC)) continue;
+		auto Context = ASC->MakeEffectContext();
+		Context.AddHitResult(FHitResult(Target, nullptr, Contacts[Index], FVector::UpVector));
 		const auto Spec = ASC->MakeOutgoingSpec(ActiveAttack->DamageEffect, GetAbilityLevel(), Context);
 		if (Spec.IsValid()) ASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
 	}
@@ -285,6 +275,7 @@ void UProject_JGameplayAbility_GroundAttack::Resolve()
 	{
 		FGameplayCueParameters Cue;
 		Cue.Location = HitOrigin;
+		Cue.Normal = Warning->GetActorUpVector();
 		Cue.Instigator = Source;
 		ASC->ExecuteGameplayCue(ImpactCue, Cue);
 	}

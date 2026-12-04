@@ -14,6 +14,8 @@ class APlayerController;
 class UInputAction;
 class UProject_JAttackDefinition;
 class UPhysicsAsset;
+class UNiagaraSystem;
+class UStaticMesh;
 
 /** Bounded authoring operations used by reviewed asset migrations. */
 UCLASS()
@@ -21,6 +23,14 @@ class PROJECT_JCHARACTEREDITOR_API UProject_JAssetMigrationLibrary : public UBlu
 {
     GENERATED_BODY()
 public:
+    /** Bake the lower edge of each third of an imported blade accent as cooked mesh sockets. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Combat")
+    static bool BakeBladeFloorSockets(UStaticMesh* Mesh);
+
+    /** Configure a project-owned, duplicated Niagara system to keep spawned particles in attachment space. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Niagara")
+    static bool ConfigureLocalSpaceNiagara(UNiagaraSystem* System);
+
     /** Retire body setups with no collision shapes and repair their asset indices. Never saves. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Physics")
     static int32 RemoveEmptyPhysicsAssetBodies(UPhysicsAsset* Asset);
@@ -86,6 +96,14 @@ public:
      */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Migration")
     static FString CreateNPCMoverUnarmed(UAnimBlueprint* Template, const FString& DestinationPackage, bool bExecute=false, bool bSave=false);
+
+    /** Populate a fresh hunt graph with looping idle/walk and a combat montage slot. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
+    static bool BuildHuntLocomotion(UAnimBlueprint* Blueprint, UAnimSequence* Idle, UAnimSequence* Walk, bool bMountainDragonIK = false);
+
+    /** Build a box brush and navigation for an authored bounds actor in an editor level. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Navigation")
+    static bool BuildHuntNavigation(class ANavMeshBoundsVolume* Bounds, FVector Size);
     /** Initialize a persistent skeleton for identical imported reference rigs; refuse unrelated assignments. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Migration")
     static USkeleton* CreateSharedSkeleton(const TArray<USkeletalMesh*>& Meshes, const FString& PackageName);

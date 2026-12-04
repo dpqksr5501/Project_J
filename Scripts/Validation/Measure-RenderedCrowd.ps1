@@ -137,7 +137,7 @@ if ($NPCCombatCount -gt 0) {
   'Content/DataAssetSets/NPC/DA_NPC_PrototypeCleaveActivation.uasset','Content/DataAssetSets/AttackDefinition/NPC/DA_Attack_NPC_PrototypeCleave.uasset',
   'Content/GAs/GA_NPC_PrototypeCleave.uasset')
 }
-if($MixedFXResources){$files+=@('Content/Effects/ProjectJ/Combat/NS_CombatTrail.uasset','Content/Effects/ProjectJ/Combat/NET_CombatTrail.uasset')}
+if($MixedFXResources){$files+=@('Content/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.uasset','Content/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.uasset')}
 if($NPCAuthoredPath){$files+=@('Content/DataAssetSets/AttackDefinition/NPC/DA_Attack_NPC_PrototypeCleave_Canonical.uasset','Content/DataAssetSets/NPC/DA_NPC_PrototypeCleaveCanonicalActivation.uasset')}
 $files=@($files|Sort-Object -Unique)
 $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath "$root/$_").Hash}})

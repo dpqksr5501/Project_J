@@ -18,3 +18,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Root Motion")
 	bool bAirborneOnly = false;
 };
+
+/** One small, authored rise during an airborne montage. */
+UCLASS()
+class PROJECT_JCORE_API UProject_JMontageAirLift : public UAnimMetaData
+{
+	GENERATED_BODY()
+
+public:
+	UPROPERTY(EditAnywhere, Category = "Air Lift", meta = (ClampMin = "0.0", Units = "s"))
+	float LiftTime = 0.f;
+
+	/** Extra apex height with ordinary falling gravity. */
+	UPROPERTY(EditAnywhere, Category = "Air Lift", meta = (ClampMin = "0.0", ClampMax = "25.0", Units = "cm"))
+	float ExtraHeightCm = 0.f;
+};

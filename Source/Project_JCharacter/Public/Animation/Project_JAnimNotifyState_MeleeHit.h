@@ -26,6 +26,7 @@ public:
 	FVector ResolveTraceLocation(USkeletalMeshComponent* MeshComp, const UProject_JAttackDefinition* AttackDefinition) const;
 
 protected:
+	virtual void AdjustLiveSweep(USkeletalMeshComponent& Mesh, FVector& Start, FVector& End) const {}
 	friend class FProjectJCanonicalMeleeTraceTest;
 	friend class FProjectJCanonicalBladeTrajectoryTest;
 	friend class FProjectJSpatialDiscontinuityTraceTest;

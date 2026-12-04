@@ -10,6 +10,8 @@ struct PROJECT_JCORE_API FProject_JMoverInputs : public FMoverDataStructBase
  bool bStrafe=false;
  bool bSprint=false;
  bool bWalk=false;
+ // Filled on the simulation's working copy by the local/server policy. Never transported.
+ bool bLockGroundLocomotion=false;
  // GASP enum order: Forward, Backward, LeftForward, LeftBackward, RightForward, RightBackward.
  uint8 MovementDirection=0;
  float RotationOffset=0.f;
@@ -20,7 +22,7 @@ struct PROJECT_JCORE_API FProject_JMoverInputs : public FMoverDataStructBase
  virtual bool NetSerialize(FArchive& Ar,UPackageMap*,bool& bSuccess) override
  {
   uint8 Flags=uint8(bStrafe)|(uint8(bSprint)<<1)|(uint8(bWalk)<<2);Ar.SerializeBits(&Flags,3);
-  if(Ar.IsLoading()){bStrafe=(Flags&1)!=0;bSprint=(Flags&2)!=0;bWalk=(Flags&4)!=0;}
+  if(Ar.IsLoading()){bStrafe=(Flags&1)!=0;bSprint=(Flags&2)!=0;bWalk=(Flags&4)!=0;bLockGroundLocomotion=false;}
   Ar.SerializeBits(&MovementDirection,3);Ar<<RotationOffset;Ar<<ControlRotationRate;
   Ar.SerializeIntPacked(JumpRequestId);
   bSuccess=!Ar.IsError() && MovementDirection<6 && FMath::IsFinite(RotationOffset) && FMath::IsFinite(ControlRotationRate);

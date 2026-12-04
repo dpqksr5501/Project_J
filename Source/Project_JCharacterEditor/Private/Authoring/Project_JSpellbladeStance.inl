@@ -2312,9 +2312,10 @@ bool PrepareCastLayer(bool bApply)
 	}
 	auto* AimCache = Cast<UAnimGraphNode_SaveCachedPose>(Owner(Peer(AimOutput)));
 	if (!AimCache) { return false; }
+	UAnimGraphNode_LayeredBoneBlend* CastMask = nullptr;
 	const auto Verify = [&]()
 	{
-		const auto* SlotOutput = CastSlot ? Owner(Peer(CastSlot->FindPin(TEXT("Pose")))) : nullptr;
+		auto* SlotOutput = CastSlot ? Owner(Peer(ProjectJ::UAFPresentation::GetMontageSlotOutput(*CastSlot))) : nullptr;
 		const auto* CachedCast = Cast<UAnimGraphNode_SaveCachedPose>(SlotOutput);
 		auto* Layer = Cast<UAnimGraphNode_LayeredBoneBlend>(SlotOutput);
 		if (CachedCast)
@@ -2331,7 +2332,8 @@ bool PrepareCastLayer(bool bApply)
 			}
 		}
 		if (!Layer || !Layer->Node.bMeshSpaceRotationBlend || !Layer->Node.bRootSpaceRotationBlend
-			|| Layer->Node.LayerSetup.Num() != 1 || Layer->Node.LayerSetup[0].BranchFilters.Num() != 1) { return false; }
+			|| Layer->Node.LayerSetup.Num() != 1 || Layer->Node.LayerSetup[0].BranchFilters.IsEmpty()) { return false; }
+		CastMask = Layer;
 		const auto& Filter = Layer->Node.LayerSetup[0].BranchFilters[0];
 		const auto* Base = Cast<UAnimGraphNode_UseCachedPose>(Owner(Peer(Layer->FindPin(TEXT("BasePose")))));
 		const auto* SlotSource = Cast<UAnimGraphNode_UseCachedPose>(Owner(Peer(CastSlot->FindPin(TEXT("Source")))));
@@ -2348,7 +2350,18 @@ bool PrepareCastLayer(bool bApply)
 	if (CastSlot || !bApply)
 	{
 		if (!Verify()) { return false; }
-		UE_LOG(LogTemp, Display, TEXT("SpellbladeCastLayerVerified %s root-space spine_01:5 after AimOffset"), *CastSlotName.ToString());
+		auto& Filters = CastMask->Node.LayerSetup[0].BranchFilters;
+		if (Filters.Num() == 1 && bApply)
+		{
+			Blueprint->Modify();
+			CastMask->Modify();
+			Filters.Add({TEXT("neck_01"), -1});
+			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+			FKismetEditorUtilities::CompileBlueprint(Blueprint);
+			if (Blueprint->Status == BS_Error || !Save(Blueprint)) return false;
+		}
+		if (Filters.Num() != 2 || Filters[1].BoneName != TEXT("neck_01") || Filters[1].BlendDepth != -1) return false;
+		UE_LOG(LogTemp, Display, TEXT("SpellbladeCastLayerVerified %s with locomotion gaze"), *CastSlotName.ToString());
 		return true;
 	}
 
@@ -2395,7 +2408,7 @@ bool PrepareCastLayer(bool bApply)
 	auto* Layer = LayerCreator.CreateNode();
 	Layer->Node.bMeshSpaceRotationBlend = true;
 	Layer->Node.bRootSpaceRotationBlend = true;
-	Layer->Node.LayerSetup[0].BranchFilters = {{TEXT("spine_01"), 5}};
+	Layer->Node.LayerSetup[0].BranchFilters = {{TEXT("spine_01"), 5}, {TEXT("neck_01"), -1}};
 	Layer->NodePosX = X - 10;
 	Layer->NodePosY = Y;
 	LayerCreator.Finalize();
@@ -2464,11 +2477,11 @@ bool PrepareActionHandoffGraph(bool bApply)
 	}
 	if (!bApply) { return false; }
 
-	auto* FullOutput = Full->FindPin(TEXT("Pose"));
+	auto* FullOutput = ProjectJ::UAFPresentation::GetMontageSlotOutput(*Full);
 	auto* FullInput = Full->FindPin(TEXT("Source"));
 	auto* FullDestination = Peer(FullOutput);
 	auto* Locomotion = Peer(FullInput);
-	auto* CastOutput = CastSlot->FindPin(TEXT("Pose"));
+	auto* CastOutput = ProjectJ::UAFPresentation::GetMontageSlotOutput(*CastSlot);
 	auto* CastUpperInput = Peer(CastOutput);
 	auto* CastUpper = Cast<UAnimGraphNode_LayeredBoneBlend>(Owner(CastUpperInput));
 	auto* CastUpperOutput = CastUpper ? CastUpper->FindPin(TEXT("Pose")) : nullptr;
@@ -2770,6 +2783,253 @@ bool ShapeCastGaze(UAnimSequence& Clip, USkeletalMesh& Body)
 		&& SetTrack(Clip, Head, HeadKeys);
 }
 
+static const FName WeaponArmsSlot(TEXT("WeaponArms"));
+
+// Offline contact fit for SKM_Manny_Simple and the equipped DGS sword.
+// Grip offsets and closest approaches come from Measure-WeaponActionsPIE.
+bool FitGreatswordTransfer(UAnimMontage& Montage, bool bDraw, bool bApply, TArray<UObject*>& Dirty)
+{
+	const FString Path=TEXT("/Game/Anim_Assets/Great_Sword/Animations/Sword/");
+	const FString Name=bDraw ? TEXT("AS_DGS_GetSword") : TEXT("AS_DGS_PutSword");
+	const FString Destination=Path+TEXT("Montage/")+Name+TEXT("_Contact");
+	const float Transfer=bDraw ? .343f : .76f;
+	auto* Original=Asset<UAnimSequence>(Path+Name);
+	auto* Body=Asset<USkeletalMesh>(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"));
+	auto& Segments=Montage.SlotAnimTracks[0].AnimTrack.AnimSegments;
+	if (!Original || !Body || Segments.Num()!=1 || Segments[0].AnimPlayRate<=0.f) { return false; }
+	auto& Segment=Segments[0];
+	FAnimNotifyEvent* Switch=nullptr;
+	for (auto& Event:Montage.Notifies)
+	{
+		if (!Cast<UProject_JAnimNotify_WeaponPresentation>(Event.Notify)) { continue; }
+		if (Switch) { return false; }
+		Switch=&Event;
+	}
+	if (!Switch) { return false; }
+	if (Segment.GetAnimReference() && Segment.GetAnimReference()->GetOutermost()->GetName()==Destination)
+	{
+		return FMath::IsNearlyEqual(Switch->GetTime(),Transfer,.001f);
+	}
+	if (!bApply || Segment.GetAnimReference()!=Original || !Original->GetDataModel()) { return false; }
+	const int32 Count=Original->GetDataModel()->GetNumberOfKeys();
+	if (Count<2 || Transfer>=Montage.GetPlayLength()) { return false; }
+	const FName Bones[]={TEXT("upperarm_r"),TEXT("lowerarm_r"),TEXT("hand_r")};
+	const FVector BackGrip(48.039,-3.552,41.190),HandGrip(-6.378,2.859,1.616);
+	FAnimPoseEvaluationOptions Eval;
+	Eval.OptionalSkeletalMesh=Body;
+	Eval.bShouldRetarget=false;
+	TArray<FTransform> Keys[3];
+	int32 FittedKeys=0;
+	for (int32 K=0; K<Count; ++K)
+	{
+		FAnimPose Pose;
+		UAnimPoseExtensions::GetAnimPoseAtFrame(Original,K,Eval,Pose);
+		if (!Pose.IsValid()) { return false; }
+		for (int32 I=0; I<3; ++I) { Keys[I].Add(UAnimPoseExtensions::GetBonePose(Pose,Bones[I],EAnimPoseSpaces::Local)); }
+		const double T=Segment.StartPos+(Original->GetPlayLength()*K/(Count-1)-Segment.AnimStartTime)/Segment.AnimPlayRate;
+		const double W=1.-FMath::SmoothStep(.045,.215,FMath::Abs(T-Transfer));
+		if (W<=0.) { continue; }
+		const auto World=[&](FName Bone) { return UAnimPoseExtensions::GetBonePose(Pose,Bone,EAnimPoseSpaces::World); };
+		const FTransform Shoulder=World(Bones[0]),Elbow=World(Bones[1]),Hand=World(Bones[2]);
+		FTransform Wrist=Hand,Upper,Forearm;
+		Wrist.AddToTranslation(W*(World(TEXT("spine_05")).TransformPosition(BackGrip)-Hand.TransformPosition(HandGrip)));
+		if (!SolveReadyArm(Shoulder,Elbow,Hand,Wrist,Upper,Forearm)) { return false; }
+		Keys[0].Last()=Upper.GetRelativeTransform(Keys[0].Last().Inverse()*Shoulder);
+		Keys[1].Last()=Forearm.GetRelativeTransform(Upper);
+		Keys[2].Last()=Wrist.GetRelativeTransform(Forearm);
+		if (W>.99) { ++FittedKeys; }
+	}
+	if (!FittedKeys) { return false; }
+	auto* Fitted=Duplicate(Original,Destination);
+	if (!Fitted) { return false; }
+	for (int32 I=0; I<3; ++I) { if (!SetTrack(*Fitted,Bones[I],Keys[I])) { return false; } }
+	Montage.Modify();
+	Segment.SetAnimReference(Fitted,false);
+	Switch->SetTime(Transfer);
+	Montage.SortNotifies();
+	UpdateMontage(Montage);
+	Dirty.Insert(Fitted,0);
+	Dirty.AddUnique(&Montage);
+	return true;
+}
+
+// Add a distinct slot in the same montage group. DownCut still uses UpperBody.
+// Compose in chest-local space to preserve the hand-to-stowed-grip relationship.
+bool PrepareWeaponArms(UProject_JCombatStyleDefinition& Style, bool bApply, bool bGreatsword)
+{
+	const auto Failed=[](int32 Line)
+	{
+		UE_LOG(LogTemp, Error, TEXT("WeaponArms contract failed at line %d"),Line);
+		return false;
+	};
+	auto* Master = Asset<UAnimBlueprint>(TEXT("/Game/Animation_Logic/ABPs/ABP_Player_Master"));
+	if (!Master || !PrepareCastLayer(false)) { return Failed(__LINE__); }
+	TArray<UObject*> Dirty;
+	TArray<UProject_JCombatStyleDefinition*> Styles{ &Style };
+	if (bGreatsword)
+	{
+		Styles.Add(Asset<UProject_JCombatStyleDefinition>(TEXT("/Game/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword")));
+		Styles.Add(Asset<UProject_JCombatStyleDefinition>(TEXT("/Game/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword_Canonical")));
+	}
+	for (auto* TransitionStyle : Styles)
+	{
+		auto* Profile = TransitionStyle ? TransitionStyle->WeaponAnimationProfile.Get() : nullptr;
+		if (!Profile) { return Failed(__LINE__); }
+		for (auto* Montage : {Profile->CombatIntroMontage.Get(), Profile->CombatOutroMontage.Get()})
+		{
+			if (!Montage || Montage->SlotAnimTracks.Num()!=1 || !Montage->GetSkeleton()) { return Failed(__LINE__); }
+			for (USkeleton* Skeleton : {Master->TargetSkeleton.Get(), Montage->GetSkeleton()})
+			{
+				const FName Group = Skeleton->GetSlotGroupName(TEXT("UpperBody"));
+				if (!Skeleton->ContainsSlotName(WeaponArmsSlot))
+				{
+					if (!bApply) { return Failed(__LINE__); }
+					Skeleton->Modify();
+					Skeleton->SetSlotGroupName(WeaponArmsSlot, Group);
+					Dirty.AddUnique(Skeleton);
+				}
+				if (Skeleton->GetSlotGroupName(WeaponArmsSlot)!=Group) { return Failed(__LINE__); }
+			}
+			auto& Slot = Montage->SlotAnimTracks[0].SlotName;
+			if (Slot!=WeaponArmsSlot)
+			{
+				if (!bApply || Slot!=TEXT("UpperBody")) { return Failed(__LINE__); }
+				Montage->Modify();
+				Slot=WeaponArmsSlot;
+				Montage->RefreshCacheData();
+				Dirty.AddUnique(Montage);
+			}
+			if (TransitionStyle!=&Style && !FitGreatswordTransfer(*Montage,Montage==Profile->CombatIntroMontage.Get(),bApply,Dirty))
+			{
+				return Failed(__LINE__);
+			}
+		}
+		if (!TransitionStyle->bOverridePassiveLeftGripReleaseSlots || !TransitionStyle->PassiveLeftGripReleaseSlots.Contains(WeaponArmsSlot))
+		{
+			if (!bApply) { return Failed(__LINE__); }
+			TransitionStyle->Modify();
+			if (!TransitionStyle->bOverridePassiveLeftGripReleaseSlots)
+			{
+				TransitionStyle->PassiveLeftGripReleaseSlots=GetDefault<UProject_JCombatStyleDefinition>()->PassiveLeftGripReleaseSlots;
+			}
+			TransitionStyle->bOverridePassiveLeftGripReleaseSlots=true;
+			TransitionStyle->PassiveLeftGripReleaseSlots.AddUnique(WeaponArmsSlot);
+			Dirty.AddUnique(TransitionStyle);
+		}
+	}
+	// Upper-body casts have no authored grounded pelvis. Don't import a fraction
+	// of their reference pelvis into the planted legs. Keep full-body recovery metadata.
+	for (const auto& CastSpec : BuffCasts())
+	{
+		const auto* Node=Style.ComboDefinition->FindNode(Tag(TEXT("Combo.Spellblade.")+FString(CastSpec.Name)));
+		auto* M=Node && Node->AttackDefinition ? Node->AttackDefinition->Montage.Get() : nullptr;
+		if (!M || !M->IsValidSlot(Project_J::Animation::CastUpperBodySlot)) { return Failed(__LINE__); }
+		if (auto* Handoff=M->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>())
+		{
+			if (!bApply || Handoff->RecoveryStart>=0.f) { return Failed(__LINE__); }
+			M->Modify();
+			M->RemoveMetaData(Handoff);
+			Dirty.AddUnique(M);
+		}
+	}
+	const auto Peer=[](UEdGraphNode* Node,const TCHAR* PinName)->UEdGraphNode*
+	{
+		auto* Pin=Node ? Node->FindPin(PinName) : nullptr;
+		return Pin && Pin->LinkedTo.Num()==1 ? Pin->LinkedTo[0]->GetOwningNode() : nullptr;
+	};
+	TArray<UEdGraph*> Graphs;
+	Master->GetAllGraphs(Graphs);
+	UAnimGraphNode_Slot* Arms=nullptr;
+	UAnimGraphNode_LayeredBoneBlend* Lower=nullptr;
+	for (auto* G:Graphs)
+	{
+		for (UEdGraphNode* N:G->Nodes)
+		{
+			if (auto* Slot=Cast<UAnimGraphNode_Slot>(N); Slot && Slot->Node.SlotName==WeaponArmsSlot)
+			{
+				if (Arms) { return Failed(__LINE__); }
+				Arms=Slot;
+			}
+			auto* Blend=Cast<UAnimGraphNode_LayeredBoneBlend>(N);
+			auto* Weight=Cast<UK2Node_VariableGet>(Peer(Blend,TEXT("BlendWeights_0")));
+			if (Weight && Weight->VariableReference.GetMemberName()==GET_MEMBER_NAME_CHECKED(UProject_JPlayerAnimInstance,GraphStationaryCastLegWeight))
+			{
+				if (Lower) { return Failed(__LINE__); }
+				Lower=Blend;
+			}
+		}
+	}
+	auto* Cache=Cast<UAnimGraphNode_SaveCachedPose>(Peer(Lower,TEXT("Pose")));
+	if (!Cache)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Stationary leg blend %s destination %s"),*GetNameSafe(Lower),*GetNameSafe(Peer(Lower,TEXT("Pose"))));
+		return Failed(__LINE__);
+	}
+	if (!Arms)
+	{
+		if (!bApply) { return Failed(__LINE__); }
+		Master->Modify();
+		auto& G=*Lower->GetGraph();
+		G.Modify();
+		auto* Final=Cache;
+		const int32 X=Final->NodePosX,Y=Final->NodePosY+640;
+		FGraphNodeCreator<UAnimGraphNode_SaveCachedPose> Pre(G);
+		Cache=Pre.CreateNode();
+		Cache->CacheName=TEXT("ProjectJ_PreWeaponArms");
+		Cache->NodePosX=X-700; Cache->NodePosY=Y;
+		Pre.Finalize();
+		auto Read=[&](int32 Offset)
+		{
+			FGraphNodeCreator<UAnimGraphNode_UseCachedPose> R(G);
+			auto* N=R.CreateNode();
+			N->SaveCachedPoseNode=Cache;
+			N->NodePosX=X-460; N->NodePosY=Y+Offset;
+			R.Finalize();
+			return N;
+		};
+		FGraphNodeCreator<UAnimGraphNode_Slot> S(G);
+		Arms=S.CreateNode();
+		Arms->Node.SlotName=WeaponArmsSlot;
+		Arms->Node.bAlwaysUpdateSourcePose=true;
+		Arms->NodePosX=X-220; Arms->NodePosY=Y+80;
+		S.Finalize();
+		FGraphNodeCreator<UAnimGraphNode_LayeredBoneBlend> B(G);
+		auto* Mask=B.CreateNode();
+		Mask->Node.LayerSetup[0].BranchFilters={{TEXT("clavicle_l"),0},{TEXT("clavicle_r"),0}};
+		Mask->Node.bMeshSpaceRotationBlend=false;
+		Mask->Node.bBlendRootMotionBasedOnRootBone=true;
+		Mask->Node.CurveBlendOption=ECurveBlendOption::UseBasePose;
+		Mask->NodePosX=X+30; Mask->NodePosY=Y;
+		B.Finalize();
+		auto Connect=[&](UEdGraphNode* From,UEdGraphNode* To,const TCHAR* Pin)
+		{
+			return G.GetSchema()->TryCreateConnection(From->FindPinChecked(TEXT("Pose")),To->FindPinChecked(Pin));
+		};
+		Lower->FindPinChecked(TEXT("Pose"))->BreakLinkTo(Final->FindPinChecked(TEXT("Pose")));
+		if (!Connect(Lower,Cache,TEXT("Pose")) || !Connect(Read(-90),Mask,TEXT("BasePose"))
+			|| !Connect(Read(80),Arms,TEXT("Source")) || !Connect(Arms,Mask,TEXT("BlendPoses_0"))
+			|| !Connect(Mask,Final,TEXT("Pose"))) { return Failed(__LINE__); }
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Master);
+		FKismetEditorUtilities::CompileBlueprint(Master);
+		if (Master->Status==BS_Error) { return Failed(__LINE__); }
+		Dirty.AddUnique(Master);
+	}
+	const auto* Source=Cast<UAnimGraphNode_UseCachedPose>(Peer(Arms,TEXT("Source")));
+	auto* Output=ProjectJ::UAFPresentation::GetMontageSlotOutput(*Arms);
+	auto* Mask=Output && Output->LinkedTo.Num()==1
+		? Cast<UAnimGraphNode_LayeredBoneBlend>(Output->LinkedTo[0]->GetOwningNode()) : nullptr;
+	const auto* Base=Cast<UAnimGraphNode_UseCachedPose>(Peer(Mask,TEXT("BasePose")));
+	if (!Base || !Source || Base->SaveCachedPoseNode.Get()!=Cache || Source->SaveCachedPoseNode.Get()!=Cache
+		|| Mask->Node.bMeshSpaceRotationBlend || Mask->Node.LayerSetup.Num()!=1
+		|| !Cast<UAnimGraphNode_SaveCachedPose>(Peer(Mask,TEXT("Pose")))) { return Failed(__LINE__); }
+	const auto& Filters=Mask->Node.LayerSetup[0].BranchFilters;
+	if (Filters.Num()!=2 || Filters[0].BoneName!=TEXT("clavicle_l") || Filters[0].BlendDepth!=0
+		|| Filters[1].BoneName!=TEXT("clavicle_r") || Filters[1].BlendDepth!=0) { return Failed(__LINE__); }
+	for (auto* Object : Dirty) { if (!Save(Object)) { return Failed(__LINE__); } }
+	UE_LOG(LogTemp,Display,TEXT("WeaponArms verified, %d packages saved"),Dirty.Num());
+	return true;
+}
+
 bool PrepareDirectBodyUpperMontages(const FString& Params, UProject_JCombatStyleDefinition& Style, bool bApply)
 {
 	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
@@ -2779,7 +3039,7 @@ bool PrepareDirectBodyUpperMontages(const FString& Params, UProject_JCombatStyle
 	TArray<UAnimMontage*> MontagesToSave;
 	for (auto* Montage : {Profile->CombatIntroMontage.Get(), Profile->CombatOutroMontage.Get()})
 	{
-		if (!Montage || Montage->SlotAnimTracks.Num() != 1 || Montage->SlotAnimTracks[0].SlotName != TEXT("UpperBody"))
+		if (!Montage || Montage->SlotAnimTracks.Num() != 1 || Montage->SlotAnimTracks[0].SlotName != WeaponArmsSlot)
 		{
 			return false;
 		}

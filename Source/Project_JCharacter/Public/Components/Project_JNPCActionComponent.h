@@ -88,6 +88,12 @@ public:
 	bool HasPendingResume() const { return PendingResume.IsValid(); }
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Action", meta=(ClampMin="50", ClampMax="2000"))
 	double AttackRange = 200;
+	/** A positive authored cadence only affects combat activations. Zero uses RetryInterval. */
+	UPROPERTY(EditAnywhere, Category="NPC|Action", meta=(ClampMin="0"))
+	double AttackInterval = 0;
+	UPROPERTY(EditAnywhere, Category="NPC|Action")
+	bool bRequireVisibleScoredTarget = false;
+	void InterruptCombatAttack(float RecoverySeconds);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Action", meta=(ClampMin="25", ClampMax="1000"))
 	double RepathDistance = 150;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="NPC|Action", meta=(ClampMin="0.1", ClampMax="5"))
@@ -123,6 +129,7 @@ private:
 	void RetrySuspendedActions();
 	void ClearPendingResume();
 	bool IsContextValid() const;
+	double GetEffectiveAttackRange() const;
 	bool IsTargetValid() const;
 	bool HasForeignMovement() const;
 	bool IsAttackSupported() const;
@@ -153,6 +160,7 @@ private:
 	bool bCanRefreshQueuedPath = false;
 	FVector FollowingGoal = FVector::ZeroVector;
 	double LastDecision = 0, NextPathTime = 0, NextAttackTime = 0;
+	double LastVisibleDecision = 0;
 	EProjectJNPCActionState State = EProjectJNPCActionState::Disabled;
 	bool bEnabled = false, bEndingPlay = false, bOwnsAttack = false, bStopping = false;
 	FProjectJNPCActionStats Stats;

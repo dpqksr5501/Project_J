@@ -59,6 +59,15 @@ EProject_JCombatHitValidationFailure FProject_JCombatHitValidationPolicy::Valida
 			TargetExtentAllowance = FMath::Max(TargetExtentAllowance, static_cast<float>(Part.LocalOffset.Size()) + Part.SphereRadius);
 		}
 		TargetExtentAllowance = FMath::Clamp(TargetExtentAllowance, 0.0f, 1500.0f);
+		if (MultiPart->bRequirePartContact)
+		{
+			FProject_JCombatHitValidationPolicy Policy = *this;
+			Policy.MaxTargetDistance += MultiPart->GetPartExtent();
+			// A player beside the tail can face away from the pivot and strike the tail.
+			// Exact authority contact and LOS are checked against the named part.
+			Policy.MinTargetFacingDot = -1.f;
+			return Policy.ValidateSpatialData(Requester->GetActorLocation(), Requester->GetActorForwardVector(), Request.Target->GetActorLocation(), Request);
+		}
 	}
 	else
 	{

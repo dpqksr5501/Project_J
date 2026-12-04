@@ -7,6 +7,7 @@
 #include "Animation/AnimSequence.h"
 #include "AbilitySystemComponent.h"
 #include "Combat/Project_JCombatMovementPolicy.h"
+#include "Combat/Project_JGameplayAbility_Melee.h"
 #include "Combat/Project_JGameplayAbility_Dash.h"
 #include "Components/Project_JCombatStateComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -104,7 +105,14 @@ bool AProject_JPlayerCharacter::IsSprintInputDirectionAllowed() const
 
 bool AProject_JPlayerCharacter::IsJumpLocomotionAllowed() const
 {
-	return BuildCombatMovementPolicy(*this).IsJumpAllowed();
+	auto Policy = BuildCombatMovementPolicy(*this);
+	if (Policy.bAttacking)
+	{
+		const auto* ASC = GetAbilitySystemComponent();
+		const auto* Action = ASC ? Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility()) : nullptr;
+		if (Action && Action->AllowsLocomotionJump()) Policy.bAttacking = false;
+	}
+	return Policy.IsJumpAllowed();
 }
 
 

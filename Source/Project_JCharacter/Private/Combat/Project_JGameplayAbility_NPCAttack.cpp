@@ -39,8 +39,10 @@ UProject_JAttackDefinition* UProject_JGameplayAbility_NPCAttack::ResolveAttack(F
 {
 	const auto* ASC = Info ? Info->AbilitySystemComponent.Get() : nullptr;
 	const auto* Spec = ASC ? ASC->FindAbilitySpecFromHandle(Handle) : nullptr;
-	if (auto* Source = Spec ? Cast<UProject_JAttackDefinition>(Spec->SourceObject.Get()) : nullptr) { return Source; }
-	return AttackDefinition;
+	auto* Source = Spec ? Cast<UProject_JAttackDefinition>(Spec->SourceObject.Get()) : nullptr;
+	auto* Granted = Source ? Source : AttackDefinition.Get();
+	const auto* NPC = Info ? Cast<AProject_JNPCCharacter>(Info->AvatarActor.Get()) : nullptr;
+	return NPC ? NPC->ChooseCombatAttack(Granted) : Granted;
 }
 bool UProject_JGameplayAbility_NPCAttack::ConfigureHitEvent(FGameplayTag EventTag)
 {
@@ -166,6 +168,7 @@ void UProject_JGameplayAbility_NPCAttack::ActivateAbility(FGameplayAbilitySpecHa
 	Montage->OnInterrupted.AddDynamic(this, &ThisClass::OnInterrupted);
 	Montage->OnCancelled.AddDynamic(this, &ThisClass::OnInterrupted);
 	Montage->ReadyForActivation();
+	if (IsActive() && ExecutionRevision == ActivationRevision) NPC->OnCombatAttackStarted(RequestedAttack.Get());
 	UE_CLOG(IsActive() && CVarNPCAttackDebug.GetValueOnGameThread() != 0, LogProjectJNPCAttack, Log,
 		TEXT("Started Owner=%s Montage=%s RootMotion=%d"), *GetNameSafe(NPC), *GetNameSafe(RequestedAttack->Montage), RequestedAttack->Montage->HasRootMotion());
 }
@@ -267,7 +270,16 @@ void UProject_JGameplayAbility_NPCAttack::OnHit(FGameplayEventData Payload)
 			|| UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Target.Get()) != TargetASC.Get()) { return; }
 		if (!IsCurrent()) { return; }
 		// Shared dedup reserves this victim before applying the effect, including reentrant gameplay events.
-		Hit->ProcessAuthorityHit(Target.Get(), Limit);
+		const auto Health = UProject_JAttributeSet::GetHealthAttribute();
+		const float Before = TargetASC ? TargetASC->GetNumericAttribute(Health) : 0.f;
+		const auto* Data = Payload.TargetData.Get(0);
+		const FHitResult* PhysicalHit = Data ? Data->GetHitResult() : nullptr;
+		const FVector ImpactPoint = PhysicalHit && PhysicalHit->GetActor() == Target.Get() && !PhysicalHit->ImpactPoint.ContainsNaN()
+			? PhysicalHit->ImpactPoint : ContactLocation;
+		Hit->ProcessAuthorityHit(Target.Get(), Limit, PhysicalHit);
+		if (IsValid(NPC.Get()) && !NPC->IsActorBeingDestroyed() && IsValid(TargetASC.Get()) &&
+			TargetASC->GetAvatarActor() == Target.Get() && TargetASC->GetNumericAttribute(Health) < Before)
+			NPC->OnMeleeDamageDealt(ImpactPoint);
 	}
 }
 void UProject_JGameplayAbility_NPCAttack::OnCompleted() { EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false); }

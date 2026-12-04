@@ -14,6 +14,7 @@ struct PROJECT_JCHARACTER_API FProject_JMeleeTrajectoryKey
     GENERATED_BODY()
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Melee Path") float MontageTime=0;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Melee Path") FVector MeshPosition=FVector::ZeroVector;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Melee Path") FVector BladeDirection=FVector::ZeroVector;
 };
 
 /** Authored gameplay geometry, independent of the current blended/IK pose.
@@ -42,5 +43,9 @@ struct PROJECT_JCHARACTER_API FProject_JMeleeTrajectory
     FString GetValidationFailure() const;
     bool BuildWorldSegments(float PreviousMontageTime,float CurrentMontageTime,float From,float To,
         const FTransform& PreviousRoot,const FTransform& CurrentRoot,const FTransform& MeshToRoot,
-        TArray<FProject_JAuthoritativeTraceSegment>& OutSegments) const;
+        TArray<FProject_JAuthoritativeTraceSegment>& OutSegments, float SlashReachCm = 0.f) const;
+    static FVector GetSlashCenter(FVector Tip, const FVector& Root, float ReachCm)
+    {
+        return ReachCm > 0.f ? Tip + (Tip - Root).GetSafeNormal2D() * (ReachCm * .5f) : Tip;
+    }
 };

@@ -3,13 +3,25 @@
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "AbilitySystemComponent.h"
+#include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JGameplayAbility_Melee.h"
+#include "Components/Project_JCombatHitValidationComponent.h"
 #include "GameFramework/Controller.h"
 #include "Movement/Project_JMoverInputs.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "Movement/Project_JGroundMovement.h"
 #include "MoverDataModelTypes.h"
 #include "UObject/UnrealType.h"
+
+namespace
+{
+bool LocksAttackLocomotion(const AProject_JPlayerCharacter& Player)
+{
+	const auto* Execution = Player.GetCombatHitValidationComponent();
+	const auto* Attack = Execution ? Execution->GetActiveAttackDefinition() : nullptr;
+	return Attack && Attack->bLockLocomotionDuringAction;
+}
+}
 
 float AProject_JPlayerCharacter::GetEffectiveJumpLaunchSpeed() const
 {
@@ -57,6 +69,8 @@ FProject_JMoverPolicy AProject_JPlayerCharacter::ResolveMoverPolicy(const FProje
   return Policy;
  }
  Policy.bStrafe=IsCombatModeActive() && ShouldUseCombatRotationMode();
+ Policy.bLockGroundLocomotion=LocksAttackLocomotion(*this);
+ if (Policy.bLockGroundLocomotion) { return Policy; }
  const bool bSprintDirectionAllowed=!Policy.bStrafe || (Input &&
   UProject_JGroundMovementLibrary::SupportsStrafeSprint(Input->GetMoveInput_WorldSpace(),FRotator(0,Input->ControlRotation.Yaw,0).Vector()));
  Policy.bSprint=Requested.bSprint && IsSprintLocomotionAllowed() && bSprintDirectionAllowed;
@@ -76,14 +90,16 @@ void AProject_JPlayerCharacter::ProduceInput_Implementation(int32, FMoverInputCm
 	}
 	const auto* State = GetLocomotionAnimStateComponent();
 	const FVector2D Held = State ? State->GetHeldLocalMoveInput() : FVector2D::ZeroVector;
-	const FVector WorldIntent = !Controller || IsMoveInputIgnored() ? FVector::ZeroVector :
+	const bool bLockLocomotion = LocksAttackLocomotion(*this);
+	const FVector WorldIntent = !Controller || IsMoveInputIgnored() || bLockLocomotion ? FVector::ZeroVector :
 		FRotator(0, GetControlRotation().Yaw, 0).RotateVector(FVector(Held.Y, Held.X, 0)).GetSafeNormal();
 	const bool bUseStrafe = IsCombatModeActive() && ShouldUseCombatRotationMode();
 	const bool bUseSprint = IsSprintLocomotionAllowed() && (!bUseStrafe || UProject_JGroundMovementLibrary::SupportsStrafeSprint(WorldIntent,FRotator(0,GetControlRotation().Yaw,0).Vector()));
-	const float Speed = GetMoverMaxSpeed(bUseSprint);
+	const float Speed = bLockLocomotion ? 0.f : GetMoverMaxSpeed(bUseSprint);
 	const auto* Melee = ASC ? Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility()) : nullptr;
 	const bool bLockFacing = Melee && Melee->LocksFacingDuringSwing();
-	PopulateMoverInput(InputCmd, WorldIntent, bUseStrafe, bUseSprint, Speed, IsJumpLocomotionAllowed(), false, Held.Size(), bLockFacing);
+	PopulateMoverInput(InputCmd, WorldIntent, bUseStrafe, bUseSprint, Speed, !bLockLocomotion && IsJumpLocomotionAllowed(),
+		false, bLockLocomotion ? 0.f : Held.Size(), bLockFacing || bLockLocomotion);
 }
 
 FVector AProject_JPlayerCharacter::GetGameplayMoveDirection(FVector* OutControlForward) const

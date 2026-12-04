@@ -81,6 +81,12 @@ bool UProject_JGameplayAbility_Melee::CanActivateAbility(FGameplayAbilitySpecHan
 	return Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 }
 
+bool UProject_JGameplayAbility_Melee::AllowsLocomotionJump() const
+{
+	return IsActive() && !bEndingAttack && ActiveAttackDefinition && ActiveAttackDefinition->bAllowJumpDuringAction &&
+		ActiveAttackDefinition->MovementPolicy == EProject_JAttackMovementPolicy::InPlace;
+}
+
 bool UProject_JGameplayAbility_Melee::LocksFacingDuringSwing() const
 {
 	return IsActive() && ActiveAttackDefinition && !ActiveAttackDefinition->bUseLocomotionFacing
@@ -450,7 +456,7 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
 		return;
 	}
-	if (AttackDefinition->MeleeTrajectory.bEnabled)
+	if (AttackDefinition->UsesWeaponSweep() && AttackDefinition->MeleeTrajectory.bEnabled)
 	{
 		const auto* SourceMesh=Project_J::Movement::FindPoseSource(GetAvatarActorFromActorInfo());
 		if (!AttackDefinition->GetMeleeTrajectoryFailure(SourceMesh?SourceMesh->GetSkeletalMeshAsset():nullptr).IsEmpty())
@@ -521,13 +527,13 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		{
 			PlayerCharacter->FinishLanding(true);
 		}
-		if (UProject_JCombatPresentationComponent* Presentation = AvatarActor->FindComponentByClass<UProject_JCombatPresentationComponent>())
-		{
-			Presentation->BeginAttackPresentation(AttackDefinition->AttackTag);
-		}
 		if (UProject_JCombatHitValidationComponent* HitValidation = AvatarActor->FindComponentByClass<UProject_JCombatHitValidationComponent>())
 		{
 			HitValidation->BeginAttackNode(CurrentComboNodeTag, AttackDefinition, CurrentActivationInfo.GetActivationPredictionKey().Current);
+		}
+		if (UProject_JCombatPresentationComponent* Presentation = AvatarActor->FindComponentByClass<UProject_JCombatPresentationComponent>())
+		{
+			Presentation->BeginAttackPresentation(AttackDefinition->AttackTag);
 		}
 	}
 	if (MontageTask && ActiveComboMontage == NodeMontage)
@@ -708,7 +714,8 @@ void UProject_JGameplayAbility_Melee::OnMeleeHitReceived(FGameplayEventData Payl
 		{
 			if (UProject_JCombatHitValidationComponent* CombatComp = AvatarActor->FindComponentByClass<UProject_JCombatHitValidationComponent>())
 			{
-				CombatComp->ProcessAuthorityHit(HitActor);
+				const auto* Data = Payload.TargetData.Get(0);
+				CombatComp->ProcessAuthorityHit(HitActor, MAX_int32, Data ? Data->GetHitResult() : nullptr);
 			}
 		}
 		else if (AvatarActor && AvatarActor->GetLocalRole() == ROLE_AutonomousProxy)

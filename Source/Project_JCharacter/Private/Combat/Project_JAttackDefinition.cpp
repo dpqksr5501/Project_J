@@ -1,4 +1,7 @@
 #include "Combat/Project_JAttackDefinition.h"
+#include "Animation/Project_JAnimNotify_GroundStrike.h"
+#include "Animation/Project_JAnimNotify_EffectContact.h"
+#include "Animation/Project_JAnimNotify_StrikePulse.h"
 #include "Animation/Skeleton.h"
 #include "GameplayEffect.h"
 #include "GameplayEffectComponents/AdditionalEffectsGameplayEffectComponent.h"
@@ -95,6 +98,9 @@ const FProject_JMeleeTrajectory* UProject_JAttackDefinition::FindMeleeTrajectory
 FString UProject_JAttackDefinition::GetMeleeTrajectoryFailure(const USkeletalMesh* SourceMesh, const FProject_JMeleeTrajectory& Path) const
 {
     if (const FString Failure=Path.GetValidationFailure(); !Failure.IsEmpty()) return Failure;
+    if (HitSpec.SlashReachCm > 0.f && Path.bUseBladeTipOffset &&
+        Path.Keys.ContainsByPredicate([](const auto& Key){ return !Key.BladeDirection.IsNormalized(); }))
+        return TEXT("An extended slash needs a baked blade direction at every sample.");
     if (!Path.bEnabled || !bMontageDriven || !Montage || !MontageSectionName.IsNone() ||
         MovementPolicy==EProject_JAttackMovementPolicy::RootMotionWarped || !FMath::IsFinite(PlayRate) || PlayRate<=0 ||
         !SourceMesh || Path.SourceMesh.ToSoftObjectPath()!=FSoftObjectPath(SourceMesh) || Path.SourceMontage.ToSoftObjectPath()!=FSoftObjectPath(Montage.Get()))
@@ -152,6 +158,55 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 	{ Project_J::DataValidation::AddError(Context,bHasError,FText::FromString(Failure)); }
 	if (!MeleeTrajectory.bEnabled && !AdditionalMeleeTrajectories.IsEmpty())
 	{ Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJAttackDefinition", "MissingPrimaryTrajectory", "Additional melee windows require an enabled primary trajectory.")); }
+	uint8 ContactMask = 0;
+	if (Montage)
+	{
+		for (const auto& Event : Montage->Notifies)
+		{
+			const auto* Contact = Cast<UProject_JAnimNotify_EffectContact>(Event.Notify.Get());
+			if (!Contact || Contact->Attack.Get() != this) continue;
+			if (!Contact->IsGeometryValid() || !UsesWeaponSweep() || !DamageEffect || !Event.bTriggerOnDedicatedServer ||
+				(ContactMask & (1u << Contact->SampleIndex)) ||
+				(!MontageSectionName.IsNone() && Montage->GetSectionName(Montage->GetSectionIndexFromPosition(Event.GetTime())) != MontageSectionName))
+			{
+				Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "BadEffectContact",
+					"Effect contact needs a damage sweep, valid geometry and a unique server-enabled sample in its own attack section."));
+				break;
+			}
+			ContactMask |= 1u << Contact->SampleIndex;
+		}
+	}
+	uint8 PulseMask = 0;
+	bool bInvalidPulses = !FMath::IsFinite(PulseRadiusCm) || PulseRadiusCm < 0 || PulseRadiusCm > 240.f
+		|| !FMath::IsFinite(PulseForwardOffsetCm) || PulseForwardOffsetCm < 0.f || PulseForwardOffsetCm > 240.f;
+	if (Montage)
+		for (const auto& Event : Montage->Notifies)
+			if (const auto* Pulse = Cast<UProject_JAnimNotify_StrikePulse>(Event.Notify.Get()); Pulse &&
+				(MontageSectionName.IsNone() || Montage->GetSectionName(Montage->GetSectionIndexFromPosition(Event.GetTime())) == MontageSectionName))
+			{
+				if (Pulse->PulseIndex >= 8 || !Event.bTriggerOnDedicatedServer || (PulseMask & (1u << Pulse->PulseIndex))) bInvalidPulses = true;
+				else PulseMask |= 1u << Pulse->PulseIndex;
+			}
+	if (bInvalidPulses || ((PulseRadiusCm > 0) != (PulseMask != 0)) || (PulseMask && GroundStrike.Placement != EProject_JCombatGroundPlacement::None))
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "StrikePulses",
+			"Strike pulses need a valid radius, unique server-enabled beats and exclusive ownership of area damage."));
+	if (GroundStrike.Placement != EProject_JCombatGroundPlacement::None)
+	{
+		int32 Releases = 0;
+		if (Montage)
+			for (const auto& Event : Montage->Notifies)
+				if (Event.Notify && Event.Notify->IsA<UProject_JAnimNotify_GroundStrike>() && Event.bTriggerOnDedicatedServer &&
+					(MontageSectionName.IsNone() || Montage->GetSectionName(Montage->GetSectionIndexFromPosition(Event.GetTime())) == MontageSectionName))
+					++Releases;
+		const bool bWave = GroundStrike.PathLengthCm > 0.f;
+		if (Releases != 1 || !(GroundStrike.RangeCm > 0.f && GroundStrike.RangeCm <= 800.f) ||
+			!(GroundStrike.RadiusCm > 0.f && GroundStrike.RadiusCm <= 400.f) ||
+			!(GroundStrike.PathLengthCm >= 0.f && GroundStrike.PathLengthCm <= 480.f) ||
+			!(GroundStrike.SpreadSeconds >= 0.f && GroundStrike.SpreadSeconds <= 1.f) || (bWave && GroundStrike.SpreadSeconds > 0.f) ||
+			(bWave && (GroundStrike.Placement != EProject_JCombatGroundPlacement::Forward || GroundStrike.RangeCm > 120.f)))
+			Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidGroundRelease",
+				"Ground skills require one server-enabled Ground Strike in the active montage section and valid placement dimensions."));
+	}
 	if (!AttackTag.IsValid())
 	{
 		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "MissingTag", "AttackTag is required."));
@@ -202,6 +257,10 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 		!FMath::IsFinite(SecondaryGripIKAlpha) || SecondaryGripIKAlpha < 0.0f || SecondaryGripIKAlpha > 1.0f))
 	{
 		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidGripAlpha", "Attack grip IK alphas must be between zero and one."));
+	}
+	if (!FMath::IsFinite(HitSpec.SlashReachCm) || HitSpec.SlashReachCm < 0.f || HitSpec.SlashReachCm > 60.f)
+	{
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidSlashReach", "Slash reach must be finite and between 0 and 60 cm."));
 	}
 	if (!FMath::IsFinite(HitSpec.TraceDistance) || HitSpec.TraceDistance <= 0.0f ||
 		!FMath::IsFinite(HitSpec.TraceRadius) || HitSpec.TraceRadius < 0.0f)

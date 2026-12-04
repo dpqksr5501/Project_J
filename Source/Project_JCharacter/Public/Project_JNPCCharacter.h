@@ -15,6 +15,7 @@ class UProject_JCombatHitValidationComponent;
 class UProject_JCombatPresentationComponent;
 class UProject_JThreatComponent;
 class UProject_JNPCBrainDefinition;
+class UProject_JAttackDefinition;
 class UAnimSequenceTransformProviderData;
 struct FProject_JConfirmedHealthGELoss;
 
@@ -29,6 +30,11 @@ class PROJECT_JCHARACTER_API AProject_JNPCCharacter : public AProject_JBaseChara
 
 public:
 	AProject_JNPCCharacter();
+	/** Presentation hook following an authoritative melee contact that reduced victim health. */
+	virtual void OnMeleeDamageDealt(const FVector& Contact) {}
+	virtual UProject_JAttackDefinition* ChooseCombatAttack(UProject_JAttackDefinition* Granted) const { return Granted; }
+	virtual void OnCombatAttackStarted(const UProject_JAttackDefinition* Attack) {}
+	virtual double GetCombatCommitRange(double DefaultRange) const { return DefaultRange; }
 
 	/** Authority-only finite command, using the existing path scheduler/NavMover writer.
 	 * Destination is a fixed world-space navigation-feet location (abs <= 1e9), radius 1..2000.

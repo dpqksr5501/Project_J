@@ -76,6 +76,7 @@ public:
 private:
  void UpdateActionLocomotionHandoff(FProject_JAnimThreadSafeData& Data);
  int32 HandoffMontageInstanceId = INDEX_NONE;
+ bool bRecoveryHasHandedOffLegs = false;
  bool bCastHasHandedOffLegs = false;
 
 public:

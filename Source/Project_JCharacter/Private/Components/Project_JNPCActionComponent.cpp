@@ -256,6 +256,11 @@ bool UProject_JNPCActionComponent::IsTargetValid() const
 		&& FPlatformTime::Seconds() - LastDecision <= DecisionLifetime;
 }
 
+double UProject_JNPCActionComponent::GetEffectiveAttackRange() const
+{
+	const auto* NPC = Cast<AProject_JNPCCharacter>(GetOwner());
+	return NPC ? NPC->GetCombatCommitRange(AttackRange) : AttackRange;
+}
 bool UProject_JNPCActionComponent::CanCommitToTarget(AActor* Target) const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_NPCCommitTarget);
@@ -267,7 +272,7 @@ bool UProject_JNPCActionComponent::CanCommitToTarget(AActor* Target) const
 	const uint64 Revision = IntentRevision, Action = ActionRevision;
 	return IntentTarget.Get() == Target && IsTargetValid() && AI && Controller.Get() == AI.Get()
 		&& GetOwner() == Owner.Get() && IsValid(Owner.Get()) && IsValid(Target) && !Target->IsActorBeingDestroyed()
-		&& FVector::DistSquared(Owner->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(AttackRange)
+		&& FVector::DistSquared(Owner->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(GetEffectiveAttackRange())
 		&& AI->LineOfSightTo(Target) && bEnabled && ActionRevision == Action && IntentRevision == Revision && IntentTarget.Get() == Target;
 }
 
@@ -284,7 +289,7 @@ bool UProject_JNPCActionComponent::CanCommitSweepHit(AActor* PrimaryTarget, AAct
 	const uint64 Action = ActionRevision, Intent = IntentRevision;
 	const uint64 Registration = Scoring ? Scoring->GetBatchRegistrationRevision() : 0;
 	const uint64 TargetsRevision = Scheduler ? Scheduler->GetTargetRegistryRevision() : 0;
-	const double Range = AttackRange;
+	const double Range = GetEffectiveAttackRange();
 	const auto IsCurrent = [&]
 	{
 		return bEnabled && !bFollowingOwner && !bEndingPlay && !IsBeingDestroyed() && ActionRevision == Action && IntentRevision == Intent
@@ -295,7 +300,7 @@ bool UProject_JNPCActionComponent::CanCommitSweepHit(AActor* PrimaryTarget, AAct
 			&& IsValid(AI.Get()) && !AI->IsActorBeingDestroyed() && Controller.Get() == AI.Get()
 			&& IsValid(Scoring.Get()) && !Scoring->IsBeingDestroyed() && ScoringComponent.Get() == Scoring.Get()
 			&& Scoring->GetBatchRegistrationRevision() == Registration && IsValid(Scheduler.Get()) && Scheduler->GetTargetRegistryRevision() == TargetsRevision
-			&& FMath::IsFinite(Range) && Range >= 50 && Range <= 2000 && AttackRange == Range;
+			&& FMath::IsFinite(Range) && Range >= 50 && Range <= 2000 && GetEffectiveAttackRange() == Range;
 	};
 	// IsDead and controller queries are extensible. Revalidate identity and the primary after their callbacks.
 	if (!IsCurrent() || !CanCommitToTarget(Primary.Get()) || !IsCurrent()
@@ -369,6 +374,15 @@ void UProject_JNPCActionComponent::ApplyScoredTarget(AActor* Target, bool bFresh
 			return;
 		}
 	}
+	if (bRequireVisibleScoredTarget && Target)
+	{
+		const double Now = FPlatformTime::Seconds();
+		if (bFreshDecision && Controller.IsValid() && Controller->LineOfSightTo(Target))
+			LastVisibleDecision = Now;
+		else if (Target != IntentTarget.Get() || Now - LastVisibleDecision > 1.25)
+			Target = nullptr;
+		if (!bEnabled || ActionRevision != Action || IntentRevision != BeforeIntent) return;
+	}
 	if (Target != IntentTarget.Get())
 	{
 		ClearIntent();
@@ -415,6 +429,13 @@ void UProject_JNPCActionComponent::CancelOwnedAttack()
 	const TStrongObjectPtr<UAbilitySystemComponent> ASC(AbilitySystem.Get());
 	if (IsValid(ASC.Get()) && !ASC->IsBeingDestroyed()) { ASC->CancelAbilityHandle(AttackHandle); }
 	// Non-cancellable ability phases remain GAS-owned; do not force EndAbility or cancel unrelated grants.
+}
+
+void UProject_JNPCActionComponent::InterruptCombatAttack(float RecoverySeconds)
+{
+	if (!bEnabled || bFollowingOwner || bNavigatingLocation || !GetOwner()->HasAuthority()) return;
+	NextAttackTime = FMath::Max(NextAttackTime, FPlatformTime::Seconds() + FMath::Clamp(RecoverySeconds, .1f, 2.f));
+	CancelOwnedAttack();
 }
 
 void UProject_JNPCActionComponent::ClearIntent()
@@ -475,7 +496,7 @@ void UProject_JNPCActionComponent::UpdateAction()
 	const FVector Delta = bNavigatingLocation ? NavigationDestination - CastChecked<APawn>(GetOwner())->GetNavAgentLocation() :
 		IntentTarget->GetActorLocation() - GetOwner()->GetActorLocation();
 	if (!IsCurrent()) return;
-	const bool bReached = bNavigatingLocation ? HasReachedNavigationGoal() : (Delta.SizeSquared() <= FMath::Square(bFollowingOwner ? FollowStopDistance : AttackRange)
+	const bool bReached = bNavigatingLocation ? HasReachedNavigationGoal() : (Delta.SizeSquared() <= FMath::Square(bFollowingOwner ? FollowStopDistance : GetEffectiveAttackRange())
 		&& (bFollowingOwner || Controller->LineOfSightTo(IntentTarget.Get())));
 	if (!IsCurrent()) return;
 	if (bReached)
@@ -490,7 +511,7 @@ void UProject_JNPCActionComponent::UpdateAction()
 		if (!AttackHandle.IsValid() || Now < NextAttackTime) { return; }
 		auto* Spec = AbilitySystem->FindAbilitySpecFromHandle(AttackHandle);
 		if (!Spec || Spec->IsActive()) { return; }
-		NextAttackTime = Now + RetryInterval;
+		NextAttackTime = Now + FMath::Max(RetryInterval, AttackInterval);
 		// Set ownership before activation: instant abilities can end synchronously in TryActivateAbility.
 		const uint64 Revision = IntentRevision;
 		bOwnsAttack = true;
@@ -605,7 +626,8 @@ void UProject_JNPCActionComponent::OnPathReady(const FProjectJNPCPathCompletion&
 	}
 	FAIMoveRequest Move;
 	Move.SetGoalLocation(Completion.Goal);
-	Move.SetAcceptanceRadius(bNavigatingLocation ? float(NavigationAcceptanceRadius) : 25.0f).SetReachTestIncludesAgentRadius(false).SetReachTestIncludesGoalRadius(false);
+	const float PursuitStop = bRequireVisibleScoredTarget && !bFollowingOwner ? float(GetEffectiveAttackRange() * .8) : 25.f;
+	Move.SetAcceptanceRadius(bNavigatingLocation ? float(NavigationAcceptanceRadius) : PursuitStop).SetReachTestIncludesAgentRadius(false).SetReachTestIncludesGoalRadius(false);
 	// RequestMove consumes our completed path. MoveTo would synchronously find another one.
 	const uint64 Revision = IntentRevision;
 	const TWeakObjectPtr<AAIController> RequestController = Controller;
