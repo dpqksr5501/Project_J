@@ -620,6 +620,49 @@ for (const rpc of ['rpcWorldChannelRoute', 'rpcSecurityReportViolation', 'rpcMai
     assert.throws(() => sandbox[rpc]({userId: 'ordinary-player'}, null, {}, '{}'), /requires runtime authentication/);
 }
 console.log('Phase 012 owner, admission reservation, overflow, FIFO, receipt expiry, and runtime RPC privilege checks passed');
+const huntKey = id(18001);
+const hunt = {character_id: buyer, session_epoch: '5', earned_at: String(Math.floor(Date.now()/1000)),
+    xp: 25, cap: 3, requirements: ['100','180'], changes: []};
+await exec('UPDATE pj_characters SET level=1,xp=90 WHERE character_id=$1', [buyer]);
+const huntResult = (key, terms) => result('SELECT pj_online_hunt($1,$2) AS result', [key, terms]);
+const huntRow = {...questRow, id: 'hunt_stickman'};
+hunt.changes = [{row: huntRow, deltas: [{id: 'gather', amount: 1}]}];
+const firstHunt = await huntResult(huntKey, hunt);
+assert.deepEqual([firstHunt.status, firstHunt.level, firstHunt.xp], ['COMMITTED', 2, '15']);
+const replayHunt = await huntResult(huntKey, hunt);
+assert.equal(replayHunt.status, 'REPLAYED');
+const huntCount = reply => reply.quests.find(q => q.id === huntRow.id).objectives.find(o => o.id === 'gather').count;
+assert.deepEqual([huntCount(firstHunt), huntCount(replayHunt)], [1, 1]);
+assert.equal((await huntResult(huntKey, {...hunt, xp: 26})).status, 'KEY_REUSED');
+assert.equal((await huntResult(id(18002), {...hunt, xp: 1000})).xp, '0');
+assert.equal((await huntResult(id(18003), {...hunt, changes: [{}]})).status, 'CONFLICT');
+assert.throws(() => sandbox.rpcWorldHunt({userId: 'ordinary-player'}, null, {}, '{}'), /requires runtime authentication/);
+console.log('Hunt XP rollover, replay, mismatched receipt, level cap and invalid quest transaction passed');
+// Deliver a mixed six-monster pull out of order and redeliver it after reopening the DB.
+// The first character earns all six credits. The second earns only the two submitted assists.
+const packQuest = {...questRow, id: 'hunt_pack'};
+const packDeltas = [{row: packQuest, deltas: [{id: 'gather', amount: 1}]}];
+const packXP = [25, 25, 25, 45, 45, 45];
+const packCredits = [];
+for (const [who, character] of [buyer, seller].entries()) {
+    const epoch = await result('SELECT session_epoch::text AS result FROM pj_characters WHERE character_id=$1', [character]);
+    await exec('UPDATE pj_characters SET level=1,xp=90 WHERE character_id=$1', [character]);
+    for (const index of (who === 0 ? [4, 0, 5, 1, 3, 2] : [0, 5])) {
+        const terms = {...hunt, character_id: character, session_epoch: epoch, cap: 5, xp: packXP[index], changes: packDeltas};
+        const key = id(18100 + 10 * who + index);
+        assert.equal((await huntResult(key, terms)).status, 'COMMITTED');
+        packCredits.push({key, terms});
+    }
+}
+await db.close();
+db = new PGlite(testDataPath);
+for (const {key, terms} of packCredits.reverse()) {
+    const reply = await huntResult(key, terms);
+    assert.equal(reply.status, 'REPLAYED');
+    const count = reply.quests.find(q => q.id === packQuest.id).objectives.find(o => o.id === 'gather').count;
+    assert.deepEqual([reply.level, reply.xp, count], terms.character_id === buyer ? [3, '20', 3] : [2, '60', 2]);
+}
+console.log('Mixed pull, two reward recipients, objective cap and reversed delivery after DB restart passed');
 await db.close();
 console.log('Earned quest RPC preserves the lease fence for direct edits and replays immutable progress once after restart');
 console.log('Nakama reward RPC envelope maps to the same committed SQL receipt across replay and restart');

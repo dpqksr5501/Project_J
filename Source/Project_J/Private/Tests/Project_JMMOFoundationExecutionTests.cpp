@@ -688,6 +688,7 @@ bool FProjectJFieldBossRewardEligibilityTest::RunTest(const FString&)
     Encounter->PartyRewardRadiusCm = 3000.0f;
     Encounter->NPC = Boss;
     Encounter->Phase = EProject_JEncounterPhase::Active;
+    if (!TestEqual(TEXT("Encounter holds the staged boss before resolving rewards"), Encounter->GetActiveNPC(), Boss)) return false;
     Encounter->EnterCooldown(true);
     TestEqual(TEXT("Authority moved the local encounter into cooldown"), Encounter->Phase, EProject_JEncounterPhase::Cooldown);
     for (const auto& Character : Frozen)

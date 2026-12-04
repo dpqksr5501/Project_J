@@ -18,6 +18,7 @@ function InitModule(ctx, logger, nk, initializer) {
     initializer.registerRpc("j_world_craft_commit", rpcWorldCraftCommit);
     initializer.registerRpc("j_world_quest_edit", rpcWorldQuestEdit);
     initializer.registerRpc("j_world_quest_progress", rpcWorldQuestProgress);
+    initializer.registerRpc("j_world_hunt", rpcWorldHunt);
     initializer.registerRpc("j_world_quest_history", rpcWorldQuestHistory);
     initializer.registerRpc("j_world_set_chat_block", rpcWorldSetChatBlock);
     initializer.registerRpc("j_dungeon_clear", rpcDungeonClear);
@@ -356,6 +357,14 @@ function rpcWorldQuestProgress(ctx, logger, nk, payload) {
     var intent = { character_id: readId(req.character_id), session_epoch: readRevision(req.session_epoch),
         kind: req.kind, earned_at: readRevision(req.earned_at), changes: req.changes };
     return runCommand(nk, "SELECT pj_online_earned_quest_progress($1::uuid, $2::jsonb)::text AS result",
+        [readId(req.idempotency_key), JSON.stringify(intent)]);
+}
+
+function rpcWorldHunt(ctx, logger, nk, payload) {
+    var req = readServerRequest(ctx, nk, payload);
+    var intent = {character_id: readId(req.character_id), session_epoch: readRevision(req.session_epoch),
+        earned_at: readRevision(req.earned_at), xp: req.xp, cap: req.cap, requirements: req.requirements, changes: req.changes};
+    return runCommand(nk, "SELECT pj_online_hunt($1::uuid,$2::jsonb)::text AS result",
         [readId(req.idempotency_key), JSON.stringify(intent)]);
 }
 

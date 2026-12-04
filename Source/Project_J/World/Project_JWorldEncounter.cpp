@@ -1,4 +1,6 @@
 #include "World/Project_JWorldEncounter.h"
+#include "World/Project_JHuntMonster.h"
+#include "Animation/AnimMontage.h"
 #include "World/Project_JWorldEventRegistry.h"
 #include "World/Project_JDungeonInstanceSubsystem.h"
 #include "AI/Project_JThreatComponent.h"
@@ -20,9 +22,14 @@
 #include "Project_JCombatInterface.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
+#include "Misc/SecureHash.h"
+#include <filesystem>
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/WorldPartitionStreamingSourceComponent.h"
 #include "Components/SceneComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/StrongObjectPtr.h"
@@ -79,12 +86,55 @@ AProject_JNPCCharacter* AProject_JWorldEncounter::GetActiveNPC() const
     return Phase == EProject_JEncounterPhase::Active ? NPC.Get() : nullptr;
 }
 bool AProject_JWorldEncounter::IsScheduleOpen(FDateTime NowUtc) const
-{ return !bUseSchedule || (StartUtc < EndUtc && NowUtc >= StartUtc && NowUtc < EndUtc); }
+{
+    if (bUseSchedule && (NowUtc < StartUtc || NowUtc >= EndUtc)) return false;
+    if (!bDailyBoss) return true;
+    const int64 Slot = DailyOccurrence(NowUtc);
+    return Slot >= 0 && Slot > LastDailyOccurrence;
+}
+int64 AProject_JWorldEncounter::DailyOccurrence(FDateTime NowUtc) const
+{
+    if (DailyStartMinuteUtc < 0 || DailyStartMinuteUtc >= 1440 || DailyWindowMinutes < 1 || DailyWindowMinutes > 1440) return -1;
+    const int64 Now = NowUtc.ToUnixTimestamp();
+    if (Now < 86400) return -1;
+    const int64 Start = (Now - DailyStartMinuteUtc * 60) / 86400 * 86400 + DailyStartMinuteUtc * 60;
+    return Now - Start < DailyWindowMinutes * 60 ? Start : -1;
+}
+FString AProject_JWorldEncounter::DailyClaimPath(int64 Slot) const
+{
+    return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("WorldEvents") /
+        FMD5::HashAnsiString(*GetBossSettlementKey()) / LexToString(Slot));
+}
+bool AProject_JWorldEncounter::ClaimDailyOccurrence(int64 Slot)
+{
+    if (Slot < 0 || Slot <= LastDailyOccurrence) return false;
+    if (GetWorld()->WorldType == EWorldType::Game)
+    {
+        // Exclusive creation survives restarts and protects overlapping processes using the same channel save volume.
+        const FString Marker = DailyClaimPath(Slot);
+        if (!IFileManager::Get().MakeDirectory(*FPaths::GetPath(Marker), true)) return false;
+        std::error_code Error;
+#if PLATFORM_WINDOWS
+        const std::filesystem::path NativeMarker(*Marker);
+#else
+        const std::filesystem::path NativeMarker(TCHAR_TO_UTF8(*Marker));
+#endif
+        if (!std::filesystem::create_directory(NativeMarker, Error))
+        {
+            if (!Error || IFileManager::Get().DirectoryExists(*Marker)) LastDailyOccurrence = Slot;
+            else UE_LOG(LogTemp, Warning, TEXT("Unable to reserve daily encounter %s: %d"), *EncounterId.ToString(), Error.value());
+            return false;
+        }
+    }
+    LastDailyOccurrence = Slot;
+    return true;
+}
 bool AProject_JWorldEncounter::HasActivationDemand(bool& bKnown) const
 {
     bKnown = false;
     if (bStopping || IsActorBeingDestroyed() || !HasAuthority() || !GetWorld() || GetWorld()->bIsTearingDown) return false;
     if (!IsScheduleOpen(FDateTime::UtcNow())) { bKnown = true; return false; }
+    if (bDailyBoss) { bKnown = true; return true; }
     auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>();
     bool bFound = false;
     bKnown = Registry && Registry->TryQueryNearbyPlayer(GetActorLocation(), ActivationRadius, bFound);
@@ -122,24 +172,52 @@ void AProject_JWorldEncounter::UpdateEncounter()
         const int32 Revision = SpawnRevision;
         if (!IsValid(CurrentNPC.Get())) { EnterCooldown(false); return; }
         const bool bDefeated = IProject_JCombatInterface::Execute_IsDead(CurrentNPC.Get());
+        if (auto* Mob = Cast<AProject_JHuntMonster>(CurrentNPC.Get()); Mob && bDefeated && !Mob->AdmitPendingRewards())
+            return;
         // Life queries are extensible: destruction may resolve this exact spawn synchronously.
         if (!bStopping && !IsActorBeingDestroyed() && HasAuthority() && GetWorld() && !GetWorld()->bIsTearingDown
             && Phase == EProject_JEncounterPhase::Active && SpawnRevision == Revision && NPC.Get() == CurrentNPC.Get()
             && bDefeated) { EnterCooldown(true); }
+        else if (auto* Mob = Cast<AProject_JHuntMonster>(GetActiveNPC()))
+        {
+            bool bObserved = false;
+            auto* Registry = World->GetSubsystem<UProject_JWorldEventRegistry>();
+            if (Registry && Registry->TryQueryNearbyPlayer(GetActorLocation(), ActivationRadius * 1.4, bObserved)
+                && !Mob->UpdateHuntingArea(*this, bObserved || (bDailyBoss && DailyOccurrence(FDateTime::UtcNow()) == LastDailyOccurrence)) && GetActiveNPC() == Mob)
+                EnterCooldown(false);
+        }
         return;
     }
     if (Phase == EProject_JEncounterPhase::Cooldown && GetWorld()->GetTimeSeconds() >= NextSpawnServerTime)
     {
+        if (ArenaStreaming && !IsScheduleOpen(FDateTime::UtcNow())) ArenaStreaming->DisableStreamingSource();
         Phase = EProject_JEncounterPhase::Dormant;
         ForceNetUpdate();
     }
     if (Phase != EProject_JEncounterPhase::Dormant) { return; }
     bool bDemandKnown = false;
     if (!HasActivationDemand(bDemandKnown)) return;
+    if (bDailyBoss && World->WorldType == EWorldType::Game)
+    {
+        const int64 Slot = DailyOccurrence(FDateTime::UtcNow());
+        if (IFileManager::Get().DirectoryExists(*DailyClaimPath(Slot))) { LastDailyOccurrence = Slot; return; }
+    }
     auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>();
     if (!Registry) return;
     PreparationToken = Registry->RequestPreparation(this, NPCClass.ToSoftObjectPath());
     if (!PreparationToken) return;
+    if (bDailyBoss && World->GetWorldPartition())
+    {
+        if (!ArenaStreaming)
+        {
+            ArenaStreaming = NewObject<UWorldPartitionStreamingSourceComponent>(this);
+            auto& Shape = ArenaStreaming->Shapes.AddDefaulted_GetRef();
+            Shape.bUseGridLoadingRange = false;
+            Shape.Radius = ActivationRadius;
+            ArenaStreaming->RegisterComponent();
+        }
+        ArenaStreaming->EnableStreamingSource();
+    }
     Phase = EProject_JEncounterPhase::Preparing;
     ForceNetUpdate();
 }
@@ -245,7 +323,8 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
         { RetireCandidate(Spawned, CandidateNPC); return; }
     }
     // The project's Iris grid supports at most 1.5 km; activation and network relevance are separate budgets.
-    Spawned->SetNetCullDistanceSquared(FMath::Square(FMath::Clamp(ActivationRadius, 50000.f, 150000.f)));
+    if (!Spawned->IsA<AProject_JHuntMonster>())
+        Spawned->SetNetCullDistanceSquared(FMath::Square(FMath::Clamp(ActivationRadius, 50000.f, 150000.f)));
     if (BossLootTable != nullptr || !QuestKillEventId.IsNone() || !EncounterId.IsNone())
     {
         Spawned->EnableThreatObservation();
@@ -257,6 +336,8 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
             Revive->SetDungeonBossFightActive(true);
         }
     }
+    if (bDailyBoss && !ClaimDailyOccurrence(DailyOccurrence(FDateTime::UtcNow())))
+    { RetireCandidate(Spawned, CandidateNPC); return; }
     Phase = EProject_JEncounterPhase::Active;
     ++SpawnRevision;
     PreparationToken = 0; // Registry releases the completed load after this bounded application.
@@ -271,6 +352,7 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
     const TStrongObjectPtr<ThisClass> KeepSelf(this);
     const TStrongObjectPtr<AProject_JNPCCharacter> OldNPC(NPC.Get());
     const bool bWasActive = Phase == EProject_JEncounterPhase::Active;
+    if (ArenaStreaming && bWasActive) ArenaStreaming->DisableStreamingSource();
     const FName ResolvedId = EncounterId;
     const int32 ResolvedRevision = SpawnRevision;
     const uint64 OldPreparation = PreparationToken;
@@ -286,7 +368,8 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
             Revive->SetDungeonBossFightActive(false);
         }
     }
-    if (bDefeated && bWasActive && IsValid(OldNPC.Get()))
+    auto* HuntMob = Cast<AProject_JHuntMonster>(OldNPC.Get());
+    if ((!HuntMob || HuntMob->bEncounterOwnsRewards) && bDefeated && bWasActive && IsValid(OldNPC.Get()))
     {
         if (bTriggerDungeonClearOnDefeat)
         {
@@ -304,6 +387,8 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
             const TArray<FGuid> Contributors = CollectDefeatContributors(*OldNPC.Get(), *Threat, bOnline);
             auto* Loot = GI ? GI->GetSubsystem<UProject_JLootSubsystem>() : nullptr;
             auto* Econ = GI ? GI->GetSubsystem<UProject_JEconomySubsystem>() : nullptr;
+            UE_LOG(LogTemp, Verbose, TEXT("Defeated encounter %s: recipients=%d table=%s loot=%s economy=%s online=%d"),
+                *ResolvedId.ToString(), Contributors.Num(), *GetNameSafe(BossLootTable), *GetNameSafe(Loot), *GetNameSafe(Econ), bOnline);
             const FName EffectiveQuestEvent = !QuestKillEventId.IsNone() ? QuestKillEventId
                 : (!OldNPC->QuestKillEventId.IsNone() ? OldNPC->QuestKillEventId : ResolvedId);
             if (!bTriggerDungeonClearOnDefeat && BossLootTable && Loot && bOnline)
@@ -347,7 +432,12 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
     if (IsValid(OldNPC.Get()))
     {
         OldNPC->OnDestroyed.RemoveDynamic(this, &ThisClass::OnNPCDestroyed);
-        if (!OldNPC->IsActorBeingDestroyed()) OldNPC->Destroy();
+        if (!OldNPC->IsActorBeingDestroyed())
+        {
+            if (HuntMob && HuntMob->IsDefeated())
+                HuntMob->SetLifeSpan(FMath::Max(2.f, HuntMob->DeathMontage ? HuntMob->DeathMontage->GetPlayLength() + .5f : 2.f));
+            else OldNPC->Destroy();
+        }
     }
     if (bStopping || IsActorBeingDestroyed() || !GetWorld() || GetWorld()->bIsTearingDown) return;
     ForceNetUpdate();
@@ -648,6 +738,8 @@ EDataValidationResult AProject_JWorldEncounter::IsDataValid(FDataValidationConte
     bool bValid = Base != EDataValidationResult::Invalid;
     if (!IsTemplate() && EncounterId.IsNone()) { Context.AddError(FText::FromString(TEXT("Encounter instance requires a stable EncounterId."))); bValid = false; }
     if (bUseSchedule && EndUtc <= StartUtc) { Context.AddError(FText::FromString(TEXT("UTC event end must be later than start."))); bValid = false; }
+    if (bDailyBoss && (DailyStartMinuteUtc < 0 || DailyStartMinuteUtc >= 1440 || DailyWindowMinutes < 1 || DailyWindowMinutes > 1440 || !BossLootTable))
+    { Context.AddError(FText::FromString(TEXT("Daily boss needs a valid UTC recurrence and personal loot table."))); bValid = false; }
     if (!FMath::IsFinite(ActivationRadius) || ActivationRadius <= 0 || ActivationRadius > 1.e9 || !FMath::IsFinite(RespawnSeconds) || RespawnSeconds < 1)
     { Context.AddError(FText::FromString(TEXT("Encounter radius and respawn interval must be finite and positive."))); bValid = false; }
     if (!HasValidInitialNavigation())

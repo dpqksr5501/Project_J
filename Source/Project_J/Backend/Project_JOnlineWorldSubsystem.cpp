@@ -264,7 +264,7 @@ bool UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(
 	Entry.Service = Service;
 	Entry.Operation = Operation;
 	Entry.IdempotencyKey = StableIdempotencyKey;
-	if (Service == TEXT("World") && Operation == TEXT("Quest_Progress"))
+	if (Service == TEXT("World") && (Operation == TEXT("Quest_Progress") || Operation == TEXT("Hunt")))
 	{
 		FString Character;
 		if (!Intent->TryGetStringField(TEXT("character_id"), Character)
@@ -771,7 +771,7 @@ void UProject_JOnlineWorldSubsystem::QueueRecoveredEntry(FProject_JPersistedOutb
 	Entry.SerializedPayload = MoveTemp(Record.SerializedPayload);
 	Entry.DebugContext = MoveTemp(Record.DebugContext);
 	Entry.OnFinished = MoveTemp(Done);
-	if (Entry.Service == TEXT("World") && Entry.Operation == TEXT("Quest_Progress"))
+	if (Entry.Service == TEXT("World") && (Entry.Operation == TEXT("Quest_Progress") || Entry.Operation == TEXT("Hunt")))
 	{
 		const FUTF8ToTCHAR Data(reinterpret_cast<const ANSICHAR*>(Entry.SerializedPayload.GetData()), Entry.SerializedPayload.Num());
 		const auto Intent = ReadJson(FString(Data.Length(), Data.Get()));

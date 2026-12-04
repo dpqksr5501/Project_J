@@ -27,8 +27,11 @@ def resolve(encounter):
         use_initial_navigation=False,
         trigger_dungeon_clear_on_defeat=False,
         use_schedule=False,
+        daily_boss='daily_start_minute_utc' in encounter,
         **assets,
     )
+    if values['daily_boss']:
+        values.update(daily_start_minute_utc=encounter['daily_start_minute_utc'], daily_window_minutes=encounter['daily_window_minutes'])
     return values
 
 

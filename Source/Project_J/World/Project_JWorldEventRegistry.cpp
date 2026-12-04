@@ -361,7 +361,7 @@ void UProject_JWorldEventRegistry::Tick(float)
         // Closed schedules share the next whole-second heartbeat, including
         // entries whose initial hash stagger has not yet become due. A sweep
         // spanning frames can cross one heartbeat, then converge on the next.
-        if (Encounter->Phase == EProject_JEncounterPhase::Dormant && Encounter->bUseSchedule &&
+        if (Encounter->Phase == EProject_JEncounterPhase::Dormant && (Encounter->bUseSchedule || Encounter->bDailyBoss) &&
             !Encounter->IsScheduleOpen(ScheduleNow))
         {
             Entry->NextUpdate = FMath::FloorToDouble(Now) + UpdateIntervalSeconds;

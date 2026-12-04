@@ -55,6 +55,43 @@ struct FWorld
 };
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPracticeDamageMeasurementTest, "ProjectJ.Foundation.GAS.PracticeDamageMeasurement",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJPracticeDamageMeasurementTest::RunTest(const FString&)
+{
+    using namespace ProjectJConfirmedHealthTests;
+    FWorld F;
+    TArray<float> Measured;
+    int32 Losses = 0;
+    const auto Observer = F.Stats->OnConfirmedHealthGELoss.AddLambda([&](const auto&) { ++Losses; });
+    F.Stats->SetHealthDamageMeasurement(UProject_JAttributeSet::FOnMeasuredHealthDamage::CreateLambda(
+        [&](const FProject_JHealthGEExecutionProof& Proof, float Damage)
+        {
+            TestTrue(TEXT("Measurement retains the evaluated effect's source and target"), Proof.SourceAvatar.Get() == F.Source
+                && Proof.TargetAvatar.Get() == F.Target && Proof.EffectDefinition.IsValid());
+            Measured.Add(Damage);
+        }));
+
+    F.Apply(F.Stats->GetHealthAttribute(), -250.f);
+    F.Apply(F.Stats->GetHealthAttribute(), -10.f);
+    F.Apply(F.Stats->GetHealthAttribute(), 7.f);
+    TestEqual(TEXT("Overkill and another immediate hit are both measured once"), Measured.Num(), 2);
+    if (Measured.Num() == 2)
+    {
+        TestEqual(TEXT("Overkill retains the evaluated damage"), Measured[0], 250.f);
+        TestEqual(TEXT("The next hit is still measurable"), Measured[1], 10.f);
+    }
+    TestEqual(TEXT("Practice keeps the reference Health"), F.Stats->GetHealth(), 100.f);
+    TestEqual(TEXT("Practice does not publish a real Health loss"), Losses, 0);
+    TestEqual(TEXT("Intercepted practice modifiers leave no unpaired execution"), F.Stats->GetActiveHealthGEExecutionsForTest(), 0);
+    F.Stats->SetHealthDamageMeasurement({});
+    F.Apply(F.Stats->GetHealthAttribute(), -10.f);
+    TestEqual(TEXT("Normal Health applies after retiring measurement"), F.Stats->GetHealth(), 90.f);
+    TestEqual(TEXT("The normal confirmed-loss event is independent"), Losses, 1);
+    F.Stats->OnConfirmedHealthGELoss.Remove(Observer);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJConfirmedHealthLossTest, "ProjectJ.Foundation.GAS.ConfirmedHealthGELoss",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJConfirmedHealthLossTest::RunTest(const FString&)

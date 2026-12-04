@@ -31,6 +31,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule") bool bUseSchedule = false;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule", meta=(EditCondition="bUseSchedule")) FDateTime StartUtc;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule", meta=(EditCondition="bUseSchedule")) FDateTime EndUtc;
+    /** One admission per UTC occurrence in this world/channel. An ongoing fight may finish after admission closes. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule") bool bDailyBoss = false;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule", meta=(EditCondition="bDailyBoss", ClampMin="0", ClampMax="1439")) int32 DailyStartMinuteUtc = 720;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Schedule", meta=(EditCondition="bDailyBoss", ClampMin="1", ClampMax="1440")) int32 DailyWindowMinutes = 15;
     /** Optional one-shot world-space navigation-feet command after spawn. Active/SpawnRevision prove
      * a live spawn and command admission, not arrival. Later navigation cancellation/failure is not defeat. */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Navigation") bool bUseInitialNavigation = false;
@@ -77,6 +81,11 @@ private:
     friend class FProjectJFieldBossRewardEligibilityTest;
     friend class FProjectJBossRewardSettlementTest;
     bool HasActivationDemand(bool& bKnown) const;
+    int64 DailyOccurrence(FDateTime NowUtc) const;
+    FString DailyClaimPath(int64 Slot) const;
+    bool ClaimDailyOccurrence(int64 Slot);
+    int64 LastDailyOccurrence = -1;
+    UPROPERTY(Transient) TObjectPtr<class UWorldPartitionStreamingSourceComponent> ArenaStreaming;
     bool HasValidInitialNavigation() const;
     bool HasValidCombatConfiguration() const;
     void UpdateEncounter();

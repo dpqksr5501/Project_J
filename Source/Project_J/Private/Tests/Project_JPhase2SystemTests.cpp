@@ -33,6 +33,11 @@
 #include "Project_JNPCCharacter.h"
 #include "Project_JSpellbladeCharacter.h"
 #include "World/Project_JDungeonInstanceSubsystem.h"
+#include "World/Project_JMountainDragon.h"
+#include "World/Project_JWorldEncounter.h"
+#include "Components/SphereComponent.h"
+#include "Components/Project_JCombatHitValidationComponent.h"
+#include "Combat/Project_JAttackDefinition.h"
 
 namespace ProjectJPhase2Tests
 {
@@ -60,6 +65,92 @@ struct FWorldScope
 		return World->SpawnActor<T>(Loc, FRotator::ZeroRotator, P);
 	}
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMountainDragonTest, "ProjectJ.FieldBoss.MountainDragon",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJMountainDragonTest::RunTest(const FString&)
+{
+    ProjectJPhase2Tests::FWorldScope Scope;
+    auto* Site = Scope.Spawn<AProject_JWorldEncounter>();
+    Site->bDailyBoss = true;
+    Site->DailyStartMinuteUtc = 1435;
+    Site->DailyWindowMinutes = 15;
+    TestFalse(TEXT("Before the UTC window"), Site->IsScheduleOpen(FDateTime(2026,12,1,23,54,59)));
+    TestTrue(TEXT("Exact start"), Site->IsScheduleOpen(FDateTime(2026,12,1,23,55)));
+    TestTrue(TEXT("Same window after midnight"), Site->IsScheduleOpen(FDateTime(2026,12,2,0,9,59)));
+    TestFalse(TEXT("Exclusive end"), Site->IsScheduleOpen(FDateTime(2026,12,2,0,10)));
+    UClass* Type = LoadClass<AProject_JMountainDragon>(nullptr, TEXT("/Game/NPCs/FieldBosses/MountainDragon/BP_MountainDragon.BP_MountainDragon_C"));
+    if (!TestNotNull(TEXT("Cookable authored boss class"), Type)) return false;
+    auto* Dragon = Scope.World->SpawnActor<AProject_JMountainDragon>(Type, FVector(2000,0,500), FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("Boss spawn"), Dragon)) return false;
+    auto* Threat = Dragon->GetThreatComponent();
+    const auto Next = [&] { return Dragon->ChooseCombatAttack(nullptr); };
+    if (!TestNotNull(TEXT("Opening attack"), Next())) return false;
+    TestEqual(TEXT("Opening bite"), Next()->GetName(), FString(TEXT("DA_Bite")));
+    Dragon->OnCombatAttackStarted(Next());
+    TestEqual(TEXT("Next telegraph is left forelimb"), Next()->GetName(), FString(TEXT("DA_LeftClaw")));
+    TestEqual(TEXT("Phase two exactly 70 percent"), Threat->EvaluateBossPhase(70,100), 2);
+    TestEqual(TEXT("Breath on transition"), Next()->GetName(), FString(TEXT("DA_CinderBreath")));
+    Threat->FinishEvadeReset();
+    TestEqual(TEXT("Burst crossing two thresholds"), Threat->EvaluateBossPhase(30,100), 3);
+    TestEqual(TEXT("Cross claw on low HP"), Next()->GetName(), FString(TEXT("DA_CrossClaw")));
+    TestEqual(TEXT("Healing cannot replay transitions"), Threat->EvaluateBossPhase(90,100), 3);
+    auto* Parts = Dragon->FindComponentByClass<UProject_JMultiPartHitComponent>();
+    TInlineComponentArray<USphereComponent*> Shapes(Dragon);
+    TestEqual(TEXT("Only budgeted body regions"), Shapes.Num(), 20);
+    auto* Attacker = Scope.Spawn<AProject_JNPCCharacter>();
+    auto* Hit = NewObject<UProject_JCombatHitValidationComponent>(Attacker);
+    Hit->RegisterComponent();
+    FProject_JHitQuerySpec Burst;
+    Burst.Origin = Dragon->GetActorLocation();
+    Burst.OuterRadius = 4000.f;
+    FVector ExposedContact;
+    int32 TestedParts = 0;
+    TestTrue(TEXT("Area continues past a covered part"), Parts->MatchArea(Burst, ExposedContact,
+        [&](const FVector&) { return ++TestedParts == 2; }));
+    TestEqual(TEXT("Area stops after one exposed contact"), TestedParts, 2);
+    TestFalse(TEXT("Fully covered body receives no area hit"), Parts->MatchArea(Burst, ExposedContact,
+        [](const FVector&) { return false; }));
+    for (const FName Name : { FName(TEXT("Head")), FName(TEXT("LeftClaw")), FName(TEXT("TailTip")), FName(TEXT("RightWingJoint")) })
+    {
+        const auto* Found = Shapes.FindByPredicate([Name](const auto* S) { return S->ComponentTags.Contains(Name); });
+        if (!TestNotNull(TEXT("Body region exists"), Found)) return false;
+        const FVector Point = (*Found)->GetComponentLocation();
+        const FVector Start = Point + FVector(0,0,110);
+        Attacker->SetActorLocation(Start + FVector(0,0,30), false, nullptr, ETeleportType::TeleportPhysics);
+        TArray<FHitResult> Touches;
+        Scope.World->SweepMultiByObjectType(Touches, Start, Point, FQuat::Identity,
+            FCollisionObjectQueryParams(Parts->PartObjectChannel), FCollisionShape::MakeSphere(12), FCollisionQueryParams(NAME_None,false,Attacker));
+        FHitResult* BodyHit = Touches.FindByPredicate([Found](const FHitResult& H) { return H.GetComponent() == *Found; });
+        if (!TestNotNull(TEXT("Physics query reaches named volume"), BodyHit)) return false;
+        TestTrue(TEXT("Classifies physical contact"), Parts->GetPhysicalContact(BodyHit->GetComponent(), BodyHit->BoneName));
+        Hit->BeginAttackNode(Next()->AttackTag, Next());
+        Hit->SetHitWindowOpen(true);
+        Hit->RecordAuthoritativeTrace(Start, Point);
+        const FHitResult Capsule(Dragon, Dragon->GetCapsuleComponent(), Point, FVector::UpVector);
+        TestFalse(TEXT("Movement capsule cannot cause damage"), Hit->ProcessAuthorityHit(Dragon, 1, &Capsule));
+        const float Before = Dragon->GetAttributeSet()->GetHealth();
+        TestTrue(TEXT("Named contact applies GAS damage"), Hit->ProcessAuthorityHit(Dragon, 1, BodyHit));
+        TestTrue(TEXT("HP dropped"), Dragon->GetAttributeSet()->GetHealth() < Before);
+        TestFalse(TEXT("Same swing cannot hit another body twice"), Hit->ProcessAuthorityHit(Dragon, 1, BodyHit));
+        FProject_JHitQuerySpec Area;
+        Area.Origin = Point;
+        Area.OuterRadius = 20;
+        FVector Contact;
+        for (auto Kind : {EProject_JHitQueryKind::AoECircle, EProject_JHitQueryKind::AoEDonut,
+            EProject_JHitQueryKind::AoECone, EProject_JHitQueryKind::AoERectangle})
+        {
+            Area.Kind = Kind;
+            Area.InnerRadius = 12;
+            TestTrue(TEXT("Area reaches distal part"), Parts->MatchArea(Area, Contact));
+            Area.Origin.Z += 4000;
+            TestFalse(TEXT("Area above dragon misses"), Parts->MatchArea(Area, Contact));
+            Area.Origin.Z -= 4000;
+        }
+        Hit->EndAttack();
+    }
+    return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPhase2MountMoverEnergyTest, "ProjectJ.Systems.Phase2.MountMoverEnergyFlight",
