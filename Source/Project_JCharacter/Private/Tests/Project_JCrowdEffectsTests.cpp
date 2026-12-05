@@ -51,7 +51,9 @@ namespace
 {
 constexpr const TCHAR* OwnedTrailSystemPath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail");
 constexpr const TCHAR* OwnedTrailTypePath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.NET_CombatTrail");
-constexpr const TCHAR* TrailProfilePath=TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_AP_Greatsword.DA_AP_Greatsword");
+constexpr const TCHAR* GreatswordTrailProfilePath=TEXT("/Game/DataAssetSets/Presentation/SkillEffects/WeaponSlashes/DA_AP_Cut_LMB1.DA_AP_Cut_LMB1");
+constexpr const TCHAR* GreatswordPresentationSetPath=TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_CPS_Greatsword_Base.DA_CPS_Greatsword_Base");
+constexpr const TCHAR* GreatswordTrailAttackTag=TEXT("Attack.Greatsword.LMB.1");
 bool HasOwnedTrailPolicy(const UNiagaraSystem* System,const UNiagaraEffectType* Type,const UNiagaraSystem* Vendor)
 {
 	if (!IsValid(System) || !IsValid(Type) || !IsValid(Vendor) || System->GetEffectType()!=Type
@@ -516,9 +518,14 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 				const bool bProject=Case->SystemSelection==TEXT("Project");
 				if (bProject)
 				{
-					Case->SourceProfile.Reset(LoadObject<UProject_JAttackPresentationProfile>(nullptr,TrailProfilePath));
+					Case->SourceProfile.Reset(LoadObject<UProject_JAttackPresentationProfile>(nullptr,GreatswordTrailProfilePath));
 					if (!Case->SourceProfile.IsValid()) { return Finish(false,TEXT("Actual project presentation profile unavailable")); }
 					Case->bProfileDirty=Case->SourceProfile->GetOutermost()->IsDirty();
+					const TStrongObjectPtr<UProject_JCombatPresentationSet> Set(
+						LoadObject<UProject_JCombatPresentationSet>(nullptr, GreatswordPresentationSetPath));
+					const FGameplayTag Attack = FGameplayTag::RequestGameplayTag(GreatswordTrailAttackTag, false);
+					if (!Set.IsValid() || !Attack.IsValid() || Set->FindProfile(Attack) != Case->SourceProfile.Get())
+					{ return Finish(false, TEXT("Saved Greatsword light attack does not resolve its authored trail profile")); }
 					const FGameplayTag TrailTag=FGameplayTag::RequestGameplayTag(TEXT("PresentationCue.Combat.Trail"),false);
 					int32 Matches=0;
 					for (const auto& Cue : Case->SourceProfile->Cues)
@@ -1245,12 +1252,12 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 		TestEqual(TEXT("Shared attempt peak never exceeds the authored existing world cap"),S.Budget->GetStats().PeakFrameApplications,4);
 		// Current saved presentation consumes the project-owned active-policy system.
 		// Earlier98 evidence separately verified the old tagged-struct true default.
-		TStrongObjectPtr<UProject_JAttackPresentationProfile> Authored(LoadObject<UProject_JAttackPresentationProfile>(nullptr,
-			TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_AP_Greatsword.DA_AP_Greatsword")));
-		TStrongObjectPtr<UProject_JCombatPresentationSet> AuthoredSet(LoadObject<UProject_JCombatPresentationSet>(nullptr,
-			TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_CPS_Greatsword_Base.DA_CPS_Greatsword_Base")));
-		if (!TestNotNull(TEXT("Actual migrated Spellblade presentation profile loads"),Authored.Get())
-			|| !TestNotNull(TEXT("Actual migrated Spellblade presentation set loads"),AuthoredSet.Get())) { return true; }
+		TStrongObjectPtr<UProject_JAttackPresentationProfile> Authored(
+			LoadObject<UProject_JAttackPresentationProfile>(nullptr, GreatswordTrailProfilePath));
+		TStrongObjectPtr<UProject_JCombatPresentationSet> AuthoredSet(
+			LoadObject<UProject_JCombatPresentationSet>(nullptr, GreatswordPresentationSetPath));
+		if (!TestNotNull(TEXT("Saved Greatsword light attack presentation profile loads"),Authored.Get())
+			|| !TestNotNull(TEXT("Saved Greatsword base presentation set loads"),AuthoredSet.Get())) { return true; }
 		const bool ProfileDirtyBefore = Authored->GetOutermost()->IsDirty(), SetDirtyBefore = AuthoredSet->GetOutermost()->IsDirty();
 		TStrongObjectPtr<UNiagaraSystem> Owned(LoadObject<UNiagaraSystem>(nullptr,OwnedTrailSystemPath));
 		TStrongObjectPtr<UNiagaraEffectType> OwnedType(LoadObject<UNiagaraEffectType>(nullptr,OwnedTrailTypePath));
@@ -1261,16 +1268,16 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 			HasOwnedTrailPolicy(Owned.Get(),OwnedType.Get(),Warm->LoopSystem.Get()));
 		const FGameplayTag TrailTag = FGameplayTag::RequestGameplayTag(TEXT("PresentationCue.Combat.Trail"));
 		const auto* AuthoredCue = Authored->FindCue(TrailTag);
-		if (TestNotNull(TEXT("Actual Spellblade trail retains its semantic cue identity"),AuthoredCue))
+		if (TestNotNull(TEXT("Saved Greatsword light attack retains its semantic Trail cue"),AuthoredCue))
 		{
-			TestTrue(TEXT("Saved Spellblade cue keeps remote spawn budgeting enabled"),AuthoredCue->bUseRemoteSpawnBudget);
+			TestTrue(TEXT("Saved Greatsword Trail keeps remote spawn budgeting enabled"),AuthoredCue->bUseRemoteSpawnBudget);
 			TestEqual(TEXT("Actual saved trail consumes the exact project-owned Niagara path"),AuthoredCue->NiagaraSystem.ToSoftObjectPath(),FSoftObjectPath(OwnedTrailSystemPath));
 			TestTrue(TEXT("Actual saved trail preserves its notify-owned looping contract"),AuthoredCue->bLooping);
 			if (AuthoredCue->bLooping)
 			{
-				FGameplayTag AuthoredAttack;
-				for (const auto& Entry : AuthoredSet->AttackPresentations) { if (Entry.Profile == Authored.Get()) { AuthoredAttack = Entry.AttackTag; break; } }
-				if (TestTrue(TEXT("Actual set resolves the same authored trail profile through a valid attack"),AuthoredAttack.IsValid()))
+				const FGameplayTag AuthoredAttack = FGameplayTag::RequestGameplayTag(GreatswordTrailAttackTag, false);
+				if (TestTrue(TEXT("Saved Greatsword set maps its first light attack to the exact authored trail profile"),
+					AuthoredAttack.IsValid() && AuthoredSet->FindProfile(AuthoredAttack) == Authored.Get()))
 				{
 					auto* C = S.Presentations[3]; C->BasePresentationSet = AuthoredSet.Get();
 					C->BeginAttackPresentation(AuthoredAttack); C->PlayCue(TrailTag);
