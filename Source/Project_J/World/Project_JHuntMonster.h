@@ -64,6 +64,7 @@ private:
     {
         FGuid Key;
         TSharedRef<class FJsonObject> Terms;
+        bool bSubmitted = false;
     };
     TArray<FPendingCredit> PendingCredits;
     bool bReportedBackpressure = false;

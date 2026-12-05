@@ -95,7 +95,9 @@ void AProject_JHuntMonster::PostInitializeComponents()
 void AProject_JHuntMonster::EndPlay(EEndPlayReason::Type Reason)
 {
     if (auto* Attributes = GetAttributeSet()) Attributes->OnConfirmedHealthGELoss.Remove(LossHandle);
-    if (!PendingCredits.IsEmpty()) UE_LOG(LogTemp, Error, TEXT("World retired before admission of %d hunt credits"), PendingCredits.Num());
+    int32 UnsubmittedCount = 0;
+    for (const FPendingCredit& Credit : PendingCredits) UnsubmittedCount += !Credit.bSubmitted;
+    if (UnsubmittedCount > 0) UE_LOG(LogTemp, Error, TEXT("World retired before admission of %d hunt credits"), UnsubmittedCount);
     Super::EndPlay(Reason);
 }
 
@@ -259,17 +261,33 @@ void AProject_JHuntMonster::PayContributors()
 
 bool AProject_JHuntMonster::AdmitPendingRewards()
 {
+    const TWeakObjectPtr<AProject_JHuntMonster> WeakMonster(this);
     for (int32 Index = PendingCredits.Num() - 1; Index >= 0; --Index)
     {
-        const auto& Credit = PendingCredits[Index];
-        if (UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(GetWorld(), TEXT("World"), TEXT("Hunt"),
-            Credit.Terms, Credit.Key, TEXT("ordinary monster defeat")))
-            PendingCredits.RemoveAtSwap(Index);
+        FPendingCredit& Credit = PendingCredits[Index];
+        if (Credit.bSubmitted) continue;
+        Credit.bSubmitted = true;
+        const FGuid Key = Credit.Key;
+        const bool bAccepted = UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(GetWorld(), TEXT("World"), TEXT("Hunt"),
+            Credit.Terms, Key, TEXT("ordinary monster defeat"), {}, [WeakMonster, Key](bool bCommitted)
+            {
+                auto* Monster = WeakMonster.Get();
+                if (!Monster) return;
+                const int32 PendingIndex = Monster->PendingCredits.IndexOfByPredicate([Key](const FPendingCredit& Pending)
+                {
+                    return Pending.Key == Key;
+                });
+                if (PendingIndex == INDEX_NONE) return;
+                if (bCommitted) Monster->PendingCredits.RemoveAtSwap(PendingIndex);
+                else Monster->PendingCredits[PendingIndex].bSubmitted = false;
+            });
+        // An admitted memory-only entry may have called back inline and removed itself.
+        if (!bAccepted) Credit.bSubmitted = false;
     }
-    if (!PendingCredits.IsEmpty() && !bReportedBackpressure)
+    if (!bReportedBackpressure && PendingCredits.ContainsByPredicate([](const FPendingCredit& Credit) { return !Credit.bSubmitted; }))
     {
         bReportedBackpressure = true;
-        UE_LOG(LogTemp, Warning, TEXT("Deferring hunt respawn until %d credits enter the outbox"), PendingCredits.Num());
+        UE_LOG(LogTemp, Warning, TEXT("Deferring hunt respawn pending outbox admission"));
     }
     return PendingCredits.IsEmpty();
 }

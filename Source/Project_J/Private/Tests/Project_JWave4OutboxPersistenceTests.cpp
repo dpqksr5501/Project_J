@@ -732,6 +732,56 @@ bool FProjectJOutboxMixedCommitTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJHuntFirstWriteRetryTest, "ProjectJ.Online.HuntFirstWriteRetry", Wave4TestFlags)
+bool FProjectJHuntFirstWriteRetryTest::RunTest(const FString&)
+{
+	const FString Path = MakeTempOutboxDbPath(TEXT("HuntFirstWriteRetry"));
+	ON_SCOPE_EXIT { CleanupOutboxDbFiles(Path); };
+	const FGuid Older = FGuid::NewGuid();
+	const FGuid Newer = FGuid::NewGuid();
+	TArray<FGuid> Committed;
+	TArray<FGuid> Sent;
+	TMap<FGuid, TFunction<void(TSharedPtr<FJsonObject>)>> Replies;
+	FTestOutboxHost Host;
+	auto* Online = Host.Online;
+	Online->SetOutboxDispatchHookForTest([&](FName, FName, const FGuid& Key, const auto&, auto Reply)
+	{
+		Sent.Add(Key);
+		Replies.Add(Key, MoveTemp(Reply));
+	});
+	if (!TestTrue(TEXT("Configure the SQLite outbox"), Online->ConfigurePersistentOutbox(Path))) return false;
+	Online->FlushPersistentOutboxForTest();
+	const auto Body = MakeShared<FJsonObject>();
+	Body->SetStringField(TEXT("character_id"), UProject_JOnlineWorldSubsystem::GuidText(FGuid::NewGuid()));
+	const auto Enqueue = [&](FGuid Key)
+	{
+		return UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(Host.World, TEXT("World"), TEXT("Hunt"),
+			Body, Key, TEXT("hunt admission retry"), {}, [&, Key](bool bCommitted)
+			{
+				if (TestTrue(TEXT("Hunt credit admission reports a SQLite commit"), bCommitted)) Committed.Add(Key);
+			});
+	};
+	AddExpectedMessage(TEXT("1 mutations retry, 0 fail closed"),
+		ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1);
+	Online->FailNextOutboxStoreWriteForTest();
+	TestTrue(TEXT("Admit a credit whose first SQLite write will fail"), Enqueue(Older));
+	TestTrue(TEXT("Admit a later credit for the same character while the worker is busy"), Enqueue(Newer));
+	TestTrue(TEXT("Local receipt and HTTP both await commit"), Committed.IsEmpty() && Sent.IsEmpty());
+	Online->FlushPersistentOutboxForTest();
+	TestTrue(TEXT("Both keys receive one local receipt, in order, without awaiting the server"), Committed == TArray<FGuid>{Older, Newer});
+	TestTrue(TEXT("Only the older key is on the wire"), Sent == TArray<FGuid>{Older});
+	if (auto* Reply = Replies.Find(Older))
+	{
+		auto Complete = MoveTemp(*Reply);
+		Complete(MakeReply(TEXT("COMMITTED")));
+	}
+	Online->FlushPersistentOutboxForTest();
+	TestTrue(TEXT("The later credit follows the older credit without duplicate sends"), Sent == TArray<FGuid>{Older, Newer});
+	TestEqual(TEXT("One first-write failure was recovered"), Online->GetOutboxStats().StoreErrorTotal, int64(1));
+	TestEqual(TEXT("No credits were reported failed"), Online->GetOutboxStats().FailedTotal, int64(0));
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJOutboxStartupCapacityTest, "ProjectJ.Online.OutboxStartupCapacityAndDeduplication", Wave4TestFlags)
 bool FProjectJOutboxStartupCapacityTest::RunTest(const FString&)
 {

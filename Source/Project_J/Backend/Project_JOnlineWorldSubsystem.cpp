@@ -236,7 +236,8 @@ bool UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(
 	const TSharedRef<FJsonObject>& Intent,
 	FGuid StableIdempotencyKey,
 	const FString& DebugContext,
-	TFunction<void(bool, TSharedPtr<FJsonObject>)> OnFinished)
+	TFunction<void(bool, TSharedPtr<FJsonObject>)> OnFinished,
+	TFunction<void(bool)> OnAdmissionCommitted)
 {
 	check(IsInGameThread());
 	if (!World || World->bIsTearingDown || !StableIdempotencyKey.IsValid() || Service.IsNone() || Operation.IsNone())
@@ -272,6 +273,7 @@ bool UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(
 	}
 	Entry.DebugContext = DebugContext;
 	Entry.OnFinished = MoveTemp(OnFinished);
+	Entry.OnAdmissionCommitted = MoveTemp(OnAdmissionCommitted);
 	const FString Text = EncodeJson(Intent);
 	const FTCHARToUTF8 Bytes(*Text);
 	Entry.SerializedPayload.Append(reinterpret_cast<const uint8*>(Bytes.Get()), Bytes.Length());
@@ -440,7 +442,9 @@ bool UProject_JOnlineWorldSubsystem::EnqueueDurableMutationInternal(FOutboxEntry
 		return true;
 	}
 
+	auto OnAdmissionCommitted = MoveTemp(Entry.OnAdmissionCommitted);
 	QueueOutboxEntry(MoveTemp(Entry));
+	if (OnAdmissionCommitted) OnAdmissionCommitted(true);
 	PumpOutbox(FPlatformTime::Seconds());
 	if (!PendingOutbox.IsEmpty())
 	{
@@ -568,6 +572,7 @@ void UProject_JOnlineWorldSubsystem::HandleStoreOpenLoaded(uint64 Generation, in
 		{
 			ReleaseOutboxKey(Entry.IdempotencyKey);
 			++OutboxStats.FailedTotal;
+			if (!bOutboxClosed && Entry.OnAdmissionCommitted) Entry.OnAdmissionCommitted(false);
 			if (!bOutboxClosed && Entry.OnFinished) Entry.OnFinished(false, nullptr);
 		}
 		TArray<FPendingBossSettlement> RejectedBosses = MoveTemp(QueuedBossSettlements);
@@ -590,6 +595,7 @@ void UProject_JOnlineWorldSubsystem::HandleStoreOpenLoaded(uint64 Generation, in
 	for (FOutboxEntry& Entry : QueuedPersistEntries) WaitingByKey.Add(Entry.IdempotencyKey, &Entry);
 	TSet<FGuid> Reconciled;
 	TArray<TFunction<void(bool, TSharedPtr<FJsonObject>)>> RejectedCallbacks;
+	TArray<TPair<TFunction<void(bool)>, bool>> AdmissionCallbacks;
 	for (FProject_JPersistedOutboxRecord& Record : Recovered)
 	{
 		if (FOutboxEntry** Waiting = WaitingByKey.Find(Record.IdempotencyKey))
@@ -598,11 +604,14 @@ void UProject_JOnlineWorldSubsystem::HandleStoreOpenLoaded(uint64 Generation, in
 			++OutboxStats.DeduplicatedTotal;
 			++OutboxStats.RecoveredTotal;
 			auto& Entry = **Waiting;
-			if (Record.Service != Entry.Service || Record.Operation != Entry.Operation || Record.SerializedPayload != Entry.SerializedPayload)
+			const bool bMatches = Record.Service == Entry.Service && Record.Operation == Entry.Operation
+				&& Record.SerializedPayload == Entry.SerializedPayload;
+			if (!bMatches)
 			{
 				++OutboxStats.FailedTotal;
 				if (Entry.OnFinished) RejectedCallbacks.Add(MoveTemp(Entry.OnFinished));
 			}
+			if (Entry.OnAdmissionCommitted) AdmissionCallbacks.Emplace(MoveTemp(Entry.OnAdmissionCommitted), bMatches);
 			RecoveryAfterSeq = Record.CreatedSeq;
 			QueueRecoveredEntry(MoveTemp(Record), Now, MoveTemp(Entry.OnFinished));
 			continue;
@@ -629,6 +638,7 @@ void UProject_JOnlineWorldSubsystem::HandleStoreOpenLoaded(uint64 Generation, in
 			return Op.Kind == EProject_JOutboxStoreOpKind::UpsertPending && Reconciled.Contains(Op.Record.IdempotencyKey);
 		});
 	}
+	for (const auto& Callback : AdmissionCallbacks) if (!bOutboxClosed) Callback.Key(Callback.Value);
 	for (const auto& Callback : RejectedCallbacks) if (!bOutboxClosed) Callback(false, nullptr);
 	PumpOutbox(Now);
 	if (!PendingOutbox.IsEmpty()) EnsureOutboxTicker();
@@ -691,13 +701,28 @@ void UProject_JOnlineWorldSubsystem::HandleStoreBatchApplied(uint64 Generation, 
 	if (!Batch.bCommitted)
 	{
 		++OutboxStats.StoreErrorTotal;
-		UE_LOG(LogProjectJOnlineWorld, Error, TEXT("Persistent online outbox batch write failed (%d mutations fail-closed without wire dispatch): %s"),
-			Entries.Num(), *Batch.Failure);
+		TArray<FOutboxEntry> Retrying;
+		TArray<FOutboxEntry> Rejected;
+		TArray<FProject_JOutboxStoreOp> RetryOps;
+		for (FOutboxEntry& Entry : Entries)
+		{
+			if (Entry.OnAdmissionCommitted) Retrying.Add(MoveTemp(Entry));
+			else Rejected.Add(MoveTemp(Entry));
+		}
+		UE_LOG(LogProjectJOnlineWorld, Error, TEXT("Persistent online outbox batch write failed (%d mutations retry, %d fail closed): %s"),
+			Retrying.Num(), Rejected.Num(), *Batch.Failure);
 		for (const auto& Op : Batch.Ops)
 		{
-			if (Op.Kind != EProject_JOutboxStoreOpKind::UpsertPending) QueuedStoreOps.Add(Op);
+			if (Op.Kind != EProject_JOutboxStoreOpKind::UpsertPending) RetryOps.Add(Op);
 		}
-		if (!Entries.IsEmpty())
+		for (const FOutboxEntry& Entry : Retrying)
+		{
+			RetryOps.Add({EProject_JOutboxStoreOpKind::UpsertPending, MakeStoreRecord(Entry)});
+		}
+		// Preserve ordering per character ahead of rewards that arrived during the failed write.
+		QueuedStoreOps.Insert(MoveTemp(RetryOps), 0);
+		QueuedPersistEntries.Insert(MoveTemp(Retrying), 0);
+		if (!Rejected.IsEmpty())
 		{
 			// Some rejected candidates may have owned a key skipped by the loader.
 			RecoveryAfterSeq = 0;
@@ -708,7 +733,7 @@ void UProject_JOnlineWorldSubsystem::HandleStoreBatchApplied(uint64 Generation, 
 			StoreRetryAt = FPlatformTime::Seconds() + 1.0;
 			EnsureOutboxTicker();
 		}
-		for (FOutboxEntry& Entry : Entries)
+		for (FOutboxEntry& Entry : Rejected)
 		{
 			ReleaseOutboxKey(Entry.IdempotencyKey);
 			++OutboxStats.FailedTotal;
@@ -728,6 +753,7 @@ void UProject_JOnlineWorldSubsystem::HandleStoreBatchApplied(uint64 Generation, 
 
 	const double Now = FPlatformTime::Seconds();
 	TArray<FOutboxEntry> Rejected;
+	TArray<TFunction<void(bool)>> CommittedCallbacks;
 	for (FOutboxEntry& Entry : Entries)
 	{
 		if (const auto* Existing = Batch.Existing.Find(Entry.IdempotencyKey))
@@ -748,13 +774,16 @@ void UProject_JOnlineWorldSubsystem::HandleStoreBatchApplied(uint64 Generation, 
 			}
 		}
 		Entry.NextAttemptAt = Now;
+		if (Entry.OnAdmissionCommitted) CommittedCallbacks.Add(MoveTemp(Entry.OnAdmissionCommitted));
 		QueueOutboxEntry(MoveTemp(Entry));
 	}
 	for (FOutboxEntry& Entry : Rejected)
 	{
 		++OutboxStats.FailedTotal;
+		if (!bOutboxClosed && Entry.OnAdmissionCommitted) Entry.OnAdmissionCommitted(false);
 		if (!bOutboxClosed && Entry.OnFinished) Entry.OnFinished(false, nullptr);
 	}
+	for (const auto& Callback : CommittedCallbacks) if (!bOutboxClosed) Callback(true);
 	PumpOutbox(Now);
 	if (!PendingOutbox.IsEmpty()) EnsureOutboxTicker();
 	KickStoreWorker();

@@ -84,6 +84,9 @@ public:
 	 * When backed by FProject_JOnlineOutboxStore (auto-enabled on online dedicated servers or via
 	 * ConfigurePersistentOutbox), entries commit to SQLite off-GT before dispatch. The
 	 * return value reports admission. Crash recovery starts at the SQLite commit boundary.
+	 * OnAdmissionCommitted opts into retrying transient first writes with the same key.
+	 * It reports completion of local admission independently of the remote reply, and
+	 * can run inline when the queue is memory-only. Rejections before admission return false.
 	 */
 	static bool EnqueueDurableMutation(
 		UWorld* World,
@@ -92,7 +95,8 @@ public:
 		const TSharedRef<FJsonObject>& Intent,
 		FGuid StableIdempotencyKey,
 		const FString& DebugContext,
-		TFunction<void(bool /*bConfirmed*/, TSharedPtr<FJsonObject> /*Reply*/)> OnFinished = {});
+		TFunction<void(bool /*bConfirmed*/, TSharedPtr<FJsonObject> /*Reply*/)> OnFinished = {},
+		TFunction<void(bool /*bCommitted*/)> OnAdmissionCommitted = {});
 
 	/** Writes all reward rows and the encounter cooldown together before dispatch or resolution. */
 	static bool EnqueueBossRewards(UWorld* World, const FString& EncounterKey, FGuid DefeatId, double CooldownSeconds,
@@ -138,6 +142,7 @@ private:
 		TArray<uint8> SerializedPayload;
 		FString DebugContext;
 		TFunction<void(bool, TSharedPtr<FJsonObject>)> OnFinished;
+		TFunction<void(bool)> OnAdmissionCommitted;
 		int32 Attempts = 0;
 		int64 PendingSinceUtcMs = 0;
 		double NextAttemptAt = 0.0;

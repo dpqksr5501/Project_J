@@ -58,7 +58,7 @@ Registry는 서버/standalone Game·PIE 월드에서만 실행한다. 클라이�
 
 ### 온라인 처치 정산
 
-로컬 플레이에서는 캐릭터의 성장 컴포넌트가 경험치를 지급하고 설정된 처치 목표가 있으면 퀘스트에 기록한다. 온라인 서버는 처치 시점의 경험치·레벨 규칙·목표 변경과 세션 정보를 `World/Hunt` Outbox 명령으로 보낸다. 커밋 전 Outbox 접수가 밀리면 해당 지점의 재생성을 보류한다. 캐릭터별 안정 키로 Nakama RPC `j_world_hunt`를 다시 보낼 수 있고, SQL `pj_online_hunt`가 캐릭터 행을 잠근 뒤 경험치와 목표 변경을 같은 트랜잭션에서 반영한다. 같은 요청의 재전송에는 저장된 영수증을 사용한다. 월드가 접수 전에 종료되는 경우는 로컬 대기 기록의 오류 로그에 남는다. [서버 Outbox](../../Source/Project_J/Backend/Project_JOnlineWorldSubsystem.cpp) · [스키마 016](../../Infra/migrations/016_hunt_rewards.sql) · [SQL 회귀](../../Infra/scripts/check-mmo-commands.mjs)
+로컬 플레이에서는 캐릭터의 성장 컴포넌트가 경험치를 지급하고 설정된 처치 목표가 있으면 퀘스트에 기록한다. 온라인 서버는 처치 시점의 경험치·레벨 규칙·목표 변경과 세션 정보를 `World/Hunt` Outbox 명령으로 보낸다. 최초 SQLite 쓰기가 실패하면 Outbox가 같은 키와 내용을 보관해 다시 저장한다. 해당 사냥 지점은 SQLite 커밋을 확인하면 재생성 절차를 재개하며, 백엔드 응답은 별도로 처리한다. 캐릭터별 안정 키로 Nakama RPC `j_world_hunt`를 다시 보낼 수 있고, SQL `pj_online_hunt`가 캐릭터 행을 잠근 뒤 경험치와 목표 변경을 같은 트랜잭션에서 반영한다. 같은 요청의 재전송에는 저장된 영수증을 사용한다. 월드가 접수 전에 종료되면 오류 로그를 남긴다. 정상 서버 종료에서는 접수한 작업의 저장을 마저 시도하며, 비정상 종료 후 복구는 SQLite 커밋부터 보장한다. [서버 Outbox](../../Source/Project_J/Backend/Project_JOnlineWorldSubsystem.cpp) · [스키마 016](../../Infra/migrations/016_hunt_rewards.sql) · [SQL 회귀](../../Infra/scripts/check-mmo-commands.mjs)
 
 에디터 사냥 회귀는 `Scripts/Validation/Verify-HuntMonstersPIE.py`를 사용한다. `PROJECT_J_HUNT_REPORT`에는 새 JSON 경로, `PROJECT_J_HUNT_SPECIES`에는 `Stickman` 또는 `StoneGolem`을 지정한다. `PROJECT_J_HUNT_WITNESS=1`은 별도 관찰 클라이언트를 열고, `PROJECT_J_HUNT_REMOTE_HUNTER=1`은 접속한 클라이언트가 직접 사냥한다. 호스트의 골렘 회귀는 레벨 경계까지 10 XP를 남긴 테스트 플레이어로 시작하며 초기값을 결과에 기록한다.
 
