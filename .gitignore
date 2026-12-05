@@ -25,6 +25,9 @@ Saved/
 .Target.cs
 .Build.cs
 
+# Vendor StoneGolem demo actor depends on the local-only demo input and animation packages.
+/Content/StoneGolem/Blueprint/BP_StoneGolem.uasset
+
 # Logs and Autosaves
 *.log
 *.bak
