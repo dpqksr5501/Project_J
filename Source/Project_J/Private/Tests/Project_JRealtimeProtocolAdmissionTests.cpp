@@ -34,7 +34,7 @@ bool FProjectJRealtimeProtocolAdmissionTest::RunTest(const FString&)
     // quest-history and preceding realtime schemas through the engine's real compatibility path.
     TestFalse(TEXT("No override bypasses protocol admission"), FNetworkVersion::IsNetworkCompatibleOverride.IsBound());
     TestFalse(TEXT("No override replaces the protocol checksum"), FNetworkVersion::GetLocalNetworkVersionOverride.IsBound());
-    const uint32 PreviousProtocols[] = {8u, 11u, 12u, 15u};
+    const uint32 PreviousProtocols[] = {8u, 11u, 12u, 15u, 18u};
     for (uint32 PreviousProtocol : PreviousProtocols)
     {
         uint32 PreviousChecksum = 0;
@@ -50,7 +50,7 @@ bool FProjectJRealtimeProtocolAdmissionTest::RunTest(const FString&)
             PreviousChecksum = FNetworkVersion::GetLocalNetworkVersion(false);
             PreviousReplayChecksum = FNetworkVersion::GetReplayVersion().NetworkVersion;
         }
-        TestTrue(TEXT("Previous class export schema has a different engine checksum"), PreviousChecksum != Before);
+        TestTrue(TEXT("Previous realtime schema has a different engine checksum"), PreviousChecksum != Before);
         TestFalse(TEXT("Current server rejects old peer"), FNetworkVersion::IsNetworkCompatible(Before, PreviousChecksum));
         TestFalse(TEXT("Old server rejects current peer"), FNetworkVersion::IsNetworkCompatible(PreviousChecksum, Before));
         TestTrue(TEXT("Previous replay is not advertised as compatible"), PreviousReplayChecksum != ReplayBefore.NetworkVersion);

@@ -6,6 +6,7 @@
 #include "Backend/Project_JOnlineCrafting.h"
 #include "Backend/Project_JOnlineQuests.h"
 #include "CharacterClass/Project_JCharacterDataSubsystem.h"
+#include "CharacterClass/Project_JCharacterClassDefinition.h"
 #include "CharacterClass/Project_JProgressionComponent.h"
 #include "Components/Project_JCraftingJobsComponent.h"
 #include "Components/Project_JEquipmentManagerComponent.h"
@@ -1238,31 +1239,63 @@ bool UProject_JOnlineWorldSubsystem::ApplyInventory(AProject_JPlayerState* Playe
 		|| (QuestRevision >= Player->OnlineQuestRevision && Response.HasField(TEXT("completed_quest")));
 	if (!Quests || (bInstallQuests && !ProjectJ::OnlineQuests::Read(*Quests, Response, QuestSnapshot))) return false;
 	auto* Progression = Player->FindComponentByClass<UProject_JProgressionComponent>();
+	auto* Data = UGameInstance::GetSubsystem<UProject_JCharacterDataSubsystem>(Player->GetGameInstance());
 	FProject_JProgressionSnapshot ProgressionSnapshot;
+	UProject_JCharacterClassDefinition* Class = nullptr;
+	TArray<UProject_JCharacterAdvancementDefinition*> History;
+	bool bInstallDefinitions = false;
 	bool bExperienceChanged = false;
+	bool bProgressionChanged = false;
 	const bool bInstallProgression = ProfileRevision > Player->OnlineProfileRevision;
 	if (bInstallProgression)
 	{
-		if (!Progression) return false;
-		ProgressionSnapshot = Progression->CaptureSnapshot();
-		FString Experience;
-		int32 Level = 0;
-		int64 XP = 0;
-		if (!Response.TryGetNumberField(TEXT("level"), Level) || !Response.TryGetStringField(TEXT("xp"), Experience)
-			|| !LexTryParseString(XP, *Experience)) return false;
-		bExperienceChanged = Level != ProgressionSnapshot.Level || XP != ProgressionSnapshot.Experience;
-		ProgressionSnapshot.Level = Level;
-		ProgressionSnapshot.Experience = XP;
-		// Login already validated and installed identical values before its first publication.
-		if (bExperienceChanged && !Progression->ValidateCommittedExperience(ProgressionSnapshot, true)) return false;
+		FString ClassId, Experience;
+		const TArray<TSharedPtr<FJsonValue>>* Ids = nullptr;
+		if (!Progression || !Data || !Response.TryGetStringField(TEXT("class"), ClassId) || ClassId.IsEmpty() || ClassId.Len() > 64
+			|| !Response.TryGetNumberField(TEXT("level"), ProgressionSnapshot.Level) || !Response.TryGetStringField(TEXT("xp"), Experience)
+			|| !LexTryParseString(ProgressionSnapshot.Experience, *Experience)
+			|| !Response.TryGetArrayField(TEXT("advancement_history"), Ids) || !Ids || Ids->Num() > 256) return false;
+		ProgressionSnapshot.ClassId = FName(*ClassId, FNAME_Find);
+		if (ProgressionSnapshot.ClassId.IsNone()) return false;
+		ProgressionSnapshot.AdvancementHistory.Reserve(Ids->Num());
+		for (const auto& Value : *Ids)
+		{
+			FString Id;
+			if (!Value || !Value->TryGetString(Id) || Id.IsEmpty() || Id.Len() > 64) return false;
+			const FName Name(*Id, FNAME_Find);
+			if (Name.IsNone()) return false;
+			ProgressionSnapshot.AdvancementHistory.Add(Name);
+		}
+		const auto& Existing = Progression->GetState();
+		bInstallDefinitions = Existing.Revision == 0 || !Existing.ClassDefinition
+			|| Existing.ClassDefinition->ClassId != ProgressionSnapshot.ClassId
+			|| Progression->GetAcquiredAdvancements() != ProgressionSnapshot.AdvancementHistory;
+		if (bInstallDefinitions)
+		{
+			if (!Data->ResolveProgressionDefinitions(ProgressionSnapshot, Class, History)) return false;
+		}
+		else
+		{
+			bExperienceChanged = Existing.Level != ProgressionSnapshot.Level || Progression->GetExperience() != ProgressionSnapshot.Experience;
+			if (bExperienceChanged && !Progression->ValidateCommittedExperience(ProgressionSnapshot, true)) return false;
+		}
 	}
 	bool bQuestsChanged = false;
 	bool bCompletionCountChanged = false;
 	const auto InstallProfile = [&]
 	{
+		if (!Current()) return false;
 		if (bInstallProgression)
 		{
-			if (bExperienceChanged) Progression->InstallPreparedExperience(ProgressionSnapshot);
+			if (bInstallDefinitions)
+			{
+				if (!Progression->TryInstallCommittedProgression(ProgressionSnapshot, Class, History, Current, bProgressionChanged)) return false;
+			}
+			else if (bExperienceChanged)
+			{
+				Progression->InstallPreparedExperience(ProgressionSnapshot);
+				bProgressionChanged = true;
+			}
 			Player->OnlineProfileRevision = ProfileRevision;
 		}
 		if (bInstallQuests)
@@ -1271,10 +1304,11 @@ bool UProject_JOnlineWorldSubsystem::ApplyInventory(AProject_JPlayerState* Playe
 			bQuestsChanged = Quests->InstallCommittedQuests(QuestSnapshot);
 		}
 		bCompletionCountChanged = Quests->InstallOnlineCompletionCount(CompletionCount);
+		return true;
 	};
 	const auto PublishProfile = [&]
 	{
-		if (bExperienceChanged && Current() && IsValid(Progression) && Player->OnlineProfileRevision == ProfileRevision)
+		if (bProgressionChanged && Current() && IsValid(Progression) && Player->OnlineProfileRevision == ProfileRevision)
 			Progression->PublishCommittedExperience(Current);
 		if (bQuestsChanged && Current() && IsValid(Quests) && Player->OnlineQuestRevision == QuestRevision)
 			Quests->PublishCommittedQuests();
@@ -1283,15 +1317,13 @@ bool UProject_JOnlineWorldSubsystem::ApplyInventory(AProject_JPlayerState* Playe
 	};
 	if (Revision <= Player->OnlineInventoryRevision)
 	{
-		if (!Current()) return false;
-		InstallProfile();
+		if (!InstallProfile()) return false;
 		PublishProfile();
 		return Current();
 	}
 	auto* Inventory = Player->GetInventoryComponent();
 	auto* Equipment = Player->GetEquipmentManagerComponent();
 	auto* CraftingJobs = Player->GetCraftingJobsComponent();
-	auto* Data = Player->GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
 	const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
 	if (!IsValid(Inventory) || !IsValid(Equipment) || !IsValid(CraftingJobs) || !IsValid(Data)
 		|| !Response.TryGetArrayField(TEXT("items"), Rows) || Rows->Num() > 1024) return false;
@@ -1330,11 +1362,11 @@ bool UProject_JOnlineWorldSubsystem::ApplyInventory(AProject_JPlayerState* Playe
 		|| !CraftingJobs->ValidateCommittedJobs(Jobs) || !Current()) return false;
 	const auto Before = Inventory->GetItemInstances();
 	const auto BeforeEquipment = Equipment->CapturePersistentEquipment();
+	if (!InstallProfile()) return false;
 	Inventory->InstallPersistentItems(Items);
 	Equipment->InstallPersistentEquipment(Slots);
 	CraftingJobs->InstallCommittedJobs(Jobs, false);
 	Player->OnlineInventoryRevision = Revision;
-	InstallProfile();
 	Inventory->PublishPersistentItems(Before, Current);
 	if (Current() && Player->OnlineInventoryRevision == Revision) Equipment->PublishPersistentEquipment(BeforeEquipment);
 	if (Current() && Player->OnlineInventoryRevision == Revision) CraftingJobs->BroadcastCommittedJobs();

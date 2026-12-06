@@ -1364,30 +1364,37 @@ const UProject_JCombatAnimProfile* AProject_JPlayerCharacter::GetCombatAnimProfi
 const FProject_JCombatConfiguration& AProject_JPlayerCharacter::GetCombatConfiguration() const
 {
 	check(IsInGameThread());
-	const auto* Class = GetCharacterClassDefinition();
-	const auto* Advancement = GetAdvancementDefinition();
-	TArray<const UProject_JCharacterAdvancementDefinition*> ActiveAdvancements;
-	GetActiveAdvancementDefinitions(ActiveAdvancements);
-	bool bAdvancementStackChanged = ConfigurationActiveAdvancements.Num() != ActiveAdvancements.Num();
-	for (int32 Index = 0; !bAdvancementStackChanged && Index < ActiveAdvancements.Num(); ++Index)
+	const auto* State = GetInitializedProgressionState();
+	const auto* Class = State ? State->ClassDefinition.Get() : CharacterClassDefinition.Get();
+	const auto* Advancement = State ? State->Advancement.Get() : AdvancementDefinition.Get();
+	const bool bHasStack = State && !State->ActiveAdvancements.IsEmpty();
+	const int32 NumAdvancements = bHasStack ? State->ActiveAdvancements.Num() : (Advancement ? 1 : 0);
+	bool bAdvancementStackChanged = ConfigurationActiveAdvancements.Num() != NumAdvancements;
+	for (int32 Index = 0; !bAdvancementStackChanged && Index < NumAdvancements; ++Index)
 	{
-		bAdvancementStackChanged = ConfigurationActiveAdvancements[Index].Get() != ActiveAdvancements[Index];
+		const auto* Entry = bHasStack ? State->ActiveAdvancements[Index].Get() : Advancement;
+		bAdvancementStackChanged = ConfigurationActiveAdvancements[Index].Get() != Entry;
 	}
 	if (!bCombatConfigurationBuilt || ConfigurationClass.Get() != Class
 		|| ConfigurationAdvancement.Get() != Advancement || bAdvancementStackChanged
 		|| ConfigurationEquipment.Get() != CurrentCombatStyle)
 	{
 		auto* Self = const_cast<AProject_JPlayerCharacter*>(this);
-		auto Resolved = FProject_JCombatConfiguration::Resolve(Class ? Class->DefaultCombatStyle.Get() : nullptr, ActiveAdvancements, CurrentCombatStyle);
+		TArray<const UProject_JCharacterAdvancementDefinition*, TInlineAllocator<4>> ActiveAdvancements;
+		ActiveAdvancements.Reserve(NumAdvancements);
+		Self->ConfigurationActiveAdvancements.Reset(NumAdvancements);
+		for (int32 Index = 0; Index < NumAdvancements; ++Index)
+		{
+			const auto* Entry = bHasStack ? State->ActiveAdvancements[Index].Get() : Advancement;
+			ActiveAdvancements.Add(Entry);
+			Self->ConfigurationActiveAdvancements.Add(Entry);
+		}
+		auto Resolved = FProject_JCombatConfiguration::Resolve(
+			Class ? Class->DefaultCombatStyle.Get() : nullptr, MakeArrayView(ActiveAdvancements), CurrentCombatStyle);
 		Resolved.Revision = CombatConfiguration.Revision == MAX_int32 ? 1 : CombatConfiguration.Revision + 1;
 		Self->CombatConfiguration = Resolved;
 		Self->ConfigurationClass = Class;
 		Self->ConfigurationAdvancement = Advancement;
-		Self->ConfigurationActiveAdvancements.Reset(ActiveAdvancements.Num());
-		for (const auto* Entry : ActiveAdvancements)
-		{
-			Self->ConfigurationActiveAdvancements.Add(Entry);
-		}
 		Self->ConfigurationEquipment = CurrentCombatStyle;
 		Self->bCombatConfigurationBuilt = true;
 	}

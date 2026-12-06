@@ -1,4 +1,5 @@
 #include "Audio/Project_JAudioBudgetSubsystem.h"
+#include "AudioDeviceHandle.h"
 #include "Components/AudioComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
@@ -128,7 +129,7 @@ FProject_JAudioAdmissionResult UProject_JAudioBudgetSubsystem::EvaluateRuntimeAd
 {
 	FProject_JAudioAdmissionResult Denied;
 	if (!World || World->GetGameInstance() != GetGameInstance() || World->GetNetMode() == NM_DedicatedServer
-		|| World->bIsTearingDown || Location.ContainsNaN())
+		|| World->bIsTearingDown || !World->AllowAudioPlayback() || !World->GetAudioDevice() || Location.ContainsNaN())
 	{
 		return Denied;
 	}
@@ -244,7 +245,7 @@ UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAttachedEx(
 		return nullptr;
 	}
 	UWorld* World = AttachToComponent->GetWorld();
-	const FVector WorldLocation = AttachToComponent->GetSocketLocation(AttachPointName) + RelativeLocation;
+	const FVector WorldLocation = AttachToComponent->GetSocketTransform(AttachPointName).TransformPosition(RelativeLocation);
 	const EProject_JAudioGroup AudioGroup = ToAudioGroup(Group);
 	const FProject_JAudioAdmissionResult Admission = EvaluateRuntimeAdmission(World, WorldLocation, AudioGroup);
 	if (!Admission.bAdmitted)

@@ -9,7 +9,7 @@
 ```mermaid
 flowchart TD
     Defaults[기존 Character BP의 직업 기본값] --> Progression
-    Save[신뢰된 저장 어댑터: ID·레벨·전직 이력] -->|검증 후 최초 복원| Progression
+    Save[저장 어댑터의 직업·레벨·XP·취득 이력] -->|검증된 초기 복원 및 커밋 반영| Progression
     Progression[ProgressionComponent\n플레이어: PlayerState / NPC: Character] --> Grants[출처별 GAS 소유권]
     Equipment[장비 구성] --> Grants
     Progression --> Resolve[전투 구성 해석: gameplay / animation]
@@ -26,7 +26,8 @@ flowchart TD
 
 - `UProject_JProgressionComponent`가 직업·현재 전직·레벨·취득 이력과 부여 핸들을 소유한다. 플레이어 아바타를 교체해도 PlayerState와 ASC가 유지되면 이 상태도 유지된다.
 - 캐릭터의 기존 직업/전직 필드는 **최초 기본값**이다. 조회 API는 초기화 이후 지속 소유자의 상태를 읽는다. 리스폰의 BP 기본값으로 이전 진행을 덮어쓰지 않는다.
-- public 상태는 하나의 복제 구조체로 전달하고 전체 취득 이력은 owner-only로 복제한다. 변경 완료 시 revision과 이벤트를 게시하며 PlayerState의 공개 직업/레벨 및 기존 ViewModel을 갱신한다. 레벨만 바뀌면 전투 구성 revision과 입력 기록을 유지한다.
+- 공개 복제 상태에는 현재 직업·전직·레벨과 순서가 있는 활성 전직 스택을 담고, 전체 취득 이력은 owner-only로 복제한다. 활성 전직 필드 추가에 맞춰 실시간 프로토콜은 19를 사용한다. 변경 완료 시 revision과 이벤트를 게시하며 PlayerState의 공개 직업/레벨 및 기존 ViewModel을 갱신한다. 레벨만 바뀌면 전투 구성 revision과 입력 기록을 유지한다.
+- HUD는 활성 전직 전체에서 프로필을 고른다. 제작자가 설정한 우선순위와 조건 구체성을 먼저 비교하고, 동률이면 최신 활성 전직과 안정적인 프로필 ID 순으로 단일 프로필을 선택한다. 교체된 전직은 취득 이력에 남아도 프로필 선택에서 제외된다.
 - `RequiredAdvancementIds`는 모두 취득해야 하는 선행 조건이다. 동일 `ExclusiveBranch`의 전직을 Additive로 동시에 활성화할 수 없다.
 - `ReplacePreviousAdvancement`는 그동안 누적된 **전직 부여 묶음 전체**를 회수한다. 직업·장비 소유권과 취득 이력은 보존한다. 재전직/전직 초기화는 별도 도메인 명령으로 추가해야 하며, 동일 취득 ID의 반복 적용은 거절한다.
 - 레지스트리는 ID 중복, 정확한 BaseClass 참조, 없는 선행 ID, 자기 참조, 순환, 타 직업 선행 조건을 검사한다. 잘못된 전직 그래프는 서버 조회에 게시하지 않는다.
@@ -34,11 +35,36 @@ flowchart TD
 
 ### 저장 경계
 
-`CaptureSnapshot()`은 schema version, ClassId, Level, 순서가 있는 AdvancementHistory만 복사한다. UObject/ASC/AbilitySpec handle을 저장하지 않는다. 복사 이후의 인코딩·저장은 어댑터가 담당할 수 있다.
+`CaptureSnapshot()`은 schema version, ClassId, Level, Experience, 순서가 있는 AdvancementHistory를 복사한다. SQLite와 PostgreSQL은 이 ID 순서와 현재 정의로 활성 스택과 GAS 부여를 복원한다. 취득 이력에는 교체로 비활성화된 ID도 남으므로 선행 취득 판정에 사용할 수 있다.
 
-`RestoreSnapshot()`은 신뢰된 서버 어댑터가 ID를 정의로 해석한 뒤, 아직 초기화하지 않은 소유자에 한 번 호출한다. 버전·크기·ID 대응·중복·선행 순서·직업·배타 분기를 모두 확인한 후 현재 정책에 따른 활성 전직만 다시 부여한다. 과거 취득 당시의 레벨/태그 조건은 재실행하지 않는다. 취득 사실은 신뢰된 저장 데이터의 책임이다.
+`RestoreSnapshot()`은 초기화 전 소유자의 복원 진입점이다. 저장 어댑터는 `TryInstallCommittedProgression()`으로 최초 스냅샷과 이후 확정 변경을 반영할 수 있다. 두 경로는 크기·ID 대응·중복·선행 순서·직업·배타 분기를 검증하고 현재 정책에 따른 활성 전직을 계산한다. 복원은 저장된 취득 사실을 사용하며, 현재 레벨과 GAS 태그는 새 전직을 요청할 때 평가한다.
 
-**DB 연결, 저장 CAS/마이그레이션 정책, 재접속 세션 재구성, PlayerState 교체를 수반하는 seamless travel 및 서버 handover payload 연결까지 구현한 것은 아니다.** 기존 handover v1 위치/레벨 직렬화와 구분한다. 정의가 제거되거나 정책이 변경된 저장 데이터는 콘텐츠 버전 마이그레이션을 거쳐야 한다.
+### 온라인 전직
+
+전용 서버는 등록된 전직 정의에서 직업, 선행 취득, 배타 분기, 레벨과 현재 GAS 태그를 검증한다. Nakama의 서버 전용 RPC는 전직 ID·캐릭터 ID·세션 epoch·예상 프로필 revision·요청 UUID를 PostgreSQL에 전달한다. 캐릭터 행 잠금 아래 epoch와 revision을 검사하고, ID 추가와 revision 증가 및 영수증 기록을 한 트랜잭션으로 확정한다. 동일 요청은 최신 스냅샷과 기존 영수증을 받는다. 같은 키의 다른 요청은 거절하고, 현재 세션의 오래된 revision에는 최신 스냅샷을 돌려준다. 세션이 교체되면 이전 epoch로는 쓰기와 영수증 재조회 모두 거절된다. [마이그레이션 017](../../../Infra/migrations/017_online_advancements.sql) · [PostgreSQL 행 잠금](https://www.postgresql.org/docs/16/explicit-locking.html) · [Chubby의 세대 기반 권한 검증](https://research.google/pubs/the-chubby-lock-service-for-loosely-coupled-distributed-systems/) · [AWS 요청 멱등성](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/)
+
+공통 온라인 스냅샷은 직업·레벨·XP·순서가 보존된 최대 256개 취득 ID를 전달한다. 로그인, 재접속, 채널 이동과 던전 왕복은 동일한 스냅샷으로 활성 스택을 재구성한다. 전직 커밋은 프로필 revision만 증가시킨다. Unreal은 새 프로필 revision을 기존 가방 revision과 독립적으로 적용하고, 능력 부여와 회수를 마친 뒤 게시한다. 이 경계는 성장 ID를 캐릭터 데이터로 저장하는 TrinityCore와, 맵 실행과 캐릭터 저장을 분리한 rAthena의 공개 구현을 참고했다. [TrinityCore 캐릭터 쿼리](https://github.com/TrinityCore/TrinityCore/blob/master/src/server/database/Database/Implementation/CharacterDatabase.cpp) · [rAthena 서버 구조](https://github.com/rathena/rathena/blob/master/doc/source_doc.txt)
+
+#### 명령 결과와 상태 반영
+
+| 응답 | 저장과 표시 |
+| --- | --- |
+| `COMMITTED` | 취득이 새로 저장됐다. 현재 세션에 확정 상태가 반영된 뒤 전직을 완료로 표시한다. |
+| `REPLAYED` | 같은 요청의 영수증과 현재 스냅샷을 반환한다. 최초 취득에만 적용하는 보상이나 연출의 재실행을 피한다. |
+| `STALE` | 예상 revision이나 직업이 DB와 다르거나 해당 ID를 이미 취득했다. 받은 스냅샷으로 갱신하고 새 요청의 자격을 다시 판단한다. |
+| `CONFLICT` | 현재 epoch 및 활성 계정 조건을 충족하지 못했다. 현재 세션의 접속·프로필 상태를 확인한다. |
+| `KEY_REUSED` / `INVALID` | 같은 키의 요청 본문이 달라졌거나 요청이 저장 조건을 충족하지 못했다. |
+| 응답 없음 | DB 반영 여부가 미확정이다. 전직 완료 표시는 최신 권위 상태로 확인한다. 같은 의도의 재전송은 같은 UUID와 본문을 사용한다. |
+
+온라인 전직은 세션에 묶인 스냅샷 수정으로 제출된다. 접수 성공과 DB 확정은 서로 다른 시점이다. 응답이 돌아올 때 이미 세션이 교체됐다면 이전 서버의 투영은 폐기한다. 같은 세션에서도 전직·레벨·XP는 더 높은 `profile_revision`에서만 갱신한다. 이 값은 DB 스냅샷 순서를 가리키며, `FProject_JProgressionState::Revision`은 UE 쪽 진행 상태의 게시를 가리킨다. 사냥 처치에 쓰는 영속 Outbox와 전직 요청의 수명은 별개다. [온라인 요청·응답 처리](../../../Source/Project_J/Game/Project_JGameMode.cpp) · [프로필 투영](../../../Source/Project_J/Backend/Project_JOnlineWorldSubsystem.cpp)
+
+#### 정의 호환과 배포
+
+채널과 던전 서버에 같은 전직 레지스트리를 배포한다. 이미 저장된 `AdvancementId`를 제거하거나 이름·선행 조건·배타 분기·가산 및 교체 정책을 바꾸면 과거 이력이 거절되거나 활성 스택이 달라질 수 있다. 변경 전 기존 이력을 새 정의로 검증하고, 필요하면 명시적으로 이관한다. 알 수 없는 ID의 묵시적 삭제는 복원 경로에 없다. 액터 핸드오버 v1은 위치·회전·레벨을 전달하며, 온라인 세션 스냅샷이 전직을 복원한다. [백엔드 배포 절차](../Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#온라인-전직-배포와-복구)
+
+#### 온라인 전직 검증
+
+로컬 PostgreSQL 16.16·Nakama 3.25.0에서 기존 행의 017 마이그레이션, 동시 커밋, 요청 재전송, 이전 epoch 차단, 채널 변경과 DB 재시작 후 재접속이 통과했다. `-VerifyDungeonAdvancement`로 두 Unreal 전용 서버와 실제 클라이언트를 실행해 출발지 가산 전직 두 건, 던전 내 교체, 복귀 시 취득 3건과 활성 1건을 확인했다. D3D12의 `ProjectJ.MMO.Persistence.OnlineAdvancementProjection`은 이전 응답에 의한 되돌림 방지, 가방 revision과 독립적인 전직 반영, 교체 전직의 GAS 효과 회수를 검증했다. 운영 배포와 패키지·대규모 부하는 이 결과의 검증 범위 밖이다. [로컬 통합 실행기](../../../Infra/scripts/test-local-native-backend.ps1) · [PostgreSQL 실행 결과](../../../Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log) · [던전 왕복 로그](../../../Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log) · [D3D12 자동화](../../../Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json)
 
 ### 공유 능력 수명
 

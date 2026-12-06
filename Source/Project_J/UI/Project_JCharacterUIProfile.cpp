@@ -102,11 +102,17 @@ TArray<FProject_JUISkillSlot> UProject_JCharacterUIProfile::ResolveSkills(const 
 				Result.Add(Slot);
 	return Result;
 }
+int32 FProject_JUIContext::FindActiveAdvancement(FName Id) const
+{
+	if (Id.IsNone()) { return INDEX_NONE; }
+	if (!ActiveAdvancementIds.IsEmpty()) { return ActiveAdvancementIds.FindLast(Id); }
+	return Id == AdvancementId ? 0 : INDEX_NONE;
+}
 bool UProject_JCharacterUIProfile::Matches(const FProject_JUIContext &Context) const
 {
-	return IsUsable() && (ClassId.IsNone() || ClassId == Context.ClassId) &&
-		   (AdvancementId.IsNone() || AdvancementId == Context.AdvancementId) &&
-		   Context.OwnedTags.HasAll(RequiredTags) && !Context.OwnedTags.HasAny(BlockedTags);
+	return (ClassId.IsNone() || ClassId == Context.ClassId) &&
+		   (AdvancementId.IsNone() || Context.FindActiveAdvancement(AdvancementId) != INDEX_NONE) &&
+		   Context.OwnedTags.HasAll(RequiredTags) && !Context.OwnedTags.HasAny(BlockedTags) && IsUsable();
 }
 int32 UProject_JCharacterUIProfile::Specificity() const
 {
@@ -119,16 +125,26 @@ UProject_JCharacterUIProfile *UProject_JUIProfileCatalog::Resolve(const FProject
 		if (Profile)
 			++Counts.FindOrAdd(Profile->ProfileId);
 	UProject_JCharacterUIProfile *Best = nullptr;
+	int32 BestSpecificity = 0;
+	int32 BestAdvancement = INDEX_NONE;
 	for (UProject_JCharacterUIProfile *Profile : Profiles)
 	{
 		// Duplicate IDs are ambiguous, including their saved layout key. Fail closed for those entries.
 		if (!Profile || Counts[Profile->ProfileId] != 1 || !Profile->Matches(Context))
 			continue;
+		const int32 Specificity = Profile->Specificity();
+		const int32 Advancement = Context.FindActiveAdvancement(Profile->AdvancementId);
 		if (!Best || Profile->Priority > Best->Priority ||
 			(Profile->Priority == Best->Priority &&
-			 (Profile->Specificity() > Best->Specificity() ||
-			  (Profile->Specificity() == Best->Specificity() && Profile->ProfileId.LexicalLess(Best->ProfileId)))))
+			 (Specificity > BestSpecificity ||
+			  (Specificity == BestSpecificity &&
+			   (Advancement > BestAdvancement ||
+			    (Advancement == BestAdvancement && Profile->ProfileId.LexicalLess(Best->ProfileId)))))))
+		{
 			Best = Profile;
+			BestSpecificity = Specificity;
+			BestAdvancement = Advancement;
+		}
 	}
 	return Best;
 }

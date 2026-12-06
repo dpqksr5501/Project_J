@@ -13,8 +13,10 @@
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "Equipment/Project_JWeaponPresentationActor.h"
+#include "Components/AudioComponent.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Sound/SoundWaveProcedural.h"
 #include "Engine/SkeletalMesh.h"
 #include "System/Project_JPresentationBudgetSubsystem.h"
 #include "GameplayTagsManager.h"
@@ -355,9 +357,31 @@ bool FProjectJPresentationRecoveryTest::RunTest(const FString& Parameters)
 			S.Cue->PendingLoopingCues.Reset();
 			for (int32 I = 0; I < ResidentPaths.Num(); ++I)
 			{
-				S.Cue->PendingLoopingCues.Add(Tags[I], {ResidentPaths[I], S.Cue->ActiveAttackInstance});
+				auto& Pending = I == 0 ? S.Cue->PendingLoopingAudio : S.Cue->PendingLoopingCues;
+				Pending.Add(Tags[I], {ResidentPaths[I], S.Cue->ActiveAttackInstance});
 			}
-			TestFalse(TEXT("New cue cannot evict residency of already pending loops"), S.Cue->EnsureVisualAsset(Cube, true));
+			TestFalse(TEXT("New cue cannot evict a pending audio or visual loop"), S.Cue->EnsureVisualAsset(Cube, true));
+			S.Cue->OnVisualAssetReady(ResidentPaths[0], S.Cue->VisualAssetRevision, nullptr);
+			TestTrue(TEXT("Failed audio load retires its pending loop and lease"),
+				S.Cue->PendingLoopingAudio.IsEmpty() && !S.Cue->VisualAssetLeases.Contains(ResidentPaths[0]));
+			TestEqual(TEXT("Failed audio load leaves other desired loops intact"),
+				S.Cue->PendingLoopingCues.Num(), S.Cue->MaxVisualAssetPaths - 1);
+			TestTrue(TEXT("The released slot can admit new visual demand"), S.Cue->EnsureVisualAsset(ResidentPaths[0], true));
+			// Active looping audio must also protect its asset lease from eviction under cap pressure.
+			{
+				auto* ActiveSound = NewObject<USoundWaveProcedural>(S.Cue);
+				const FSoftObjectPath ActiveSoundPath(ActiveSound);
+				auto* ActiveAudioComp = NewObject<UAudioComponent>(S.Cue->GetOwner());
+				ActiveAudioComp->SetSound(ActiveSound);
+				S.Cue->OnVisualAssetReady(ResidentPaths[0], S.Cue->VisualAssetRevision, nullptr);
+				S.Cue->VisualAssetLeases.Add(ActiveSoundPath, 999999);
+				S.Cue->ActiveLoopingAudio.Add(Tags[0], ActiveAudioComp);
+				TestFalse(TEXT("New cue cannot evict an active looping audio lease"), S.Cue->EnsureVisualAsset(Cube, true));
+				S.Cue->ActiveLoopingAudio.Remove(Tags[0]);
+				S.Cue->VisualAssetLeases.Remove(ActiveSoundPath);
+				TestTrue(TEXT("Re-admitting slot after retiring active looping audio"), S.Cue->EnsureVisualAsset(ResidentPaths[0], true));
+			}
+			S.Cue->PendingLoopingCues.Add(Tags[0], {ResidentPaths[0], S.Cue->ActiveAttackInstance});
 			S.Cue->BasePresentationSet = S.Set; S.Profile->Cues.Reset();
 			auto& Extra = S.Profile->Cues.AddDefaulted_GetRef();
 			Extra.CueTag = Tags[S.Cue->MaxVisualAssetPaths]; Extra.NiagaraSystem = TSoftObjectPtr<UNiagaraSystem>(Cube); Extra.bLooping = true;

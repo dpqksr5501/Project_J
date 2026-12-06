@@ -275,6 +275,10 @@ void UProject_JPlayerUIComponent::RefreshPresentation()
 			UIContext.ClassId = Progression.ClassDefinition->ClassId;
 		if (Progression.Advancement)
 			UIContext.AdvancementId = Progression.Advancement->AdvancementId;
+		for (const auto& Entry : Progression.ActiveAdvancements)
+		{
+			if (Entry) { UIContext.ActiveAdvancementIds.Add(Entry->AdvancementId); }
+		}
 	}
 	if (BoundASC.IsValid())
 		BoundASC->GetOwnedGameplayTags(UIContext.OwnedTags);

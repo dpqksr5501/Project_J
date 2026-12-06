@@ -17,6 +17,7 @@ function InitModule(ctx, logger, nk, initializer) {
     initializer.registerRpc("j_world_equipment_edit", rpcWorldEquipmentEdit);
     initializer.registerRpc("j_world_craft_commit", rpcWorldCraftCommit);
     initializer.registerRpc("j_world_quest_edit", rpcWorldQuestEdit);
+    initializer.registerRpc("j_world_advancement", rpcWorldAdvancement);
     initializer.registerRpc("j_world_quest_progress", rpcWorldQuestProgress);
     initializer.registerRpc("j_world_hunt", rpcWorldHunt);
     initializer.registerRpc("j_world_quest_history", rpcWorldQuestHistory);
@@ -348,6 +349,16 @@ function rpcWorldQuestEdit(ctx, logger, nk, payload) {
     }
     else intent.changes = req.changes;
     return runCommand(nk, "SELECT pj_online_quest_edit($1::uuid, $2::jsonb)::text AS result",
+        [readId(req.idempotency_key), JSON.stringify(intent)]);
+}
+
+function rpcWorldAdvancement(ctx, logger, nk, payload) {
+    var req = readServerRequest(ctx, nk, payload);
+    if (typeof req.advancement !== "string" || req.advancement.length < 1 || req.advancement.length > 64
+        || typeof req.class !== "string" || req.class.length < 1 || req.class.length > 64) throw Error("Invalid advancement");
+    var intent = { character_id: readId(req.character_id), session_epoch: readRevision(req.session_epoch),
+        expected_profile_revision: readRevision(req.expected_profile_revision), class: req.class, advancement: req.advancement };
+    return runCommand(nk, "SELECT pj_online_advancement($1::uuid, $2::jsonb)::text AS result",
         [readId(req.idempotency_key), JSON.stringify(intent)]);
 }
 

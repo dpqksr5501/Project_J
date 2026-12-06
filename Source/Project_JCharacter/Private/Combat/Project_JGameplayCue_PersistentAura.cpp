@@ -99,14 +99,13 @@ bool AProject_JGameplayCue_PersistentAura::SpawnAuraEffect(AActor* Target, UNiag
 		EAttachLocation::KeepRelativeOffset, false, PoolMethod, false, true);
 
 	if (!ActiveEffect) { return false; }
-	if (bApplyOtherPlayerOpacityScale)
+	// Pool reuse does not reset User.OpacityScale; always write both directions before activation.
+	static const FNiagaraVariableBase OpacityParam(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.OpacityScale"));
+	const auto AuthoredOpacity = System->GetExposedParameters().GetParameterOptionalValue<float>(OpacityParam);
+	if (AuthoredOpacity.IsSet())
 	{
-		static const FNiagaraVariableBase OpacityParam(FNiagaraTypeDefinition::GetFloatDef(), TEXT("User.OpacityScale"));
-		const auto AuthoredOpacity = System->GetExposedParameters().GetParameterOptionalValue<float>(OpacityParam);
-		if (AuthoredOpacity.IsSet())
-		{
-			ActiveEffect->SetVariableFloat(OpacityParam.GetName(), AuthoredOpacity.GetValue() * GetRemoteAuraOpacityScale(Target));
-		}
+		const float OpacityScale = bApplyOtherPlayerOpacityScale ? GetRemoteAuraOpacityScale(Target) : 1.0f;
+		ActiveEffect->SetVariableFloat(OpacityParam.GetName(), AuthoredOpacity.GetValue() * OpacityScale);
 	}
 	if (bRestartWhenFinished)
 	{
@@ -116,129 +115,50 @@ bool AProject_JGameplayCue_PersistentAura::SpawnAuraEffect(AActor* Target, UNiag
 	return true;
 }
 
+bool AProject_JGameplayCue_PersistentAura::IsCurrentActivation(const AActor* Target, uint32 Serial) const
+{
+	const UWorld* World = GetWorld();
+	const auto* ASC = BoundASC.Get();
+	return ActivationSerial == Serial && World && !World->bIsTearingDown && IsValid(Target)
+		&& BoundTarget.Get() == Target && Target->GetWorld() == World && !Target->IsActorBeingDestroyed()
+		&& (!ASC || !ASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Dead));
+}
+
+bool AProject_JGameplayCue_PersistentAura::SpawnAuraSound(AActor* Target, USoundBase* Sound, bool bLoop, uint32 Serial)
+{
+	if (!IsValid(Sound) || !IsCurrentActivation(Target, Serial) || (bLoop && ActiveLoopAudio.IsValid())) { return false; }
+	FName Socket;
+	USceneComponent* Attach = ResolveAttachComponent(Target, Socket);
+	if (!IsValid(Attach)) { return false; }
+	UAudioComponent* Audio = Project_J::Audio::PlayBudgetedAttached(Attach, Socket, Sound, ResolveAttachOffset(Target),
+		Project_J::Audio::ClassifyActorAudioGroup(Target, false), SoundVolumeMultiplier, SoundPitchMultiplier);
+	if (bLoop && IsValid(Audio))
+	{
+		if (!IsCurrentActivation(Target, Serial))
+		{
+			Project_J::Audio::StopBudgetedSound(Target, Audio);
+			return false;
+		}
+		ActiveLoopAudio = Audio;
+	}
+	return IsValid(Audio);
+}
+
 bool AProject_JGameplayCue_PersistentAura::WhileActive_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters)
 {
-	if (ActiveEffect || ActiveLoopAudio.IsValid() || !AssetLeases.IsEmpty()) { return true; }
-	if (!IsValid(MyTarget) || MyTarget->IsActorBeingDestroyed() || GetNetMode() == NM_DedicatedServer)
+	UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer
+		|| !IsValid(MyTarget) || MyTarget->IsActorBeingDestroyed() || MyTarget->GetWorld() != World)
 	{
 		return false;
 	}
-	const bool bCanRenderVisuals = FApp::CanEverRender();
+	if (IsCurrentActivation(MyTarget, ActivationSerial)) { return true; }
 	auto* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(MyTarget);
 	const FGameplayTag DeadTag = FProject_JGameplayTags::Get().State_Dead;
 	if (ASC && ASC->HasMatchingGameplayTag(DeadTag)) { return false; }
 
-	FName ResolvedSocket = NAME_None;
-	USceneComponent* AttachComp = ResolveAttachComponent(MyTarget, ResolvedSocket);
-	if (!IsValid(AttachComp)) { return false; }
-
+	if (!BoundTarget.IsExplicitlyNull()) { StopEffect(); }
 	const uint32 Serial = ++ActivationSerial;
-	const FVector AttachOffset = ResolveAttachOffset(MyTarget);
-	auto* VisualAssets = GetWorld() ? GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>() : nullptr;
-	bool bStartedAny = false;
-
-	if (bCanRenderVisuals)
-	{
-		UNiagaraSystem* ImmediateSystem = BuffEffect ? BuffEffect.Get() : SoftBuffEffect.Get();
-		if (ImmediateSystem)
-		{
-			bStartedAny |= SpawnAuraEffect(MyTarget, ImmediateSystem);
-		}
-		else if (!SoftBuffEffect.IsNull() && VisualAssets)
-		{
-			TWeakObjectPtr<ThisClass> WeakThis(this);
-			TWeakObjectPtr<AActor> WeakTarget(MyTarget);
-			const uint64 Token = VisualAssets->Request(this, SoftBuffEffect.ToSoftObjectPath(),
-				[WeakThis, WeakTarget, Serial](UObject* Loaded)
-				{
-					auto* Self = WeakThis.Get();
-					AActor* Target = WeakTarget.Get();
-					auto* System = Cast<UNiagaraSystem>(Loaded);
-					if (!Self || Self->ActivationSerial != Serial || !IsValid(Target) || Target->IsActorBeingDestroyed() || !IsValid(System))
-					{
-						return;
-					}
-					if (const auto* Bound = Self->BoundASC.Get(); Bound && Bound->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Dead))
-					{
-						return;
-					}
-					Self->SpawnAuraEffect(Target, System);
-				});
-			if (Token)
-			{
-				AssetLeases.Add(Token);
-				bStartedAny = true;
-			}
-		}
-	}
-
-	const EProject_JCombatAudioGroup AudioGroup = Project_J::Audio::ClassifyActorAudioGroup(MyTarget, false);
-	if (!StartSound.IsNull())
-	{
-		if (USoundBase* LoadedStart = StartSound.Get())
-		{
-			if (Project_J::Audio::PlayBudgetedAttached(AttachComp, ResolvedSocket, LoadedStart, AttachOffset, AudioGroup,
-				SoundVolumeMultiplier, SoundPitchMultiplier))
-			{
-				bStartedAny = true;
-			}
-		}
-		else if (VisualAssets)
-		{
-			if (const uint64 Token = VisualAssets->Request(this, StartSound.ToSoftObjectPath()))
-			{
-				AssetLeases.Add(Token);
-			}
-		}
-	}
-	if (!LoopSound.IsNull())
-	{
-		if (USoundBase* LoadedLoop = LoopSound.Get())
-		{
-			if (UAudioComponent* SpawnedLoop = Project_J::Audio::PlayBudgetedAttached(AttachComp, ResolvedSocket, LoadedLoop, AttachOffset,
-				AudioGroup, SoundVolumeMultiplier, SoundPitchMultiplier))
-			{
-				ActiveLoopAudio = SpawnedLoop;
-				bStartedAny = true;
-			}
-		}
-		else if (VisualAssets)
-		{
-			TWeakObjectPtr<ThisClass> WeakThis(this);
-			TWeakObjectPtr<AActor> WeakTarget(MyTarget);
-			const uint64 Token = VisualAssets->Request(this, LoopSound.ToSoftObjectPath(),
-				[WeakThis, WeakTarget, Serial, AudioGroup](UObject* Loaded)
-				{
-					auto* Self = WeakThis.Get();
-					AActor* Target = WeakTarget.Get();
-					auto* Sound = Cast<USoundBase>(Loaded);
-					if (!Self || Self->ActivationSerial != Serial || Self->ActiveLoopAudio.IsValid()
-						|| !IsValid(Target) || Target->IsActorBeingDestroyed() || !IsValid(Sound))
-					{
-						return;
-					}
-					if (const auto* Bound = Self->BoundASC.Get(); Bound && Bound->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Dead))
-					{
-						return;
-					}
-					FName AsyncSocket = NAME_None;
-					if (USceneComponent* AsyncAttach = Self->ResolveAttachComponent(Target, AsyncSocket); IsValid(AsyncAttach))
-					{
-						Self->ActiveLoopAudio = Project_J::Audio::PlayBudgetedAttached(
-							AsyncAttach, AsyncSocket, Sound, Self->ResolveAttachOffset(Target),
-							AudioGroup, Self->SoundVolumeMultiplier, Self->SoundPitchMultiplier);
-					}
-				});
-			if (Token)
-			{
-				AssetLeases.Add(Token);
-				bStartedAny = true;
-			}
-		}
-	}
-
-	if (!bStartedAny) { return false; }
-
 	BoundTarget = MyTarget;
 	if (ASC)
 	{
@@ -246,13 +166,87 @@ bool AProject_JGameplayCue_PersistentAura::WhileActive_Implementation(AActor* My
 		DeathHandle = ASC->RegisterGameplayTagEvent(DeadTag, EGameplayTagEventType::NewOrRemoved)
 			.AddUObject(this, &ThisClass::OnDeathChanged);
 	}
-	return true;
+	auto* VisualAssets = World->GetSubsystem<UProject_JVisualAssetSubsystem>();
+	const TWeakObjectPtr<ThisClass> WeakThis(this);
+	const TWeakObjectPtr<AActor> WeakTarget(MyTarget);
+	bool bStartedAny = false;
+
+	const auto Request = [this, VisualAssets, &bStartedAny](const FSoftObjectPath& Path, TFunction<void(UObject*)> Apply)
+	{
+		if (VisualAssets)
+		{
+			if (const uint64 Token = VisualAssets->Request(this, Path, MoveTemp(Apply)))
+			{
+				AssetLeases.Add(Token);
+				bStartedAny = true;
+			}
+		}
+	};
+
+	if (FApp::CanEverRender())
+	{
+		UNiagaraSystem* ImmediateSystem = BuffEffect ? BuffEffect.Get() : SoftBuffEffect.Get();
+		if (ImmediateSystem)
+		{
+			bStartedAny |= SpawnAuraEffect(MyTarget, ImmediateSystem);
+		}
+		else if (!SoftBuffEffect.IsNull())
+		{
+			Request(SoftBuffEffect.ToSoftObjectPath(),
+				[WeakThis, WeakTarget, Serial](UObject* Loaded)
+				{
+					auto* Self = WeakThis.Get();
+					AActor* Target = WeakTarget.Get();
+					if (Self && Self->IsCurrentActivation(Target, Serial))
+					{
+						Self->SpawnAuraEffect(Target, Cast<UNiagaraSystem>(Loaded));
+					}
+				});
+		}
+	}
+
+	const auto PlaySound = [&](const TSoftObjectPtr<USoundBase>& Asset, bool bLoop)
+	{
+		if (Asset.IsNull() || !IsCurrentActivation(MyTarget, Serial)) { return; }
+		if (USoundBase* Sound = Asset.Get())
+		{
+			bStartedAny |= SpawnAuraSound(MyTarget, Sound, bLoop, Serial);
+		}
+		else
+		{
+			Request(Asset.ToSoftObjectPath(),
+				[WeakThis, WeakTarget, Serial, bLoop](UObject* Loaded)
+				{
+					if (auto* Self = WeakThis.Get())
+					{
+						Self->SpawnAuraSound(WeakTarget.Get(), Cast<USoundBase>(Loaded), bLoop, Serial);
+					}
+				});
+		}
+	};
+	if ((!StartSound.IsNull() || !LoopSound.IsNull()) && Project_J::Audio::FindBudgetService(MyTarget))
+	{
+		PlaySound(StartSound, false);
+		PlaySound(LoopSound, true);
+	}
+
+	if (!bStartedAny && ActivationSerial == Serial)
+	{
+		StopEffect();
+	}
+	return bStartedAny && IsCurrentActivation(MyTarget, Serial);
 }
 
 bool AProject_JGameplayCue_PersistentAura::OnRemove_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters)
 {
 	StopEffect();
 	return true;
+}
+
+bool AProject_JGameplayCue_PersistentAura::Recycle()
+{
+	StopEffect();
+	return Super::Recycle();
 }
 
 void AProject_JGameplayCue_PersistentAura::OnDeathChanged(FGameplayTag Tag, int32 Count)

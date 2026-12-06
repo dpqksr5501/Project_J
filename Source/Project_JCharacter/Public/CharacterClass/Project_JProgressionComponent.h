@@ -118,7 +118,6 @@ class PROJECT_JCHARACTER_API UProject_JProgressionComponent : public UActorCompo
 	UPROPERTY(Replicated) TArray<FName> AcquiredAdvancements;
 	UPROPERTY(Transient) FProject_JAbilitySet_GrantedHandles ClassHandles;
 	UPROPERTY(Transient) FProject_JAbilitySet_GrantedHandles AdvancementHandles;
-	UPROPERTY(Transient) TArray<TObjectPtr<UProject_JCharacterAdvancementDefinition>> ActiveAdvancements;
 	bool bChanging = false;
 	bool bRebuildCommittedClass = false, bRebuildCommittedAdvancements = false, bInitializeCommittedAttributes = false;
 	bool bEnding = false;

@@ -246,43 +246,47 @@ bool AProject_JBaseCharacter::IsDead_Implementation() const
 UProject_JProgressionComponent *AProject_JBaseCharacter::GetProgressionComponent() const
 {
 	AActor *StateOwner = GetAbilitySystemOwnerActor();
+	if (auto* Bound = BoundProgression.Get(); Bound && Bound->GetOwner() == StateOwner && !Bound->IsBeingDestroyed())
+	{
+		return Bound;
+	}
 	return StateOwner ? StateOwner->FindComponentByClass<UProject_JProgressionComponent>() : nullptr;
+}
+
+const FProject_JProgressionState* AProject_JBaseCharacter::GetInitializedProgressionState() const
+{
+	const auto* Progression = GetProgressionComponent();
+	return Progression && Progression->GetState().Revision > 0 ? &Progression->GetState() : nullptr;
 }
 
 const UProject_JCharacterClassDefinition *AProject_JBaseCharacter::GetCharacterClassDefinition() const
 {
-	if (const auto *Progression = GetProgressionComponent(); Progression && Progression->GetState().Revision > 0)
-		return Progression->GetState().ClassDefinition;
-	return CharacterClassDefinition;
+	const auto* State = GetInitializedProgressionState();
+	return State ? State->ClassDefinition.Get() : CharacterClassDefinition.Get();
 }
 
 const UProject_JCharacterAdvancementDefinition *AProject_JBaseCharacter::GetAdvancementDefinition() const
 {
-	if (const auto *Progression = GetProgressionComponent(); Progression && Progression->GetState().Revision > 0)
-		return Progression->GetState().Advancement;
-	return AdvancementDefinition;
+	const auto* State = GetInitializedProgressionState();
+	return State ? State->Advancement.Get() : AdvancementDefinition.Get();
 }
 
 void AProject_JBaseCharacter::GetActiveAdvancementDefinitions(
 	TArray<const UProject_JCharacterAdvancementDefinition *>& OutAdvancements) const
 {
 	OutAdvancements.Reset();
-	if (const auto *Progression = GetProgressionComponent(); Progression && Progression->GetState().Revision > 0)
+	if (const auto* State = GetInitializedProgressionState(); State && !State->ActiveAdvancements.IsEmpty())
 	{
-		const auto& State = Progression->GetState();
-		if (!State.ActiveAdvancements.IsEmpty())
+		OutAdvancements.Reserve(State->ActiveAdvancements.Num());
+		for (const UProject_JCharacterAdvancementDefinition* Entry : State->ActiveAdvancements)
 		{
-			OutAdvancements.Reserve(State.ActiveAdvancements.Num());
-			for (const UProject_JCharacterAdvancementDefinition *Entry : State.ActiveAdvancements)
-			{
-				if (Entry) { OutAdvancements.Add(Entry); }
-			}
-			return;
+			if (Entry) { OutAdvancements.Add(Entry); }
 		}
-		if (State.Advancement) { OutAdvancements.Add(State.Advancement); }
-		return;
 	}
-	if (AdvancementDefinition) { OutAdvancements.Add(AdvancementDefinition); }
+	else if (const auto* Entry = State ? State->Advancement.Get() : AdvancementDefinition.Get())
+	{
+		OutAdvancements.Add(Entry);
+	}
 }
 
 void AProject_JBaseCharacter::OnProgressionChanged()

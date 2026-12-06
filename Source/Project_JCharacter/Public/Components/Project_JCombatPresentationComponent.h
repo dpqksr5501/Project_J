@@ -156,7 +156,7 @@ private:
 	TMap<FGameplayTag, FPendingLoop> PendingLoopingAudio;
 	uint32 VisualAssetRevision = 0;
 	uint32 ResetVisualAssetLeases();
-	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false);
+	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false, bool bAudio = false);
 	void PreloadVisualAssets();
 	void OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset, bool bExpectMesh = false);
 	void QueueReadyLoopApplications();

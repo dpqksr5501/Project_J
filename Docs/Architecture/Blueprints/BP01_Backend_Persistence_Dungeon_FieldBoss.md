@@ -8,6 +8,16 @@
 
 B01 산악룡의 출현 예약은 같은 월드와 채널이 공유하는 `Saved/WorldEvents` 영속 볼륨을 사용한다. 처치 후 보상은 기존 우편·Outbox 계약에서 정산한다. 채널 여러 대가 전역 보스를 공유하는 운영 구성은 별도 목표로 둔다. [산악룡의 출현 및 보상](../../World/MountainDragon_FieldBoss.md#출현과-보상)
 
+## 온라인 전직 배포와 복구
+
+스키마 017은 `pj_characters.advancement_history`를 추가하고 기존 캐릭터의 이력을 빈 배열로 초기화한다. `j_world_advancement`는 전용 서버의 취득 요청을 받아 현재 epoch와 프로필 revision에서만 이력을 추가한다. 로그인과 채널·던전 이동이 읽는 스냅샷도 같은 이력을 반환한다. 전직의 게임플레이 자격과 가산·교체 해석은 UE 전용 서버의 전직 정의가 담당한다. [스키마 017](../../../Infra/migrations/017_online_advancements.sql) · [전직 저장 계약](../Extensions/Extension_Foundation_2026-09-19.md#온라인-전직)
+
+1. 대상 DB에 017을 적용한 뒤 Nakama의 서버 전용 RPC 모듈을 갱신한다. 기존 Compose 볼륨의 적용 스크립트는 모든 SQL을 번호순으로 다시 실행한다. 구버전 SQL이 공통 스냅샷 함수를 재정의하므로 전체 적용이 끝난 뒤 접속을 받는다. [스키마 적용 스크립트](../../../Infra/scripts/apply-project-schema.ps1)
+2. 로그인 목적지가 되는 채널과 던전 서버를 같은 코드 및 전직 레지스트리로 맞춘 뒤 전직 지급을 연다. 전직 취득을 시작한 뒤 이전 서버가 섞이면 해당 서버에서 동일 이력에 따른 GAS 부여를 보장할 수 없다. 실시간 프로토콜 19는 클라이언트 복제 호환성을 검사한다. 백엔드 스키마와 서버 콘텐츠 호환성은 배포에서 확인한다.
+3. 전직 응답이 유실되거나 목적지 투영이 실패하면 새 세션이 읽는 `profile_revision` 및 전직 ID 순서로 확정 여부를 확인한다. 롤백이 필요하면 이미 커밋된 이력과 영수증을 보존하고, 해당 이력을 같은 정책으로 해석하는 서버·정의 버전을 사용한다.
+
+격리된 PostgreSQL·Nakama에서 스키마 업그레이드, 재시작, 동시 요청, 세션·채널 교체를 확인했다. 두 UE 전용 서버의 던전 왕복에서는 가산 2건과 교체 1건이 실제 DB에 기록되었고 복귀 시 교체 전직만 활성화됐다. [백엔드 통합 로그](../../../Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log) · [UE 던전 투영 로그](../../../Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log)
+
 ---
 
 ## 1. 핵심 설계 목표와 스택 확정
@@ -118,11 +128,12 @@ erDiagram
 
 ### 3.3 스플릿 브레인(Split-Brain) 및 데이터 유실 방지 규칙
 1. **Session Epoch (Fencing Token)**:
-   - 캐릭터 로그인/존 이동 시 PostgreSQL이 `characters.session_epoch`를 원자적으로 `+1` 증가시키고, 해당 서버 인스턴스에 Lease를 발급한다.
+   - 캐릭터 로그인/존 이동 시 PostgreSQL이 `pj_characters.session_epoch`를 원자적으로 `+1` 증가시키고, 해당 서버 인스턴스에 Lease를 발급한다.
    - 구(舊) 서버가 네트워크 지연 후 늦은 저장 요청을 보내면 `WHERE character_id = $1 AND session_epoch = $2` 조건에서 0행 갱신 → 즉시 거부(`Conflict`), 데이터 덮어쓰기 원천 차단.
 2. **이원 저장 전략 (Write-Behind + Immediate Commit)**:
    - **주기적 체크포인트(Write-Behind, 60초 간격 + 로그아웃/존 이동)**: 위치, 현재 HP/MP, 일반 XP, 퀘스트 진행 카운트.
    - **즉시 ACID 커밋(Immediate Commit)**: 거래소 체결, 개인 거래, 우편 첨부 수령, 장비 강화/파괴, 희귀 이상 드롭, 던전 클리어 보상, 길드 창고 입출금.
+   - 현재 구현에서는 온라인 일반 사냥 XP와 목표 변경이 `World/Hunt` 정산에서 확정되고, 전직은 즉시 커밋되는 스냅샷 수정에 속한다. [사냥 정산](../../World/World_Event_Runtime.md#온라인-처치-정산) · [온라인 전직 배포](#온라인-전직-배포와-복구)
 3. **아이템 복제(Dupe) 원천 차단**:
    - 모든 비스택/고유 아이템은 글로벌 유니크 `item_instance_id (UUID PK)`를 가지며 `owner_scope` (`CHAR_INV`, `CHAR_EQUIP`, `AUCTION_ESCROW`, `MAIL_ESCROW`, `GUILD_BANK`, `DESTROYED`)가 정확히 하나뿐이다. 소유권 이전은 복사+삭제가 아닌 **단일 트랜잭션 내 `UPDATE owner_character_id, owner_scope`**로만 수행된다.
 4. **Transactional Outbox**:

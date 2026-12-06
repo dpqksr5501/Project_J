@@ -16,6 +16,7 @@ class UProject_JDefaultAttributeSetData;
 class UProject_JEquipmentRuntimeComponent;
 class UProject_JCharacterClassDefinition;
 class UProject_JCharacterAdvancementDefinition;
+struct FProject_JProgressionState;
 class UProject_JCombatStyleDefinition;
 class UProject_JFoleyComponent;
 class UProject_JCCResistanceComponent;
@@ -175,6 +176,7 @@ class PROJECT_JCHARACTER_API AProject_JBaseCharacter : public AProject_JMoverPaw
 	bool bDefaultAbilitiesGranted = false;
 
 	TWeakObjectPtr<UProject_JProgressionComponent> BoundProgression;
+	const FProject_JProgressionState* GetInitializedProgressionState() const;
 	virtual void OnProgressionChanged();
 
 	/**

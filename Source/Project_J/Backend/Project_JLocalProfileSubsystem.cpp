@@ -78,19 +78,7 @@ bool ResolveDefinitions(UGameInstance *GI, const FProject_JProgressionSnapshot &
 						TArray<UProject_JCharacterAdvancementDefinition *> &History)
 {
 	auto *Data = GI ? GI->GetSubsystem<UProject_JCharacterDataSubsystem>() : nullptr;
-	if (!Data)
-		return false;
-	Class = Snapshot.ClassId.IsNone() ? nullptr : Data->GetClassDefinition(Snapshot.ClassId);
-	if (!Snapshot.ClassId.IsNone() && !Class)
-		return false;
-	for (FName Id : Snapshot.AdvancementHistory)
-	{
-		auto *Definition = Data->GetAdvancementDefinition(Id);
-		if (!Definition)
-			return false;
-		History.Add(Definition);
-	}
-	return true;
+	return Data && Data->ResolveProgressionDefinitions(Snapshot, Class, History);
 }
 using ProjectJ::OwnedItems::CaptureItems;
 using ProjectJ::OwnedItems::ResolveItems;

@@ -11,6 +11,6 @@ namespace ProjectJ::Network
 {
     // Realtime RPC/replication wire contract. Bump for incompatible changes;
     // independent of marketing, persistence schema and backend API versions.
-    // 15: MMO bridge now exposes the server-authoritative unblock RPC.
-    inline constexpr uint32 RealtimeProtocolVersion = 18;
+    // 19: replicated progression now includes the ordered active advancement stack.
+    inline constexpr uint32 RealtimeProtocolVersion = 19;
 }

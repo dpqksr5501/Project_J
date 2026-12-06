@@ -5,6 +5,8 @@
 #include "AbilitySystemComponent.h"
 #include "GameplayEffect.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "CharacterClass/Project_JCharacterClassDefinition.h"
+#include "CharacterClass/Project_JCharacterDataSubsystem.h"
 #include "CharacterClass/Project_JProgressionComponent.h"
 #include "Components/Project_JInventoryComponent.h"
 #include "Containers/Ticker.h"
@@ -34,6 +36,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogProjectJOnlineLoginFixture, Log, All);
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 static const FName OnlineDungeonFixtureId(TEXT("LocalOnlineDungeon"));
+static const FName DungeonAdvancementIds[] = {TEXT("DungeonAdvancementOne"), TEXT("DungeonAdvancementTwo"), TEXT("DungeonAdvancementReplace")};
 static const FName OnlineQuestFixtureId(TEXT("Native.OnlineReward"));
 static const FName PriorQuestFixtureId(TEXT("native.quest.ownerhistory"));
 static const FName OnlineQuestFixtureEvent(TEXT("Native.OnlineReward.Event"));
@@ -70,6 +73,25 @@ void AProject_JOnlineLoginFixture::BeginPlay()
 		FParse::Value(FCommandLine::Get(), TEXT("ProjectJPublicVisits="), RemainingPublicVisits);
 		bDungeonSource = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonSource"));
 		bDungeonDestination = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonDestination"));
+		bVerifyDungeonAdvancement = (bDungeonSource || bDungeonDestination)
+			&& FParse::Param(FCommandLine::Get(), TEXT("ProjectJVerifyDungeonAdvancement"));
+		if (bVerifyDungeonAdvancement)
+		{
+			auto* Data = GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
+			auto* Class = Data && Data->EnsurePrimaryAssetDefinitions() ? Data->GetClassDefinition(FName(TEXT("GreatSword"))) : nullptr;
+			if (!Class) { FPlatformMisc::RequestExitWithStatus(false, 16); return; }
+			for (int32 Index = 0; Index < UE_ARRAY_COUNT(DungeonAdvancementIds); ++Index)
+			{
+				auto* Entry = NewObject<UProject_JCharacterAdvancementDefinition>(Data);
+				Entry->AdvancementId = DungeonAdvancementIds[Index];
+				Entry->BaseClass = Class;
+				Entry->RequiredLevel = 1;
+				if (Index > 0) Entry->RequiredAdvancementIds.Add(DungeonAdvancementIds[Index - 1]);
+				if (Index == 2) Entry->AbilityGrantPolicy = EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement;
+				Data->AdvancementDefinitions.Add(Entry);
+			}
+			if (!Data->LoadPrimaryAssetDefinitions()) { FPlatformMisc::RequestExitWithStatus(false, 16); return; }
+		}
 		if ((bDungeonSource || bDungeonDestination) && !bAuthoredSandbox)
 		{
 			FixtureDungeon = NewObject<UProject_JDungeonDefinition>(this);
@@ -126,6 +148,64 @@ void AProject_JOnlineLoginFixture::HandleStartingNewPlayer_Implementation(APlaye
 		}));
 		return;
 	}
+	if (bVerifyDungeonAdvancement)
+	{
+		AdvanceDungeonAdvancement(PC, bDungeonOutbound ? 3 : (bDungeonDestination ? 2 : 0));
+		return;
+	}
+	StartDungeonProbe(PC, State);
+#endif
+}
+
+void AProject_JOnlineLoginFixture::AdvanceDungeonAdvancement(AProject_JOnlineLoginFixtureController* PC, int32 ExpectedHistory)
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	auto* State = PC ? PC->GetPlayerState<AProject_JPlayerState>() : nullptr;
+	const auto* Progression = State ? State->FindComponentByClass<UProject_JProgressionComponent>() : nullptr;
+	if (!Progression || GetOnlineEpoch(State) <= 0)
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 16);
+		return;
+	}
+	const TArray<FName> Expected(DungeonAdvancementIds, ExpectedHistory);
+	const auto& Actual = Progression->GetAcquiredAdvancements();
+	const auto& Active = Progression->GetState().ActiveAdvancements;
+	if (Actual != Expected || Active.Num() != (ExpectedHistory == 3 ? 1 : ExpectedHistory)
+		|| (ExpectedHistory == 3 && (!Active[0] || Active[0]->AdvancementId != DungeonAdvancementIds[2])))
+	{
+		UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("ONLINE_ADVANCEMENT_HISTORY_MISMATCH expected=%d acquired=%d active=%d"),
+			ExpectedHistory, Actual.Num(), Active.Num());
+		FPlatformMisc::RequestExitWithStatus(false, 16);
+		return;
+	}
+	const int32 TargetHistory = bDungeonDestination || bDungeonOutbound ? 3 : 2;
+	if (ExpectedHistory == TargetHistory)
+	{
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_ADVANCEMENT_PROJECTION phase=%s history=%d active=%d"),
+			bDungeonDestination ? TEXT("dungeon") : (bDungeonOutbound ? TEXT("return") : TEXT("source")), Actual.Num(), Active.Num());
+		StartDungeonProbe(PC, State);
+		return;
+	}
+	FProject_JPersistentEdit Edit;
+	Edit.Kind = EProject_JPersistentEdit::Advancement;
+	Edit.Request = FGuid::NewGuid();
+	Edit.ProgressionDefinition = DungeonAdvancementIds[ExpectedHistory];
+	if (!SubmitOnlineInventoryEdit(State, Edit,
+		[Mode = TWeakObjectPtr<ThisClass>(this), Controller = TWeakObjectPtr<AProject_JOnlineLoginFixtureController>(PC), ExpectedHistory]
+		(bool bConfirmed, bool)
+		{
+			if (!bConfirmed) { FPlatformMisc::RequestExitWithStatus(false, 16); return; }
+			if (Mode.IsValid()) Mode->AdvanceDungeonAdvancement(Controller.Get(), ExpectedHistory + 1);
+		}))
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 16);
+	}
+#endif
+}
+
+void AProject_JOnlineLoginFixture::StartDungeonProbe(AProject_JOnlineLoginFixtureController* PC, AProject_JPlayerState* State)
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
 	if (bDungeonSource && bDungeonOutbound)
 	{

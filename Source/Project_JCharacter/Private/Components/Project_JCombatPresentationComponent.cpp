@@ -254,7 +254,8 @@ void UProject_JCombatPresentationComponent::CaptureLockedAttackGrounds(const FGa
 void UProject_JCombatPresentationComponent::PlayCueAudio(
 	const FProject_JCombatVFXCueDefinition& Cue, USceneComponent* AttachComponent, const FVector& WorldLocation)
 {
-	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || Cue.Sound.IsNull()) { return; }
+	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || Cue.Sound.IsNull()
+		|| !Project_J::Audio::FindBudgetService(GetOwner())) { return; }
 	USoundBase* Sound = Cue.Sound.Get();
 	if (!IsValid(Sound))
 	{
@@ -265,16 +266,16 @@ void UProject_JCombatPresentationComponent::PlayCueAudio(
 			{
 				PendingLoopingAudio.Add(Cue.CueTag, { Path, ActiveAttackInstance });
 			}
-			if (!EnsureVisualAsset(Path, true, false)) { PendingLoopingAudio.Remove(Cue.CueTag); }
+			if (!EnsureVisualAsset(Path, true, false, true)) { PendingLoopingAudio.Remove(Cue.CueTag); }
 		}
 		else
 		{
-			EnsureVisualAsset(Path, true, false);
+			EnsureVisualAsset(Path, true, false, true);
 		}
 		return;
 	}
 	PendingLoopingAudio.Remove(Cue.CueTag);
-	EnsureVisualAsset(Cue.SoundPath(), true, false);
+	EnsureVisualAsset(Cue.SoundPath(), true, false, true);
 
 	const float Variance = FMath::Clamp(Cue.SoundPitchVariance, 0.0f, 0.5f);
 	const float PitchJitter = Variance > 0.0f ? FMath::FRandRange(-Variance, Variance) : 0.0f;
@@ -1198,9 +1199,10 @@ uint32 UProject_JCombatPresentationComponent::ResetVisualAssetLeases()
 	return Revision;
 }
 
-bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue, bool bExpectMesh)
+bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue, bool bExpectMesh, bool bAudio)
 {
-	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || !Path.IsValid()) { return false; }
+	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || !Path.IsValid()
+		|| (bAudio ? !Project_J::Audio::FindBudgetService(GetOwner()) : !FApp::CanEverRender())) { return false; }
 	if (VisualAssetLeases.Contains(Path))
 	{
 		if (bAtCue) { PrefetchOnlyPaths.Remove(Path); }
@@ -1220,9 +1222,17 @@ bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectP
 			{
 				if (Pending.Value.SystemPath == Candidate) { return true; }
 			}
+			for (const auto& Pending : PendingLoopingAudio)
+			{
+				if (Pending.Value.SystemPath == Candidate) { return true; }
+			}
 			for (const auto& Loop : ActiveLoopingCues)
 			{
 				if (IsValid(Loop.Value) && FSoftObjectPath(Loop.Value->GetAsset()) == Candidate) { return true; }
+			}
+			for (const auto& Audio : ActiveLoopingAudio)
+			{
+				if (UAudioComponent* Comp = Audio.Value.Get(); IsValid(Comp) && FSoftObjectPath(Comp->GetSound()) == Candidate) { return true; }
 			}
 			return false;
 		};
@@ -1263,7 +1273,10 @@ bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectP
 
 void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 {
-	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender()) { return; }
+	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer) { return; }
+	const bool bPreloadVisuals = FApp::CanEverRender();
+	const bool bPreloadAudio = Project_J::Audio::FindBudgetService(GetOwner()) != nullptr;
+	if (!bPreloadVisuals && !bPreloadAudio) { return; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_Prefetch);
 	FPresentationSets Sets;
 	GatherPresentationSets(Sets);
@@ -1288,10 +1301,13 @@ void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 				if (!Cue.CueTag.IsValid() || SeenCues.HasTagExact(Cue.CueTag)) { continue; }
 				// A winning empty cue intentionally suppresses a lower set's payload.
 				SeenCues.AddTag(Cue.CueTag);
-				if (!Cue.PayloadPath().IsNull()) { EnsureVisualAsset(Cue.PayloadPath(), false, Cue.NiagaraSystem.IsNull()); }
-				if (!Cue.Sound.IsNull() && VisualAssetLeases.Num() < MaxVisualAssetPaths)
+				if (bPreloadVisuals && !Cue.PayloadPath().IsNull())
 				{
-					EnsureVisualAsset(Cue.SoundPath(), false, false);
+					EnsureVisualAsset(Cue.PayloadPath(), false, Cue.NiagaraSystem.IsNull());
+				}
+				if (bPreloadAudio && !Cue.Sound.IsNull() && VisualAssetLeases.Num() < MaxVisualAssetPaths)
+				{
+					EnsureVisualAsset(Cue.SoundPath(), false, false, true);
 				}
 			}
 		}
@@ -1360,9 +1376,12 @@ void UProject_JCombatPresentationComponent::OnVisualAssetReady(const FSoftObject
 		uint64 Token = 0;
 		VisualAssetLeases.RemoveAndCopyValue(Path, Token);
 		PrefetchOnlyPaths.Remove(Path);
-		for (auto It = PendingLoopingCues.CreateIterator(); It; ++It)
+		for (auto* Pending : {&PendingLoopingCues, &PendingLoopingAudio})
 		{
-			if (It.Value().SystemPath == Path) { It.RemoveCurrent(); }
+			for (auto It = Pending->CreateIterator(); It; ++It)
+			{
+				if (It.Value().SystemPath == Path) { It.RemoveCurrent(); }
+			}
 		}
 		if (auto* Assets = GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>()) { Assets->Release(Token); }
 		return;

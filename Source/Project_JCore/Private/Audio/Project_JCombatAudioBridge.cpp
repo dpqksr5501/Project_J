@@ -4,6 +4,7 @@
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
@@ -120,12 +121,13 @@ EProject_JCombatAudioGroup ClassifyActorAudioGroup(const AActor* SourceActor, bo
 	const UWorld* World = SourceActor->GetWorld();
 	const IProject_JSocialStateInterface* SourceSocial = Cast<IProject_JSocialStateInterface>(SourceState);
 	const FName SourceParty = SourceSocial ? IProject_JSocialStateInterface::Execute_GetPartyId(SourceState) : NAME_None;
-	if (World && !SourceParty.IsNone())
+	if (const UGameInstance* GameInstance = World ? World->GetGameInstance() : nullptr;
+		GameInstance && !SourceParty.IsNone())
 	{
-		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		for (const ULocalPlayer* LocalPlayer : GameInstance->GetLocalPlayers())
 		{
-			const APlayerController* PC = It->Get();
-			if (!IsValid(PC) || !PC->IsLocalPlayerController()) { continue; }
+			const APlayerController* PC = LocalPlayer ? LocalPlayer->GetPlayerController(World) : nullptr;
+			if (!IsValid(PC) || PC->GetWorld() != World) { continue; }
 			const APlayerState* ListenerState = PC->PlayerState;
 			if (ListenerState && ListenerState->Implements<UProject_JSocialStateInterface>())
 			{

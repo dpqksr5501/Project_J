@@ -1,5 +1,6 @@
 #include "CharacterClass/Project_JCharacterDataSubsystem.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
+#include "CharacterClass/Project_JProgressionComponent.h"
 #include "Project_JBaseCharacter.h"
 #include "Engine/AssetManager.h"
 #include "Inventory/Project_JItemDefinition.h"
@@ -10,6 +11,24 @@
 #include "UObject/StrongObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJCharacterData, Log, All);
+
+bool UProject_JCharacterDataSubsystem::ResolveProgressionDefinitions(const FProject_JProgressionSnapshot& Snapshot,
+	UProject_JCharacterClassDefinition*& OutClass, TArray<UProject_JCharacterAdvancementDefinition*>& OutHistory) const
+{
+	auto* Class = Snapshot.ClassId.IsNone() ? nullptr : GetClassDefinition(Snapshot.ClassId);
+	if ((!Snapshot.ClassId.IsNone() && !Class) || Snapshot.AdvancementHistory.Num() > 256) { return false; }
+	TArray<UProject_JCharacterAdvancementDefinition*> History;
+	History.Reserve(Snapshot.AdvancementHistory.Num());
+	for (const FName Id : Snapshot.AdvancementHistory)
+	{
+		auto* Advancement = GetAdvancementDefinition(Id);
+		if (!Advancement) { return false; }
+		History.Add(Advancement);
+	}
+	OutClass = Class;
+	OutHistory = MoveTemp(History);
+	return true;
+}
 
 UProject_JCharacterDataSubsystem::UProject_JCharacterDataSubsystem()
 {

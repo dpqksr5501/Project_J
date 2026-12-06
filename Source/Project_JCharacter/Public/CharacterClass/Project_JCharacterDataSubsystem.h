@@ -16,6 +16,7 @@ struct FProject_JDefinitionRegistryStats
 	int32 LastResolvedPaths = 0, LastSynchronousLoads = 0;
 	double LastRefreshMilliseconds = 0;
 };
+struct FProject_JProgressionSnapshot;
 
 /**
  * Server-authoritative subsystem to manage and retrieve character classes and advancements.
@@ -40,6 +41,9 @@ class PROJECT_JCHARACTER_API UProject_JCharacterDataSubsystem : public UGameInst
 	// Retrieves a character advancement definition by AdvancementId key.
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Character|Data")
 	UProject_JCharacterAdvancementDefinition *GetAdvancementDefinition(FName AdvancementId) const;
+
+	bool ResolveProgressionDefinitions(const FProject_JProgressionSnapshot& Snapshot,
+		UProject_JCharacterClassDefinition*& OutClass, TArray<UProject_JCharacterAdvancementDefinition*>& OutHistory) const;
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Character|Data")
 	bool InitializeCharacterClassById(AProject_JBaseCharacter *TargetCharacter, FName ClassId) const;
@@ -84,6 +88,8 @@ class PROJECT_JCHARACTER_API UProject_JCharacterDataSubsystem : public UGameInst
 
   private:
 	friend class FProjectJProfileRuntimeCoverageTest;
+	friend class FProjectJOnlineAdvancementProjectionTest;
+	friend class AProject_JOnlineLoginFixture;
 	friend class FProjectJDefinitionRegistryAtomicTest;
 	friend class FProjectJCraftingExecutionTest;
 	friend class AProject_JCraftingPrototypeFixture; // Exact opt-in owned-map transient recipe only.

@@ -4,9 +4,11 @@
 #include "Backend/Project_JLocalProfileSnapshot.h"
 #include "Backend/Project_JSQLiteRepository.h"
 #include "Backend/Project_JQuestHistoryStorage.h"
+#include "Backend/Project_JOnlineWorldSubsystem.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
 #include "CharacterClass/Project_JCharacterDataSubsystem.h"
 #include "Components/Project_JInventoryComponent.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -18,6 +20,7 @@
 #include "Inventory/Project_JConsumableDefinition.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Private/Tests/Project_JMMOArchitectureReceiver.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Combat/Project_JGameplayEffect_CombatMode.h"
@@ -392,8 +395,9 @@ class FRuntimeCoverage : public IAutomationLatentCommand
 			Check(RestorePublications == 1, TEXT("Initial committed restore retains exactly one complete-state publication"));
 			Check(Success && P->GetExperience() == XP + 7 &&
 					  P->GetAcquiredAdvancements() == TArray<FName>{One->AdvancementId, Two->AdvancementId} &&
+					  P->GetState().ActiveAdvancements.Num() == 1 && P->GetState().ActiveAdvancements[0] == Two &&
 					  Player->GetInventoryComponent()->GetItemInstances().Num() == 1,
-				  TEXT("New binding restores class, ordered history, XP and item ownership"));
+				  TEXT("New binding restores class, ordered history, replacement stack, XP and item ownership"));
 			FProject_JPersistentEdit Old;
 			Old.Kind = EProject_JPersistentEdit::Experience;
 			Old.Request = OldTicket;
@@ -587,5 +591,100 @@ bool FProjectJProfileRuntimeCoverageTest::RunTest(const FString &)
 	World->GetWorldSettings()->NotifyMatchStarted();
 	ADD_LATENT_AUTOMATION_COMMAND(FRuntimeCoverage(this, GI, Player, Class, One, Two, Travel, File));
 	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJOnlineAdvancementProjectionTest,
+	"ProjectJ.MMO.Persistence.OnlineAdvancementProjection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJOnlineAdvancementProjectionTest::RunTest(const FString&)
+{
+	const TStrongObjectPtr<UGameInstance> GI(NewObject<UGameInstance>(GEngine));
+	GI->InitializeStandalone();
+	UWorld* World = GI->GetWorld();
+	ON_SCOPE_EXIT
+	{
+		GI->Shutdown();
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+	};
+	auto* Data = GI->GetSubsystem<UProject_JCharacterDataSubsystem>();
+	auto* Class = LoadObject<UProject_JCharacterClassDefinition>(
+		nullptr, TEXT("/Game/DataAssetSets/Class/DA_Class_Greatsword.DA_Class_Greatsword"));
+	if (!TestNotNull(TEXT("Authored base class is available"), Class)) return false;
+	auto* One = NewObject<UProject_JCharacterAdvancementDefinition>(Data);
+	auto* Two = NewObject<UProject_JCharacterAdvancementDefinition>(Data);
+	auto* Replace = NewObject<UProject_JCharacterAdvancementDefinition>(Data);
+	One->AdvancementId = TEXT("OnlineProjectionOne");
+	Two->AdvancementId = TEXT("OnlineProjectionTwo");
+	Replace->AdvancementId = TEXT("OnlineProjectionReplace");
+	Two->RequiredAdvancementIds = {One->AdvancementId};
+	Replace->RequiredAdvancementIds = {Two->AdvancementId};
+	Replace->AbilityGrantPolicy = EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement;
+	for (auto* Entry : {One, Two, Replace})
+	{
+		Entry->BaseClass = Class;
+		Entry->RequiredLevel = 1;
+		Data->AdvancementDefinitions.Add(Entry);
+	}
+	auto* AbilitySet = NewObject<UProject_JAbilitySet>(One);
+	FProject_JAbilitySet_GameplayEffect Grant;
+	Grant.Effect = UProject_JGameplayEffect_CombatMode::StaticClass();
+	AbilitySet->GrantedEffectEntries.Add(Grant);
+	One->AdditionalAbilitySets.Add(AbilitySet);
+	if (!TestTrue(TEXT("Advancement fixtures are in the canonical registry"), Data->LoadPrimaryAssetDefinitions())) return false;
+	const auto SpawnOwner = [&]()
+	{
+		auto* State = World->SpawnActor<AProject_JPlayerState>();
+		State->GetProjectJAbilitySystemComponent()->InitAbilityActorInfo(State, nullptr);
+		return State;
+	};
+	auto* State = SpawnOwner();
+	auto* Progression = State->FindComponentByClass<UProject_JProgressionComponent>();
+	auto* ASC = State->GetProjectJAbilitySystemComponent();
+	int32 Publications = 0;
+	const FDelegateHandle Publication = Progression->OnChanged.AddLambda([&Publications] { ++Publications; });
+	bool bCurrent = true;
+	const auto Apply = [&](AProject_JPlayerState* Owner, int64 ProfileRevision, int64 InventoryRevision, std::initializer_list<FName> History)
+	{
+		FJsonObject Response;
+		Response.SetStringField(TEXT("profile_revision"), LexToString(ProfileRevision));
+		Response.SetStringField(TEXT("inventory_revision"), LexToString(InventoryRevision));
+		Response.SetStringField(TEXT("quest_revision"), TEXT("0"));
+		Response.SetNumberField(TEXT("completed_quest_count"), 0);
+		Response.SetStringField(TEXT("class"), Class->ClassId.ToString());
+		Response.SetNumberField(TEXT("level"), FMath::Max(Class->StartingLevel, 1));
+		Response.SetStringField(TEXT("xp"), TEXT("0"));
+		Response.SetArrayField(TEXT("items"), {});
+		Response.SetArrayField(TEXT("crafting_jobs"), {});
+		Response.SetArrayField(TEXT("quests"), {});
+		Response.SetArrayField(TEXT("completed_travel_quests"), {});
+		TArray<TSharedPtr<FJsonValue>> Ids;
+		for (const FName Id : History) { Ids.Add(MakeShared<FJsonValueString>(Id.ToString())); }
+		Response.SetArrayField(TEXT("advancement_history"), MoveTemp(Ids));
+		return UProject_JOnlineWorldSubsystem::ApplyInventory(Owner, Response, [&] { return bCurrent; });
+	};
+	TestTrue(TEXT("Initial login restores additive history"), Apply(State, 3, 1, {One->AdvancementId, Two->AdvancementId}));
+	TestEqual(TEXT("Both prior definitions are active"), Progression->GetState().ActiveAdvancements.Num(), 2);
+	FGameplayEffectQuery FirstGrant;
+	FirstGrant.EffectDefinition = Grant.Effect;
+	const auto PreviousEffects = ASC->GetActiveEffects(FirstGrant);
+	TestEqual(TEXT("First advancement's GAS effect survives the additive second advancement"), PreviousEffects.Num(), 1);
+	TestEqual(TEXT("Initial profile publishes once"), Publications, 1);
+	TestFalse(TEXT("Invalid prerequisite order rejects the complete projection"), Apply(State, 4, 1, {Two->AdvancementId, One->AdvancementId}));
+	bCurrent = false;
+	TestFalse(TEXT("Retired owner cannot install a newer revision"), Apply(State, 4, 1, {One->AdvancementId, Two->AdvancementId, Replace->AdvancementId}));
+	bCurrent = true;
+	TestTrue(TEXT("A progression-only revision applies with the same inventory revision"),
+		Apply(State, 4, 1, {One->AdvancementId, Two->AdvancementId, Replace->AdvancementId}));
+	TestTrue(TEXT("Replacement leaves one active advancement"),
+		Progression->GetState().ActiveAdvancements.Num() == 1 && Progression->GetState().ActiveAdvancements[0] == Replace);
+	TestTrue(TEXT("Replacement revokes the prior active advancement effect"), ASC->GetActiveEffects(FirstGrant).IsEmpty());
+	TestTrue(TEXT("An older reply may be consumed without rolling back progression"), Apply(State, 3, 1, {One->AdvancementId, Two->AdvancementId}));
+	TestEqual(TEXT("Replay and rejected snapshots do not publish another profile"), Publications, 2);
+	auto* Destination = SpawnOwner();
+	TestTrue(TEXT("A new PlayerState can restore the committed replacement history"),
+		Apply(Destination, 4, 1, {One->AdvancementId, Two->AdvancementId, Replace->AdvancementId}));
+	const auto& Restored = Destination->FindComponentByClass<UProject_JProgressionComponent>()->GetState();
+	TestTrue(TEXT("Destination has only the replacement active"), Restored.ActiveAdvancements.Num() == 1 && Restored.Advancement == Replace);
+	Progression->OnChanged.Remove(Publication);
+	return !HasAnyErrors();
 }
 #endif

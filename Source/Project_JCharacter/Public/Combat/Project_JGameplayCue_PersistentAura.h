@@ -25,6 +25,7 @@ public:
 	AProject_JGameplayCue_PersistentAura();
 	virtual bool WhileActive_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) override;
 	virtual bool OnRemove_Implementation(AActor* MyTarget, const FGameplayCueParameters& Parameters) override;
+	virtual bool Recycle() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	/** Legacy hard-referenced Niagara effect (kept for GC_Spellblade_BuffTrail compatibility). Prefer SoftBuffEffect for new auras. */
@@ -86,7 +87,9 @@ private:
 	void OnEffectFinished(UNiagaraComponent* Finished);
 	void OnDeathChanged(FGameplayTag Tag, int32 Count);
 	void StopEffect();
+	bool IsCurrentActivation(const AActor* Target, uint32 Serial) const;
 	bool SpawnAuraEffect(AActor* Target, UNiagaraSystem* System);
+	bool SpawnAuraSound(AActor* Target, USoundBase* Sound, bool bLoop, uint32 Serial);
 	USceneComponent* ResolveAttachComponent(AActor* Target, FName& OutSocket) const;
 
 	UPROPERTY(Transient)

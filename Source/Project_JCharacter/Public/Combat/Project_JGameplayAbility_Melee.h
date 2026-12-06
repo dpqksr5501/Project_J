@@ -107,7 +107,8 @@ private:
 	int32 ActivationConfigurationRevision = 0;
 	bool bCancelOnGameplayStyleChange = false;
 	bool RequiresEquippedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const;
-	bool CanExecuteAttackNode(const UProject_JAttackDefinition& AttackDefinition, const FGameplayTagContainer& OwnerTags) const;
+	static bool CanExecuteAttackNode(const UProject_JAttackDefinition& AttackDefinition,
+		const FGameplayTagContainer& OwnerTags, UAbilitySystemComponent* ASC, float AbilityLevel);
 	bool HasActiveWeapon() const;
 	void OnWeaponRevoked();
 	TWeakObjectPtr<class UProject_JEquipmentRuntimeComponent> AttackEquipment;
@@ -115,7 +116,7 @@ private:
 	uint64 AttackWeaponRevision = 0;
 	bool bAttackRequiresWeapon = true;
 	bool bEndingAttack = false;
-	bool bCommittingOpeningNode = false;
+	bool bCommittingNode = false;
 	FGameplayTag CurrentComboNodeTag;
 	FGameplayTag QueuedInputTag;
 	TObjectPtr<UProject_JComboDefinition> ActiveComboDefinition = nullptr;

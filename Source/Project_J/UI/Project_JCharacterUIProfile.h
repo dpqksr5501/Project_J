@@ -29,6 +29,10 @@ struct PROJECT_J_API FProject_JUIContext
 	UPROPERTY(BlueprintReadOnly) FName ClassId;
 	UPROPERTY(BlueprintReadOnly) FName AdvancementId;
 	UPROPERTY(BlueprintReadOnly) FGameplayTagContainer OwnedTags;
+	/** Oldest to newest. AdvancementId remains the latest advancement for existing consumers. */
+	UPROPERTY(BlueprintReadOnly) TArray<FName> ActiveAdvancementIds;
+
+	int32 FindActiveAdvancement(FName Id) const;
 };
 
 USTRUCT(BlueprintType)

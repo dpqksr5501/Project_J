@@ -7,12 +7,14 @@ param(
     [switch]$RenderLoginClient,
     [switch]$VerifyServerDrain,
     [switch]$VerifyOnlineDungeon,
+    [switch]$VerifyDungeonAdvancement,
     [switch]$VerifyAuthoredSandbox,
     [switch]$VerifyPublicRegions,
     [ValidateRange(1026,65533)][int]$PostgresPort = 15432,
     [ValidateRange(1026,65533)][int]$NakamaPort = 17350
 )
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Net.Http
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $mcpAutoStartOff = '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
 . "$root/Scripts/Audit/Continuation-ScratchPaths.ps1"
@@ -44,6 +46,7 @@ function Start-Postgres {
     $arguments = @('-D', ('"' + $db + '"'), '-l', ('"' + $pgLog + '"'), '-o', ('"-h 127.0.0.1 -p ' + $PostgresPort + '"'), '-w', 'start')
     $launcher = Start-Process -FilePath $pgControl -ArgumentList $arguments -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput (Join-Path $scratch 'pg-ctl.log') -RedirectStandardError (Join-Path $scratch 'pg-ctl-error.log')
+    $null = $launcher.Handle # Ensures ExitCode is populated on Windows PowerShell 5.1.
     $launcher.WaitForExit()
     if ($launcher.ExitCode -ne 0) { throw "PostgreSQL failed to start. See $pgLog" }
     $script:postgresStarted = $true
@@ -79,13 +82,41 @@ function New-RpcBody($Intent, [string]$Key) {
     return @{ schema_version = 1; request_id = [guid]::NewGuid().ToString(); idempotency_key = $Key; payload_b64 = $payload } | ConvertTo-Json -Compress
 }
 
+function Invoke-HttpNoThrow([string]$Uri, [string]$Method = 'Get', [hashtable]$Headers = @{}, [string]$Body = $null, [int]$TimeoutSec = 8) {
+    $http = [Net.Http.HttpClient]::new()
+    $http.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+    $req = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($Method.ToUpperInvariant()), $Uri)
+    foreach ($k in $Headers.Keys) { $null = $req.Headers.TryAddWithoutValidation($k, [string]$Headers[$k]) }
+    if ($null -ne $Body) { $req.Content = [Net.Http.StringContent]::new($Body, [Text.Encoding]::UTF8, 'application/json') }
+    try {
+        $resp = $http.SendAsync($req).GetAwaiter().GetResult()
+        try { return [pscustomobject]@{ StatusCode = [int]$resp.StatusCode; Content = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult() } }
+        finally { $resp.Dispose() }
+    } finally { $req.Dispose(); $http.Dispose() }
+}
+
+function Start-ProcessWithEnv([string]$FilePath, [string[]]$ArgumentList, [hashtable]$Environment = @{}) {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.Arguments = (($ArgumentList | ForEach-Object { '"' + $_ + '"' }) -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    foreach ($k in $Environment.Keys) {
+        if ($null -eq $Environment[$k]) { $null = $psi.EnvironmentVariables.Remove([string]$k) }
+        else { $psi.EnvironmentVariables[[string]$k] = [string]$Environment[$k] }
+    }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $null = $proc.Handle
+    return $proc
+}
+
 function Invoke-CommandRpc([string]$Name, $Intent, [string]$Key) {
     $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($nakamaKey + ':'))
     Invoke-RestMethod "$uri/v2/rpc/j_${Name}?unwrap" -Method Post -Headers @{ Authorization = "Basic $auth" } `
         -ContentType 'application/json' -Body (New-RpcBody $Intent $Key) -TimeoutSec 8
 }
 
-function Invoke-CompetingClaims($Intent) {
+function Invoke-CompetingCommands([string]$Name, $Intent) {
     $http = [Net.Http.HttpClient]::new()
     $http.Timeout = [TimeSpan]::FromSeconds(8)
     $auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($nakamaKey + ':'))
@@ -94,7 +125,7 @@ function Invoke-CompetingClaims($Intent) {
         [Net.Http.StringContent]::new((New-RpcBody $Intent ([guid]::NewGuid().ToString())), [Text.Encoding]::UTF8, 'application/json')
     })
     try {
-        $pending = @($bodies | ForEach-Object { $http.PostAsync("$uri/v2/rpc/j_mail_claim?unwrap", $_) })
+        $pending = @($bodies | ForEach-Object { $http.PostAsync("$uri/v2/rpc/j_$($Name)?unwrap", $_) })
         foreach ($task in $pending) {
             $response = $task.GetAwaiter().GetResult()
             try {
@@ -121,6 +152,85 @@ function Request-WorldLogin([string]$Token, [string]$Character, [int]$Channel, [
     $json = @{ character_id = $Character; zone = $Zone; channel = $Channel } | ConvertTo-Json -Compress
     Invoke-RestMethod "$uri/v2/rpc/j_world_login_ticket?unwrap" -Method Post -Headers @{ Authorization = "Bearer $Token" } `
         -ContentType 'application/json' -Body $json -TimeoutSec 8
+}
+
+function Test-OnlineAdvancementLifecycle([string]$Account, [string]$Token) {
+    $character = [guid]::NewGuid().ToString()
+    $instance = [guid]::NewGuid().ToString()
+    $firstWorker = [guid]::NewGuid().ToString()
+    $secondWorker = [guid]::NewGuid().ToString()
+    $dungeonWorker = [guid]::NewGuid().ToString()
+    $field = 'AdvancementField'
+    $dungeon = 'AdvancementDungeon'
+    Invoke-Postgres @('-c', "INSERT INTO pj_characters(character_id, account_id, char_name, class_id) VALUES ('$character', '$Account', 'Advancement test', 'GreatSword');") | Out-Null
+    foreach ($channel in @(
+        @{worker=$firstWorker;zone=$field;channel=1;endpoint='127.0.0.1:17980';is_dungeon=$false},
+        @{worker=$secondWorker;zone=$field;channel=2;endpoint='127.0.0.1:17981';is_dungeon=$false},
+        @{worker=$dungeonWorker;zone=$dungeon;channel=1;endpoint='127.0.0.1:17982';is_dungeon=$true}
+    )) {
+        $channel += @{capacity=10;population=0;draining=$false}
+        if ((Invoke-CommandRpc world_channel_heartbeat $channel '').status -ne 'OK') { throw 'Advancement channel lease failed.' }
+    }
+    function Redeem([string]$Zone, [int]$Channel, [string]$Worker, [hashtable]$Extra = @{}) {
+        $ticket = Request-WorldLogin $Token $character $Channel $Zone
+        if ($ticket.status -ne 'OK') { throw "Advancement login ticket failed for $Zone/$Channel." }
+        Invoke-CommandRpc world_redeem_login (@{ticket=$ticket.ticket;zone=$Zone;channel=$Channel;worker=$Worker} + $Extra) $ticket.ticket
+    }
+    $login = Redeem $field 1 $firstWorker
+    if ($login.epoch -ne '1' -or $login.profile_revision -ne '1' -or $login.advancement_history.Count -ne 0) {
+        throw 'An empty profile did not log in.'
+    }
+    $first = @{character_id=$character;session_epoch=$login.epoch;expected_profile_revision=$login.profile_revision;class='GreatSword';advancement='NativeAddOne'}
+    $firstKey = [guid]::NewGuid().ToString()
+    $unauthorized = Invoke-HttpNoThrow "$uri/v2/rpc/j_world_advancement?unwrap" 'Post' @{Authorization="Bearer $Token"} (New-RpcBody $first $firstKey) 8
+    if ($unauthorized.StatusCode -lt 400) { throw 'A player JWT reached the server-only advancement RPC.' }
+    $added = Invoke-CommandRpc world_advancement $first $firstKey
+    if ($added.status -ne 'COMMITTED' -or $added.profile_revision -ne '2' -or $added.inventory_revision -ne $login.inventory_revision -or
+        ($added.advancement_history -join ',') -ne 'NativeAddOne') { throw 'Advancement did not commit independently of inventory.' }
+    $replay = Invoke-CommandRpc world_advancement $first $firstKey
+    $different = $first.Clone(); $different.advancement = 'NativeDifferent'
+    if ($replay.status -ne 'REPLAYED' -or $replay.receipt.committed_profile_revision -ne '2' -or
+        (Invoke-CommandRpc world_advancement $different $firstKey).status -ne 'KEY_REUSED' -or
+        (Invoke-CommandRpc world_advancement $different ([guid]::NewGuid().ToString())).status -ne 'STALE') {
+        throw 'Advancement replay, payload identity, or profile CAS failed.'
+    }
+    $second = $first.Clone(); $second.expected_profile_revision = '2'; $second.advancement = 'NativeAddTwo'
+    $outcomes = @(Invoke-CompetingCommands world_advancement $second | Sort-Object)
+    if (($outcomes -join ',') -ne 'COMMITTED,STALE') { throw "Unexpected concurrent advancement outcomes $outcomes." }
+    $otherChannel = Redeem $field 2 $secondWorker
+    if ($otherChannel.epoch -ne '2' -or $otherChannel.profile_revision -ne '3' -or
+        ($otherChannel.advancement_history -join ',') -ne 'NativeAddOne,NativeAddTwo' -or
+        (Invoke-CommandRpc world_advancement $first $firstKey).status -ne 'CONFLICT') {
+        throw 'Channel login lost order or admitted a retired session replay.'
+    }
+    $late = $second.Clone(); $late.expected_profile_revision = '3'; $late.advancement = 'NativeRetired'
+    if ((Invoke-CommandRpc world_advancement $late ([guid]::NewGuid().ToString())).status -ne 'CONFLICT') {
+        throw 'An old epoch could append with the current profile revision.'
+    }
+    Invoke-Postgres @('-c', "INSERT INTO pj_dungeon_instances(instance_id,dungeon_id,server_endpoint,state,expires_at,join_until,worker_incarnation) VALUES ('$instance','$dungeon','127.0.0.1:17982','READY',NOW()+interval '5 minutes',NOW()+interval '2 minutes','$dungeonWorker'); INSERT INTO pj_dungeon_members(instance_id,character_id,return_anchor) VALUES ('$instance','$character','{}');") | Out-Null
+    $entered = Redeem $dungeon 1 $dungeonWorker @{dungeon_instance=$instance}
+    if ($entered.epoch -ne '3' -or ($entered.advancement_history -join ',') -ne 'NativeAddOne,NativeAddTwo') {
+        throw 'Dungeon admission did not restore the committed character history.'
+    }
+    $replace = $second.Clone(); $replace.session_epoch = $entered.epoch
+    $replace.expected_profile_revision = $entered.profile_revision; $replace.advancement = 'NativeReplace'
+    if ((Invoke-CommandRpc world_advancement $replace ([guid]::NewGuid().ToString())).status -ne 'COMMITTED') {
+        throw 'Dungeon session could not commit the next advancement.'
+    }
+    Invoke-Postgres @('-c', "UPDATE pj_dungeon_instances SET cleared_at=NOW() WHERE instance_id='$instance';") | Out-Null
+    $returned = Redeem $field 2 $secondWorker @{
+        return_instance=$instance;return_character=$character;return_nonce=[guid]::NewGuid().ToString()
+        return_expires=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()+55
+    }
+    $history = 'NativeAddOne,NativeAddTwo,NativeReplace'
+    if ($returned.epoch -ne '4' -or $returned.profile_revision -ne '4' -or ($returned.advancement_history -join ',') -ne $history) {
+        throw 'Dungeon return did not restore the full ordered history.'
+    }
+    $channelAfterReplace = Redeem $field 1 $firstWorker
+    if ($channelAfterReplace.epoch -ne '5' -or ($channelAfterReplace.advancement_history -join ',') -ne $history) {
+        throw 'A channel switch after replacement lost the earlier acquisition history.'
+    }
+    return @{character=$character;epoch=$channelAfterReplace.epoch;history=$history;worker=$firstWorker;zone=$field}
 }
 
 function Invoke-UnrealClaim([string]$Character, [string]$Mail, [string]$Key) {
@@ -165,8 +275,7 @@ function Invoke-ChannelRouting([string]$Account, [string]$Token) {
         if ((Invoke-CommandRpc world_channel_heartbeat $lease '').status -ne 'OK') { throw 'Route fixture lease failed.' }
     }
     $route = @{ account_id = $Account; character_id = $first; zone = $zone; preferred_channel = 1 }
-    $unauthorized = Invoke-WebRequest "$uri/v2/rpc/j_world_channel_route?unwrap" -Method Post -SkipHttpErrorCheck `
-        -Headers @{ Authorization = "Bearer $Token" } -ContentType 'application/json' -Body (New-RpcBody $route '') -TimeoutSec 8
+    $unauthorized = Invoke-HttpNoThrow "$uri/v2/rpc/j_world_channel_route?unwrap" 'Post' @{ Authorization = "Bearer $Token" } (New-RpcBody $route '') 8
     if ($unauthorized.StatusCode -lt 400) { throw 'A player token reached the server-only routing RPC.' }
     $primary = Invoke-CommandRpc world_channel_route $route ''
     $route.character_id = $second
@@ -243,9 +352,7 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineChannelId=$channel")
     $health = 'http://127.0.0.1:17992/healthz'
     if ($Drain) { $serverArgs += '-ProjectJMetricsPort=17992' }
-    $server = Start-Process -FilePath $UnrealEditor -ArgumentList ($serverArgs | ForEach-Object { '"' + $_ + '"' }) -PassThru -WindowStyle Hidden `
-        -Environment @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null }
-    $null = $server.Handle
+    $server = Start-ProcessWithEnv $UnrealEditor $serverArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null }
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     do {
         if ($server.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw "Online Unreal server was not ready. See $scratch/${role}Server.log" }
@@ -255,7 +362,7 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         $inService = !$Drain
         if ($Drain -and $channelListed) {
             # The channel lease can publish while the world is still loading and the metrics ticker is idle.
-            try { $inService = (Invoke-WebRequest -Uri $health -TimeoutSec 1 -SkipHttpErrorCheck).StatusCode -eq 200 } catch {}
+            try { $inService = (Invoke-HttpNoThrow $health 'Get' @{} $null 1).StatusCode -eq 200 } catch {}
         }
     } until ($channelListed -and $inService)
     $authProbe = Request-WorldLogin $AccessToken $Character $channel Entry
@@ -271,10 +378,8 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         $clientArgs = @($clientArgs | Where-Object { $_ -ne '-NullRHI' }) +
             @('-d3d12','-RenderOffscreen','-windowed','-ResX=1280','-ResY=720',"-ProjectJQueueScreenshot=$scratch/LoginQueue.png")
     }
-    $client = Start-Process -FilePath $UnrealEditor -ArgumentList ($clientArgs | ForEach-Object { '"' + $_ + '"' }) -PassThru -WindowStyle Hidden `
-        -Environment @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PGPASSWORD = $null; PROJECT_J_TEST_LOGIN_CHARACTER = $Character
-            PROJECT_J_TEST_LOGIN_ACCESS = $AccessToken; PROJECT_J_TEST_LOGIN_ITEM = $ItemId; PROJECT_J_TEST_CHAT_TARGET = $queueHead }
-    $null = $client.Handle
+    $client = Start-ProcessWithEnv $UnrealEditor $clientArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PGPASSWORD = $null; PROJECT_J_TEST_LOGIN_CHARACTER = $Character
+        PROJECT_J_TEST_LOGIN_ACCESS = $AccessToken; PROJECT_J_TEST_LOGIN_ITEM = $ItemId; PROJECT_J_TEST_CHAT_TARGET = $queueHead }
     $drainingObserved = $false
     if (!$Drain) {
         $deadline = [DateTime]::UtcNow.AddSeconds(40)
@@ -290,7 +395,7 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         $deadline = [DateTime]::UtcNow.AddSeconds(55)
         while (!$server.HasExited -and [DateTime]::UtcNow -lt $deadline) {
             try {
-                $response = Invoke-WebRequest -Uri $health -TimeoutSec 1 -SkipHttpErrorCheck
+                $response = Invoke-HttpNoThrow $health 'Get' @{} $null 1
                 if ($response.StatusCode -eq 503 -and (ConvertFrom-Json $response.Content).draining) {
                     $drainingObserved = $true
                     break
@@ -340,10 +445,8 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
         "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineChannelId=$channel")
     $children = @()
     try {
-        $server = Start-Process -FilePath $UnrealEditor -ArgumentList ($serverArgs | ForEach-Object { '"' + $_ + '"' }) `
-            -PassThru -WindowStyle Hidden -Environment @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null }
+        $server = Start-ProcessWithEnv $UnrealEditor $serverArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null }
         $children += $server
-        $null = $server.Handle
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
         do {
             if ($server.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw "Chat server was not ready. See $scratch/ChatServer.log" }
@@ -354,10 +457,9 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
                             @{ Role = 'ChatReceiver'; Character = $Receiver; Token = $ReceiverToken })) {
             $clientArgs = $common + @('-game', "-UserDir=$scratch/$($peer.Role)", "-ABSLOG=$scratch/$($peer.Role).log",
                 "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri")
-            $client = Start-Process -FilePath $UnrealEditor -ArgumentList ($clientArgs | ForEach-Object { '"' + $_ + '"' }) `
-                -PassThru -WindowStyle Hidden -Environment @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PGPASSWORD = $null
-                    PROJECT_J_TEST_LOGIN_CHARACTER = $peer.Character; PROJECT_J_TEST_LOGIN_ACCESS = $peer.Token
-                    PROJECT_J_TEST_CHAT_SENDER = $Sender }
+            $client = Start-ProcessWithEnv $UnrealEditor $clientArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PGPASSWORD = $null
+                PROJECT_J_TEST_LOGIN_CHARACTER = $peer.Character; PROJECT_J_TEST_LOGIN_ACCESS = $peer.Token
+                PROJECT_J_TEST_CHAT_SENDER = $Sender }
             $children += $client
             $null = $client.Handle
         }
@@ -410,10 +512,7 @@ function Invoke-PublicRegionTravel([string]$Character, [string]$AccessToken) {
         '-ProjectJOnlineLoginFixture', '-multihome=127.0.0.1')
     function Start-PublicRole([string]$Role, [string[]]$Options, [hashtable]$Environment) {
         $arguments = $common + $Options + @("-UserDir=$scratch/Public$Role", "-ABSLOG=$scratch/Public$Role.log")
-        $child = Start-Process -FilePath $UnrealEditor -WindowStyle Hidden -PassThru -Environment $Environment `
-            -ArgumentList (($arguments | ForEach-Object {'"' + $_ + '"'}) -join ' ')
-        $null = $child.Handle
-        return $child
+        return Start-ProcessWithEnv $UnrealEditor $arguments $Environment
     }
     $epochSQL = "SELECT session_epoch FROM pj_characters WHERE character_id='$Character';"
     $before = [long](Invoke-Postgres @('-c', $epochSQL))
@@ -468,6 +567,7 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
     $common = @("$root/Project_J.uproject",
         '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup', '-DisablePython',
         '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
+    if ($VerifyDungeonAdvancement) { $common += '-ProjectJVerifyDungeonAdvancement' }
     if ($VerifyAuthoredSandbox) {
         $common += '-ProjectJOnlineAuthoredSandbox'
     }
@@ -475,10 +575,7 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
         '-ini:Game:[/Script/Project_J.Project_JNakamaServicePortSubsystem]:RuntimeMode=LocalDockerNakama')
     function Start-DungeonRole([string]$Role, [string[]]$Arguments, [hashtable]$Environment) {
         $all = $common + @("-UserDir=$scratch/Dungeon$Role", "-ABSLOG=$scratch/Dungeon$Role.log") + $Arguments
-        $roleProcess = Start-Process -FilePath $UnrealEditor -ArgumentList ($all | ForEach-Object { '"' + $_ + '"' }) `
-            -PassThru -WindowStyle Hidden -Environment $Environment
-        $null = $roleProcess.Handle
-        return $roleProcess
+        return Start-ProcessWithEnv $UnrealEditor $all $Environment
     }
     $serverEnv = @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PROJECT_J_DUNGEON_TICKET_KEY = $signingKey; PGPASSWORD = $null }
     $source = Start-DungeonRole Source (@($sourceMap) + $serverSettings + @("-port=$sourcePort", '-ProjectJOnlineDungeonSource',
@@ -519,6 +616,16 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
         !(Select-String -LiteralPath "$scratch/DungeonDestination.log" -SimpleMatch 'ONLINE_DUNGEON_DESTINATION_JOINED' -Quiet)) {
         throw "Dungeon round trip failed. Client/source/destination exit codes $($client.ExitCode)/$($source.ExitCode)/$($destination.ExitCode), epochs $beforeEpoch to $afterEpoch, committed return $finished. See $scratch/DungeonSource.log, DungeonDestination.log and DungeonClient.log"
     }
+    if ($VerifyDungeonAdvancement) {
+        $history = Invoke-Postgres @('-c', "SELECT array_to_string(advancement_history, ',') FROM pj_characters WHERE character_id='$Character';")
+        if ($history -ne 'DungeonAdvancementOne,DungeonAdvancementTwo,DungeonAdvancementReplace' -or
+            !(Select-String -LiteralPath "$scratch/DungeonSource.log" -SimpleMatch 'ONLINE_ADVANCEMENT_PROJECTION phase=source history=2 active=2' -Quiet) -or
+            !(Select-String -LiteralPath "$scratch/DungeonDestination.log" -SimpleMatch 'ONLINE_ADVANCEMENT_PROJECTION phase=dungeon history=3 active=1' -Quiet) -or
+            !(Select-String -LiteralPath "$scratch/DungeonSource.log" -SimpleMatch 'ONLINE_ADVANCEMENT_PROJECTION phase=return history=3 active=1' -Quiet)) {
+            throw "The two UE servers did not confirm the PostgreSQL advancement projection. See $scratch."
+        }
+        Write-Output 'Two UE dedicated servers committed two additive advancements, replaced them inside the dungeon, and restored the replacement on return.'
+    }
     if ($VerifyAuthoredSandbox) {
         $craft = Invoke-Postgres @('-c', "SELECT EXISTS (SELECT 1 FROM pj_quest_states q CROSS JOIN LATERAL jsonb_array_elements(q.progress_json->'objectives') g WHERE q.character_id = '$Character' AND q.quest_id = 'prototype.gatherandcraft' AND g->>'recipe' IS NOT NULL AND (g->>'count')::int = 1);")
         $manaAfter = [long](Invoke-Postgres @('-c', $manaQuantityQuery))
@@ -541,8 +648,16 @@ try {
     Remove-Item -LiteralPath $passwordFile
     $env:PGPASSWORD = $dbPassword
     Start-Postgres
+    $account = [guid]::NewGuid().ToString()
+    $character = [guid]::NewGuid().ToString()
     foreach ($migration in Get-ChildItem -LiteralPath "$root/Infra/migrations" -Filter '*.sql' -File | Sort-Object Name) {
+        if ($migration.Name -eq '017_online_advancements.sql') {
+            Invoke-Postgres @('-c', "INSERT INTO pj_accounts(account_id) VALUES ('$account'); INSERT INTO pj_characters(character_id, account_id, char_name, class_id) VALUES ('$character', '$account', 'Native test', 'Test');") | Out-Null
+        }
         Invoke-Postgres @('-f', $migration.FullName) | Out-Null
+    }
+    if ((Invoke-Postgres @('-c', "SELECT cardinality(advancement_history) FROM pj_characters WHERE character_id='$character';")) -ne '0') {
+        throw 'The advancement migration did not preserve the existing character as an empty history.'
     }
     $modules = (Join-Path $root 'Infra/nakama/modules').Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
     @"
@@ -567,12 +682,9 @@ console:
     & $NakamaExe migrate up --config $config *> (Join-Path $scratch 'nakama-migrate.log')
     if ($LASTEXITCODE -ne 0) { throw "Nakama migration failed. See $scratch/nakama-migrate.log" }
     Start-Nakama
-    $account = [guid]::NewGuid().ToString()
-    $character = [guid]::NewGuid().ToString()
     $defeat = [guid]::NewGuid().ToString()
     $itemKey = [guid]::NewGuid().ToString()
     $goldKey = [guid]::NewGuid().ToString()
-    Invoke-Postgres @('-c', "INSERT INTO pj_accounts(account_id) VALUES ('$account'); INSERT INTO pj_characters(character_id, account_id, char_name, class_id) VALUES ('$character', '$account', 'Native test', 'Test');") | Out-Null
     $session = Invoke-CommandRpc profile_acquire_session @{ account_id = $account; character_id = $character } ''
     if ($session.status -ne 'OK') { throw 'Session acquisition failed.' }
     $reward = Invoke-CommandRpc reward_boss @{ defeat_id = $defeat; character_id = $character; gold = '70'; items = @(@{ definition_id = 'NativeTestItem'; quantity = 3 }) } ''
@@ -583,7 +695,7 @@ console:
         $firstPage.mail[0].mail_id -eq $nextPage.mail[0].mail_id) { throw 'Mailbox pagination did not return two distinct deliveries.' }
     $itemIntent = @{ character_id = $character; mail_id = $reward.mail_ids[0]; session_epoch = $session.character.session_epoch }
     $goldIntent = @{ character_id = $character; mail_id = $reward.mail_ids[1]; session_epoch = $session.character.session_epoch }
-    if ($UnrealEditor -and !$VerifyGameLogin -and !$VerifyGameChat -and !$VerifyOnlineDungeon -and !$VerifyAuthoredSandbox -and !$VerifyServerDrain -and !$VerifyPublicRegions) {
+    if ($UnrealEditor -and !$VerifyGameLogin -and !$VerifyGameChat -and !$VerifyOnlineDungeon -and !$VerifyDungeonAdvancement -and !$VerifyAuthoredSandbox -and !$VerifyServerDrain -and !$VerifyPublicRegions) {
         Invoke-UnrealClaim $character $itemIntent.mail_id $itemKey
         $initialReplay = Invoke-CommandRpc mail_claim $itemIntent $itemKey
         if ($initialReplay.status -ne 'REPLAYED') { throw 'Unreal did not commit the tracked command.' }
@@ -632,6 +744,7 @@ console:
         return_expires = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 55 }
     $redeemed = Invoke-CommandRpc world_redeem_login $worldIntent $ticket.ticket
     if ($redeemed.status -ne 'OK' -or $redeemed.character -ne $onlineCharacter -or $redeemed.epoch -ne '1') { throw 'Player login did not redeem.' }
+    $advancement = Test-OnlineAdvancementLifecycle $account $principal.token
     $muteIntent = @{ character_id=$onlineCharacter; target=$character; block=$true; block_revision=$redeemed.block_revision; session_epoch=$redeemed.epoch }
     $mute = Invoke-CommandRpc world_set_chat_block $muteIntent ([guid]::NewGuid().ToString())
     if ($mute.status -ne 'OK' -or $mute.blocked_characters -notcontains $character) { throw 'Private block did not persist.' }
@@ -654,6 +767,20 @@ console:
     Stop-Postgres
     Start-Postgres
     Start-Nakama
+    $afterRestart = Invoke-CommandRpc world_inventory @{character_id=$advancement.character;session_epoch=$advancement.epoch} ''
+    if ($afterRestart.profile_revision -ne '4' -or ($afterRestart.advancement_history -join ',') -ne $advancement.history) {
+        throw 'Advancement history did not survive a PostgreSQL and Nakama restart.'
+    }
+    $reconnectChannel = @{worker=$advancement.worker;zone=$advancement.zone;channel=1;endpoint='127.0.0.1:17980';capacity=10;population=0;draining=$false}
+    if ((Invoke-CommandRpc world_channel_heartbeat $reconnectChannel '').status -ne 'OK') { throw 'Could not renew the advancement channel.' }
+    $advancementTicket = Request-WorldLogin $principal.token $advancement.character 1 $advancement.zone
+    $advancementLogin = Invoke-CommandRpc world_redeem_login @{
+        ticket=$advancementTicket.ticket;zone=$advancement.zone;channel=1;worker=$advancement.worker
+    } $advancementTicket.ticket
+    if ($advancementLogin.epoch -ne '6' -or ($advancementLogin.advancement_history -join ',') -ne $advancement.history) {
+        throw 'Fresh login failed to restore history after the database restart.'
+    }
+    Write-Output 'PostgreSQL advancement commit, replay, concurrent CAS, channel switch, dungeon return, and reconnect passed.'
     $questReplay = Invoke-CommandRpc world_quest_edit $questClaim $questClaimKey
     $questHistory = Invoke-CommandRpc world_quest_history @{ character_id = $character; session_epoch = '1'; count = 1; ordinal = 0 } ''
     $staleHistory = Invoke-CommandRpc world_quest_history @{ character_id = $character; session_epoch = '1'; count = 0; ordinal = 0 } ''
@@ -705,7 +832,7 @@ console:
             throw 'The Unreal client did not claim the item/XP reward and load both completion pages from the normal owner RPC.'
         }
     }
-    if ($VerifyOnlineDungeon -or $VerifyAuthoredSandbox) {
+    if ($VerifyOnlineDungeon -or $VerifyDungeonAdvancement -or $VerifyAuthoredSandbox) {
         if ($VerifyGameLogin -and !$VerifyAuthoredSandbox) {
             # These two world incarnations deliberately hold the same zone/channel key.
             do {
@@ -722,7 +849,7 @@ console:
     $duplicate = Invoke-CommandRpc mail_claim $itemIntent ([guid]::NewGuid().ToString())
     $gold = Invoke-CommandRpc mail_claim $goldIntent $goldKey
     $competingReward = Invoke-CommandRpc reward_boss @{ defeat_id = [guid]::NewGuid().ToString(); character_id = $character; gold = '0'; items = @(@{ definition_id = 'NativeCompetingItem'; quantity = 1 }) } ''
-    $competingStatuses = @(Invoke-CompetingClaims @{ character_id = $character; mail_id = $competingReward.mail_ids[0]; session_epoch = $session.character.session_epoch } | Sort-Object)
+    $competingStatuses = @(Invoke-CompetingCommands mail_claim @{ character_id = $character; mail_id = $competingReward.mail_ids[0]; session_epoch = $session.character.session_epoch } | Sort-Object)
     $ownership = Invoke-Postgres @('-c', "SELECT owner_scope || ':' || quantity FROM pj_inventory_items WHERE item_instance_id = '$($item.item_instance_id)';")
     $netCurrency = Invoke-Postgres @('-c', 'SELECT sum(delta_amount) FROM pj_ledger_entries;')
     if ($replay.status -ne 'REPLAYED' -or $replay.receipt.item_instance_id -ne $item.item_instance_id -or
@@ -781,7 +908,8 @@ console:
         gameChatBlockRoundTrip = [bool]$VerifyGameLogin
         gameWorldChatDeliveredAndMuted = [bool]$VerifyGameChat
         connectedPlayerDrain = [bool]$VerifyServerDrain
-        postgresDungeonRoundTrip = ($VerifyOnlineDungeon -or $VerifyAuthoredSandbox)
+        postgresDungeonRoundTrip = ($VerifyOnlineDungeon -or $VerifyDungeonAdvancement -or $VerifyAuthoredSandbox)
+        postgresDungeonAdvancement = [bool]$VerifyDungeonAdvancement
         authoredSandboxCraftAndBoss = [bool]$VerifyAuthoredSandbox
         currencyBalance = $gold.currency_balance; ledgerNet = $netCurrency } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $scratch 'verification.json') -Encoding utf8

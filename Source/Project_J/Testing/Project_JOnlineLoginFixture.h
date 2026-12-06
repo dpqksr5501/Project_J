@@ -53,6 +53,8 @@ public:
 
 private:
 	void AdvanceDungeonProbe();
+	void AdvanceDungeonAdvancement(AProject_JOnlineLoginFixtureController* PC, int32 ExpectedHistory);
+	void StartDungeonProbe(AProject_JOnlineLoginFixtureController* PC, AProject_JPlayerState* State);
 	void PrepareOnlineQuest(AProject_JPlayerState& State);
 	TWeakObjectPtr<AProject_JOnlineLoginFixtureController> DungeonPlayer;
 	TWeakObjectPtr<AProject_JOnlineLoginFixtureController> ChatSender;
@@ -69,6 +71,7 @@ private:
 	bool bDungeonDestination = false;
 	bool bDungeonOutbound = false;
 	bool bDungeonReturned = false;
+	bool bVerifyDungeonAdvancement = false;
 	bool bAuthoredSandbox = false;
 	bool bCraftDispatched = false;
 	bool bBossDefeatIssued = false;

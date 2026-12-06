@@ -30,6 +30,7 @@
 #include "Project_JAttributeSet.h"
 #include "Project_JNPCCharacter.h"
 #include "Sound/SoundWaveProcedural.h"
+#include "System/Project_JVisualAssetSubsystem.h"
 
 namespace
 {
@@ -185,6 +186,19 @@ bool FProjectJMultiTierAdvancementStackTest::RunTest(const FString&)
 	const FProject_JCombatConfiguration Resolved = FProject_JCombatConfiguration::Resolve(BaseStyle, ActiveStack, nullptr);
 	TestEqual(TEXT("CombatConfiguration preserves 1st advancement style across additive 2nd advancement"), Resolved.GameplayStyle.Get(), static_cast<const UProject_JCombatStyleDefinition*>(Adv1Style));
 
+	auto* RestoredOwner = Scope.World->SpawnActor<AProject_JNPCCharacter>();
+	auto* RestoreASC = CastChecked<UProject_JAbilitySystemComponent>(RestoredOwner->GetAbilitySystemComponent());
+	RestoreASC->InitAbilityActorInfo(RestoredOwner, RestoredOwner);
+	auto* Restored = RestoredOwner->GetProgressionComponent();
+	const auto Snapshot = Progression->CaptureSnapshot();
+	TestTrue(TEXT("Restore rebuilds the active stack from ordered advancement IDs"),
+		Restored->RestoreSnapshot(Snapshot, BaseClass, {Adv1, Adv2}));
+	TestTrue(TEXT("Both additive definitions and latest identity survive restoration"),
+		Restored->GetState().ActiveAdvancements == Progression->GetState().ActiveAdvancements
+		&& Restored->GetState().Advancement == Adv2);
+	TestEqual(TEXT("Restored character inherits the earlier combat style"), RestoredOwner->GetClassCombatStyleDefinition(),
+		static_cast<const UProject_JCombatStyleDefinition*>(Adv1Style));
+
 	// Verify PresentationComponent stacks overrides from BOTH Adv1 and Adv2.
 	auto* Presentation = NewObject<UProject_JCombatPresentationComponent>(Actor);
 	Actor->AddInstanceComponent(Presentation);
@@ -198,6 +212,75 @@ bool FProjectJMultiTierAdvancementStackTest::RunTest(const FString&)
 	TestEqual(TEXT("Both 1st and 2nd advancement cues resolve and trigger audio"), MockAudio.PlayAtLocationCalls + MockAudio.PlayAttachedCalls, 2);
 
 	Project_J::Audio::UnregisterBudgetService(Scope.GI, &MockAudio);
+	return true;
+}
+
+namespace
+{
+class FColdAuraStartSound final : public IAutomationLatentCommand
+{
+public:
+	explicit FColdAuraStartSound(FAutomationTestBase* InTest) : Test(InTest) {}
+
+	bool Update() override
+	{
+		if (!Scope)
+		{
+			Scope = MakeUnique<FSkillArchTestWorld>();
+			Project_J::Audio::RegisterBudgetService(Scope->GI, &Audio);
+			Target = Scope->World->SpawnActor<AProject_JNPCCharacter>();
+			Aura = Scope->World->SpawnActor<AProject_JGameplayCue_PersistentAura>();
+			auto* Cancelled = Scope->World->SpawnActor<AProject_JGameplayCue_PersistentAura>();
+			const FName SoundName = MakeUniqueObjectName(GetTransientPackage(), USoundWaveProcedural::StaticClass(), TEXT("ColdAuraStart"));
+			const FSoftObjectPath Path(GetTransientPackage()->GetName() + TEXT(".") + SoundName.ToString());
+			Aura->StartSound = Cancelled->StartSound = TSoftObjectPtr<USoundBase>(Path);
+			Test->TestNull(TEXT("The activation sees a cold sound reference"), Aura->StartSound.Get());
+			Test->TestTrue(TEXT("A cold start-only aura is admitted"), Aura->WhileActive_Implementation(Target.Get(), {}));
+			Test->TestTrue(TEXT("The cancelled activation also starts cold"), Cancelled->WhileActive_Implementation(Target.Get(), {}));
+			Test->TestEqual(TEXT("Cold starts cannot play before loader completion"), Audio.PlayAttachedCalls, 0);
+			Cancelled->Recycle();
+			Test->TestEqual(TEXT("Recycling cancels its own deferred start lease"),
+				Scope->World->GetSubsystem<UProject_JVisualAssetSubsystem>()->GetLeaseCount(), 1);
+			// Make the soft object resolvable only after both activations requested it.
+			Sound.Reset(NewObject<USoundWaveProcedural>(GetTransientPackage(), SoundName));
+			StartedAt = FPlatformTime::Seconds();
+			return false;
+		}
+
+		auto* Assets = Scope->World->GetSubsystem<UProject_JVisualAssetSubsystem>();
+		Assets->Tick(0.0f);
+		if (Audio.PlayAttachedCalls == 0 && FPlatformTime::Seconds() - StartedAt < 8.0) { return false; }
+		Test->TestEqual(TEXT("Only the surviving cold activation plays its start sound"), Audio.PlayAttachedCalls, 1);
+		Test->TestTrue(TEXT("The active aura acknowledges a repeated WhileActive event"), Aura->WhileActive_Implementation(Target.Get(), {}));
+		Test->TestEqual(TEXT("Repeated WhileActive does not replay a warmed one-shot"), Audio.PlayAttachedCalls, 1);
+		Aura->OnRemove_Implementation(Target.Get(), {});
+		Test->TestEqual(TEXT("Removing the aura retires the original cold lease"), Assets->GetLeaseCount(), 0);
+		Aura->WhileActive_Implementation(Target.Get(), {});
+		Test->TestEqual(TEXT("A fresh warm activation plays once"), Audio.PlayAttachedCalls, 2);
+		Aura->OnRemove_Implementation(Target.Get(), {});
+		return true;
+	}
+
+	~FColdAuraStartSound()
+	{
+		if (Scope) { Project_J::Audio::UnregisterBudgetService(Scope->GI, &Audio); }
+	}
+
+private:
+	FAutomationTestBase* Test;
+	FMockCombatAudioBudgetService Audio;
+	TUniquePtr<FSkillArchTestWorld> Scope;
+	TWeakObjectPtr<AActor> Target;
+	TWeakObjectPtr<AProject_JGameplayCue_PersistentAura> Aura;
+	TStrongObjectPtr<USoundBase> Sound;
+	double StartedAt = 0.0;
+};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJColdAuraStartSoundTest, "ProjectJ.SkillArchitecture.ColdAuraStartSound", SkillArchTestFlags)
+bool FProjectJColdAuraStartSoundTest::RunTest(const FString&)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(FColdAuraStartSound(this));
 	return true;
 }
 

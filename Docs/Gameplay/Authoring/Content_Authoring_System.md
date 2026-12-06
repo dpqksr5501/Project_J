@@ -371,7 +371,7 @@ GrantedEffectEntries
 
 직업·전직·레벨·능력 부여 수명은 `ProgressionComponent`가 소유한다. 플레이어는 PlayerState, NPC는 Character에 위치한다. BP 직업/전직 값은 최초 초기화용이며 리스폰의 기본값으로 지속 상태를 덮어쓰지 않는다. PlayerState의 공개 ClassId/Level은 진행 변경을 따라 갱신된다.
 
-저장 어댑터에는 `CaptureSnapshot()`의 ID·레벨·전직 이력을 전달하고, 새 소유자 초기화 전에 `RestoreSnapshot()`으로 검증·복원한다. DB 저장과 handover 연결은 별도 구현 범위다. 자세한 사용 조건은 [확장 기반 문서](../../Architecture/Extensions/Extension_Foundation_2026-09-19.md)를 따른다.
+SQLite와 PostgreSQL은 직업 ID·레벨·XP·취득 순서를 저장한다. 새 PlayerState는 검증된 스냅샷으로 활성 전직과 GAS 부여를 복원한다. 온라인 재접속·채널 이동·던전 왕복에서도 같은 복원 계약을 사용한다. [확장 기반 문서](../../Architecture/Extensions/Extension_Foundation_2026-09-19.md#저장-경계)
 
 Character Blueprint 변수에 클라이언트가 직접 직업 DataAsset을 쓰게 만들면 안 된다.
 
@@ -415,7 +415,7 @@ if (Character->CanApplyAdvancementDefinition(AdvancementDefinition))
 }
 ```
 
-`ApplyAdvancementDefinition()`은 다음을 처리한다.
+`ApplyAdvancementDefinition()`의 전직 검증 및 확정 적용 과정은 다음을 처리한다.
 
 - 레벨 확인
 - BaseClass 호환 확인
@@ -436,13 +436,15 @@ if (Character->CanApplyAdvancementDefinition(AdvancementDefinition))
   -> 서버가 AdvancementDefinition 결정
   -> CanApplyAdvancementDefinition
   -> ApplyAdvancementDefinition
-  -> PlayerState 공개 ClassId/Level 갱신
-  -> backend 또는 SaveGame 저장
+  -> 온라인 세션에서는 PostgreSQL 커밋과 권위 스냅샷 확인
+  -> 확정 상태에서 GAS 부여·회수 및 PlayerState 갱신
 ```
 
-클라이언트가 임의의 DataAsset 경로를 전송하게 하지 말고 `AdvancementId`만 요청한 뒤 서버 테이블에서 정의를 찾는 방식이 안전하다.
+클라이언트 입력은 `AdvancementId`로 받고, 서버가 등록된 정의와 지급 조건을 확인한다. 영속 저장이 연결된 캐릭터에서 `ApplyAdvancementDefinition()`의 `true`는 요청 접수를 뜻한다. 성공 UI는 확정된 진행 상태에 맞춰 표시한다.
 
-현재 직업·전직·레벨·revision은 ProgressionComponent의 public 상태로 복제하고, 전체 전직 취득 이력은 owner-only로 복제한다. 공개 ClassId/Level도 PlayerState에서 자동 갱신한다. 서버가 정의를 변경하는 도중 다른 변경 요청은 거절한다.
+현재 직업·전직·레벨·revision과 활성 전직 스택은 ProgressionComponent의 공개 상태로 복제한다. 전체 취득 이력은 소유자에게만 복제한다. HUD 프로필은 활성 스택을 읽고, 선행 조건은 교체로 비활성화된 전직도 포함하는 취득 이력을 읽는다.
+
+이미 출시한 `AdvancementId`는 저장 키다. 이름 변경, 삭제, 선행 조건·배타 분기·가산 및 교체 정책 변경은 기존 이력을 대상으로 복원과 이관 여부를 확인한다. 제작 검수는 가산 전직 2건이 동시에 활성화되는 경우, 교체 후 기존 GAS 효과가 회수되는 경우, 새 캐릭터 접속과 저장된 캐릭터 재접속을 포함한다. 네트워크 이동에서 사용할 정의는 채널 및 던전 서버에 함께 등록한다. [온라인 전직 계약](../../Architecture/Extensions/Extension_Foundation_2026-09-19.md#온라인-전직)
 
 ---
 

@@ -74,7 +74,7 @@ void UProject_JProgressionComponent::BeginPlay()
 		{
 			GrantedAbilitySystem = GetASC();
 		}
-		for (const UProject_JCharacterAdvancementDefinition *Advancement : ActiveAdvancements)
+		for (const UProject_JCharacterAdvancementDefinition *Advancement : State.ActiveAdvancements)
 		{
 			if (!CanGrant())
 			{
@@ -282,7 +282,7 @@ bool UProject_JProgressionComponent::CanApplyAdvancement(
 			return false;
 	if (!Advancement->ExclusiveBranch.IsNone())
 	{
-		for (const UProject_JCharacterAdvancementDefinition *Active : ActiveAdvancements)
+		for (const UProject_JCharacterAdvancementDefinition *Active : State.ActiveAdvancements)
 			if (Active && Active->ExclusiveBranch == Advancement->ExclusiveBranch &&
 				Advancement->AbilityGrantPolicy != EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement)
 				return false;
@@ -316,14 +316,14 @@ bool UProject_JProgressionComponent::ApplyAdvancement(UProject_JCharacterAdvance
 	{
 		GrantedAbilitySystem = GetASC();
 	}
-	if (Advancement->AbilityGrantPolicy == EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement)
+	const bool bReplaceAdvancements = Advancement->AbilityGrantPolicy == EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement;
+	if (bReplaceAdvancements)
 	{
 		GetDefault<UProject_JAbilitySet>()->TakeFromAbilitySystem(GetASC(), &AdvancementHandles);
 		if (!CanGrant())
 		{
 			return false;
 		}
-		ActiveAdvancements.Reset();
 	}
 	if (!State.ClassDefinition && Advancement->BaseClass)
 	{
@@ -337,8 +337,8 @@ bool UProject_JProgressionComponent::ApplyAdvancement(UProject_JCharacterAdvance
 	}
 	State.Advancement = Advancement;
 	AcquiredAdvancements.Add(Advancement->AdvancementId);
-	ActiveAdvancements.Add(Advancement);
-	State.ActiveAdvancements = ActiveAdvancements;
+	if (bReplaceAdvancements) { State.ActiveAdvancements.Reset(); }
+	State.ActiveAdvancements.Add(Advancement);
 	if (!GrantedAbilitySystem.IsValid())
 	{
 		GrantedAbilitySystem = GetASC();
@@ -444,14 +444,13 @@ bool UProject_JProgressionComponent::RestoreSnapshot(
 	Experience = Snapshot.SchemaVersion >= 2 ? Snapshot.Experience : 0;
 	State.Advancement = OrderedHistory.IsEmpty() ? nullptr : OrderedHistory.Last();
 	AcquiredAdvancements = Snapshot.AdvancementHistory;
-	ActiveAdvancements = MoveTemp(Active);
-	State.ActiveAdvancements = ActiveAdvancements;
+	State.ActiveAdvancements = MoveTemp(Active);
 	GrantClass();
 	if (!IsMutationCurrent(Lifetime.Owner.Get(), Lifetime.ASC.Get()))
 	{
 		return false;
 	}
-	for (const UProject_JCharacterAdvancementDefinition *Advancement : ActiveAdvancements)
+	for (const UProject_JCharacterAdvancementDefinition *Advancement : State.ActiveAdvancements)
 	{
 		if (!GrantedAbilitySystem.IsValid() && !bEnding)
 		{
@@ -624,7 +623,7 @@ bool UProject_JProgressionComponent::TryInstallCommittedProgression(
     TArray<TObjectPtr<UProject_JCharacterAdvancementDefinition>> Active;
     if (!ValidateRestoreSnapshot(Snapshot, Class, History, Active, true) || !CanInstall()) return false;
 	const int64 NewExperience = Snapshot.SchemaVersion >= 2 ? Snapshot.Experience : 0;
-	const bool bActiveIdentityChanged = ActiveAdvancements != Active;
+	const bool bActiveIdentityChanged = State.ActiveAdvancements != Active;
 	const bool bChanged = State.Revision == 0 || State.ClassDefinition != Class ||
 		State.Advancement != (History.IsEmpty() ? nullptr : History.Last()) ||
 		State.Level != Snapshot.Level || Experience != NewExperience ||
@@ -638,8 +637,8 @@ bool UProject_JProgressionComponent::TryInstallCommittedProgression(
 		for (int32 Index = 0; AppendOnly && Index < AcquiredAdvancements.Num(); ++Index)
 			AppendOnly = AcquiredAdvancements[Index] == Snapshot.AdvancementHistory[Index];
 		// Reusing IDs is insufficient when an existing active grant owner changed.
-		for (int32 Index = 0; AppendOnly && Index < ActiveAdvancements.Num(); ++Index)
-			AppendOnly = Active.IsValidIndex(Index) && Active[Index] == ActiveAdvancements[Index];
+		for (int32 Index = 0; AppendOnly && Index < State.ActiveAdvancements.Num(); ++Index)
+			AppendOnly = Active.IsValidIndex(Index) && Active[Index] == State.ActiveAdvancements[Index];
 		bRebuildCommittedAdvancements =
 			bRebuildCommittedClass || !AppendOnly ||
 			History.Last()->AbilityGrantPolicy == EProject_JAdvancementAbilityGrantPolicy::ReplacePreviousAdvancement;
@@ -661,8 +660,7 @@ bool UProject_JProgressionComponent::TryInstallCommittedProgression(
 	State.Level = Snapshot.Level;
 	Experience = NewExperience;
 	AcquiredAdvancements = Snapshot.AdvancementHistory;
-	ActiveAdvancements = MoveTemp(Active);
-	State.ActiveAdvancements = ActiveAdvancements;
+	State.ActiveAdvancements = MoveTemp(Active);
     OutChanged = bChanged;
     return true;
 }

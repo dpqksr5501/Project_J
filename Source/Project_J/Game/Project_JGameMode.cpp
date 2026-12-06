@@ -220,10 +220,9 @@ bool AProject_JGameMode::RedeemOnlineLogin(APlayerController* Player, FGuid Tick
 
 bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonObject& Response)
 {
-	FString Status, AccountId, CharacterId, EpochText, ClassId, Experience;
+	FString Status, AccountId, CharacterId, EpochText;
 	FProject_JAccountId Account;
 	FProject_JCharacterId Character;
-	FProject_JProgressionSnapshot Progression;
 	int64 Epoch = 0;
 	if (!Response.TryGetStringField(TEXT("status"), Status) || Status != TEXT("OK"))
 	{
@@ -232,9 +231,7 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 	}
 	if (!Response.TryGetStringField(TEXT("account"), AccountId) || !FGuid::Parse(AccountId, Account.Value)
 		|| !Response.TryGetStringField(TEXT("character"), CharacterId) || !FGuid::Parse(CharacterId, Character.Value)
-		|| !Response.TryGetStringField(TEXT("epoch"), EpochText) || !LexTryParseString(Epoch, *EpochText) || Epoch <= 0
-		|| !Response.TryGetStringField(TEXT("class"), ClassId) || !Response.TryGetNumberField(TEXT("level"), Progression.Level)
-		|| !Response.TryGetStringField(TEXT("xp"), Experience) || !LexTryParseString(Progression.Experience, *Experience))
+		|| !Response.TryGetStringField(TEXT("epoch"), EpochText) || !LexTryParseString(Epoch, *EpochText) || Epoch <= 0)
 	{
 		UE_LOG(LogGameMode, Warning, TEXT("Online login returned an invalid profile shape."));
 		return false;
@@ -249,13 +246,6 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 		UE_LOG(LogGameMode, Warning, TEXT("Online login could not prepare gameplay definitions."));
 		return false;
 	}
-	Progression.ClassId = FName(*ClassId, FNAME_Find);
-	auto* Class = Data->GetClassDefinition(Progression.ClassId);
-	if (!Class)
-	{
-		UE_LOG(LogGameMode, Warning, TEXT("Online login could not restore the character progression."));
-		return false;
-	}
 	ProjectJ::MMO::FServerSessionAttempt Attempt;
 	ProjectJ::MMO::FServerSessionLease Lease;
 	if (!BeginTrustedSession(PC, Account, Character, Attempt) || !CompleteTrustedSession(Attempt, true, Lease))
@@ -265,16 +255,9 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 	}
 	const auto Current = [this, State, Lease] { return IsTrustedSessionCurrent(State, Lease); };
 	State->GetProjectJAbilitySystemComponent()->InitAbilityActorInfo(State, nullptr);
-	bool bProgressionChanged = false;
-	if (!State->ProgressionComponent->TryInstallCommittedProgression(Progression, Class, {}, Current, bProgressionChanged)
-		|| !UProject_JOnlineWorldSubsystem::ApplyInventory(State, Response, Current))
-	{
-		UE_LOG(LogGameMode, Warning, TEXT("Online login could not install the initial profile projection."));
-		RevokeTrustedSession(State, Lease);
-		return false;
-	}
-	// The FastArray is a projection. Existing local writers cannot change it in online mode.
-	const auto RejectLocalWrite = [] { return false; };
+	// Bind authoritative writers before callbacks from the first projection can run.
+	// OnlineEpochs opens command admission after the complete login has been installed.
+	OnlineEpochs.Remove(State);
 	const TWeakObjectPtr<AProject_JPlayerState> WeakState(State);
 	const TWeakObjectPtr<AProject_JGameMode> WeakThis(this);
 	auto* Inventory = State->GetInventoryComponent();
@@ -294,7 +277,12 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 	Equipment->bPersistentProfileBound = true;
 	Equipment->PersistentAdmission = Admit;
 	Equipment->SubmitPersistentEdit = SubmitEdit;
-	State->ProgressionComponent->PersistentAdmission = RejectLocalWrite;
+	State->ProgressionComponent->PersistentAdmission = Admit;
+	State->ProgressionComponent->SubmitPersistentEdit = [SubmitEdit](const FProject_JPersistentEdit& Edit, FProject_JPersistentCompletion Complete)
+	{
+		return Edit.Kind == EProject_JPersistentEdit::Advancement && SubmitEdit(Edit, MoveTemp(Complete));
+	};
+	State->ProgressionComponent->CreatePersistentRequest = [] { return FGuid::NewGuid(); };
 	auto* Jobs = State->GetCraftingJobsComponent();
 	Jobs->PersistentAdmission = Admit;
 	Jobs->SubmitPersistentEdit = SubmitEdit;
@@ -307,10 +295,15 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 		auto* Mode = WeakThis.Get();
 		return Mode && Mode->SubmitOnlineQuestProgress(WeakState.Get(), Inputs);
 	};
+	if (!UProject_JOnlineWorldSubsystem::ApplyInventory(State, Response, Current))
+	{
+		UE_LOG(LogGameMode, Warning, TEXT("Online login could not install the initial profile projection."));
+		RevokeTrustedSession(State, Lease);
+		return false;
+	}
 	OnlineEpochs.Add(State, Epoch);
 	if (auto* Bridge = PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>())
 		Bridge->InitializeOnlineChat(Character.Value, Epoch, Response);
-	if (bProgressionChanged) State->ProgressionComponent->PublishCommittedExperience(Current);
 	if (!Current()) return false;
 	HandleStartingNewPlayer(PC);
 	return true;
@@ -325,7 +318,19 @@ bool AProject_JGameMode::SubmitOnlineInventoryEdit(AProject_JPlayerState* Player
 	auto Body = MakeShared<FJsonObject>();
 	auto* Inventory = Player->GetInventoryComponent();
 	FName Route;
-	if (Edit.Kind == Kind::AcceptCompoundQuest || Edit.Kind == Kind::SetQuestTracking)
+	if (Edit.Kind == Kind::Advancement)
+	{
+		const auto* Data = GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
+		FProject_JProgressionSnapshot Planned;
+		auto* Advancement = Data ? Data->GetAdvancementDefinition(Edit.ProgressionDefinition) : nullptr;
+		if (!Advancement || Player->OnlineProfileRevision <= 0
+			|| !Player->ProgressionComponent->PlanAdvancement(Advancement, Planned) || Planned.ClassId.IsNone()) return false;
+		Body->SetStringField(TEXT("expected_profile_revision"), LexToString(Player->OnlineProfileRevision));
+		Body->SetStringField(TEXT("class"), Planned.ClassId.ToString());
+		Body->SetStringField(TEXT("advancement"), Edit.ProgressionDefinition.ToString());
+		Route = TEXT("Advancement");
+	}
+	else if (Edit.Kind == Kind::AcceptCompoundQuest || Edit.Kind == Kind::SetQuestTracking)
 	{
 		if (!ProjectJ::OnlineQuests::Prepare(*Player->QuestComponent, Edit, *Body)) return false;
 		Route = TEXT("Quest_Edit");
