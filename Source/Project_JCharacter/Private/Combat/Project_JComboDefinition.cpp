@@ -15,12 +15,58 @@ bool MatchesComboOwnerTags(const FGameplayTagContainer& OwnerTags, const FGamepl
 }
 }
 
+void UProject_JComboDefinition::PostLoad()
+{
+	Super::PostLoad();
+	CachedNodeCount = INDEX_NONE;
+	NodeIndexByTag.Reset();
+}
+
+void UProject_JComboDefinition::RebuildNodeIndex() const
+{
+	NodeIndexByTag.Reset();
+	NodeIndexByTag.Reserve(Nodes.Num());
+	for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+	{
+		const FGameplayTag Tag = Nodes[Index].NodeTag;
+		if (Tag.IsValid() && !NodeIndexByTag.Contains(Tag))
+		{
+			NodeIndexByTag.Add(Tag, Index);
+		}
+	}
+	CachedNodeCount = Nodes.Num();
+}
+
 const FProject_JComboNode* UProject_JComboDefinition::FindNode(const FGameplayTag NodeTag) const
 {
-	return Nodes.FindByPredicate([NodeTag](const FProject_JComboNode& Node)
+	if (!NodeTag.IsValid())
 	{
-		return Node.NodeTag.MatchesTagExact(NodeTag);
-	});
+		return nullptr;
+	}
+	if (Nodes.Num() <= 8)
+	{
+		return Nodes.FindByPredicate([NodeTag](const FProject_JComboNode& Node)
+		{
+			return Node.NodeTag.MatchesTagExact(NodeTag);
+		});
+	}
+	if (CachedNodeCount != Nodes.Num())
+	{
+		RebuildNodeIndex();
+	}
+	if (const int32* Index = NodeIndexByTag.Find(NodeTag))
+	{
+		if (Nodes.IsValidIndex(*Index) && Nodes[*Index].NodeTag.MatchesTagExact(NodeTag))
+		{
+			return &Nodes[*Index];
+		}
+		RebuildNodeIndex();
+		if (const int32* Refreshed = NodeIndexByTag.Find(NodeTag))
+		{
+			return &Nodes[*Refreshed];
+		}
+	}
+	return nullptr;
 }
 
 const FProject_JComboNode* UProject_JComboDefinition::FindStartNode(const FGameplayTag InputTag, const FGameplayTagContainer& OwnerTags) const
@@ -54,6 +100,13 @@ void UProject_JComboDefinition::GetReferencedInputTags(FGameplayTagContainer& Ou
 }
 
 #if WITH_EDITOR
+void UProject_JComboDefinition::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	CachedNodeCount = INDEX_NONE;
+	NodeIndexByTag.Reset();
+	Super::PostEditChangeProperty(Event);
+}
+
 EDataValidationResult UProject_JComboDefinition::IsDataValid(FDataValidationContext& Context) const
 {
 	EDataValidationResult Result = Super::IsDataValid(Context);

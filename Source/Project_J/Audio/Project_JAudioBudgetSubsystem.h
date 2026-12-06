@@ -1,11 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Audio/Project_JCombatAudioBridge.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Project_JAudioBudgetSubsystem.generated.h"
 
 class USoundBase;
 class UAudioComponent;
+class USceneComponent;
 
 /** 48-voice hard-capped audio concurrency groups for 200-player boss fights (BP06). */
 UENUM(BlueprintType)
@@ -35,7 +37,7 @@ struct PROJECT_J_API FProject_JAudioAdmissionResult
  * Enforces the 48-voice concurrency & distance-culling audio budget across all sound emitters (BP06).
  */
 UCLASS()
-class PROJECT_J_API UProject_JAudioBudgetSubsystem : public UGameInstanceSubsystem
+class PROJECT_J_API UProject_JAudioBudgetSubsystem : public UGameInstanceSubsystem, public IProject_JCombatAudioBudgetService
 {
 	GENERATED_BODY()
 
@@ -66,6 +68,26 @@ public:
 		float BaseVolumeMultiplier = 1.0f,
 		float PitchMultiplier = 1.0f);
 
+	// IProject_JCombatAudioBudgetService
+	virtual UAudioComponent* PlayBudgetedSoundAtLocationEx(
+		UObject* WorldContextObject,
+		USoundBase* Sound,
+		const FVector& Location,
+		EProject_JCombatAudioGroup Group,
+		float BaseVolumeMultiplier = 1.0f,
+		float PitchMultiplier = 1.0f) override;
+
+	virtual UAudioComponent* PlayBudgetedSoundAttachedEx(
+		USceneComponent* AttachToComponent,
+		FName AttachPointName,
+		USoundBase* Sound,
+		const FVector& RelativeLocation,
+		EProject_JCombatAudioGroup Group,
+		float BaseVolumeMultiplier = 1.0f,
+		float PitchMultiplier = 1.0f) override;
+
+	virtual void StopTrackedAudioComponent(UAudioComponent* Component) override;
+
 	int32 GetActiveTotalVoices() const;
 	int32 GetActiveGroupVoices(EProject_JAudioGroup Group) const;
 	void ResetAllVoices();
@@ -76,6 +98,8 @@ private:
 		TWeakObjectPtr<UWorld> World;
 		EProject_JAudioGroup Group;
 	};
+	FProject_JAudioAdmissionResult EvaluateRuntimeAdmission(UWorld* World, const FVector& Location, EProject_JAudioGroup Group);
+	void TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component);
 	FProject_JAudioAdmissionResult GetAdmission(EProject_JAudioGroup Group, double DistanceToListenerCm) const;
 	void OnPlaybackFinished(UAudioComponent* Component);
 	void RetirePlayback(TWeakObjectPtr<UAudioComponent> Component, bool bStop);

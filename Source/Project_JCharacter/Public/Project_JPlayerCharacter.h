@@ -569,6 +569,7 @@ public:
 	UPROPERTY(Transient) FProject_JCombatConfiguration CombatConfiguration;
 	TWeakObjectPtr<const UProject_JCharacterClassDefinition> ConfigurationClass;
 	TWeakObjectPtr<const UProject_JCharacterAdvancementDefinition> ConfigurationAdvancement;
+	TArray<TWeakObjectPtr<const UProject_JCharacterAdvancementDefinition>> ConfigurationActiveAdvancements;
 	TWeakObjectPtr<const UProject_JCombatStyleDefinition> ConfigurationEquipment;
 	bool bCombatConfigurationBuilt = false;
 

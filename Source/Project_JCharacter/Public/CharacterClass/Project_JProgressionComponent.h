@@ -30,6 +30,8 @@ struct PROJECT_JCHARACTER_API FProject_JProgressionState
 	GENERATED_BODY()
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<UProject_JCharacterClassDefinition> ClassDefinition = nullptr;
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<UProject_JCharacterAdvancementDefinition> Advancement = nullptr;
+	/** Ordered active advancement stack (e.g. 1st -> 2nd -> 3rd additive advancements) for style & presentation layering. */
+	UPROPERTY(BlueprintReadOnly) TArray<TObjectPtr<UProject_JCharacterAdvancementDefinition>> ActiveAdvancements;
 	UPROPERTY(BlueprintReadOnly) int32 Level = 1;
 	UPROPERTY(BlueprintReadOnly) int32 Revision = 0;
 };

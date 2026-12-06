@@ -52,14 +52,21 @@ void UProject_JMultiPartHitComponent::BeginPlay()
 
 void UProject_JMultiPartHitComponent::DisablePartCollision()
 {
-	for (USphereComponent* Part : QueryShapes) Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	for (USphereComponent* Part : QueryShapes)
+	{
+		if (IsValid(Part)) { Part->SetCollisionEnabled(ECollisionEnabled::NoCollision); }
+	}
 	SetComponentTickEnabled(false);
 }
 
 bool UProject_JMultiPartHitComponent::GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name) const
 {
 	for (const USphereComponent* Part : QueryShapes)
-		if (Part == Shape && Part->IsQueryCollisionEnabled()) { Name = Part->ComponentTags[0]; return true; }
+		if (Part == Shape && IsValid(Part) && Part->IsQueryCollisionEnabled() && !Part->ComponentTags.IsEmpty())
+		{
+			Name = Part->ComponentTags[0];
+			return true;
+		}
 	return false;
 }
 
@@ -75,7 +82,7 @@ bool UProject_JMultiPartHitComponent::MatchArea(const FProject_JHitQuerySpec& Sp
 {
 	for (const USphereComponent* Shape : QueryShapes)
 	{
-		if (!Shape->IsQueryCollisionEnabled()) continue;
+		if (!IsValid(Shape) || !Shape->IsQueryCollisionEnabled()) continue;
 		const FVector Center = Shape->GetComponentLocation();
 		FVector Closest;
 		if (!Project_J::Combat::ClosestAreaPoint(Spec, Center, Closest)) return false;

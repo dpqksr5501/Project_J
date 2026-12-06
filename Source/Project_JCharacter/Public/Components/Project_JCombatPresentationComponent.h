@@ -6,8 +6,10 @@
 #include "Combat/Project_JGroundStrikeTypes.h"
 #include "Project_JCombatPresentationComponent.generated.h"
 
+class UAudioComponent;
 class UNiagaraComponent;
 class ULineBatchComponent;
+class UProject_JCombatHitValidationComponent;
 class UProject_JCombatPresentationSet;
 class UProject_JPresentationBudgetSubsystem;
 struct FProject_JCombatVFXCueDefinition;
@@ -120,7 +122,11 @@ private:
 	const FProject_JCombatVFXCueDefinition* ResolveCue(FGameplayTag CueTag) const;
 	const FProject_JCombatVFXCueDefinition* ResolveCueForAttack(FGameplayTag AttackTag, FGameplayTag CueTag) const;
 	FProject_JCombatCueGroundContact ResolveCueGroundContact(const FProject_JCombatVFXCueDefinition& Cue) const;
-	FProject_JCombatCueGroundContact LockedAttackGround;
+	void CaptureLockedAttackGrounds(FGameplayTag AttackTag);
+	TArray<TPair<FGameplayTag, FProject_JCombatCueGroundContact>, TInlineAllocator<2>> LockedAttackGrounds;
+	void PlayCueAudio(const FProject_JCombatVFXCueDefinition& Cue, USceneComponent* AttachComponent, const FVector& WorldLocation);
+	void StopCueAudio(FGameplayTag CueTag);
+	void StopAllCueAudio();
 	float GetCueOpacityMultiplier(FGameplayTag CueTag) const;
 	void PlayCueLocal(FGameplayTag CueTag, bool bBudgetGranted = false,
 		const FProject_JCombatCueGroundContact* GroundContact = nullptr);
@@ -147,6 +153,7 @@ private:
 	TMap<FSoftObjectPath, uint64> VisualAssetLeases;
 	TSet<FSoftObjectPath> PrefetchOnlyPaths;
 	TMap<FGameplayTag, FPendingLoop> PendingLoopingCues;
+	TMap<FGameplayTag, FPendingLoop> PendingLoopingAudio;
 	uint32 VisualAssetRevision = 0;
 	uint32 ResetVisualAssetLeases();
 	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false);
@@ -156,7 +163,7 @@ private:
 	void CancelReadyLoopApplications();
 	void ApplyBudgetedReadyLoop(uint64 Revision);
 	uint64 RejectedReadyLoops = 0;
-	using FPresentationSets = TArray<const UProject_JCombatPresentationSet*, TInlineAllocator<3>>;
+	using FPresentationSets = TArray<const UProject_JCombatPresentationSet*, TInlineAllocator<6>>;
 	void GatherPresentationSets(FPresentationSets& Sets) const;
 	bool bEndingPresentation = false;
 	void PublishRecoveryState();
@@ -182,6 +189,8 @@ private:
 	UPROPERTY(Transient)
 	TMap<FGameplayTag, TObjectPtr<UNiagaraComponent>> ActiveLoopingCues;
 
+	TMap<FGameplayTag, TWeakObjectPtr<UAudioComponent>> ActiveLoopingAudio;
+
 	/** Stop policy captured at spawn time, so a style/weapon swap cannot change cleanup behavior for an already-running cue. */
 	UPROPERTY(Transient)
 	FGameplayTagContainer ImmediateDestroyCueTags;
@@ -199,7 +208,11 @@ private:
 	uint32 ActiveAttackInstance = 0;
 	int32 LastAppliedRecoveryEventOrder = 0;
 	class UProject_JWeaponPresentationComponent* GetCachedWeaponPresentation();
+	UProject_JCombatHitValidationComponent* GetCachedHitValidation() const;
 	TWeakObjectPtr<class UProject_JWeaponPresentationComponent> CachedWeaponPresentation;
 	TWeakObjectPtr<AActor> CachedWeaponPresentationOwner;
 	bool bWeaponPresentationLookupDone = false;
+	mutable TWeakObjectPtr<UProject_JCombatHitValidationComponent> CachedHitValidation;
+	mutable TWeakObjectPtr<AActor> CachedHitValidationOwner;
+	mutable bool bHitValidationLookupDone = false;
 };

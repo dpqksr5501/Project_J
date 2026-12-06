@@ -8,6 +8,7 @@
 
 class UNiagaraSystem;
 class UStaticMesh;
+class USoundBase;
 
 /** Attachment target for a cosmetic combat cue. Gameplay authority never reads this. */
 UENUM(BlueprintType)
@@ -57,6 +58,40 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	{
 		return NiagaraSystem.IsNull() ? WorldBurstMesh.ToSoftObjectPath() : NiagaraSystem.ToSoftObjectPath();
 	}
+
+	FSoftObjectPath SoundPath() const
+	{
+		return Sound.ToSoftObjectPath();
+	}
+
+	bool HasVisualPayload() const
+	{
+		return !NiagaraSystem.IsNull() || !WorldBurstMesh.IsNull();
+	}
+
+	bool HasAudioPayload() const
+	{
+		return !Sound.IsNull();
+	}
+
+	bool HasAnyPayload() const
+	{
+		return HasVisualPayload() || HasAudioPayload();
+	}
+
+	/** Optional client-only skill sound played through the 48-voice audio budget (never loaded on dedicated server). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Audio")
+	TSoftObjectPtr<USoundBase> Sound;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Audio", meta = (ClampMin = "0.0", ClampMax = "4.0"))
+	float SoundVolumeMultiplier = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Audio", meta = (ClampMin = "0.25", ClampMax = "4.0"))
+	float SoundPitchMultiplier = 1.0f;
+
+	/** Optional +/- random pitch jitter per play so rapid combos sound organic. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Audio", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+	float SoundPitchVariance = 0.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX")
 	EProject_JCombatVFXAttachmentTarget AttachmentTarget = EProject_JCombatVFXAttachmentTarget::Weapon;
@@ -159,5 +194,12 @@ public:
 	const UProject_JAttackPresentationProfile* FindProfile(FGameplayTag AttackTag) const;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
 #endif
+	virtual void PostLoad() override;
+
+private:
+	void RebuildProfileIndex() const;
+	mutable TMap<FGameplayTag, int32> ProfileIndexByTag;
+	mutable int32 CachedEntryCount = INDEX_NONE;
 };

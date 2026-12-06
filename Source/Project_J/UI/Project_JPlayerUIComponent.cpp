@@ -12,6 +12,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Game/Project_JPlayerState.h"
 #include "Project_JPlayerCharacter.h"
+#include "Combat/Project_JGameplayAbility_Melee.h"
 #include "Components/Project_JSkillInputRouterComponent.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JAttributeSet.h"
@@ -590,12 +591,27 @@ void UProject_JPlayerUIComponent::UpdateSkills()
 			float Time = 0, Total = 0;
 			Ability->GetCooldownTimeRemainingAndDuration(Handle, ActorInfo.Get(), Time, Total);
 			if (!IsCurrent() || Spec.PendingRemove) { Abandon(); return; }
+			const auto* MeleeAbility = Cast<UProject_JGameplayAbility_Melee>(Ability.Get());
 			for (const auto& Tag : Matches)
 			{
+				bool bTagAvailable = bAvailable;
+				float TagCooldown = Time;
+				float TagDuration = Total;
+				if (MeleeAbility)
+				{
+					bool bNodeAvailable = true;
+					float NodeTime = 0.0f, NodeTotal = 0.0f;
+					if (MeleeAbility->EvaluateSkillInputState(Tag, ActorInfo.Get(), bNodeAvailable, NodeTime, NodeTotal, static_cast<float>(Spec.Level)))
+					{
+						bTagAvailable = bTagAvailable && bNodeAvailable;
+						TagCooldown = FMath::Max(TagCooldown, NodeTime);
+						TagDuration = FMath::Max(TagDuration, NodeTotal);
+					}
+				}
 				auto& Skill = Skills.FindChecked(Tag);
-				Skill.bAvailable |= bAvailable;
-				Skill.Cooldown = FMath::Max(Skill.Cooldown, Time);
-				Skill.Duration = FMath::Max(Skill.Duration, Total);
+				Skill.bAvailable |= bTagAvailable;
+				Skill.Cooldown = FMath::Max(Skill.Cooldown, TagCooldown);
+				Skill.Duration = FMath::Max(Skill.Duration, TagDuration);
 			}
 		}
 	}

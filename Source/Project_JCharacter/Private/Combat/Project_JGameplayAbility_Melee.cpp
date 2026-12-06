@@ -62,15 +62,47 @@ UProject_JGameplayAbility_Melee::UProject_JGameplayAbility_Melee()
 	ActivationBlockedTags.AddTag(FProject_JGameplayTags::Get().State_Dead);
 }
 
+bool UProject_JGameplayAbility_Melee::RequiresEquippedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const
+{
+	const auto* Player = ActorInfo ? Cast<AProject_JPlayerCharacter>(ActorInfo->AvatarActor.Get()) : nullptr;
+	const auto* Style = Player ? Player->GetCombatStyleDefinition() : nullptr;
+	// Preserve legacy armed-weapon requirement unless the active style explicitly opts out (e.g. unarmed/caster).
+	return !Style || Style->bRequiresWeaponAnimation;
+}
+
+bool UProject_JGameplayAbility_Melee::CanExecuteAttackNode(
+	const UProject_JAttackDefinition& AttackDefinition, const FGameplayTagContainer& OwnerTags) const
+{
+	if (!OwnerTags.HasAll(AttackDefinition.RequiredOwnerTags)
+		|| OwnerTags.HasAny(AttackDefinition.BlockedOwnerTags)
+		|| OwnerTags.HasAny(AttackDefinition.CooldownBlockedTags))
+	{
+		return false;
+	}
+	if (AttackDefinition.NodeCostEffect)
+	{
+		UAbilitySystemComponent* ASC = GetAbilitySystemComponentFromActorInfo();
+		const UGameplayEffect* CostGE = AttackDefinition.NodeCostEffect->GetDefaultObject<UGameplayEffect>();
+		if (!ASC || !CostGE || !ASC->CanApplyAttributeModifiers(CostGE, GetAbilityLevel(), ASC->MakeEffectContext()))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 bool UProject_JGameplayAbility_Melee::CanActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 	const FGameplayTagContainer* SourceTags, const FGameplayTagContainer* TargetTags, FGameplayTagContainer* OptionalRelevantTags) const
 {
 	// Class and equipment grants may coexist. A single combo owns the shared montage,
 	// hit window and presentation; subsequent inputs go to that active combo's event tasks.
 	// Enforce this natively so existing Blueprint tag overrides cannot bypass the contract.
-	const auto* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
-	const auto* Equipment = Avatar ? Avatar->FindComponentByClass<UProject_JEquipmentRuntimeComponent>() : nullptr;
-	if (!Equipment || Equipment->GetWeaponRevision() == 0) { return false; }
+	if (RequiresEquippedWeapon(ActorInfo))
+	{
+		const auto* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
+		const auto* Equipment = Avatar ? Avatar->FindComponentByClass<UProject_JEquipmentRuntimeComponent>() : nullptr;
+		if (!Equipment || Equipment->GetWeaponRevision() == 0) { return false; }
+	}
 	if (bEndingAttack || (ActorInfo && ActorInfo->AbilitySystemComponent.IsValid()
 		&& (ActorInfo->AbilitySystemComponent->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Dead) ||
 			ActorInfo->AbilitySystemComponent->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Attacking) ||
@@ -96,6 +128,7 @@ bool UProject_JGameplayAbility_Melee::LocksFacingDuringSwing() const
 void UProject_JGameplayAbility_Melee::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo, const FGameplayEventData* TriggerEventData)
 {
 	AActor* Avatar = GetAvatarActorFromActorInfo();
+	bAttackRequiresWeapon = RequiresEquippedWeapon(ActorInfo);
 	AttackEquipment = Avatar ? Avatar->FindComponentByClass<UProject_JEquipmentRuntimeComponent>() : nullptr;
 	AttackWeaponRevision = AttackEquipment.IsValid() ? AttackEquipment->GetWeaponRevision() : 0;
 	if (!HasActiveWeapon())
@@ -103,7 +136,10 @@ void UProject_JGameplayAbility_Melee::ActivateAbility(const FGameplayAbilitySpec
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}
-	WeaponRevokedHandle = AttackEquipment->OnWeaponRevoked().AddUObject(this, &ThisClass::OnWeaponRevoked);
+	if (bAttackRequiresWeapon && AttackEquipment.IsValid())
+	{
+		WeaponRevokedHandle = AttackEquipment->OnWeaponRevoked().AddUObject(this, &ThisClass::OnWeaponRevoked);
+	}
 
 	ActiveComboDefinition = nullptr;
 	ActiveAttackDefinition = nullptr;
@@ -209,8 +245,8 @@ void UProject_JGameplayAbility_Melee::EndAbility(const FGameplayAbilitySpecHandl
 
 bool UProject_JGameplayAbility_Melee::HasActiveWeapon() const
 {
-	return AttackWeaponRevision != 0 && AttackEquipment.IsValid()
-		&& AttackEquipment->GetWeaponRevision() == AttackWeaponRevision;
+	return !bAttackRequiresWeapon || (AttackWeaponRevision != 0 && AttackEquipment.IsValid()
+		&& AttackEquipment->GetWeaponRevision() == AttackWeaponRevision);
 }
 
 void UProject_JGameplayAbility_Melee::OnWeaponRevoked()
@@ -402,6 +438,26 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 		return false;
 	}
 
+	const FProject_JComboNode* NextNode = ActiveComboDefinition->FindNode(Transition->TargetNodeTag);
+	if (!NextNode)
+	{
+		if (IsComboDebugEnabled())
+		{
+			UE_LOG(LogProjectJCombatCombo, Warning, TEXT("Transition Target Missing From=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *Transition->TargetNodeTag.ToString());
+		}
+		return false;
+	}
+	// Reject transitions blocked by per-node cooldown, resource cost, or owner tags BEFORE buffering,
+	// so pressing an unusable skill does not overwrite a valid buffered combo input.
+	if (NextNode->AttackDefinition && !CanExecuteAttackNode(*NextNode->AttackDefinition, GetOwnerGameplayTags()))
+	{
+		if (IsComboDebugEnabled())
+		{
+			UE_LOG(LogProjectJCombatCombo, Log, TEXT("Transition Blocked (Cooldown/Cost/Tags) From=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *NextNode->NodeTag.ToString());
+		}
+		return false;
+	}
+
 	if (!bIsComboWindowOpen)
 	{
 		if (CurrentNode->bAllowInputBuffer)
@@ -413,16 +469,6 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 				UE_LOG(LogProjectJCombatCombo, Log, TEXT("Input Buffered From=%s Input=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *InputTag.ToString(), *Transition->TargetNodeTag.ToString());
 			}
 			return true;
-		}
-		return false;
-	}
-
-	const FProject_JComboNode* NextNode = ActiveComboDefinition->FindNode(Transition->TargetNodeTag);
-	if (!NextNode)
-	{
-		if (IsComboDebugEnabled())
-		{
-			UE_LOG(LogProjectJCombatCombo, Warning, TEXT("Transition Target Missing From=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *Transition->TargetNodeTag.ToString());
 		}
 		return false;
 	}
@@ -445,9 +491,14 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	if (AttackDefinition)
 	{
 		const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
-		if (!OwnerTags.HasAll(AttackDefinition->RequiredOwnerTags) || OwnerTags.HasAny(AttackDefinition->BlockedOwnerTags))
+		if (!CanExecuteAttackNode(*AttackDefinition, OwnerTags))
 		{
-			EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+			// Only cancel the ability when no combo node is playing yet; if a transition
+			// becomes unusable mid-combo (e.g. mana drained after buffering), let the current swing finish.
+			if (!CurrentComboNodeTag.IsValid())
+			{
+				EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+			}
 			return;
 		}
 	}
@@ -491,6 +542,25 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 			ReconcileCombatConfiguration();
 			if (!IsActive()) { return; }
 		}
+	}
+	if (const auto* NodeActorInfo = GetCurrentActorInfo(); NodeActorInfo && NodeActorInfo->IsNetAuthority()
+		&& (AttackDefinition->NodeCostEffect || AttackDefinition->NodeCooldownEffect))
+	{
+		const uint64 Binding = ComboInputBindingRevision;
+		if (AttackDefinition->NodeCostEffect)
+		{
+			ApplyGameplayEffectToOwner(CurrentSpecHandle, NodeActorInfo, CurrentActivationInfo,
+				AttackDefinition->NodeCostEffect->GetDefaultObject<UGameplayEffect>(), GetAbilityLevel(), 1);
+			if (!IsActive() || Binding != ComboInputBindingRevision || !HasActiveWeapon()) { return; }
+		}
+		if (AttackDefinition->NodeCooldownEffect)
+		{
+			ApplyGameplayEffectToOwner(CurrentSpecHandle, NodeActorInfo, CurrentActivationInfo,
+				AttackDefinition->NodeCooldownEffect->GetDefaultObject<UGameplayEffect>(), GetAbilityLevel(), 1);
+			if (!IsActive() || Binding != ComboInputBindingRevision || !HasActiveWeapon()) { return; }
+		}
+		ReconcileCombatConfiguration();
+		if (!IsActive()) { return; }
 	}
 
 	ApplyAttackMovementPolicy(*AttackDefinition);
@@ -663,7 +733,97 @@ bool UProject_JGameplayAbility_Melee::AcceptsComboInput(FGameplayTag InputTag) c
 bool UProject_JGameplayAbility_Melee::HasComboTransition(FGameplayTag InputTag) const
 {
 	const auto* Node = AcceptsComboInput(InputTag) ? GetCurrentComboNode() : nullptr;
-	return Node && ActiveComboDefinition->FindTransition(*Node, InputTag, GetOwnerGameplayTags());
+	if (!Node || !ActiveComboDefinition) { return false; }
+	const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
+	const auto* Transition = ActiveComboDefinition->FindTransition(*Node, InputTag, OwnerTags);
+	if (!Transition) { return false; }
+	const auto* TargetNode = ActiveComboDefinition->FindNode(Transition->TargetNodeTag);
+	return !TargetNode || !TargetNode->AttackDefinition || CanExecuteAttackNode(*TargetNode->AttackDefinition, OwnerTags);
+}
+
+const UProject_JAttackDefinition* UProject_JGameplayAbility_Melee::FindTransitionAttackDefinition(FGameplayTag InputTag) const
+{
+	const auto* Node = AcceptsComboInput(InputTag) ? GetCurrentComboNode() : nullptr;
+	if (!Node || !ActiveComboDefinition) { return nullptr; }
+	const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
+	const auto* Transition = ActiveComboDefinition->FindTransition(*Node, InputTag, OwnerTags);
+	const auto* TargetNode = Transition ? ActiveComboDefinition->FindNode(Transition->TargetNodeTag) : nullptr;
+	if (!TargetNode || !TargetNode->AttackDefinition) { return nullptr; }
+	return CanExecuteAttackNode(*TargetNode->AttackDefinition, OwnerTags) ? TargetNode->AttackDefinition.Get() : nullptr;
+}
+
+bool UProject_JGameplayAbility_Melee::EvaluateSkillInputState(FGameplayTag InputTag, const FGameplayAbilityActorInfo* ActorInfo,
+	bool& bOutAvailable, float& OutCooldownRemaining, float& OutCooldownDuration, float AbilityLevel) const
+{
+	bOutAvailable = true;
+	OutCooldownRemaining = 0.0f;
+	OutCooldownDuration = 0.0f;
+	if (!InputTag.IsValid() || !ActorInfo) { return false; }
+
+	UAbilitySystemComponent* ASC = ActorInfo->AbilitySystemComponent.Get();
+	const AProject_JPlayerCharacter* Player = Cast<AProject_JPlayerCharacter>(ActorInfo->AvatarActor.Get());
+	if (!IsValid(ASC) || !IsValid(Player)) { return false; }
+
+	const auto* ActiveMelee = Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility());
+	const UProject_JCombatStyleDefinition* Style = (ActiveMelee && ActiveMelee->IsActive())
+		? ActiveMelee->GetExecutingCombatStyle() : Player->GetCombatStyleDefinition();
+	const UProject_JComboDefinition* ComboDef = (Style && Style->bUsesCombo) ? Style->ComboDefinition.Get() : nullptr;
+	if (!ComboDef) { return false; }
+
+	const FGameplayTagContainer OwnerTags = Project_J::Combat::ReadInputOwnerTags(ASC, Player);
+	const UProject_JAttackDefinition* Attack = nullptr;
+	if (ActiveMelee && ActiveMelee->IsActive())
+	{
+		if (const FProject_JComboNode* Current = ActiveMelee->GetCurrentComboNode())
+		{
+			if (const FProject_JComboTransition* Transition = ComboDef->FindTransition(*Current, InputTag, OwnerTags))
+			{
+				if (const FProject_JComboNode* Next = ComboDef->FindNode(Transition->TargetNodeTag))
+				{
+					Attack = Next->AttackDefinition.Get();
+				}
+			}
+		}
+	}
+	if (!Attack)
+	{
+		if (const FProject_JComboNode* Start = ComboDef->FindStartNode(InputTag, OwnerTags))
+		{
+			Attack = Start->AttackDefinition.Get();
+		}
+	}
+	if (!Attack) { return false; }
+
+	if (!Attack->CooldownBlockedTags.IsEmpty())
+	{
+		const FGameplayEffectQuery Query = FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(Attack->CooldownBlockedTags);
+		const TArray<TPair<float, float>> Times = ASC->GetActiveEffectsTimeRemainingAndDuration(Query);
+		for (const auto& Pair : Times)
+		{
+			if (Pair.Key > OutCooldownRemaining)
+			{
+				OutCooldownRemaining = Pair.Key;
+				OutCooldownDuration = FMath::Max(Pair.Value, Pair.Key);
+			}
+		}
+	}
+
+	bool bNodeReady = OwnerTags.HasAll(Attack->RequiredOwnerTags)
+		&& !OwnerTags.HasAny(Attack->BlockedOwnerTags)
+		&& !OwnerTags.HasAny(Attack->CooldownBlockedTags)
+		&& OutCooldownRemaining <= 0.0f;
+
+	if (bNodeReady && Attack->NodeCostEffect)
+	{
+		const UGameplayEffect* CostGE = Attack->NodeCostEffect->GetDefaultObject<UGameplayEffect>();
+		if (!CostGE || !ASC->CanApplyAttributeModifiers(CostGE, FMath::Max(1.0f, AbilityLevel), ASC->MakeEffectContext()))
+		{
+			bNodeReady = false;
+		}
+	}
+
+	bOutAvailable = bNodeReady;
+	return true;
 }
 
 void UProject_JGameplayAbility_Melee::ReconcileCombatConfiguration()

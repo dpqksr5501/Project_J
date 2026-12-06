@@ -1,5 +1,6 @@
 #include "Audio/Project_JAudioBudgetSubsystem.h"
 #include "Components/AudioComponent.h"
+#include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -7,14 +8,33 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 
+namespace
+{
+	EProject_JAudioGroup ToAudioGroup(EProject_JCombatAudioGroup Group)
+	{
+		switch (Group)
+		{
+		case EProject_JCombatAudioGroup::UIAndBossWarning: return EProject_JAudioGroup::UIAndBossWarning;
+		case EProject_JCombatAudioGroup::LocalPlayer:      return EProject_JAudioGroup::LocalPlayer;
+		case EProject_JCombatAudioGroup::BossSFX:          return EProject_JAudioGroup::BossSFX;
+		case EProject_JCombatAudioGroup::PartySFX:         return EProject_JAudioGroup::PartySFX;
+		case EProject_JCombatAudioGroup::OtherPlayerSFX:   return EProject_JAudioGroup::OtherPlayerSFX;
+		case EProject_JCombatAudioGroup::AmbienceAndMusic: return EProject_JAudioGroup::AmbienceAndMusic;
+		default:                                           return EProject_JAudioGroup::OtherPlayerSFX;
+		}
+	}
+}
+
 void UProject_JAudioBudgetSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &ThisClass::OnWorldCleanup);
+	Project_J::Audio::RegisterBudgetService(GetGameInstance(), this);
 }
 
 void UProject_JAudioBudgetSubsystem::Deinitialize()
 {
+	Project_J::Audio::UnregisterBudgetService(GetGameInstance(), this);
 	if (WorldCleanupHandle.IsValid())
 	{
 		FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
@@ -103,20 +123,14 @@ void UProject_JAudioBudgetSubsystem::ReleaseVoice(EProject_JAudioGroup Group)
 	}
 }
 
-bool UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocation(
-	UObject* WorldContextObject,
-	USoundBase* Sound,
-	const FVector& Location,
-	EProject_JAudioGroup Group,
-	float BaseVolumeMultiplier,
-	float PitchMultiplier)
+FProject_JAudioAdmissionResult UProject_JAudioBudgetSubsystem::EvaluateRuntimeAdmission(
+	UWorld* World, const FVector& Location, EProject_JAudioGroup Group)
 {
-	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	FProject_JAudioAdmissionResult Denied;
 	if (!World || World->GetGameInstance() != GetGameInstance() || World->GetNetMode() == NM_DedicatedServer
-		|| World->bIsTearingDown || !IsValid(Sound) || Location.ContainsNaN()
-		|| !FMath::IsFinite(BaseVolumeMultiplier) || !FMath::IsFinite(PitchMultiplier))
+		|| World->bIsTearingDown || Location.ContainsNaN())
 	{
-		return false;
+		return Denied;
 	}
 
 	if (CachedListenerFrame != GFrameCounter || CachedListenerWorld.Get() != World)
@@ -155,7 +169,7 @@ bool UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocation(
 	// Fast-reject culled distant remote SFX before scanning ActivePlayback.
 	if (Group == EProject_JAudioGroup::OtherPlayerSFX && MinDistCm > OtherPlayerCullDistanceCm)
 	{
-		return false;
+		return Denied;
 	}
 
 	if (LastPruneFrame != GFrameCounter || GetActiveGroupVoices(Group) >= GetGroupVoiceCap(Group) || GetActiveTotalVoices() >= TotalVoiceHardCap)
@@ -163,21 +177,100 @@ bool UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocation(
 		LastPruneFrame = GFrameCounter;
 		PrunePlayback();
 	}
-	const FProject_JAudioAdmissionResult Admission = GetAdmission(Group, MinDistCm);
+	return GetAdmission(Group, MinDistCm);
+}
+
+void UProject_JAudioBudgetSubsystem::TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component)
+{
+	if (!IsValid(Component) || !Component->IsPlaying()) { return; }
+	ActivePlayback.Add(Component, FTrackedVoice{World, Group});
+	++PlaybackCounts.FindOrAdd(Group);
+	Component->OnAudioFinishedNative.AddUObject(this, &ThisClass::OnPlaybackFinished);
+}
+
+bool UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocation(
+	UObject* WorldContextObject,
+	USoundBase* Sound,
+	const FVector& Location,
+	EProject_JAudioGroup Group,
+	float BaseVolumeMultiplier,
+	float PitchMultiplier)
+{
+	return PlayBudgetedSoundAtLocationEx(WorldContextObject, Sound, Location,
+		static_cast<EProject_JCombatAudioGroup>(Group), BaseVolumeMultiplier, PitchMultiplier) != nullptr;
+}
+
+UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocationEx(
+	UObject* WorldContextObject,
+	USoundBase* Sound,
+	const FVector& Location,
+	EProject_JCombatAudioGroup Group,
+	float BaseVolumeMultiplier,
+	float PitchMultiplier)
+{
+	UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
+	if (!IsValid(Sound) || !FMath::IsFinite(BaseVolumeMultiplier) || !FMath::IsFinite(PitchMultiplier))
+	{
+		return nullptr;
+	}
+	const EProject_JAudioGroup AudioGroup = ToAudioGroup(Group);
+	const FProject_JAudioAdmissionResult Admission = EvaluateRuntimeAdmission(World, Location, AudioGroup);
 	if (!Admission.bAdmitted)
 	{
-		return false;
+		return nullptr;
 	}
 
 	UAudioComponent* Component = UGameplayStatics::SpawnSoundAtLocation(
 		World, Sound, Location, FRotator::ZeroRotator,
 		FMath::Max(0.0f, BaseVolumeMultiplier) * Admission.VolumeMultiplier,
 		FMath::Clamp(PitchMultiplier, 0.1f, 4.0f));
-	if (!IsValid(Component) || !Component->IsPlaying()) return false;
-	ActivePlayback.Add(Component, FTrackedVoice{World, Group});
-	++PlaybackCounts.FindOrAdd(Group);
-	Component->OnAudioFinishedNative.AddUObject(this, &ThisClass::OnPlaybackFinished);
-	return true;
+	if (!IsValid(Component) || !Component->IsPlaying()) { return nullptr; }
+	TrackSpawnedPlayback(World, AudioGroup, Component);
+	return Component;
+}
+
+UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAttachedEx(
+	USceneComponent* AttachToComponent,
+	FName AttachPointName,
+	USoundBase* Sound,
+	const FVector& RelativeLocation,
+	EProject_JCombatAudioGroup Group,
+	float BaseVolumeMultiplier,
+	float PitchMultiplier)
+{
+	if (!IsValid(AttachToComponent) || !IsValid(Sound) || RelativeLocation.ContainsNaN()
+		|| !FMath::IsFinite(BaseVolumeMultiplier) || !FMath::IsFinite(PitchMultiplier))
+	{
+		return nullptr;
+	}
+	UWorld* World = AttachToComponent->GetWorld();
+	const FVector WorldLocation = AttachToComponent->GetSocketLocation(AttachPointName) + RelativeLocation;
+	const EProject_JAudioGroup AudioGroup = ToAudioGroup(Group);
+	const FProject_JAudioAdmissionResult Admission = EvaluateRuntimeAdmission(World, WorldLocation, AudioGroup);
+	if (!Admission.bAdmitted)
+	{
+		return nullptr;
+	}
+
+	UAudioComponent* Component = UGameplayStatics::SpawnSoundAttached(
+		Sound, AttachToComponent, AttachPointName, RelativeLocation, FRotator::ZeroRotator,
+		EAttachLocation::KeepRelativeOffset, true,
+		FMath::Max(0.0f, BaseVolumeMultiplier) * Admission.VolumeMultiplier,
+		FMath::Clamp(PitchMultiplier, 0.1f, 4.0f));
+	if (!IsValid(Component) || !Component->IsPlaying()) { return nullptr; }
+	TrackSpawnedPlayback(World, AudioGroup, Component);
+	return Component;
+}
+
+void UProject_JAudioBudgetSubsystem::StopTrackedAudioComponent(UAudioComponent* Component)
+{
+	if (!IsValid(Component)) { return; }
+	if (ActivePlayback.Contains(Component))
+	{
+		RetirePlayback(Component, true);
+		return;
+	}
+	Component->Stop();
 }
 
 void UProject_JAudioBudgetSubsystem::OnPlaybackFinished(UAudioComponent* Component)

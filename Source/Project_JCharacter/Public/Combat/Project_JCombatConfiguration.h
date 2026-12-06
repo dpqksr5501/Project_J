@@ -32,6 +32,10 @@ struct PROJECT_JCHARACTER_API FProject_JCombatConfiguration
 
 	static FProject_JCombatConfiguration Resolve(const UProject_JCombatStyleDefinition* ClassStyle,
 		const UProject_JCharacterAdvancementDefinition* Advancement, const UProject_JCombatStyleDefinition* EquipmentStyle);
+	/** Resolves across an ordered stack of active additive advancements (earliest to latest). */
+	static FProject_JCombatConfiguration Resolve(const UProject_JCombatStyleDefinition* ClassStyle,
+		TConstArrayView<const UProject_JCharacterAdvancementDefinition*> ActiveAdvancements,
+		const UProject_JCombatStyleDefinition* EquipmentStyle);
 	/** Inspect final live grants across all sources. Conflicts are diagnostics;
 	 * mutually exclusive ability activation requirements can intentionally share an input. */
 	static void FindInputGrantConflicts(const UAbilitySystemComponent& ASC, TArray<FText>& Conflicts);

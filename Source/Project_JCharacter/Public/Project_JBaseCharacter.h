@@ -74,6 +74,8 @@ class PROJECT_JCHARACTER_API AProject_JBaseCharacter : public AProject_JMoverPaw
 
 	UFUNCTION(BlueprintPure, Category = "Character Class")
 	const UProject_JCharacterAdvancementDefinition *GetAdvancementDefinition() const;
+	/** Ordered active advancements from earliest to latest (supports stacked additive 1st/2nd/3rd advancements). */
+	void GetActiveAdvancementDefinitions(TArray<const UProject_JCharacterAdvancementDefinition *>& OutAdvancements) const;
 	const UProject_JCombatStyleDefinition *GetClassCombatStyleDefinition() const;
 	UProject_JProgressionComponent *GetProgressionComponent() const;
 

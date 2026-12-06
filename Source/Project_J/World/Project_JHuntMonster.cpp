@@ -1,4 +1,5 @@
 #include "World/Project_JHuntMonster.h"
+#include "Audio/Project_JAudioBudgetSubsystem.h"
 #include "World/Project_JCombatContact.h"
 #include "World/Project_JWorldEncounter.h"
 #include "Combat/Project_JMultiPartHitComponent.h"
@@ -156,7 +157,17 @@ void AProject_JHuntMonster::MulticastHit_Implementation(FVector_NetQuantize Loca
     if (auto* Anim = GetMesh()->GetAnimInstance(); bReact && Anim && HitMontage)
         Anim->Montage_Play(HitMontage);
     if (!bPlayImpact) return;
-    if (HitSound) UGameplayStatics::PlaySoundAtLocation(this, HitSound, Location);
+    if (HitSound)
+    {
+        if (auto* Budget = UGameInstance::GetSubsystem<UProject_JAudioBudgetSubsystem>(GetGameInstance()))
+        {
+            Budget->PlayBudgetedSoundAtLocation(this, HitSound, Location, EProject_JAudioGroup::BossSFX);
+        }
+        else
+        {
+            UGameplayStatics::PlaySoundAtLocation(this, HitSound, Location);
+        }
+    }
     Project_J::CombatContact::Play(*this, ImpactEffect, Location, .16f);
 }
 
@@ -173,7 +184,17 @@ void AProject_JHuntMonster::OnRep_Death()
     if (auto* Anim = GetMesh()->GetAnimInstance(); Anim && DeathMontage)
         Anim->Montage_Play(DeathMontage, 1.f, EMontagePlayReturnType::MontageLength,
             FMath::Clamp(float(Age), 0.f, FMath::Max(0.f, DeathMontage->GetPlayLength() - .01f)));
-    if (DeathSound && Age < .4) UGameplayStatics::PlaySoundAtLocation(this, DeathSound, GetActorLocation());
+    if (DeathSound && Age < .4)
+    {
+        if (auto* Budget = UGameInstance::GetSubsystem<UProject_JAudioBudgetSubsystem>(GetGameInstance()))
+        {
+            Budget->PlayBudgetedSoundAtLocation(this, DeathSound, GetActorLocation(), EProject_JAudioGroup::BossSFX);
+        }
+        else
+        {
+            UGameplayStatics::PlaySoundAtLocation(this, DeathSound, GetActorLocation());
+        }
+    }
 }
 
 bool AProject_JHuntMonster::UpdateHuntingArea(AProject_JWorldEncounter& Area, bool bHasObservers)

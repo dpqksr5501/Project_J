@@ -126,6 +126,28 @@ FString UProject_JAttackDefinition::GetMeleeTrajectoryFailure(const USkeletalMes
     return {};
 }
 
+void UProject_JAttackSet::PostLoad()
+{
+	Super::PostLoad();
+	CachedAttackCount = INDEX_NONE;
+	AttackIndexByTag.Reset();
+}
+
+void UProject_JAttackSet::RebuildAttackIndex() const
+{
+	AttackIndexByTag.Reset();
+	AttackIndexByTag.Reserve(Attacks.Num());
+	for (int32 Index = 0; Index < Attacks.Num(); ++Index)
+	{
+		const UProject_JAttackDefinition* Attack = Attacks[Index];
+		if (Attack && Attack->AttackTag.IsValid() && !AttackIndexByTag.Contains(Attack->AttackTag))
+		{
+			AttackIndexByTag.Add(Attack->AttackTag, Index);
+		}
+	}
+	CachedAttackCount = Attacks.Num();
+}
+
 const UProject_JAttackDefinition* UProject_JAttackSet::FindAttack(const FGameplayTag AttackTag) const
 {
 	if (!AttackTag.IsValid())
@@ -133,11 +155,32 @@ const UProject_JAttackDefinition* UProject_JAttackSet::FindAttack(const FGamepla
 		return nullptr;
 	}
 
-	for (const UProject_JAttackDefinition* Attack : Attacks)
+	if (Attacks.Num() <= 8)
 	{
-		if (Attack && Attack->AttackTag.MatchesTagExact(AttackTag))
+		for (const UProject_JAttackDefinition* Attack : Attacks)
 		{
-			return Attack;
+			if (Attack && Attack->AttackTag.MatchesTagExact(AttackTag))
+			{
+				return Attack;
+			}
+		}
+		return nullptr;
+	}
+
+	if (CachedAttackCount != Attacks.Num())
+	{
+		RebuildAttackIndex();
+	}
+	if (const int32* Index = AttackIndexByTag.Find(AttackTag))
+	{
+		if (Attacks.IsValidIndex(*Index) && Attacks[*Index] && Attacks[*Index]->AttackTag.MatchesTagExact(AttackTag))
+		{
+			return Attacks[*Index];
+		}
+		RebuildAttackIndex();
+		if (const int32* Refreshed = AttackIndexByTag.Find(AttackTag))
+		{
+			return Attacks[*Refreshed];
 		}
 	}
 	return nullptr;
@@ -294,6 +337,11 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 	{
 		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidCanonicalBladeTip", "CanonicalBladeTipOffset must be finite and non-zero when enabled; set it relative to the Melee Hit Notify Leader SocketName."));
 	}
+	if (DamageSetByCallerTag.IsValid() && !FMath::IsFinite(DamageMagnitude))
+	{
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidDamageMagnitude",
+			"DamageMagnitude must be finite when DamageSetByCallerTag is set."));
+	}
 	if (!DamageEffect)
 	{
 		Project_J::DataValidation::AddWarning(Context, NSLOCTEXT("ProjectJAttackDefinition", "MissingDamageEffect", "DamageEffect is empty; this attack will not apply server damage."));
@@ -307,6 +355,13 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 			"DamageEffect has no modifier, execution or conditional effect. A persistent combat-state effect cannot serve as damage."));
 	}
 	return Project_J::DataValidation::MakeResult(Result, bHasError);
+}
+
+void UProject_JAttackSet::PostEditChangeProperty(FPropertyChangedEvent& Event)
+{
+	CachedAttackCount = INDEX_NONE;
+	AttackIndexByTag.Reset();
+	Super::PostEditChangeProperty(Event);
 }
 
 EDataValidationResult UProject_JAttackSet::IsDataValid(FDataValidationContext& Context) const

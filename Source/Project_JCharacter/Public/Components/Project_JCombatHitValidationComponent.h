@@ -171,9 +171,13 @@ protected:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 
 private:
-	bool ApplyHitEffect(AActor* Target, TSubclassOf<class UGameplayEffect> DamageEffect, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit);
+	bool ApplyHitEffect(AActor* Target, TSubclassOf<class UGameplayEffect> DamageEffect, TFunctionRef<bool()> IsCurrent,
+		const FHitResult* PhysicalHit, FGameplayTag DamageSetByCallerTag = FGameplayTag(), float DamageMagnitude = 0.0f,
+		FGameplayTag ImpactCueTag = FGameplayTag());
 	struct FReleasedGroundStrike;
 	void AdvanceGroundStrike(TSharedRef<FReleasedGroundStrike> Strike);
+	void CancelActiveGroundStrikes();
+	TArray<TWeakPtr<FReleasedGroundStrike>> ActiveGroundStrikes;
 	TSharedPtr<ProjectJGroundPath::FSurfacePath> ActiveGroundPath;
 	FProject_JCombatCueGroundContact ActiveGroundContact;
 	FProject_JCombatCueGroundContact PendingGroundAim;
@@ -185,7 +189,9 @@ private:
 	TOptional<FTransform> EffectReleaseFrame;
 	FVector ActivePulseOrigin = FVector::ZeroVector;
 	void ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent, TSubclassOf<UGameplayEffect> Damage,
-		TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent);
+		TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent,
+		FGameplayTag DamageSetByCallerTag = FGameplayTag(), float DamageMagnitude = 0.0f,
+		FGameplayTag ImpactCueTag = FGameplayTag());
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	double HitWindowTelemetryAt = -1.;
 #endif

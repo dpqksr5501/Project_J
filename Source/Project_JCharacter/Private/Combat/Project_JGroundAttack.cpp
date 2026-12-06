@@ -269,7 +269,14 @@ void UProject_JGameplayAbility_GroundAttack::Resolve()
 		auto Context = ASC->MakeEffectContext();
 		Context.AddHitResult(FHitResult(Target, nullptr, Contacts[Index], FVector::UpVector));
 		const auto Spec = ASC->MakeOutgoingSpec(ActiveAttack->DamageEffect, GetAbilityLevel(), Context);
-		if (Spec.IsValid()) ASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
+		if (Spec.IsValid())
+		{
+			if (ActiveAttack->DamageSetByCallerTag.IsValid() && FMath::IsFinite(ActiveAttack->DamageMagnitude))
+			{
+				Spec.Data->SetSetByCallerMagnitude(ActiveAttack->DamageSetByCallerTag, ActiveAttack->DamageMagnitude);
+			}
+			ASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
+		}
 	}
 	if (IsCurrent() && ImpactCue.IsValid())
 	{

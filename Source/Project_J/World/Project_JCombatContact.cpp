@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Misc/App.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -9,7 +10,7 @@
 void Project_J::CombatContact::Play(AActor& Owner, UNiagaraSystem* System, const FVector& Location, float LegacyFlareScale)
 {
 	const UWorld* World = Owner.GetWorld();
-	if (!System || !World || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer || Location.ContainsNaN()) return;
+	if (!System || !World || World->bIsTearingDown || World->GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || Location.ContainsNaN()) return;
 
 	if (LegacyFlareScale == 1.f)
 	{

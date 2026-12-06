@@ -2,11 +2,13 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemBlueprintLibrary.h"
+#include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JCombatCommandSet.h"
 #include "Combat/Project_JCombatInputTags.h"
 #include "Combat/Project_JComboDefinition.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JGameplayAbility_Melee.h"
+#include "Components/Project_JCombatHitValidationComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "Project_JAbilitySystemComponent.h"
@@ -111,6 +113,40 @@ void UProject_JSkillInputExecutionComponent::HandleInputTagPressedFromSource(FGa
 	const FGameplayTag DispatchTag = ResolveDispatchInputTag(InputTag, InputTimestamp, bConsumeRawInput);
 	if (DispatchTag.IsValid())
 	{
+		// Capture ground aim generically for any skill whose AttackDefinition uses LockedCameraCenter
+		// (works for any class, button, chord, or ground/air state without hardcoding attack tags).
+		auto TryCaptureLockedGroundAim = [this](FGameplayTag Tag)
+		{
+			if (!Tag.IsValid() || !BoundPlayerCharacter || !BoundPlayerCharacter->IsCombatModeActive()) { return; }
+			auto* Hit = BoundPlayerCharacter->GetCombatHitValidationComponent();
+			if (!Hit) { return; }
+			const auto* ASC = BoundPlayerCharacter->GetAbilitySystemComponent();
+			const auto* ActiveCombo = ASC ? Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility()) : nullptr;
+			const auto* Style = (ActiveCombo && ActiveCombo->IsActive())
+				? ActiveCombo->GetExecutingCombatStyle() : BoundPlayerCharacter->GetCombatStyleDefinition();
+			const auto* ComboDef = (Style && Style->bUsesCombo) ? Style->ComboDefinition.Get() : nullptr;
+			if (!ComboDef) { return; }
+			const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
+			const UProject_JAttackDefinition* TargetAttack = nullptr;
+			if (ActiveCombo && ActiveCombo->IsActive())
+			{
+				TargetAttack = ActiveCombo->FindTransitionAttackDefinition(Tag);
+			}
+			else if (const FProject_JComboNode* StartNode = ComboDef->FindStartNode(Tag, OwnerTags))
+			{
+				TargetAttack = StartNode->AttackDefinition.Get();
+			}
+			if (TargetAttack && TargetAttack->GroundStrike.Placement == EProject_JCombatGroundPlacement::LockedCameraCenter)
+			{
+				Hit->CaptureGroundAim(*TargetAttack);
+			}
+		};
+		TryCaptureLockedGroundAim(DispatchTag);
+		if (!bConsumeRawInput && !DispatchTag.MatchesTagExact(InputTag))
+		{
+			TryCaptureLockedGroundAim(InputTag);
+		}
+
 		// Capture aliases before dispatch: activation may synchronously change equipment/style.
 		FGameplayTagContainer& Tags = ActiveDispatchTags.FindOrAdd({InputTag, FObjectKey(Source), Receipt});
 		Tags.AddTag(DispatchTag);

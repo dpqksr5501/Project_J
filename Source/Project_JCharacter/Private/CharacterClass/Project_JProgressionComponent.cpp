@@ -338,6 +338,7 @@ bool UProject_JProgressionComponent::ApplyAdvancement(UProject_JCharacterAdvance
 	State.Advancement = Advancement;
 	AcquiredAdvancements.Add(Advancement->AdvancementId);
 	ActiveAdvancements.Add(Advancement);
+	State.ActiveAdvancements = ActiveAdvancements;
 	if (!GrantedAbilitySystem.IsValid())
 	{
 		GrantedAbilitySystem = GetASC();
@@ -444,6 +445,7 @@ bool UProject_JProgressionComponent::RestoreSnapshot(
 	State.Advancement = OrderedHistory.IsEmpty() ? nullptr : OrderedHistory.Last();
 	AcquiredAdvancements = Snapshot.AdvancementHistory;
 	ActiveAdvancements = MoveTemp(Active);
+	State.ActiveAdvancements = ActiveAdvancements;
 	GrantClass();
 	if (!IsMutationCurrent(Lifetime.Owner.Get(), Lifetime.ASC.Get()))
 	{
@@ -660,6 +662,7 @@ bool UProject_JProgressionComponent::TryInstallCommittedProgression(
 	Experience = NewExperience;
 	AcquiredAdvancements = Snapshot.AdvancementHistory;
 	ActiveAdvancements = MoveTemp(Active);
+	State.ActiveAdvancements = ActiveAdvancements;
     OutChanged = bChanged;
     return true;
 }

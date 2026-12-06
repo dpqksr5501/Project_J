@@ -263,6 +263,28 @@ const UProject_JCharacterAdvancementDefinition *AProject_JBaseCharacter::GetAdva
 	return AdvancementDefinition;
 }
 
+void AProject_JBaseCharacter::GetActiveAdvancementDefinitions(
+	TArray<const UProject_JCharacterAdvancementDefinition *>& OutAdvancements) const
+{
+	OutAdvancements.Reset();
+	if (const auto *Progression = GetProgressionComponent(); Progression && Progression->GetState().Revision > 0)
+	{
+		const auto& State = Progression->GetState();
+		if (!State.ActiveAdvancements.IsEmpty())
+		{
+			OutAdvancements.Reserve(State.ActiveAdvancements.Num());
+			for (const UProject_JCharacterAdvancementDefinition *Entry : State.ActiveAdvancements)
+			{
+				if (Entry) { OutAdvancements.Add(Entry); }
+			}
+			return;
+		}
+		if (State.Advancement) { OutAdvancements.Add(State.Advancement); }
+		return;
+	}
+	if (AdvancementDefinition) { OutAdvancements.Add(AdvancementDefinition); }
+}
+
 void AProject_JBaseCharacter::OnProgressionChanged()
 {
 }
@@ -295,9 +317,13 @@ FName AProject_JBaseCharacter::GetAdvancementId() const
 
 const UProject_JCombatStyleDefinition *AProject_JBaseCharacter::GetClassCombatStyleDefinition() const
 {
-	const auto *Advancement = GetAdvancementDefinition();
-	if (Advancement && Advancement->CombatStyleOverride)
-		return Advancement->CombatStyleOverride;
+	TArray<const UProject_JCharacterAdvancementDefinition *> Active;
+	GetActiveAdvancementDefinitions(Active);
+	for (int32 Index = Active.Num() - 1; Index >= 0; --Index)
+	{
+		if (Active[Index] && Active[Index]->CombatStyleOverride)
+			return Active[Index]->CombatStyleOverride;
+	}
 	const auto *Class = GetCharacterClassDefinition();
 	return Class ? Class->DefaultCombatStyle.Get() : nullptr;
 }

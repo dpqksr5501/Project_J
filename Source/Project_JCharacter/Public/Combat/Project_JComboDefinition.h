@@ -79,7 +79,14 @@ public:
 	const FProject_JComboTransition* FindTransition(const FProject_JComboNode& FromNode, FGameplayTag InputTag, const FGameplayTagContainer& OwnerTags) const;
 	void GetReferencedInputTags(FGameplayTagContainer& OutInputTags) const;
 
+	virtual void PostLoad() override;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
 #endif
+
+private:
+	void RebuildNodeIndex() const;
+	mutable TMap<FGameplayTag, int32> NodeIndexByTag;
+	mutable int32 CachedNodeCount = INDEX_NONE;
 };

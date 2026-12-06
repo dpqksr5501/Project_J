@@ -35,6 +35,15 @@ public:
 	bool AllowsLocomotionJump() const;
 	bool AcceptsComboInput(FGameplayTag InputTag) const;
 	bool HasComboTransition(FGameplayTag InputTag) const;
+	/** Returns the AttackDefinition targeted by InputTag from the current combo node, or null if none. */
+	const UProject_JAttackDefinition* FindTransitionAttackDefinition(FGameplayTag InputTag) const;
+	/**
+	 * Evaluates per-node availability, cost, and cooldown for a specific combo-graph skill input tag.
+	 * Safe to call on the ability CDO from UI quick-slot queries using ActorInfo.
+	 * Returns true if InputTag maps to a concrete AttackDefinition with node-level constraints.
+	 */
+	bool EvaluateSkillInputState(FGameplayTag InputTag, const FGameplayAbilityActorInfo* ActorInfo,
+		bool& bOutAvailable, float& OutCooldownRemaining, float& OutCooldownDuration, float AbilityLevel = 1.0f) const;
 	void ReconcileCombatConfiguration();
 	virtual bool CanActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayTagContainer* SourceTags = nullptr, const FGameplayTagContainer* TargetTags = nullptr,
@@ -97,11 +106,14 @@ private:
 	TObjectPtr<const class UProject_JCombatStyleDefinition> ActiveGameplayStyle;
 	int32 ActivationConfigurationRevision = 0;
 	bool bCancelOnGameplayStyleChange = false;
+	bool RequiresEquippedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const;
+	bool CanExecuteAttackNode(const UProject_JAttackDefinition& AttackDefinition, const FGameplayTagContainer& OwnerTags) const;
 	bool HasActiveWeapon() const;
 	void OnWeaponRevoked();
 	TWeakObjectPtr<class UProject_JEquipmentRuntimeComponent> AttackEquipment;
 	FDelegateHandle WeaponRevokedHandle;
 	uint64 AttackWeaponRevision = 0;
+	bool bAttackRequiresWeapon = true;
 	bool bEndingAttack = false;
 	bool bCommittingOpeningNode = false;
 	FGameplayTag CurrentComboNodeTag;

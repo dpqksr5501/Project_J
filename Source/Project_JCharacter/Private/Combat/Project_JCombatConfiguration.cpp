@@ -7,13 +7,30 @@
 FProject_JCombatConfiguration FProject_JCombatConfiguration::Resolve(const UProject_JCombatStyleDefinition* ClassStyle,
 	const UProject_JCharacterAdvancementDefinition* Advancement, const UProject_JCombatStyleDefinition* EquipmentStyle)
 {
+	const UProject_JCharacterAdvancementDefinition* Single[] = { Advancement };
+	return Resolve(ClassStyle, Advancement ? MakeArrayView(Single) : TConstArrayView<const UProject_JCharacterAdvancementDefinition*>(), EquipmentStyle);
+}
+
+FProject_JCombatConfiguration FProject_JCombatConfiguration::Resolve(const UProject_JCombatStyleDefinition* ClassStyle,
+	TConstArrayView<const UProject_JCharacterAdvancementDefinition*> ActiveAdvancements,
+	const UProject_JCombatStyleDefinition* EquipmentStyle)
+{
 	check(IsInGameThread());
 	FProject_JCombatConfiguration Result;
 	Result.GameplayStyle = ClassStyle;
 	Result.GameplaySource = ClassStyle ? EProject_JCombatConfigurationSource::Class : EProject_JCombatConfigurationSource::None;
-	if (Advancement && Advancement->CombatStyleOverride)
+
+	const UProject_JCharacterAdvancementDefinition* EffectiveStyleAdvancement = nullptr;
+	for (const UProject_JCharacterAdvancementDefinition* Advancement : ActiveAdvancements)
 	{
-		Result.GameplayStyle = Advancement->CombatStyleOverride;
+		if (Advancement && Advancement->CombatStyleOverride)
+		{
+			EffectiveStyleAdvancement = Advancement;
+		}
+	}
+	if (EffectiveStyleAdvancement)
+	{
+		Result.GameplayStyle = EffectiveStyleAdvancement->CombatStyleOverride;
 		Result.GameplaySource = EProject_JCombatConfigurationSource::Advancement;
 	}
 	Result.AnimationStyle = Result.GameplayStyle;
@@ -22,7 +39,7 @@ FProject_JCombatConfiguration FProject_JCombatConfiguration::Resolve(const UProj
 	{
 		Result.AnimationStyle = EquipmentStyle;
 		Result.AnimationSource = EProject_JCombatConfigurationSource::Equipment;
-		if (!Advancement || !Advancement->bOverrideEquippedGameplay || !Advancement->CombatStyleOverride)
+		if (!EffectiveStyleAdvancement || !EffectiveStyleAdvancement->bOverrideEquippedGameplay)
 		{
 			Result.GameplayStyle = EquipmentStyle;
 			Result.GameplaySource = EProject_JCombatConfigurationSource::Equipment;
@@ -32,7 +49,7 @@ FProject_JCombatConfiguration FProject_JCombatConfiguration::Resolve(const UProj
 	// advancement or class defaults when the equipped style has no override.
 	const UProject_JCombatStyleDefinition* ContactCandidates[] = {
 		Result.GameplayStyle.Get(), Result.AnimationStyle.Get(),
-		Advancement ? Advancement->CombatStyleOverride.Get() : nullptr, ClassStyle
+		EffectiveStyleAdvancement ? EffectiveStyleAdvancement->CombatStyleOverride.Get() : nullptr, ClassStyle
 	};
 	for (const auto* Candidate : ContactCandidates)
 	{

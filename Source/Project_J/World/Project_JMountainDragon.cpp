@@ -9,6 +9,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/App.h"
 
 AProject_JMountainDragon::AProject_JMountainDragon()
 {
@@ -100,7 +101,14 @@ void AProject_JMountainDragon::OnCombatAttackStarted(const UProject_JAttackDefin
 
 void AProject_JMountainDragon::ShowBreath(const FVector& Mouth, const FVector& End, float Radius)
 {
-    if (GetNetMode() == NM_DedicatedServer || IsDefeated() || !BreathCone || !BreathMaterial) { HideBreath(); return; }
+    if (GetNetMode() == NM_DedicatedServer || !FApp::CanEverRender() || IsDefeated() || !BreathCone || !BreathMaterial) { HideBreath(); return; }
+    const FBoxSphereBounds Bounds = BreathCone->GetBounds();
+    if (Bounds.BoxExtent.X <= UE_SMALL_NUMBER || Bounds.BoxExtent.Y <= UE_SMALL_NUMBER || Bounds.BoxExtent.Z <= UE_SMALL_NUMBER
+        || !FMath::IsFinite(Radius) || Radius <= 0.f || Mouth.ContainsNaN() || End.ContainsNaN())
+    {
+        HideBreath();
+        return;
+    }
     if (!BreathVisual)
     {
         BreathVisual = NewObject<UStaticMeshComponent>(this);
@@ -113,7 +121,6 @@ void AProject_JMountainDragon::ShowBreath(const FVector& Mouth, const FVector& E
         BreathVisual->RegisterComponent();
     }
     const FVector Beam = End - Mouth;
-    const FBoxSphereBounds Bounds = BreathCone->GetBounds();
     const FQuat Rotation = FRotationMatrix::MakeFromZ(-Beam.GetSafeNormal()).ToQuat();
     const FVector Scale(Radius / Bounds.BoxExtent.X, Radius / Bounds.BoxExtent.Y, Beam.Size() / (2 * Bounds.BoxExtent.Z));
     BreathVisual->SetWorldTransform(FTransform(Rotation, (End + Mouth) * .5 - Rotation.RotateVector(Bounds.Origin * Scale), Scale));
@@ -136,8 +143,9 @@ void UProject_JDragonBreathNotify::AdjustLiveSweep(USkeletalMeshComponent& Mesh,
     End = Start + Facing * Reach;
     End.Z = Dragon->GetActorLocation().Z - Dragon->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 45;
     FHitResult Wall;
-    if (Mesh.GetWorld()->LineTraceSingleByObjectType(Wall, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic),
-        FCollisionQueryParams(SCENE_QUERY_STAT(DragonBreathOcclusion), false, Dragon))) End = Wall.ImpactPoint;
+    if (const UWorld* World = Mesh.GetWorld(); World && !World->bIsTearingDown
+        && World->LineTraceSingleByObjectType(Wall, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic),
+            FCollisionQueryParams(SCENE_QUERY_STAT(DragonBreathOcclusion), false, Dragon))) End = Wall.ImpactPoint;
 }
 
 void UProject_JDragonBreathNotify::NotifyTick(USkeletalMeshComponent* Mesh, UAnimSequenceBase* Anim, float Delta, const FAnimNotifyEventReference& Event)
@@ -181,8 +189,10 @@ void UProject_JMountainDragonAnimInstance::NativeUpdateAnimation(float Delta)
             FVector From = Foot.GetLocation();
             From.Z = Floor + 170;
             FHitResult Hit;
-            Goal[Index] = Mesh->GetWorld()->LineTraceSingleByObjectType(Hit, From, From - FVector(0,0,340),
-                FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(DragonFootIK), false, Dragon))
+            const UWorld* World = Mesh->GetWorld();
+            Goal[Index] = World && !World->bIsTearingDown
+                && World->LineTraceSingleByObjectType(Hit, From, From - FVector(0,0,340),
+                    FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(DragonFootIK), false, Dragon))
                 && Hit.ImpactNormal.Z > .55 ? FMath::Clamp(float(Hit.ImpactPoint.Z - Floor), -85.f, 85.f) : 0.f;
         }
         Smoothed[Index] = FMath::FInterpTo(Smoothed[Index], bGround ? Goal[Index] : 0.f, Delta, 10.f);

@@ -23,8 +23,25 @@ struct UProject_JCombatHitValidationComponent::FReleasedGroundStrike
 	TWeakObjectPtr<UProject_JEquipmentRuntimeComponent> Equipment;
 	TWeakObjectPtr<UProject_JAbilitySystemComponent> ASC;
 	TWeakObjectPtr<UClass> Damage;
+	FGameplayTag DamageSetByCallerTag;
+	float DamageMagnitude = 0.0f;
+	FGameplayTag ImpactCueTag;
 	TSet<TWeakObjectPtr<AActor>> Victims;
 };
+
+void UProject_JCombatHitValidationComponent::CancelActiveGroundStrikes()
+{
+	UWorld* World = GetWorld();
+	const auto Strikes = MoveTemp(ActiveGroundStrikes);
+	for (const TWeakPtr<FReleasedGroundStrike>& WeakStrike : Strikes)
+	{
+		if (TSharedPtr<FReleasedGroundStrike> Strike = WeakStrike.Pin())
+		{
+			if (World) { World->GetTimerManager().ClearTimer(Strike->PulseTimer); }
+			Strike->Next = MAX_int32;
+		}
+	}
+}
 
 void UProject_JCombatHitValidationComponent::CaptureGroundAim(const UProject_JAttackDefinition& Attack)
 {
@@ -81,6 +98,9 @@ void UProject_JCombatHitValidationComponent::ReleaseGroundStrike()
 	Strike->EquipmentRevision = AttackWeaponRevision;
 	Strike->Spatial = SpatialRevision;
 	Strike->Damage = ActiveAttackDefinition->DamageEffect.Get();
+	Strike->DamageSetByCallerTag = ActiveAttackDefinition->DamageSetByCallerTag;
+	Strike->DamageMagnitude = ActiveAttackDefinition->DamageMagnitude;
+	Strike->ImpactCueTag = ActiveAttackDefinition->ImpactCueTag;
 	float Interval = 0.f;
 	if (Spec.PathLengthCm > 0.f)
 	{
@@ -101,6 +121,8 @@ void UProject_JCombatHitValidationComponent::ReleaseGroundStrike()
 	}
 	if (Interval > 0.f)
 	{
+		ActiveGroundStrikes.RemoveAll([](const TWeakPtr<FReleasedGroundStrike>& Entry) { return !Entry.IsValid(); });
+		ActiveGroundStrikes.Add(Strike);
 		const auto Pulse = FTimerDelegate::CreateUObject(this, &ThisClass::AdvanceGroundStrike, Strike);
 		GetWorld()->GetTimerManager().SetTimer(Strike->PulseTimer, Pulse, Interval, true);
 	}
@@ -148,7 +170,8 @@ void UProject_JCombatHitValidationComponent::AdvanceGroundStrike(TSharedRef<FRel
 	Query.Origin.Z += 6.;
 	constexpr int32 VictimLimit = 16;
 	Query.MaxTargets = VictimLimit - Strike->Victims.Num();
-	ApplyAreaHits(Query, Extent, Strike->Damage.Get(), Strike->Victims, IsCurrent);
+	ApplyAreaHits(Query, Extent, Strike->Damage.Get(), Strike->Victims, IsCurrent,
+		Strike->DamageSetByCallerTag, Strike->DamageMagnitude, Strike->ImpactCueTag);
 	if (Strike->Next == Count || Strike->Victims.Num() >= VictimLimit || !IsCurrent())
 		World->GetTimerManager().ClearTimer(Strike->PulseTimer);
 }
@@ -181,7 +204,7 @@ void UProject_JCombatHitValidationComponent::ReleaseStrikePulse(uint8 Index)
 	Query.bTestBodyVolume = true;
 	TSet<TWeakObjectPtr<AActor>> Victims;
 	ApplyAreaHits(Query, FVector(Query.OuterRadius, Query.OuterRadius, Project_J::Combat::GetCircleHalfHeight(Query.OuterRadius)),
-		Attack->DamageEffect, Victims, IsCurrent);
+		Attack->DamageEffect, Victims, IsCurrent, Attack->DamageSetByCallerTag, Attack->DamageMagnitude, Attack->ImpactCueTag);
 }
 
 int32 Project_J::Combat::CollectAreaContacts(const UProject_JCombatHitValidationComponent& Hit, const FProject_JHitQuerySpec& Query,
@@ -220,7 +243,8 @@ int32 Project_J::Combat::CollectAreaContacts(const UProject_JCombatHitValidation
 }
 
 void UProject_JCombatHitValidationComponent::ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent,
-	TSubclassOf<UGameplayEffect> Damage, TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent)
+	TSubclassOf<UGameplayEffect> Damage, TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent,
+	FGameplayTag DamageSetByCallerTag, float DamageMagnitude, FGameplayTag ImpactCueTag)
 {
 	TArray<AActor*> Targets;
 	TArray<FVector> Contacts;
@@ -234,6 +258,6 @@ void UProject_JCombatHitValidationComponent::ApplyAreaHits(const FProject_JHitQu
 		Victims.Add(Target);
 		FHitResult Impact(Target, nullptr, Contact, FVector::UpVector);
 		Impact.TraceStart = Query.Origin;
-		ApplyHitEffect(Target, Damage, IsCurrent, &Impact);
+		ApplyHitEffect(Target, Damage, IsCurrent, &Impact, DamageSetByCallerTag, DamageMagnitude, ImpactCueTag);
 	}
 }

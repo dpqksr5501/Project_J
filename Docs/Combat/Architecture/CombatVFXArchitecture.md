@@ -5,22 +5,29 @@
 The server owns hit geometry and timing through `AttackDefinition`, montage notifies, and hit validation. The authoring recipe derives the crescent contact samples and the visible mesh from the same guide. At runtime saved contact data drives gameplay independently of Niagara simulation, culling and individual particle lifetimes.
 
 ```text
-AttackTag -> CombatPresentationSet -> AttackPresentationProfile -> Cue definition
-Montage presentation notify -> CombatPresentationComponent -> Niagara or world mesh burst
-Montage hit/release notify -> AttackDefinition contact data -> Server validation -> GameplayEffect
+AttackTag -> CombatPresentationSet (O(1) index >8) -> AttackPresentationProfile -> Cue definition (VFX + optional soft Sound)
+Montage presentation notify -> CombatPresentationComponent -> Niagara/world mesh burst + budgeted AudioBridge (48-voice cap)
+Montage hit/release notify -> AttackDefinition (SetByCaller/ImpactCue/Cost/Cooldown) -> Server validation -> GameplayEffect + ImpactCue
 ```
 
-`UProject_JCombatPresentationComponent` is non-ticking. Niagara components never replicate; the server sends only a compact active-attack/loop-cue recovery state plus unreliable cue events for responsive remote presentation. It guarantees cleanup when an attack changes, ends, is cancelled, or the owner is destroyed.
+`UProject_JCombatPresentationComponent` is non-ticking. Niagara components and audio components never replicate; the server sends only a compact active-attack/loop-cue recovery state plus unreliable cue events for responsive remote presentation. It guarantees visual and audio cleanup when an attack changes, ends, is cancelled, or the owner is destroyed. Under `-NullRHI` clients visual spawning is skipped while budgeted audio routing remains intact; dedicated servers skip both.
 
 ## Override order
 
-For one cue of one `AttackTag`, the resolved definition is selected in this order:
+For one cue of one `AttackTag`, the resolved definition is selected in this order (later entries override earlier ones for matching cue tags):
 
-1. `CombatStyleDefinition.CombatPresentationSet` (base style)
-2. `CharacterAdvancementDefinition.CombatPresentationOverrideSet` (optional advancement override)
+1. `CombatStyleDefinition.CombatPresentationSet` (base style; NPCs fall back to `BasePresentationSet`)
+2. Active `CharacterAdvancementDefinition.CombatPresentationOverrideSet` stack (`ActiveAdvancements` in acquisition order, supporting multi-tier additive advancements)
 3. `WeaponPresentationProfile.CosmeticPresentationOverrideSet` (optional explicit skin override)
 
-An override set changes only cues it contains. This permits Demon Greatsword and Angel Greatsword to reuse the same `Attack.Greatsword.*` damage/combo definitions while replacing their trail or impact presentation. A weapon skin should normally use its override only for intentional cosmetic replacement; it must not duplicate combat data.
+An override set changes only cues it contains. This permits Demon Greatsword and Angel Greatsword to reuse the same `Attack.Greatsword.*` damage/combo definitions while replacing their trail or impact presentation, and allows multi-tier advancements to layer only newly overridden cues without losing earlier tier combat styles. A weapon skin should normally use its override only for intentional cosmetic replacement; it must not duplicate combat data.
+
+## Skill audio, persistent auras, and data-driven extensibility
+
+- **Unified combat audio budget bridge**: `Project_JCore` exposes `IProject_JCombatAudioBudgetService` and `Project_J::Audio` (`RegisterBudgetService`, `ClassifyActorAudioGroup`, `PlayBudgetedAtLocation`, `PlayBudgetedAttached`, `StopBudgetedSound`), implemented per `UGameInstance` by `UProject_JAudioBudgetSubsystem`. `FProject_JCombatVFXCueDefinition` supports optional soft-referenced `Sound`, `SoundVolumeMultiplier`, `SoundPitchMultiplier`, and `SoundPitchVariance` (streamed client-only through `UProject_JVisualAssetSubsystem`). Editor validation accepts visual-only, sound-only, and visual+sound cues while rejecting dual-visual or empty cues. `UProject_JGameplayCue_BudgetedImpact` and `AProject_JHuntMonster` route through the same 48-voice budget and actor classification (`LocalPlayer`, `PartySFX`, `BossSFX`, `OtherPlayerSFX`).
+- **Generic locked ground aim**: Any class, skill, button, or chord whose resolved `AttackDefinition` or presentation cue uses `EProject_JCombatGroundPlacement::LockedCameraCenter` captures and locks its ground contact generically via `UProject_JSkillInputExecutionComponent` and `UProject_JCombatPresentationComponent::CaptureLockedAttackGrounds` without hardcoded attack or cue tags.
+- **Generalized persistent aura cue**: `AProject_JGameplayCue_PersistentAura` provides a data-driven persistent buff/aura GameplayCue supporting socket/offset/capsule-bottom anchoring, `ManualRelease` Niagara pooling (`ProjectJ.Combat.Presentation.Pool`), remote `User.OpacityScale`, scalability-safe opt-in restart, budgeted `StartSound`/`LoopSound` (with async cold-load resume), and client-only `SoftBuffEffect` streaming. `AProject_JSpellbladeBuffCue` inherits `AProject_JGameplayCue_PersistentAura` preserving legacy defaults for saved `.uasset` compatibility.
+- **Combo-node skills, weaponless styles, and shared damage/impact data**: `UProject_JAttackDefinition` supports optional `NodeCostEffect`, `NodeCooldownEffect`, `CooldownBlockedTags` (checked before buffering, enforced on authority, preserved without cancelling an active swing on mid-combo denial, and exposed to HUD quick-slots via `UProject_JGameplayAbility_Melee::EvaluateSkillInputState`), `DamageSetByCallerTag`/`DamageMagnitude`, and confirmed-hit `ImpactCueTag` (emitted across Melee, EffectContact, GroundStrike, StrikePulse, GroundAttack, and Pooled Projectiles). Styles with `bRequiresWeaponAnimation = false` can activate combo abilities without an equipped weapon. `UProject_JAttackSet`, `UProject_JComboDefinition`, and `UProject_JCombatPresentationSet` maintain self-validating O(1) lookup indices for collections with more than 8 entries, and `UProject_JCombatHitValidationComponent::CancelActiveGroundStrikes()` clears active ground-strike timers on `EndPlay`/`OnComponentDestroyed`.
 
 ## Authoring
 
@@ -38,7 +45,7 @@ Left or right Ctrl with LMB uses the equipped style's existing RMB sword combo a
 
 Spellblade air left click places Attack1 at the release-time aim point. Air right click places Area1 at the locked aim point, with a horizontal reach of 550 cm. A locally authoritative caster can sample the screen center at RMB input. For remote casters the server uses the bounded camera sample when available and the pawn viewpoint as a fallback. T places Area2 500 cm forward. F uses Hit1 at the kicking foot. G releases Attack2 from the authored actor-space offset (+110 cm forward, −4 cm vertical). Local +X points along the strike. Both damage stations use the same frozen frame.
 
-Focus, Mend and Haste share the persistent GAS cue `GameplayCue.Spellblade.BuffTrail`. It attaches the project-owned local-space `/Game/Effects/ProjectJ/Combat/Buffs/NS_SpellbladeBuffSlash` to the character for the duration of the active effects. Losing the last effect, dying or tearing down the cue retires it. Run `Scripts/Validation/Verify-DirectedSkillEffectsPIE.py` to verify the real input routes, ground placement and buff lifetime in MainWorld.
+Focus, Mend and Haste share the persistent GAS cue `GameplayCue.Spellblade.BuffTrail` (`AProject_JSpellbladeBuffCue`, inheriting `AProject_JGameplayCue_PersistentAura`). It attaches the project-owned local-space `/Game/Effects/ProjectJ/Combat/Buffs/NS_SpellbladeBuffSlash` to the character for the duration of the active effects. Losing the last effect, dying or tearing down the cue retires it. New classes and buffs can subclass `AProject_JGameplayCue_PersistentAura` directly with soft-referenced Niagara/audio assets without C++ changes. Run `Scripts/Validation/Verify-DirectedSkillEffectsPIE.py` to verify the real input routes, ground placement and buff lifetime in MainWorld.
 
 Use `bFinishTrailInPlace` for finite weapon trails that initialize position on spawn and finish existing particles on deactivation. The cue captures its stop policy on activation. Normal ends, combos and interruptions detach the source at its world transform before releasing it to Niagara. The physical ribbon keeps its 85 ms tail. Smoke overlaps the rim of the detached crescent and fades with that mesh. Niagara returns pooled components on completion. A new swing gets an independent trail. During active tracking only, a transform listener on the displayed character mesh cuts off sharp turns (55 degrees of accumulated turn above a 720 degrees/s allowance). A position step over 100 cm, presentation refresh or teardown immediately removes the tracked trail. A tail already detached finishes independently. These decisions stay local to the viewer.
 

@@ -99,7 +99,7 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 			if (!IsCurrent()) return;
 			if (!Part.IsNone()) Hit.BoneName = Part;
 			ServerHitActors.Add(Target); // Shared with the weapon trace and rewind, before GAS callbacks.
-			ApplyHitEffect(Target, Attack->DamageEffect, IsCurrent, &Hit);
+			ApplyHitEffect(Target, Attack->DamageEffect, IsCurrent, &Hit, Attack->DamageSetByCallerTag, Attack->DamageMagnitude, Attack->ImpactCueTag);
 			break;
 		}
 	}

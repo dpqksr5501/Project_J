@@ -93,7 +93,10 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 	float MaxLifeSeconds,
 	int32 MaxPierces,
 	float GravityScale,
-	TSubclassOf<UGameplayEffect> DamageEffect)
+	TSubclassOf<UGameplayEffect> DamageEffect,
+	FGameplayTag DamageSetByCallerTag,
+	float DamageMagnitude,
+	FGameplayTag ImpactCueTag)
 {
 	if (!IsValid(Instigator) || !Instigator->HasAuthority() || !DamageEffect)
 	{
@@ -103,7 +106,7 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 	TSubclassOf<UGameplayEffect> EffectClass = DamageEffect;
 	const uint64 Id = SpawnProjectile(
 		Instigator, Origin, Velocity, CollisionRadius, MaxLifeSeconds, MaxPierces, GravityScale,
-		FProjectJOnProjectileHit::CreateLambda([WeakInstigator, EffectClass](uint64, AActor* HitActor, const FHitResult& Hit)
+		FProjectJOnProjectileHit::CreateLambda([WeakInstigator, EffectClass, DamageSetByCallerTag, DamageMagnitude, ImpactCueTag](uint64, AActor* HitActor, const FHitResult& Hit)
 		{
 			AActor* Source = WeakInstigator.Get();
 			if (!IsValid(Source) || !Source->HasAuthority() || !IsValid(HitActor) || !EffectClass)
@@ -134,7 +137,22 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 			const FGameplayEffectSpecHandle Spec = SourceASC->MakeOutgoingSpec(EffectClass, PartLevel, Ctx);
 			if (Spec.IsValid())
 			{
+				if (DamageSetByCallerTag.IsValid() && FMath::IsFinite(DamageMagnitude))
+				{
+					Spec.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude);
+				}
 				SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
+				if (ImpactCueTag.IsValid() && IsValid(SourceASC) && IsValid(HitActor))
+				{
+					FGameplayCueParameters CueParams;
+					CueParams.Location = !Hit.ImpactPoint.ContainsNaN() && !Hit.ImpactPoint.IsZero()
+						? FVector(Hit.ImpactPoint) : HitActor->GetActorLocation();
+					CueParams.Normal = !Hit.ImpactNormal.ContainsNaN() && !Hit.ImpactNormal.IsNearlyZero()
+						? FVector(Hit.ImpactNormal) : FVector::UpVector;
+					CueParams.Instigator = Source;
+					CueParams.EffectCauser = Source;
+					SourceASC->ExecuteGameplayCue(ImpactCueTag, CueParams);
+				}
 			}
 		}));
 	return static_cast<int64>(Id);

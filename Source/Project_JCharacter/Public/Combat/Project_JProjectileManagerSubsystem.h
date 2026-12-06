@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "CollisionQueryParams.h"
 #include "Combat/Project_JCombatQueryTypes.h"
+#include "GameplayTagContainer.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "WorldCollision.h"
 #include "Project_JProjectileManagerSubsystem.generated.h"
@@ -70,7 +71,10 @@ public:
 		float MaxLifeSeconds,
 		int32 MaxPierces,
 		float GravityScale,
-		TSubclassOf<UGameplayEffect> DamageEffect);
+		TSubclassOf<UGameplayEffect> DamageEffect,
+		FGameplayTag DamageSetByCallerTag = FGameplayTag(),
+		float DamageMagnitude = 0.0f,
+		FGameplayTag ImpactCueTag = FGameplayTag());
 
 	bool CancelProjectile(uint64 ProjectileId);
 	int32 GetActiveProjectileCount() const { return ActiveProjectiles.Num(); }

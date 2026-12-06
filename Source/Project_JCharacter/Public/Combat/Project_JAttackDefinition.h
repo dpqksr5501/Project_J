@@ -174,6 +174,30 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage")
 	TSubclassOf<UGameplayEffect> DamageEffect;
 
+	/** Optional SetByCaller tag (e.g. Data.Damage) allowing many skills to share one damage GE. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage")
+	FGameplayTag DamageSetByCallerTag;
+
+	/** Magnitude injected into DamageEffect when DamageSetByCallerTag is valid. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage", meta = (EditCondition = "DamageSetByCallerTag.IsValid()", EditConditionHides))
+	float DamageMagnitude = 0.0f;
+
+	/** Optional GameplayCue (e.g. UProject_JGameplayCue_BudgetedImpact) fired on confirmed server hit for per-skill/element impact VFX & budgeted SFX. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Damage|Feedback", meta = (Categories = "GameplayCue"))
+	FGameplayTag ImpactCueTag;
+
+	/** Optional per-node resource cost (e.g. Mana/Stamina) checked before starting and applied on authority commit. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution|Cost & Cooldown")
+	TSubclassOf<UGameplayEffect> NodeCostEffect;
+
+	/** Optional per-node cooldown GE applied on authority commit (grants CooldownBlockedTags). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution|Cost & Cooldown")
+	TSubclassOf<UGameplayEffect> NodeCooldownEffect;
+
+	/** If the owner currently has any of these tags, this skill node cannot start or be transitioned into. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution|Cost & Cooldown")
+	FGameplayTagContainer CooldownBlockedTags;
+
 	/** Applied to the casting avatar by the server when this node's montage completes normally. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution")
 	TSubclassOf<UGameplayEffect> SelfEffectOnCompletion;
@@ -201,7 +225,14 @@ public:
 
 	const UProject_JAttackDefinition* FindAttack(FGameplayTag AttackTag) const;
 
+	virtual void PostLoad() override;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
 #endif
+
+private:
+	void RebuildAttackIndex() const;
+	mutable TMap<FGameplayTag, int32> AttackIndexByTag;
+	mutable int32 CachedAttackCount = INDEX_NONE;
 };

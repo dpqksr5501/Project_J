@@ -21,6 +21,7 @@
 #include "AbilitySystemGlobals.h"
 #include "Combat/Project_JServerSideRewindComponent.h"
 #include "Combat/Project_JAttackDefinition.h"
+#include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JMeleeSweep.h"
 #include "GameplayEffect.h"
 #include "Project_JAbilitySystemComponent.h"
@@ -183,7 +184,9 @@ void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag 
 	const UWorld* World = GetWorld();
 	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
 	ActiveAttackStartTimestamp = GameState ? GameState->GetServerWorldTimeSeconds() : (World ? World->GetTimeSeconds() : 0.0f);
-	bRequiresWeapon = Cast<AProject_JPlayerCharacter>(GetOwner()) != nullptr;
+	const auto* PlayerOwner = Cast<AProject_JPlayerCharacter>(GetOwner());
+	const auto* Style = PlayerOwner ? PlayerOwner->GetCombatStyleDefinition() : nullptr;
+	bRequiresWeapon = PlayerOwner != nullptr && (!Style || Style->bRequiresWeaponAnimation);
 	AttackEquipment = GetOwner() ? GetOwner()->FindComponentByClass<UProject_JEquipmentRuntimeComponent>() : nullptr;
 	AttackWeaponRevision = AttackEquipment.IsValid() ? AttackEquipment->GetWeaponRevision() : 0;
 	ActivePredictionKey = PredictionKey;
@@ -340,6 +343,7 @@ void UProject_JCombatHitValidationComponent::RestoreAttackPose()
 
 void UProject_JCombatHitValidationComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	CancelActiveGroundStrikes();
 	ResetSweepHistory();
 	AuthoritativeSweepHistory.Reset();
 	EndAttack();
@@ -348,6 +352,7 @@ void UProject_JCombatHitValidationComponent::EndPlay(const EEndPlayReason::Type 
 
 void UProject_JCombatHitValidationComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
 {
+	CancelActiveGroundStrikes();
 	ResetSweepHistory();
 	AuthoritativeSweepHistory.Reset();
 	EndAttack();
@@ -1218,11 +1223,15 @@ bool UProject_JCombatHitValidationComponent::IsTargetObstructedFromLocation(cons
 
 bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit)
 {
-	return ApplyHitEffect(HitActor, ActiveAttackDefinition ? ActiveAttackDefinition->DamageEffect : nullptr, IsCurrent, PhysicalHit);
+	return ApplyHitEffect(HitActor, ActiveAttackDefinition ? ActiveAttackDefinition->DamageEffect : nullptr, IsCurrent, PhysicalHit,
+		ActiveAttackDefinition ? ActiveAttackDefinition->DamageSetByCallerTag : FGameplayTag(),
+		ActiveAttackDefinition ? ActiveAttackDefinition->DamageMagnitude : 0.0f,
+		ActiveAttackDefinition ? ActiveAttackDefinition->ImpactCueTag : FGameplayTag());
 }
 
 bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TSubclassOf<UGameplayEffect> DamageEffect,
-	TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit)
+	TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit, FGameplayTag DamageSetByCallerTag, float DamageMagnitude,
+	FGameplayTag ImpactCueTag)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ApplyEffect);
 	if (!IsCurrent()) return false;
@@ -1246,8 +1255,23 @@ bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TS
 	const FGameplayEffectSpecHandle SpecHandle = OwnerASC->MakeOutgoingSpec(DamageEffect, 1.0f, EffectContext);
 	if (SpecHandle.IsValid() && IsCurrent())
 	{
+		if (DamageSetByCallerTag.IsValid() && FMath::IsFinite(DamageMagnitude))
+		{
+			SpecHandle.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude);
+		}
 		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ApplySpec);
 		OwnerASC->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), TargetASC.Get());
+		if (ImpactCueTag.IsValid() && IsCurrent() && IsValid(OwnerASC.Get()) && IsValid(HitActor))
+		{
+			FGameplayCueParameters CueParams;
+			CueParams.Location = (PhysicalHit && !PhysicalHit->ImpactPoint.ContainsNaN() && !PhysicalHit->ImpactPoint.IsZero())
+				? FVector(PhysicalHit->ImpactPoint) : HitActor->GetActorLocation();
+			CueParams.Normal = (PhysicalHit && !PhysicalHit->ImpactNormal.ContainsNaN() && !PhysicalHit->ImpactNormal.IsNearlyZero())
+				? FVector(PhysicalHit->ImpactNormal) : FVector::UpVector;
+			CueParams.Instigator = GetOwner();
+			CueParams.EffectCauser = GetOwner();
+			OwnerASC->ExecuteGameplayCue(ImpactCueTag, CueParams);
+		}
 		return true;
 	}
 	return false;
