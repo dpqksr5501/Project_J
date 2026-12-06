@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Animation/Project_JHandGripProfile.h"
 #include "Equipment/Project_JWeaponMotionTypes.h"
 #include "GameplayTagContainer.h"
 #include "Project_JWeaponPresentationComponent.generated.h"
@@ -88,6 +89,10 @@ struct PROJECT_JCHARACTER_API FProject_JWeaponGripTargets
 	/** Recovery owns its alpha envelope and frozen target; montage curves cannot reopen the attachment loop. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Weapon Motion")
 	bool bContactRecovery = false;
+
+	/** Optional per-window reachability override authored via Two-Hand Grip IK notify. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Weapon Motion")
+	EProject_JOffHandReachMode SecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 
 	/** Pre-contact pose anchor for a direct body's same-frame graph solve. */
 	UPROPERTY(Transient)
@@ -224,7 +229,8 @@ public:
 	bool IsTwoHandGripActive() const { return !TwoHandGripRequests.IsEmpty(); }
 
 	/** Per-playback identity prevents a late/duplicate end from removing another attack's grip window. */
-	void BeginTwoHandGripNotify(int32 NotifyInstanceID, float SecondaryIKAlpha, float PrimaryIKAlpha, bool bOverridePrimaryIK);
+	void BeginTwoHandGripNotify(int32 NotifyInstanceID, float SecondaryIKAlpha, float PrimaryIKAlpha, bool bOverridePrimaryIK,
+		EProject_JOffHandReachMode ReachModeOverride = EProject_JOffHandReachMode::UseProfileDefault);
 	void EndTwoHandGripNotify(int32 NotifyInstanceID);
 
 	/** Master ABPs read this once per animation update and feed the transforms to their generic hand IK nodes. */
@@ -378,6 +384,7 @@ private:
 		float SecondaryAlpha = 1.0f;
 		float PrimaryAlpha = 1.0f;
 		bool bOverridePrimary = false;
+		EProject_JOffHandReachMode ReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 	};
 	/** Latest surviving window wins; endings remove only their own request. No state is stored on shared notify assets. */
 	TArray<FTwoHandGripRequest, TInlineAllocator<4>> TwoHandGripRequests;

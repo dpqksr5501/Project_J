@@ -18,6 +18,8 @@ struct FProject_JRetargetAnimInstanceProxy : FAnimInstanceProxy
 		bool bUsePrimaryHandSpace = false;
 		bool bUseAuthoredCarryRotation = false;
 		bool bLimitCarryReach = false;
+		FProject_JOffHandReachabilitySettings OffHandReachability;
+		EProject_JOffHandReachMode SecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 	};
 	FHandContactUpdate HandContacts;
 

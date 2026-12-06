@@ -12,7 +12,9 @@
 #include "Engine/SkeletalMesh.h"
 
 #if WITH_EDITOR
+#include "Animation/Project_JAnimNotify_ReleaseAttack.h"
 #include "Movement/Project_JMontageLocomotionHandoff.h"
+#include "Movement/Project_JMontageVerticalMotion.h"
 #include "Validation/Project_JDataValidation.h"
 #endif
 
@@ -251,6 +253,21 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 		{
 			Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "EarlyRecovery",
 				"Locomotion recovery must follow the melee hit and combat presentation windows."));
+		}
+	}
+	if (Montage && UProject_JAnimNotify_ReleaseAttack::HasRelease(*Montage))
+	{
+		if (!bMontageDriven || bLockLocomotionDuringAction || bUseFlyingMovementModeForRootMotion
+			|| MovementPolicy == EProject_JAttackMovementPolicy::RootMotionWarped
+			|| Montage->FindMetaDataByClass<UProject_JMontageVerticalMotion>()
+			|| Montage->FindMetaDataByClass<UProject_JMontageAirLift>())
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "InvalidVisualRecoveryPolicy",
+				"Visual recovery requires a grounded, montage-driven attack that can release locomotion."));
+		}
+		if (const FString Failure = UProject_JAnimNotify_ReleaseAttack::GetValidationFailure(*Montage); !Failure.IsEmpty())
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, FText::FromString(Failure));
 		}
 	}
 	if (bOverrideGripIK && (!FMath::IsFinite(PrimaryGripIKAlpha) || PrimaryGripIKAlpha < 0.0f || PrimaryGripIKAlpha > 1.0f ||

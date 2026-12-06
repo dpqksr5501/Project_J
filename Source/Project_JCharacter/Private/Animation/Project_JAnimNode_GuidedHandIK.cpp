@@ -1,4 +1,5 @@
 #include "Animation/Project_JAnimNode_GuidedHandIK.h"
+#include "Animation/Project_JBiomechanicalRecovery.h"
 #include "Animation/Project_JGuidedArmSolver.h"
 #include "Animation/Project_JGuidedHandIKTrace.h"
 #include "Animation/AnimInstanceProxy.h"
@@ -22,18 +23,30 @@ void FProject_JAnimNode_GuidedHandIK::ResetDynamics(ETeleportType)
 	BendState.Reset();
 	LastActiveUpdate.Reset();
 	PendingGuideDeltaTime = 0.0;
+	OffHandReachGateAlpha = 1.0f;
+	OffHandReattachTimer = 0.0f;
+	bOffHandDetached = false;
+	bOffHandReachInit = false;
 }
 
 void FProject_JAnimNode_GuidedHandIK::UpdateInternal(const FAnimationUpdateContext& Context)
 {
 	FAnimNode_SkeletalControlBase::UpdateInternal(Context);
 	InputPoseContact = {};
-	if (ArmDefinitionSource != EProject_JGuidedArmDefinitionSource::NodeSettings && !bUseBoneSpaceEffector)
+	ActiveReachMode = EProject_JOffHandReachMode::UseProfileDefault;
+	if (ArmDefinitionSource != EProject_JGuidedArmDefinitionSource::NodeSettings)
 	{
 		if (ContactProxy && Context.AnimInstanceProxy == ContactProxy)
 		{
-			const int32 Side = ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::PrimaryBodyProfile ? 0 : 1;
-			InputPoseContact = ContactProxy->HandContacts.PoseContacts[Side];
+			if (!bUseBoneSpaceEffector)
+			{
+				const int32 Side = ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::PrimaryBodyProfile ? 0 : 1;
+				InputPoseContact = ContactProxy->HandContacts.PoseContacts[Side];
+			}
+			if (ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::SecondaryBodyProfile)
+			{
+				ActiveReachMode = ContactProxy->HandContacts.SecondaryReachMode;
+			}
 		}
 	}
 	const FGraphTraversalCounter& Counter = Context.AnimInstanceProxy->GetUpdateCounter();
@@ -64,6 +77,7 @@ void FProject_JAnimNode_GuidedHandIK::PreUpdate(const UAnimInstance* InAnimInsta
 			const bool bPrimary = ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::PrimaryBodyProfile;
 			ProfileArmSnapshot = bPrimary ? Calibration.PrimaryArm : Calibration.SecondaryArm;
 			ProfileStabilitySnapshot = bPrimary ? Calibration.PrimaryBendStability : Calibration.SecondaryBendStability;
+			ProfileReachabilitySnapshot = Calibration.OffHandReachability;
 			const Project_J::Animation::FResolvedHandContact Contact = Retarget->GetBodyHandContact(bPrimary, Calibration);
 			ProfileArmSnapshot.Hand = Contact.Hand;
 			bProfileArmValid = Contact.IsValid() && !Contact.Hand.IsNone() && ProfileStabilitySnapshot.IsValid();
@@ -125,6 +139,19 @@ void FProject_JAnimNode_GuidedHandIK::InitializeBoneReferences(const FBoneContai
 	CachedArmSource = ArmDefinitionSource;
 	Project_J::Animation::ResolveGuidedArmChain(RequiredBones, CachedArmNames.Hand,
 		CachedArmNames.Elbow, CachedArmNames.Shoulder, Chain);
+	auto ResolveOpt = [&RequiredBones](const TCHAR* Name)
+	{
+		FBoneReference Ref(Name);
+		Ref.Initialize(RequiredBones);
+		return Ref.IsValidToEvaluate(RequiredBones) ? Ref.GetCompactPoseIndex(RequiredBones) : FCompactPoseBoneIndex(INDEX_NONE);
+	};
+	ClavicleBoneIndex = Chain.IsValid() ? RequiredBones.GetParentBoneIndex(Chain.Upper) : FCompactPoseBoneIndex(INDEX_NONE);
+	PelvisBoneIndex = ResolveOpt(TEXT("pelvis"));
+	SpineTopBoneIndex = ResolveOpt(TEXT("spine_03"));
+	if (SpineTopBoneIndex == INDEX_NONE) { SpineTopBoneIndex = ResolveOpt(TEXT("spine_02")); }
+	OtherShoulderIndex = ResolveOpt(TEXT("upperarm_r"));
+	if (OtherShoulderIndex == Chain.Upper) { OtherShoulderIndex = ResolveOpt(TEXT("upperarm_l")); }
+	if (ClavicleBoneIndex == SpineTopBoneIndex || ClavicleBoneIndex == PelvisBoneIndex) { ClavicleBoneIndex = FCompactPoseBoneIndex(INDEX_NONE); }
 	CachedEffectorSpaceBoneName = TargetSpaceBone();
 	bCachedUseBoneSpaceEffector = UsesBoneSpaceEffector();
 	EffectorSpaceIndex = FCompactPoseBoneIndex(INDEX_NONE);
@@ -176,9 +203,84 @@ void FProject_JAnimNode_GuidedHandIK::EvaluateSkeletalControl_AnyThread(FCompone
 {
 	FTransform Target;
 	if (!ResolveComponentSpaceEffector(Output, Target)) { ResetDynamics(ETeleportType::ResetPhysics); return; }
-	const FTransform& UpperArm = Output.Pose.GetComponentSpaceTransform(Chain.Upper);
-	const FTransform& Forearm = Output.Pose.GetComponentSpaceTransform(Chain.Forearm);
-	const FTransform& Hand = Output.Pose.GetComponentSpaceTransform(Chain.Hand);
+	FTransform UpperArm = Output.Pose.GetComponentSpaceTransform(Chain.Upper);
+	FTransform Forearm = Output.Pose.GetComponentSpaceTransform(Chain.Forearm);
+	FTransform Hand = Output.Pose.GetComponentSpaceTransform(Chain.Hand);
+	const FTransform OrigUpperArm = UpperArm;
+	const FTransform OrigForearm = Forearm;
+	const FTransform OrigHand = Hand;
+
+	// For secondary (off-hand) body profile, run shared anatomical reachability + behind-head/torso occlusion + hysteresis + clavicle protraction!
+	float ReachGateAlpha = 1.0f;
+	Project_J::Animation::BioRecovery::FTorsoFrame TorsoFrame;
+	bool bApplyClavicleProtraction = false;
+	FTransform SolvedClavicle = FTransform::Identity;
+	if (ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::SecondaryBodyProfile)
+	{
+		const double MaxArmLen = FVector::Distance(UpperArm.GetLocation(), Forearm.GetLocation())
+			+ FVector::Distance(Forearm.GetLocation(), Hand.GetLocation());
+		double ShoulderWidth = 34.0;
+		if (PelvisBoneIndex != INDEX_NONE && SpineTopBoneIndex != INDEX_NONE && OtherShoulderIndex != INDEX_NONE)
+		{
+			const FVector PelvisP = Output.Pose.GetComponentSpaceTransform(PelvisBoneIndex).GetLocation();
+			const FVector SpineTopP = Output.Pose.GetComponentSpaceTransform(SpineTopBoneIndex).GetLocation();
+			const FVector OtherShP = Output.Pose.GetComponentSpaceTransform(OtherShoulderIndex).GetLocation();
+			ShoulderWidth = FVector::Distance(UpperArm.GetLocation(), OtherShP);
+			TorsoFrame = Project_J::Animation::BioRecovery::BuildTorsoFrame(
+				PelvisP, SpineTopP, UpperArm.GetLocation(), OtherShP, FVector(0.0, 1.0, 0.0));
+		}
+
+		Project_J::Animation::BioRecovery::FOffHandReachabilityState ReachState;
+		ReachState.SmoothedGateAlpha = OffHandReachGateAlpha;
+		ReachState.ReattachConfirmTimer = OffHandReattachTimer;
+		ReachState.bDetached = bOffHandDetached;
+		ReachState.bInitialized = bOffHandReachInit;
+
+		const auto ReachResult = Project_J::Animation::BioRecovery::EvaluateOffHandReachability(
+			UpperArm.GetLocation(), Target.GetLocation(), MaxArmLen, TorsoFrame, ShoulderWidth, false,
+			ProfileReachabilitySnapshot, ActiveReachMode, static_cast<float>(PendingGuideDeltaTime), ReachState);
+
+		OffHandReachGateAlpha = ReachState.SmoothedGateAlpha;
+		OffHandReattachTimer = ReachState.ReattachConfirmTimer;
+		bOffHandDetached = ReachState.bDetached;
+		bOffHandReachInit = ReachState.bInitialized;
+		ReachGateAlpha = ReachResult.GateAlpha;
+
+		if (ReachGateAlpha <= UE_SMALL_NUMBER)
+		{
+			PendingGuideDeltaTime = 0.0;
+			BendState.Reset();
+			return;
+		}
+
+		// Subtle organic clavicle protraction (80%..94% reach) before detaching, mimicking human shoulder follow!
+		if (ReachResult.ClavicleProtractAlpha > UE_SMALL_NUMBER && ClavicleBoneIndex != INDEX_NONE
+			&& TorsoFrame.bValid && ProfileReachabilitySnapshot.MaxClavicleProtractDeg > UE_SMALL_NUMBER)
+		{
+			const FTransform OrigClav = Output.Pose.GetComponentSpaceTransform(ClavicleBoneIndex);
+			const double ProtractRad = FMath::DegreesToRadians(
+				static_cast<double>(ProfileReachabilitySnapshot.MaxClavicleProtractDeg * ReachResult.ClavicleProtractAlpha));
+			// Rotate left clavicle forward-inward around chest Up axis (positive rotation moves left shoulder toward +Forward)
+			const FVector ClavAxis = FVector::CrossProduct((UpperArm.GetLocation() - OrigClav.GetLocation()).GetSafeNormal(), TorsoFrame.Forward).GetSafeNormal();
+			if (!ClavAxis.IsNearlyZero())
+			{
+				const FQuat DeltaRot(ClavAxis, ProtractRad);
+				const FVector ClavPivot = OrigClav.GetLocation();
+				SolvedClavicle = OrigClav;
+				SolvedClavicle.SetRotation((DeltaRot * OrigClav.GetRotation()).GetNormalized());
+				auto ShiftChild = [&](FTransform& T)
+				{
+					T.SetLocation(ClavPivot + DeltaRot.RotateVector(T.GetLocation() - ClavPivot));
+					T.SetRotation((DeltaRot * T.GetRotation()).GetNormalized());
+				};
+				ShiftChild(UpperArm);
+				ShiftChild(Forearm);
+				ShiftChild(Hand);
+				bApplyClavicleProtraction = true;
+			}
+		}
+	}
+
 	FTransform SolvedUpperArm, SolvedForearm, SolvedHand;
 	Project_J::Animation::FGuidedArmBendSettings Settings;
 	Settings.HoldBendRatio = HoldBendRatio;
@@ -202,8 +304,12 @@ void FProject_JAnimNode_GuidedHandIK::EvaluateSkeletalControl_AnyThread(FCompone
 	Project_J::Animation::FGuidedArmSolveDiagnostics TraceDiagnostics;
 	if (ShouldCaptureGuidedIKTrace(TraceState)) { Diagnostics = &TraceDiagnostics; }
 #endif
+	// Use torso-anchored outward-downward elbow pole fallback when torso frame is available (prevents elbow flip!)
+	const FVector FallbackBendDir = (ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::SecondaryBodyProfile && TorsoFrame.bValid)
+		? Project_J::Animation::BioRecovery::ComputeAnatomicalElbowPole(UpperArm.GetLocation(), Forearm.GetLocation(), Target.GetLocation(), TorsoFrame, false)
+		: UpperArm.GetRotation().RotateVector(PoleAxis);
 	const bool bSolved = Project_J::Animation::SolveGuidedArm(UpperArm, Forearm, Hand, Target,
-		UpperArm.GetRotation().RotateVector(PoleAxis), bUseExplicitElbowGuide ? &ElbowGuideLocation : nullptr,
+		FallbackBendDir, bUseExplicitElbowGuide ? &ElbowGuideLocation : nullptr,
 		bMatchWristRotation, SolvedUpperArm, SolvedForearm, SolvedHand, Diagnostics,
 		bStabilize ? &BendState : nullptr, &Settings, PendingGuideDeltaTime);
 	// Updates skipped by URO accumulate elapsed time once; repeated evaluations
@@ -212,20 +318,37 @@ void FProject_JAnimNode_GuidedHandIK::EvaluateSkeletalControl_AnyThread(FCompone
 #if !UE_BUILD_SHIPPING
 	if (!bSolved && ShouldCaptureGuidedIKTrace(TraceState))
 	{
-		const FTransform Input[] = { UpperArm, Forearm, Hand };
+		const FTransform Input[] = { OrigUpperArm, OrigForearm, OrigHand };
 		LogGuidedIKTrace(*TraceState, Output, Input, Input, Target, Alpha, ActualAlpha, TEXT("SolveFailed"));
 	}
 #endif
 	if (!bSolved) { BendState.Reset(); return; }
 
+	// Blend solved arm cleanly by ReachGateAlpha so detaching/re-attaching is C1-smooth (never pops!)
+	if (ReachGateAlpha < 1.0f - UE_SMALL_NUMBER)
+	{
+		SolvedUpperArm.Blend(OrigUpperArm, SolvedUpperArm, ReachGateAlpha);
+		SolvedForearm.Blend(OrigForearm, SolvedForearm, ReachGateAlpha);
+		SolvedHand.Blend(OrigHand, SolvedHand, ReachGateAlpha);
+	}
+
+	if (bApplyClavicleProtraction)
+	{
+		OutBoneTransforms.Emplace(ClavicleBoneIndex, SolvedClavicle);
+	}
+
 	// SkeletalControlBase applies the graph's Alpha exactly once and bypasses
 	// the solve at zero. The guide is reset on bypass, reinit, gaps and teleports.
-	const FTransform Input[] = { UpperArm, Forearm, Hand };
+	const FTransform Input[] = { OrigUpperArm, OrigForearm, OrigHand };
 	const FTransform Solved[] = { SolvedUpperArm, SolvedForearm, SolvedHand };
 	if (!Project_J::Animation::AppendGuidedArmTransforms(Chain, Output.Pose, Input, Solved, OutBoneTransforms))
 	{
 		BendState.Reset();
 		return;
+	}
+	if (bApplyClavicleProtraction)
+	{
+		OutBoneTransforms.Sort([](const FBoneTransform& A, const FBoneTransform& B) { return A.BoneIndex < B.BoneIndex; });
 	}
 #if !UE_BUILD_SHIPPING
 	if (ShouldCaptureGuidedIKTrace(TraceState))

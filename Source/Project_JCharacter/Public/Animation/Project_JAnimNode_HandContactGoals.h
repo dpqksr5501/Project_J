@@ -42,5 +42,19 @@ private:
 	bool bLimitSecondaryCarryReach = false;
 	FVector SecondaryPalmInHand = FVector::ZeroVector;
 	bool bBonesValid = false;
+	// Data-driven off-hand anatomical reachability & hysteresis state (zero heap allocations)
+	FProject_JOffHandReachabilitySettings OffHandReachSettings;
+	EProject_JOffHandReachMode OffHandReachMode = EProject_JOffHandReachMode::UseProfileDefault;
+	FCompactPoseBoneIndex SecondaryUpperIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex SecondaryForearmIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex PrimaryUpperIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex PelvisIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex SpineTopIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FVector RefForwardAxis = FVector(0.0, 1.0, 0.0);
+	float PendingDeltaTime = 0.0f;
+	float OffHandReachGateAlpha = 1.0f;
+	float OffHandReattachTimer = 0.0f;
+	bool bOffHandDetached = false;
+	bool bOffHandReachInit = false;
 	FName ReferenceName(int32 Side) const;
 };

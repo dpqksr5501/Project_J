@@ -243,10 +243,11 @@ def main():
         cases.update(json.loads(Path(capture).read_text(encoding="utf-8-sig"))["cases"])
     inventory = json.loads(Path(config["inventory"]).read_text(encoding="utf-8-sig"))
     mesh = u.load_asset(config["mesh"])
+    montage_prefix = config.get("montage_prefix", "AM_Spellblade_Longblade_")
     rows, results = {}, {}
     for role in config["roles"]:
         try:
-            rows[role] = author(mesh,inventory["AM_Spellblade_Longblade_"+role],cases[role+"-idle"],
+            rows[role] = author(mesh,inventory[montage_prefix+role],cases[role+"-idle"],
                                config.get("fit_transfer",False),config.get("clearance_arc",False),
                                config.get("max_knee_extension_deg_s",0.0),config.get("bent_transfer",False))
             results[role] = rows[role][-1]

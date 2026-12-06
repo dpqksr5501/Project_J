@@ -14,7 +14,7 @@ void UProject_JAnimNotifyState_TwoHandIK::NotifyBegin(USkeletalMeshComponent* Me
 	{
 		if (UProject_JWeaponPresentationComponent* Presentation = Owner->FindComponentByClass<UProject_JWeaponPresentationComponent>())
 		{
-			Presentation->BeginTwoHandGripNotify(EventReference.GetNotifyInstanceID(), SecondaryIKAlpha, PrimaryIKAlpha, bOverridePrimaryIK);
+			Presentation->BeginTwoHandGripNotify(EventReference.GetNotifyInstanceID(), SecondaryIKAlpha, PrimaryIKAlpha, bOverridePrimaryIK, ReachabilityOverride);
 		}
 	}
 }

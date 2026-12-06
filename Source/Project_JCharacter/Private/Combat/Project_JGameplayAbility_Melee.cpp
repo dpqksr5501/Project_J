@@ -587,6 +587,18 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	}
 }
 
+void UProject_JGameplayAbility_Melee::ReleaseAttackForVisualRecovery(const USkeletalMeshComponent& Mesh,
+	const UAnimMontage& Montage, int32 InstanceID)
+{
+	const auto* ActorInfo = GetCurrentActorInfo();
+	const auto* Anim = ActorInfo ? ActorInfo->GetAnimInstance() : nullptr;
+	if (IsActive() && !bEndingAttack && ActiveAttackDefinition && ActiveComboMontage == &Montage && Anim
+		&& Mesh.GetAnimInstance() == Anim && InstanceID != INDEX_NONE && InstanceID == ActiveComboMontageInstanceID)
+	{
+		CompleteAttack(true);
+	}
+}
+
 bool UProject_JGameplayAbility_Melee::CanDispatchAttackNotify(const USkeletalMeshComponent& Mesh,
 	const FAnimNotifyEventReference& EventReference)
 {
@@ -669,6 +681,11 @@ void UProject_JGameplayAbility_Melee::ReconcileCombatConfiguration()
 
 void UProject_JGameplayAbility_Melee::OnMontageCompleted()
 {
+	CompleteAttack(false);
+}
+
+void UProject_JGameplayAbility_Melee::CompleteAttack(bool bKeepVisualRecovery)
+{
 	const auto* Completed = ActiveAttackDefinition.Get();
 	const auto* Avatar = GetAvatarActorFromActorInfo();
 	const bool bHasCompletionEffect = Completed && Completed->SelfEffectOnCompletion;
@@ -691,9 +708,17 @@ void UProject_JGameplayAbility_Melee::OnMontageCompleted()
 			if (!IsActive() || MontageTask != CompletedTask) { return; }
 		}
 	}
-	// A predicting client's completion must leave the server task alive to commit the effect.
-	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo,
-		!bHasCompletionEffect || (Avatar && Avatar->HasAuthority()), false);
+	if (bKeepVisualRecovery)
+	{
+		if (auto* ASC = GetAbilitySystemComponentFromActorInfo())
+		{
+			// The slot keeps playing. The montage task retains its normal stop behavior on every other exit.
+			ASC->ClearAnimatingAbility(this);
+		}
+	}
+	// The server reaches the release marker on its own timeline, including any completion effect.
+	const bool bReplicateEnd = (!bHasCompletionEffect && !bKeepVisualRecovery) || (Avatar && Avatar->HasAuthority());
+	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, bReplicateEnd, false);
 }
 
 void UProject_JGameplayAbility_Melee::OnMontageInterrupted()

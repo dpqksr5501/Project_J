@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/Project_JCharacterAnimInstance.h"
+#include "Animation/Project_JAnimNode_AttackRecovery.h"
 #include "Animation/Project_JPlayerLocomotionTypes.h"
 #include "Combat/Project_JCombatQueryTypes.h"
 #include "Animation/AnimExecutionContext.h"
@@ -12,6 +13,7 @@
 
 struct FProject_JPreparedAnimTrajectory;
 class UAnimSequence;
+class UProject_JCombatStyleDefinition;
 
 #if !UE_BUILD_SHIPPING
 /** GT-only diagnostic counters. Elapsed scope time can include waits; this is not worker CPU. */
@@ -66,6 +68,9 @@ public:
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Combat Animation")
  float GraphStationaryCastLegWeight = 0.f;
 
+ UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Combat Animation")
+ FProject_JAttackRecoveryFrame AttackRecoveryFrame;
+
  /** Distance-tiered Motion Matching LOD for remote players (LocalFullMM -> NearCompactMM -> MidBlendSpace -> FarSimple1D). */
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Player Locomotion|LOD")
  EProject_JRemoteLocomotionLOD RemoteLocomotionLOD = EProject_JRemoteLocomotionLOD::LocalFullMM;
@@ -75,11 +80,28 @@ public:
 
 private:
  void UpdateActionLocomotionHandoff(FProject_JAnimThreadSafeData& Data);
+ void UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data);
+ UFUNCTION()
+ void OnAttackRecoveryMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
+ TWeakObjectPtr<UAnimMontage> ObservedRecoveryAsset;
+ TWeakObjectPtr<UProject_JCombatStyleDefinition> ObservedRecoveryStyle;
+ TWeakObjectPtr<class UProject_JWeaponPresentationComponent> CachedRecoveryWeaponComp;
+ int32 ObservedRecoveryMontage = INDEX_NONE;
+ float RecoveryPoseStart = 0.f;
+ float PreviousRecoveryPosition = 0.f;
+ float RecoveryPhaseAge = 0.f;
+ float RecoveryStartActorYawDeg = 0.f;
+ bool bRecoveryStartYawCaptured = false;
+ bool bRecoveryCanMoveFeet = false;
+ bool bObservedAuthoredUpperReturn = false;
+ bool bObservedCastOnly = false;
  int32 HandoffMontageInstanceId = INDEX_NONE;
  bool bRecoveryHasHandedOffLegs = false;
  bool bCastHasHandedOffLegs = false;
 
 public:
+ /** Returns true while post-attack recovery owns presentation, with normalized phase [0..1] and authored-return flag. */
+ bool GetAttackRecoveryOwnership(float& OutPhase, bool& bOutAuthoredUpperReturn) const;
  /** Game-thread pose completion used by the visible animation budget. */
  uint64 GetLastLocomotionEvaluationFrame() const
  { check(IsInGameThread()); return LastLocomotionEvaluationFrame; }

@@ -27,6 +27,7 @@ public:
 	bool MatchesAttackMontageSource(const USkeletalMeshComponent* Mesh, const FAnimNotifyEventReference& EventReference) const;
 	/** Validate queued montage events when GAS owns a player melee attack. Other producers keep their own admission rules. */
 	static bool CanDispatchAttackNotify(const USkeletalMeshComponent& Mesh, const FAnimNotifyEventReference& EventReference);
+	void ReleaseAttackForVisualRecovery(const USkeletalMeshComponent& Mesh, const UAnimMontage& Montage, int32 InstanceID);
 	bool EndComboWindow(uint64 Token);
 	bool IsComboWindowCurrent(uint64 Token) const { return ComboWindows.Contains(Token); }
 	const class UProject_JCombatStyleDefinition* GetExecutingCombatStyle() const { return ActiveGameplayStyle; }
@@ -84,6 +85,7 @@ private:
 	friend class FProjectJComboBlendOutTest;
 	friend class FProjectJAuthoredSkillContinuationTest;
 	void UnbindComboInputEvents();
+	void CompleteAttack(bool bKeepVisualRecovery);
 	FGameplayTagContainer ComboInputTags;
 	TWeakObjectPtr<class UAbilitySystemComponent> ComboInputASC;
 	FDelegateHandle ComboInputHandle;

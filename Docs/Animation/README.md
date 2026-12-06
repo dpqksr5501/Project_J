@@ -25,6 +25,7 @@ UE 5.9의 원거리 비전투 주민은 배치 액터 또는 전용 클래스에
 | UAF 평가·ABP 폴백과 직업/라이더 에셋 점검 | [UAF 제작·에이전트 작업 순서](Authoring/UAF_Presentation_Authoring.md) |
 | Manny 공용 모션·Quinn·비표준 골격·추가 망토 뼈 | [스켈레톤 제작 기준](Authoring/HumanoidSkeletonRetargetingStandards.md) |
 | 몸체별 손 보정·소켓·무기 부착·양손 파지 | [무기 파지와 손 접촉](Authoring/Weapon_Hand_Contact_System.md) |
+| 공격·캐스팅 후 순수 런타임 생체역학 회복·다직업 무충돌 구조 | [공격·캐스팅 후 순수 런타임 회복](Architecture/Post_Attack_Biomechanical_Recovery.md) |
 | Spellblade 이름·장비 이주, 독립 무기 본·스킨과 보존 ID | [Spellblade 제작·이주 기록](Authoring/Spellblade_Migration_2026-11-01.md) |
 | 새 Spellblade 전투 모션, 몽타주, 상체 BS의 검토 경로와 원본 대응 | [Spellblade 전투 에셋 검토](Authoring/Spellblade_CombatKit.md) |
 | Spellblade와 Basic 대검의 실제 BP·스킬·입력, 대시 카메라와 복귀 상태 | [Spellblade 스킬 인계](Authoring/Spellblade_Skill_Handoff.md) |

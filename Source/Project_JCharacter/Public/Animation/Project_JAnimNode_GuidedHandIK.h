@@ -119,6 +119,17 @@ private:
 	Project_J::Animation::FGuidedArmBendState BendState;
 	FGraphTraversalCounter LastActiveUpdate;
 	double PendingGuideDeltaTime = 0.0;
+	// Data-driven off-hand anatomical reachability, hysteresis & clavicle protraction (SecondaryBodyProfile)
+	FProject_JOffHandReachabilitySettings ProfileReachabilitySnapshot;
+	EProject_JOffHandReachMode ActiveReachMode = EProject_JOffHandReachMode::UseProfileDefault;
+	FCompactPoseBoneIndex ClavicleBoneIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex OtherShoulderIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex PelvisBoneIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex SpineTopBoneIndex = FCompactPoseBoneIndex(INDEX_NONE);
+	float OffHandReachGateAlpha = 1.0f;
+	float OffHandReattachTimer = 0.0f;
+	bool bOffHandDetached = false;
+	bool bOffHandReachInit = false;
 #if !UE_BUILD_SHIPPING
 	TSharedPtr<FProject_JGuidedHandIKTraceState> TraceState;
 #endif

@@ -13,6 +13,8 @@
 #include "Animation/Project_JAnimNotifyState_CombatPresentationCue.h"
 #include "Animation/Project_JAnimNotifyState_ComboWindow.h"
 #include "Animation/Project_JAnimNotifyState_MeleeHit.h"
+#include "Animation/Project_JAnimNotify_ReleaseAttack.h"
+#include "Animation/Project_JAnimGraphNode_AttackRecovery.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JHandContact.h"
@@ -1067,10 +1069,299 @@ bool PolishSwingTrailsAndCastFacing(bool bApply)
 	}
 	return true;
 }
+
+bool PrepareGroundActionRecovery(const UProject_JCombatStyleDefinition& Style, bool bApply,
+	const TSet<FString>& Selection, bool bAllowTravelReturn)
+{
+	const auto* Catalog = Style.GetRuntimeAttackSet();
+	if (!Catalog) { return false; }
+
+	TArray<UAnimMontage*> StyleMontages;
+	TSet<const UAnimMontage*> Excluded;
+	for (const UProject_JAttackDefinition* Attack : Catalog->Attacks)
+	{
+		UAnimMontage* Montage = Attack ? Attack->Montage.Get() : nullptr;
+		if (!Montage) { continue; }
+		StyleMontages.AddUnique(Montage);
+		// A montage can back several definitions. Every consumer must allow the release.
+		if (!Attack->bMontageDriven || !Attack->DamageEffect || Attack->bLockLocomotionDuringAction
+			|| Attack->bUseFlyingMovementModeForRootMotion
+			|| Attack->MovementPolicy == EProject_JAttackMovementPolicy::RootMotionWarped
+			|| Attack->AttackTag.ToString().Contains(TEXT(".Air.")))
+		{
+			Excluded.Add(Montage);
+		}
+	}
+
+	TArray<TPair<UAnimMontage*, UProject_JMontageLocomotionHandoff*>> Pending;
+	TSet<FString> Found;
+	bool bValid = true;
+	for (UAnimMontage* Montage : StyleMontages)
+	{
+		const FString Path = Montage->GetPathName();
+		if (!Selection.IsEmpty() && !Selection.Contains(Path)) { continue; }
+		Found.Add(Path);
+		if (const auto* Existing = Montage->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>())
+		{
+			const FString Failure = Existing->GetValidationFailure(*Montage);
+			UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery existing %s %.3f %s"), *Path, Existing->RecoveryStart, *Failure);
+			bValid &= Failure.IsEmpty();
+			continue;
+		}
+		const bool bEligible = !Excluded.Contains(Montage) && Montage->IsValidSlot(TEXT("DefaultSlot"))
+			&& Montage->SlotAnimTracks.Num() == 1 && Montage->CompositeSections.Num() == 1
+			&& Montage->CompositeSections[0].NextSectionName.IsNone()
+			&& !Montage->FindMetaDataByClass<UProject_JMontageVerticalMotion>()
+			&& !Montage->FindMetaDataByClass<UProject_JMontageAirLift>();
+		if (!bEligible)
+		{
+			UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery keep current playback %s"), *Path);
+			bValid &= Selection.IsEmpty();
+			continue;
+		}
+
+		const float End = Montage->GetPlayLength();
+		float LastEvent = 0.f;
+		for (const auto& Event : Montage->Notifies)
+		{
+			// Opening the legs to locomotion can overlap a combo window. GAS still
+			// owns that window and can replace this montage with the next attack.
+			if (Cast<UProject_JAnimNotifyState_ComboWindow>(Event.NotifyStateClass)) { continue; }
+			LastEvent = FMath::Max(LastEvent, Event.GetEndTriggerTime());
+		}
+		constexpr float RootSampleStep = 1.f / 120.f;
+		constexpr float EventPadding = .015f;
+		constexpr float MinimumTail = .17f;
+		float Start = LastEvent;
+		if (Montage->HasRootMotion())
+		{
+			for (float Time = End; Time > Start; Time -= RootSampleStep)
+			{
+				const auto Travel = Montage->ExtractRootMotionFromTrackRange(Time, End, FAnimExtractContext());
+				if (Travel.GetTranslation().Size() > .045 || Travel.GetRotation().AngularDistance(FQuat::Identity) > FMath::DegreesToRadians(.045))
+				{
+					Start = Time + RootSampleStep;
+					break;
+				}
+			}
+		}
+		Start += EventPadding;
+		bool bKeepReturnTravel = false;
+		const auto& Segments = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
+		if (End - Start < MinimumTail && bAllowTravelReturn && Montage->HasRootMotion() && Segments.Num() >= 2)
+		{
+			Start = FMath::Max(LastEvent, Segments.Last().StartPos) + EventPadding;
+			bKeepReturnTravel = true;
+		}
+
+		auto* Handoff = NewObject<UProject_JMontageLocomotionHandoff>(Montage);
+		Handoff->RecoveryStart = Start;
+		Handoff->bKeepReturnTravelUntilMoveInput = bKeepReturnTravel;
+		const FString Failure = End - Start < MinimumTail ? TEXT("insufficient tail after protected motion and events")
+			: Handoff->GetValidationFailure(*Montage);
+		if (!Failure.IsEmpty())
+		{
+			UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery keep current playback %s: %s"), *Path, *Failure);
+			bValid &= Selection.IsEmpty();
+			continue;
+		}
+		Pending.Emplace(Montage, Handoff);
+		UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery candidate %s %.3f / %.3f"), *Path, Start, End);
+	}
+
+	for (const FString& Path : Selection)
+	{
+		if (Found.Contains(Path)) { continue; }
+		UE_LOG(LogTemp, Error, TEXT("GroundActionRecovery montage is outside the style attack catalog: %s"), *Path);
+		bValid = false;
+	}
+	if (!bValid) { return false; }
+	if (bApply)
+	{
+		for (const auto& Entry : Pending)
+		{
+			Entry.Key->Modify();
+			Entry.Key->AddMetaData(Entry.Value);
+			if (!Save(Entry.Key)) { return false; }
+		}
+	}
+	UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery complete: %d candidate(s), apply=%d"), Pending.Num(), bApply);
+	return true;
+}
+
+bool RetimeGroundActionRecovery(UProject_JAttackDefinition& Attack, float Start, float Duration, bool bApply)
+{
+	auto* Montage = Attack.Montage.Get();
+	const auto* Handoff = Montage ? Montage->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>() : nullptr;
+	if (!Montage || !Handoff || Handoff->RecoveryStart < 0.f || Handoff->bKeepReturnTravelUntilMoveInput
+		|| Montage->SlotAnimTracks.Num() != 1 || Montage->SlotAnimTracks[0].SlotName != TEXT("DefaultSlot")
+		|| Montage->CompositeSections.Num() != 1 || !Montage->CompositeSections[0].NextSectionName.IsNone()
+		|| !Attack.bMontageDriven || Attack.bLockLocomotionDuringAction || Attack.bUseFlyingMovementModeForRootMotion
+		|| Attack.MovementPolicy == EProject_JAttackMovementPolicy::RootMotionWarped
+		|| Montage->FindMetaDataByClass<UProject_JMontageVerticalMotion>() || Montage->FindMetaDataByClass<UProject_JMontageAirLift>()
+		|| !FMath::IsFinite(Start) || !FMath::IsFinite(Duration) || Start < Handoff->RecoveryStart || Duration <= 0.f)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Recovery retiming requires a grounded attack with an existing stationary DefaultSlot handoff."));
+		return false;
+	}
+
+	const FFrameRate Rate = Montage->GetDataModel()->GetFrameRate();
+	const float End = static_cast<float>(Rate.AsSeconds(Rate.AsFrameTime(Start + Duration).RoundToFrame()));
+	const float PreviousEnd = Montage->GetPlayLength();
+	const auto& Original = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
+	if (UProject_JAnimNotify_ReleaseAttack::HasRelease(*Montage))
+	{
+		const FString Failure = UProject_JAnimNotify_ReleaseAttack::GetValidationFailure(*Montage);
+		const bool bMatches = Failure.IsEmpty() && Original.Num() == 2 && FMath::IsNearlyEqual(Start, Original.Last().StartPos)
+			&& FMath::IsNearlyEqual(End, PreviousEnd);
+		UE_LOG(LogTemp, Display, TEXT("Recovery retiming existing %s start=%.3f end=%.3f match=%d %s"),
+			*Montage->GetPathName(), Start, PreviousEnd, bMatches, *Failure);
+		return bMatches;
+	}
+	const auto* Sequence = Original.Num() == 1 ? Cast<UAnimSequence>(Original[0].GetAnimReference().Get()) : nullptr;
+	if (!Sequence || !Sequence->Notifies.IsEmpty() || Original[0].LoopingCount != 1 || Original[0].GetValidPlayRate() <= 0.f
+		|| !FMath::IsNearlyEqual(Original[0].GetEndPos(), PreviousEnd, .001f) || Start <= Original[0].StartPos
+		|| Start >= PreviousEnd || End <= PreviousEnd || Sequence->RateScale <= 0.f
+		|| Montage->Notifies.ContainsByPredicate([Start](const FAnimNotifyEvent& Event) { return Event.GetEndTriggerTime() >= Start; }))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Recovery retiming needs a single forward sequence and must follow all authored events."));
+		return false;
+	}
+
+	// Validate the completed layout on a transient copy for preview and before any package save.
+	auto* Preview = bApply ? Montage : DuplicateObject<UAnimMontage>(Montage, GetTransientPackage());
+	auto& Segments = Preview->SlotAnimTracks[0].AnimTrack.AnimSegments;
+	FAnimSegment Tail = Segments[0];
+	Tail.AnimStartTime += (Start - Tail.StartPos) * Tail.GetValidPlayRate();
+	Tail.StartPos = Start;
+	Tail.AnimPlayRate = (Tail.AnimEndTime - Tail.AnimStartTime) / ((End - Start) * Sequence->RateScale);
+	Segments[0].AnimEndTime = Tail.AnimStartTime;
+	Segments.Add(Tail);
+	Preview->SetCompositeLength(End);
+	auto& Release = Preview->Notifies.AddDefaulted_GetRef();
+	Release.Notify = NewObject<UProject_JAnimNotify_ReleaseAttack>(Preview);
+	Release.NotifyName = TEXT("ReleaseAttack");
+	Release.Link(Preview, PreviousEnd);
+	Release.MontageTickType = EMontageNotifyTickType::BranchingPoint;
+	Release.bTriggerOnDedicatedServer = true;
+	Preview->SortNotifies();
+	Preview->RefreshCacheData();
+	const FString Failure = UProject_JAnimNotify_ReleaseAttack::GetValidationFailure(*Preview);
+	if (!Failure.IsEmpty())
+	{
+		UE_LOG(LogTemp, Error, TEXT("Recovery retiming %s: %s"), *Montage->GetPathName(), *Failure);
+		return false;
+	}
+	UE_LOG(LogTemp, Display, TEXT("Recovery retiming %s start=%.3f gameplay_end=%.3f visual_end=%.3f recovery=%.3f rate=%.3f apply=%d"),
+		*Montage->GetPathName(), Start, PreviousEnd, Preview->GetPlayLength(), Preview->GetPlayLength() - Start, Tail.AnimPlayRate, bApply);
+	return !bApply || Save(Montage);
+}
+
+bool PrepareAttackRecoveryPoseGraph(bool bApply)
+{
+	auto* Master = Asset<UAnimBlueprint>(TEXT("/Game/Animation_Logic/ABPs/ABP_Player_Master"));
+	if (!Master || !PrepareActionHandoffGraph(false, false)) { return false; }
+	TArray<UEdGraph*> Graphs;
+	Master->GetAllGraphs(Graphs);
+	for (UEdGraph* Graph : Graphs)
+	{
+		const bool bPlayerPoseGraph = Graph->Nodes.ContainsByPredicate([](const auto& Node)
+		{
+			const auto* Slot = Cast<UAnimGraphNode_Slot>(Node);
+			return Slot && Slot->Node.SlotName == TEXT("DefaultSlot");
+		});
+		if (!bPlayerPoseGraph) { continue; }
+		for (UEdGraphNode* GraphNode : Graph->Nodes)
+		{
+			const auto* Root = Cast<UAnimGraphNode_Root>(GraphNode);
+			if (!Root) { continue; }
+			auto* RootPose = Root->FindPin(TEXT("Result"));
+			if (!RootPose || RootPose->LinkedTo.Num() != 1) { return false; }
+			auto* Previous = RootPose->LinkedTo[0];
+			if (const auto* Recovery = Cast<UProject_JAnimGraphNode_AttackRecovery>(Previous->GetOwningNode()))
+			{
+				const auto* Pose = Recovery->FindPin(TEXT("SourcePose"));
+				const auto* State = Recovery->FindPin(TEXT("RecoveryFrame"));
+				const auto* Reader = State && State->LinkedTo.Num() == 1
+					? Cast<UK2Node_VariableGet>(State->LinkedTo[0]->GetOwningNode()) : nullptr;
+				const bool bReady = Pose && Pose->LinkedTo.Num() == 1 && Reader && Reader->VariableReference.GetMemberName()
+					== GET_MEMBER_NAME_CHECKED(UProject_JPlayerAnimInstance, AttackRecoveryFrame);
+				UE_LOG(LogTemp, Display, TEXT("AttackRecoveryPose graph ready=%d"), bReady);
+				return bReady;
+			}
+			if (!bApply)
+			{
+				UE_LOG(LogTemp, Display, TEXT("AttackRecoveryPose graph candidate %s"), *Graph->GetPathName());
+				return true;
+			}
+			Master->Modify();
+			Graph->Modify();
+			FGraphNodeCreator<UProject_JAnimGraphNode_AttackRecovery> RecoveryCreator(*Graph);
+			auto* Recovery = RecoveryCreator.CreateNode();
+			Recovery->NodePosX = Root->NodePosX - 250;
+			Recovery->NodePosY = Root->NodePosY;
+			RecoveryCreator.Finalize();
+			FGraphNodeCreator<UK2Node_VariableGet> ReaderCreator(*Graph);
+			auto* Reader = ReaderCreator.CreateNode();
+			Reader->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JPlayerAnimInstance, AttackRecoveryFrame));
+			Reader->NodePosX = Root->NodePosX - 500;
+			Reader->NodePosY = Root->NodePosY + 150;
+			ReaderCreator.Finalize();
+			RootPose->BreakLinkTo(Previous);
+			const auto Connect = [Graph](UEdGraphPin* Output, UEdGraphPin* Input)
+			{
+				return Output && Input && Graph->GetSchema()->TryCreateConnection(Output, Input);
+			};
+			if (!Connect(Previous, Recovery->FindPin(TEXT("SourcePose")))
+				|| !Connect(Reader->GetValuePin(), Recovery->FindPin(TEXT("RecoveryFrame")))
+				|| !Connect(Recovery->FindPin(TEXT("Pose")), RootPose)) { return false; }
+			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Master);
+			FCompilerResultsLog Results;
+			FKismetEditorUtilities::CompileBlueprint(Master, EBlueprintCompileOptions::None, &Results);
+			UE_LOG(LogTemp, Display, TEXT("AttackRecoveryPose graph compile errors=%d warnings=%d"), Results.NumErrors, Results.NumWarnings);
+			return Master->Status != BS_Error && Results.NumErrors == 0 && Results.NumWarnings == 0 && Save(Master);
+		}
+	}
+	return false;
+}
 } // namespace
 
 int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 {
+	if (FParse::Param(*Params, TEXT("PrepareAttackRecoveryPoseGraph")))
+	{
+		return PrepareAttackRecoveryPoseGraph(FParse::Param(*Params, TEXT("Apply"))) ? 0 : 70;
+	}
+	FString RecoveryAttackPath;
+	if (FParse::Value(*Params, TEXT("RetimeGroundActionRecovery="), RecoveryAttackPath))
+	{
+		float Start = 0.f;
+		float Duration = 0.f;
+		auto* Attack = LoadObject<UProject_JAttackDefinition>(nullptr, *RecoveryAttackPath);
+		return Attack && FParse::Value(*Params, TEXT("RecoveryTailStart="), Start)
+			&& FParse::Value(*Params, TEXT("RecoveryTailDuration="), Duration)
+			&& RetimeGroundActionRecovery(*Attack, Start, Duration, FParse::Param(*Params, TEXT("Apply"))) ? 0 : 69;
+	}
+	FString RecoveryStylePath;
+	if (FParse::Value(*Params, TEXT("GroundActionRecoveryStyle="), RecoveryStylePath))
+	{
+		FString SelectionList;
+		FParse::Value(*Params, TEXT("GroundActionRecoveryMontages="), SelectionList, false);
+		TArray<FString> Paths;
+		SelectionList.ParseIntoArray(Paths, TEXT(","));
+		TSet<FString> Selection;
+		for (const FString& Path : Paths) { Selection.Add(Path.TrimStartAndEnd()); }
+		const bool bApply = FParse::Param(*Params, TEXT("Apply"));
+		const auto* RecoveryStyle = RecoveryStylePath.Contains(TEXT("."))
+			? LoadObject<UProject_JCombatStyleDefinition>(nullptr, *RecoveryStylePath)
+			: Asset<UProject_JCombatStyleDefinition>(RecoveryStylePath);
+		if (!RecoveryStyle || (bApply && Selection.IsEmpty()) || !PrepareActionHandoffGraph(false, false))
+		{
+			UE_LOG(LogTemp, Error, TEXT("GroundActionRecovery requires a loadable style, the shared handoff graph, and an explicit montage selection when saving."));
+			return 66;
+		}
+		return PrepareGroundActionRecovery(*RecoveryStyle, bApply, Selection, false) ? 0 : 66;
+	}
 	if (FParse::Param(*Params, TEXT("AuditAnimationGraphs"))) return AuditSpellbladeAnimationGraphs() ? 0 : 67;
 	if (FParse::Param(*Params, TEXT("RemoveUnlinkedUpperBodySequence"))) return RemoveUnlinkedSpellbladeUpperBodySequence() ? 0 : 68;
 	if (FParse::Param(*Params, TEXT("BuildHairCollisionTrial"))) return BuildHairCollisionTrial() ? 0 : 66;
@@ -1142,54 +1433,7 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	if (FParse::Param(*Params, TEXT("ApplyGroundActionRecovery")))
 	{
 		if (!PrepareCastLayer(true) || !PrepareActionHandoffGraph(true)) return 66;
-		TSet<UAnimMontage*> Visited;
-		for (const auto& Node : Style->ComboDefinition->Nodes)
-		{
-			const auto* Attack = Node.AttackDefinition.Get();
-			auto* M = Attack ? Attack->Montage.Get() : nullptr;
-			if (!M || Visited.Contains(M) || !M->IsValidSlot(TEXT("DefaultSlot")) ||
-				!Attack->DamageEffect || M->CompositeSections.Num() != 1 ||
-				!M->CompositeSections[0].NextSectionName.IsNone() || M->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>() ||
-				M->FindMetaDataByClass<UProject_JMontageVerticalMotion>() || M->FindMetaDataByClass<UProject_JMontageAirLift>() ||
-				Attack->bUseFlyingMovementModeForRootMotion || Node.NodeTag.ToString().Contains(TEXT(".Air."))) continue;
-			Visited.Add(M);
-			const float End = M->GetPlayLength();
-			float Start = 0.f;
-			for (const auto& Event : M->Notifies)
-				Start = FMath::Max(Start, Event.GetEndTriggerTime());
-			const float LastEvent = Start;
-			// Keep actual authored travel. Search backward for a stationary tail,
-			// comparing against its end so slow cumulative travel cannot slip through.
-			if (M->HasRootMotion())
-				for (float Time = End; Time > Start; Time -= 1.f / 120.f)
-				{
-					const auto Travel = M->ExtractRootMotionFromTrackRange(Time, End, FAnimExtractContext());
-					if (Travel.GetTranslation().Size() > .045 || Travel.GetRotation().AngularDistance(FQuat::Identity) > FMath::DegreesToRadians(.045))
-					{
-						Start = Time + 1.f / 120.f;
-						break;
-					}
-				}
-			Start += .015f;
-			bool bConditionalReturn = false;
-			if (End - Start < .17f)
-			{
-				if (!M->HasRootMotion() || M->SlotAnimTracks.Num() != 1 || M->SlotAnimTracks[0].AnimTrack.AnimSegments.Num() < 2) continue;
-				const auto& Return = M->SlotAnimTracks[0].AnimTrack.AnimSegments.Last();
-				Start = FMath::Max(LastEvent, Return.StartPos) + .015f;
-				if (End - Start < .17f) continue;
-				bConditionalReturn = true;
-			}
-			auto* Handoff = NewObject<UProject_JMontageLocomotionHandoff>(M);
-			Handoff->bKeepReturnTravelUntilMoveInput = bConditionalReturn;
-			Handoff->RecoveryStart = Start;
-			if (!Handoff->GetValidationFailure(*M).IsEmpty()) continue;
-			M->Modify();
-			M->AddMetaData(Handoff);
-			if (!Save(M)) return 66;
-			UE_LOG(LogTemp, Display, TEXT("GroundActionRecovery %s %.3f / %.3f"), *M->GetName(), Start, End);
-		}
-		return 0;
+		return PrepareGroundActionRecovery(*Style, true, {}, true) ? 0 : 66;
 	}
 	if (FParse::Param(*Params, TEXT("AuditTravel"))) { return AuditAttackTravel(*Style) ? 0 : 21; }
 	if (FParse::Param(*Params, TEXT("ApplyActionHandoffGraph")) || FParse::Param(*Params, TEXT("VerifyActionHandoffGraph")))

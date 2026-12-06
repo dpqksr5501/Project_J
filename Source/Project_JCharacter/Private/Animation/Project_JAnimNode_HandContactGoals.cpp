@@ -1,4 +1,5 @@
 #include "Animation/Project_JAnimNode_HandContactGoals.h"
+#include "Animation/Project_JBiomechanicalRecovery.h"
 #include "Animation/Project_JRetargetAnimInstance.h"
 #include "Animation/Project_JRetargetAnimInstanceProxy.h"
 
@@ -21,14 +22,22 @@ void FProject_JAnimNode_HandContactGoals::Initialize_AnyThread(const FAnimationI
 {
 	FAnimNode_SkeletalControlBase::Initialize_AnyThread(Context);
 	Targets[0]=Targets[1]={};bFollowPublishedPrimary=false;bKeepSecondaryRotation=false;bLimitSecondaryCarryReach=false;bBonesValid=false;
+	PendingDeltaTime = 0.0f;
+	OffHandReachGateAlpha = 1.0f;
+	OffHandReattachTimer = 0.0f;
+	bOffHandDetached = false;
+	bOffHandReachInit = false;
 }
 
 void FProject_JAnimNode_HandContactGoals::UpdateInternal(const FAnimationUpdateContext& Context)
 {
 	FAnimNode_SkeletalControlBase::UpdateInternal(Context);
 	Targets[0]=Targets[1]={};bFollowPublishedPrimary=false;bKeepSecondaryRotation=false;bLimitSecondaryCarryReach=false;
+	PendingDeltaTime = FMath::Clamp(Context.GetDeltaTime(), 0.0f, 0.1f);
 	if (!ContactProxy || Context.AnimInstanceProxy != ContactProxy) return;
 	const auto& Contacts = ContactProxy->HandContacts;
+	OffHandReachSettings = Contacts.OffHandReachability;
+	OffHandReachMode = Contacts.SecondaryReachMode;
 	for (int32 Side = 0; Side < 2; ++Side)
 		Targets[Side] = {Contacts.PoseContacts[Side], Contacts.WristTargets[Side], Contacts.Alphas[Side]};
 	if (Contacts.bUsePrimaryHandSpace && Contacts.PrimaryHandBone == Hands[0])
@@ -66,6 +75,18 @@ void FProject_JAnimNode_HandContactGoals::InitializeBoneReferences(const FBoneCo
 			(CachedReferences[Side].IsNone() || ReferenceIndices[Side]!=INDEX_NONE);
 	}
 	bBonesValid&=GoalIndices[0]!=GoalIndices[1];
+	SecondaryForearmIndex = HandIndices[1] != INDEX_NONE ? Bones.GetParentBoneIndex(HandIndices[1]) : FCompactPoseBoneIndex(INDEX_NONE);
+	SecondaryUpperIndex = SecondaryForearmIndex != INDEX_NONE ? Bones.GetParentBoneIndex(SecondaryForearmIndex) : FCompactPoseBoneIndex(INDEX_NONE);
+	const FCompactPoseBoneIndex PrimForearm = HandIndices[0] != INDEX_NONE ? Bones.GetParentBoneIndex(HandIndices[0]) : FCompactPoseBoneIndex(INDEX_NONE);
+	PrimaryUpperIndex = PrimForearm != INDEX_NONE ? Bones.GetParentBoneIndex(PrimForearm) : FCompactPoseBoneIndex(INDEX_NONE);
+	PelvisIndex = Resolve(TEXT("pelvis"));
+	SpineTopIndex = Resolve(TEXT("spine_03"));
+	if (SpineTopIndex == INDEX_NONE) { SpineTopIndex = Resolve(TEXT("spine_02")); }
+	RefForwardAxis = FVector(0.0, 1.0, 0.0);
+	OffHandReachGateAlpha = 1.0f;
+	OffHandReattachTimer = 0.0f;
+	bOffHandDetached = false;
+	bOffHandReachInit = false;
 	if (!bBonesValid) return;
 	// Goal markers cannot be ancestors of either body hand. Publishing them must
 	// never alter the input body or the reference from which another goal is read.
@@ -104,6 +125,40 @@ void FProject_JAnimNode_HandContactGoals::EvaluateSkeletalControl_AnyThread(FCom
 		if (Targets[Side].Alpha>UE_SMALL_NUMBER && !Target.ContainsNaN())
 		{
 			float GoalAlpha = Targets[Side].Alpha;
+			if (Side == 1 && SecondaryUpperIndex != INDEX_NONE && SecondaryForearmIndex != INDEX_NONE)
+			{
+				const FVector ShL = Output.Pose.GetComponentSpaceTransform(SecondaryUpperIndex).GetLocation();
+				const FVector ElL = Output.Pose.GetComponentSpaceTransform(SecondaryForearmIndex).GetLocation();
+				const FVector HdL = Input.GetLocation();
+				const double MaxArmLen = FVector::Distance(ShL, ElL) + FVector::Distance(ElL, HdL);
+
+				Project_J::Animation::BioRecovery::FTorsoFrame Torso;
+				double ShoulderWidth = 34.0;
+				if (PelvisIndex != INDEX_NONE && SpineTopIndex != INDEX_NONE && PrimaryUpperIndex != INDEX_NONE)
+				{
+					const FVector PelvisP = Output.Pose.GetComponentSpaceTransform(PelvisIndex).GetLocation();
+					const FVector SpineTopP = Output.Pose.GetComponentSpaceTransform(SpineTopIndex).GetLocation();
+					const FVector ShR = Output.Pose.GetComponentSpaceTransform(PrimaryUpperIndex).GetLocation();
+					ShoulderWidth = FVector::Distance(ShL, ShR);
+					Torso = Project_J::Animation::BioRecovery::BuildTorsoFrame(PelvisP, SpineTopP, ShL, ShR, RefForwardAxis);
+				}
+
+				Project_J::Animation::BioRecovery::FOffHandReachabilityState ReachState;
+				ReachState.SmoothedGateAlpha = OffHandReachGateAlpha;
+				ReachState.ReattachConfirmTimer = OffHandReattachTimer;
+				ReachState.bDetached = bOffHandDetached;
+				ReachState.bInitialized = bOffHandReachInit;
+
+				const auto ReachResult = Project_J::Animation::BioRecovery::EvaluateOffHandReachability(
+					ShL, Target.GetLocation(), MaxArmLen, Torso, ShoulderWidth, false,
+					OffHandReachSettings, OffHandReachMode, PendingDeltaTime, ReachState);
+
+				OffHandReachGateAlpha = ReachState.SmoothedGateAlpha;
+				OffHandReattachTimer = ReachState.ReattachConfirmTimer;
+				bOffHandDetached = ReachState.bDetached;
+				bOffHandReachInit = ReachState.bInitialized;
+				GoalAlpha *= ReachResult.GateAlpha;
+			}
 			if (Side == 1 && bKeepSecondaryRotation)
 			{
 				// Keep the blended wrist orientation and land its palm on the same grip point.
@@ -118,6 +173,14 @@ void FProject_JAnimNode_HandContactGoals::EvaluateSkeletalControl_AnyThread(FCom
 				Target = FTransform(Input.GetRotation(), PalmTarget - Input.TransformVector(SecondaryPalmInHand), Input.GetScale3D());
 			}
 			Published[Side].Blend(Input,Target,GoalAlpha);
+		}
+		else if (Side == 1)
+		{
+			// Reset reachability hysteresis cleanly when off-hand contact is inactive
+			OffHandReachGateAlpha = 1.0f;
+			OffHandReattachTimer = 0.0f;
+			bOffHandDetached = false;
+			bOffHandReachInit = false;
 		}
 		Transforms.Emplace(GoalIndices[Side],Published[Side]);
 	}

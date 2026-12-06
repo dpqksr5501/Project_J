@@ -243,4 +243,6 @@ protected:
 	bool bUseAuthoredCarryRotation = false;
 	FVector SnapshotRightElbowTarget = FVector::ZeroVector;
 	FVector SnapshotLeftElbowTarget = FVector::ZeroVector;
+	FProject_JOffHandReachabilitySettings SnapshotOffHandReachability;
+	EProject_JOffHandReachMode SnapshotSecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 };

@@ -2,6 +2,11 @@
 #include "Movement/Project_JMontageDashMove.h"
 #include "Movement/Project_JMontageLocomotionHandoff.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Project_JHandContact.h"
+#include "Animation/Project_JHandGripProfile.h"
+#include "Components/Project_JWeaponPresentationComponent.h"
+#include "Animation/Project_JAnimNotifyState_ComboWindow.h"
 #include "Movement/Project_JMoverLifecycle.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
 #include "Animation/Project_JPreparedAnimTrajectory.h"
@@ -11,6 +16,9 @@
 #include "Movement/Project_JMoverInputs.h"
 #include "Movement/Project_JMovementQueries.h"
 #include "Project_JPlayerCharacter.h"
+#include "Combat/Project_JAttackDefinition.h"
+#include "Combat/Project_JCombatStyleDefinition.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "DefaultMovementSet/Settings/CommonLegacyMovementSettings.h"
@@ -36,6 +44,10 @@ namespace
 {
 TAutoConsoleVariable<int32> PredictionRate(TEXT("ProjectJ.PlayerTrajectory.RemotePredictionHz"),60,
  TEXT("Mover presentation prediction for unprotected Mid/Far ground actors, 30..60 Hz. Local, air, attacks and sharp turns retain 60 Hz. Simulation rate is unchanged."));
+TAutoConsoleVariable<int32> AttackRecoveryPresentation(TEXT("ProjectJ.Animation.AttackRecoveryPose"), 1,
+ TEXT("Post-attack & cast recovery presentation: 0 = Off (Baseline), 1 = Pure Runtime Biomechanical Recovery (Default)."));
+TAutoConsoleVariable<float> AttackRecoveryDurationScale(TEXT("ProjectJ.Animation.RecoveryDurationScale"), 1.0f,
+ TEXT("Global runtime multiplier for post-attack recovery duration (clamped 0.4..2.0) for quick PIE tuning."));
 const FStructProperty* PredictionRateProperty()
 {
  static const auto* Property=FindFProperty<FStructProperty>(UMoverTrajectoryPredictor::StaticClass(),TEXT("MoverSamplingFrameRate"));
@@ -56,10 +68,12 @@ void UProject_JPlayerAnimInstance::NativeInitializeAnimation()
  // frame. Proxy reinitialization alone does not clear these graph admission flags.
  PlayerHasOwningActor = PlayerHasLocomotionSource = PlayerUseThreadSafeUpdateAnimation = false;
 	Super::NativeInitializeAnimation();
+	OnMontageBlendingOut.AddUniqueDynamic(this, &ThisClass::OnAttackRecoveryMontageBlendingOut);
 }
 
 void UProject_JPlayerAnimInstance::NativeUninitializeAnimation()
 {
+ OnMontageBlendingOut.RemoveDynamic(this, &ThisClass::OnAttackRecoveryMontageBlendingOut);
  BindLocomotionSource(nullptr);
  PlayerHasOwningActor = PlayerHasLocomotionSource = PlayerUseThreadSafeUpdateAnimation = false;
  Super::NativeUninitializeAnimation();
@@ -72,6 +86,11 @@ void UProject_JPlayerAnimInstance::BindLocomotionSource(UMoverComponent* Source)
  if(LocomotionSourceGeneration<MAX_uint64) ++LocomotionSourceGeneration;
  GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().RetirePreparedTrajectory();
  SteeringSampleSequence.Reset();
+ AttackRecoveryFrame = {};
+ ObservedRecoveryMontage = INDEX_NONE;
+ ObservedRecoveryAsset.Reset();
+ ObservedRecoveryStyle.Reset();
+ CachedRecoveryWeaponComp.Reset();
  LastLocomotionEvaluationFrame = MAX_uint64;
  if (auto* Previous=LocomotionSource.Get()) Previous->OnBasedMovementApplied.RemoveAll(this);
  LocomotionSource=Source;
@@ -134,8 +153,9 @@ void UProject_JPlayerAnimInstance::UpdateActionLocomotionHandoff(FProject_JAnimT
 		&& (Handoff->bKeepReturnTravelUntilMoveInput ? bHasIntent : bMoving);
 	const float Target = bRecoveryHasHandedOffLegs ? 1.f : 0.f;
 	const float Rate = FMath::Abs(Instance->GetPlayRate() * Instance->Montage->RateScale);
+	const float MinBlendTime = AttackRecoveryPresentation.GetValueOnGameThread() > 0 ? 0.22f : 0.01f;
 	GraphRecoveryLocomotionWeight = FMath::FInterpConstantTo(GraphRecoveryLocomotionWeight, Target, Data.DeltaTime,
-		Rate / FMath::Max(.01f, Handoff->RecoveryBlendTime));
+		Rate / FMath::Max(MinBlendTime, Handoff->RecoveryBlendTime));
 
 	bCastHasHandedOffLegs |= bMoving;
 	const bool bStationaryPose = !bCastHasHandedOffLegs
@@ -143,6 +163,321 @@ void UProject_JPlayerAnimInstance::UpdateActionLocomotionHandoff(FProject_JAnimT
 	const float CastTarget = bStationaryPose ? FMath::Clamp(Handoff->StationaryPoseWeight, 0.f, 1.f) : 0.f;
 	GraphStationaryCastLegWeight = FMath::FInterpConstantTo(GraphStationaryCastLegWeight, CastTarget, Data.DeltaTime,
 		CastTarget > GraphStationaryCastLegWeight ? 4.f : 12.f);
+}
+
+void UProject_JPlayerAnimInstance::OnAttackRecoveryMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted)
+{
+	if (bInterrupted && ObservedRecoveryAsset.Get() == Montage)
+	{
+		AttackRecoveryFrame.bInterrupted = true;
+		AttackRecoveryFrame.Visit = INDEX_NONE;
+		ObservedRecoveryMontage = INDEX_NONE;
+	}
+}
+
+bool UProject_JPlayerAnimInstance::GetAttackRecoveryOwnership(float& OutPhase, bool& bOutAuthoredUpperReturn) const
+{
+	OutPhase = 0.f;
+	bOutAuthoredUpperReturn = bObservedAuthoredUpperReturn;
+	if (AttackRecoveryFrame.Mode == 0 || AttackRecoveryFrame.Visit == INDEX_NONE || !AttackRecoveryFrame.bSettle)
+	{
+		return false;
+	}
+	float NominalDur;
+	if (AttackRecoveryFrame.bIsMoving)
+	{
+		const float MovingBase = 0.5f * (AttackRecoveryFrame.MovingUpperDurationMin + AttackRecoveryFrame.MovingUpperDurationMax);
+		const float TurnDeg = bRecoveryStartYawCaptured
+			? FMath::Abs(FMath::FindDeltaAngleDegrees(RecoveryStartActorYawDeg, AttackRecoveryFrame.ActorYawDeg))
+			: 0.f;
+		const float TurnScale = FMath::GetMappedRangeValueClamped(FVector2f(22.f, 120.f), FVector2f(1.0f, 0.58f), TurnDeg);
+		NominalDur = FMath::Max(0.48f, MovingBase * TurnScale);
+	}
+	else
+	{
+		NominalDur = bObservedAuthoredUpperReturn
+			? 0.5f * (AttackRecoveryFrame.AuthoredReturnMinLowerDuration + AttackRecoveryFrame.AuthoredReturnMaxLowerDuration)
+			: 0.5f * (AttackRecoveryFrame.MinRecoveryDuration + AttackRecoveryFrame.MaxRecoveryDuration);
+	}
+	OutPhase = FMath::Clamp(RecoveryPhaseAge / FMath::Max(0.22f, NominalDur), 0.f, 1.f);
+	return OutPhase < 0.995f;
+}
+
+void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data)
+{
+	const auto* Player = Cast<AProject_JPlayerCharacter>(TryGetPawnOwner());
+	const auto* Mesh = GetSkelMeshComponent();
+	const auto& Combat = Data.Combat;
+	const int32 ModeValue = FMath::Clamp(AttackRecoveryPresentation.GetValueOnGameThread(), 0, 1);
+	if (!Player || !Mesh || IsDedicatedServerAnimationContext() || ModeValue == 0
+		|| (!Data.bIsLocallyControlled && (Mesh->GetPredictedLODLevel() > 1 || RemoteLocomotionLOD > EProject_JRemoteLocomotionLOD::NearCompactMM))
+		|| Data.LocomotionMode != EProject_JAnimationLocomotionMode::OnFoot || !Combat.bIsCombatMode
+		|| Combat.bIsDodging || Combat.bIsHitReacting || Combat.bIsPlayingCombatIntro || Combat.bIsPlayingCombatOutro
+		|| Player->IsDead_Implementation()
+		|| Data.Movement.bMovementDashTravel)
+	{
+		AttackRecoveryFrame = {};
+		AttackRecoveryFrame.Mode = static_cast<uint8>(ModeValue);
+		ObservedRecoveryMontage = INDEX_NONE;
+		ObservedRecoveryAsset.Reset();
+		ObservedRecoveryStyle.Reset();
+		bRecoveryStartYawCaptured = false;
+		bObservedCastOnly = false;
+		return;
+	}
+
+	AttackRecoveryFrame.Mode = static_cast<uint8>(ModeValue);
+	AttackRecoveryFrame.ActorYawDeg = Player->GetActorRotation().Yaw;
+	AttackRecoveryFrame.MontageSlotWeight = FMath::Clamp(GetSlotMontageGlobalWeight(TEXT("DefaultSlot")), 0.f, 1.f);
+	auto* const LiveCombatStyle = Player->GetCurrentCombatStyle();
+	AttackRecoveryFrame.StyleCacheKey = GetTypeHash(LiveCombatStyle) ^ (Combat.bIsCombatMode ? 0x9e3779b9u : 0u);
+
+	// Resolve high-level recovery pacing & handedness from the body's HandGripProfile DA (with global CVar scale for live PIE tuning).
+	const FProject_JHandGripCalibration GripCal = Project_J::Animation::ResolveHandGripCalibration(Player, nullptr);
+	const FName PrimaryHandSocket = !GripCal.PrimaryArm.Hand.IsNone() ? GripCal.PrimaryArm.Hand : FName(TEXT("hand_r"));
+	AttackRecoveryFrame.bPrimaryHandIsLeft = (PrimaryHandSocket == FName(TEXT("hand_l")))
+		|| PrimaryHandSocket.ToString().EndsWith(TEXT("_l"), ESearchCase::IgnoreCase);
+
+	// Resolve true weapon blade direction & length lazily ONLY while an attack/recovery is active (zero GameThread cost during idle/jog!).
+	AttackRecoveryFrame.bHasWeaponBladeAxis = false;
+	AttackRecoveryFrame.WeaponBladeLengthCm = 0.f;
+	if ((AttackRecoveryFrame.Visit != INDEX_NONE || IsAnyMontagePlaying()) && Mesh->DoesSocketExist(PrimaryHandSocket))
+	{
+		if (!CachedRecoveryWeaponComp.IsValid() || CachedRecoveryWeaponComp->GetOwner() != Player)
+		{
+			CachedRecoveryWeaponComp = Player->FindComponentByClass<UProject_JWeaponPresentationComponent>();
+		}
+		if (const auto* WeaponComp = CachedRecoveryWeaponComp.Get())
+		{
+			FTransform TipWorld;
+			if (WeaponComp->GetWeaponSocketTransform(TEXT("WeaponGroundProbe_Tip"), TipWorld))
+			{
+				const FTransform PrimaryHandWorld = Mesh->GetSocketTransform(PrimaryHandSocket, RTS_World);
+				const FVector WorldDelta = TipWorld.GetLocation() - PrimaryHandWorld.GetLocation();
+				const double BladeLen = WorldDelta.Size();
+				if (BladeLen >= 18.0 && BladeLen <= 240.0)
+				{
+					AttackRecoveryFrame.WeaponBladeAxisInHandLocal = PrimaryHandWorld.InverseTransformVectorNoScale(WorldDelta / BladeLen).GetSafeNormal();
+					AttackRecoveryFrame.WeaponBladeLengthCm = static_cast<float>(FMath::Clamp(BladeLen, 20.0, 150.0));
+					AttackRecoveryFrame.bHasWeaponBladeAxis = true;
+				}
+			}
+		}
+	}
+
+	const float DurScale = FMath::Clamp(AttackRecoveryDurationScale.GetValueOnGameThread(), 0.4f, 2.0f);
+	AttackRecoveryFrame.MinRecoveryDuration = GripCal.AttackRecovery.MinRecoveryDuration * DurScale;
+	AttackRecoveryFrame.MaxRecoveryDuration = GripCal.AttackRecovery.MaxRecoveryDuration * DurScale;
+	AttackRecoveryFrame.AuthoredReturnMinLowerDuration = GripCal.AttackRecovery.AuthoredReturnMinLowerDuration * DurScale;
+	AttackRecoveryFrame.AuthoredReturnMaxLowerDuration = GripCal.AttackRecovery.AuthoredReturnMaxLowerDuration * DurScale;
+	AttackRecoveryFrame.MovingUpperDurationMin = GripCal.AttackRecovery.MovingUpperDurationMin * DurScale;
+	AttackRecoveryFrame.MovingUpperDurationMax = GripCal.AttackRecovery.MovingUpperDurationMax * DurScale;
+	AttackRecoveryFrame.OffHandReachability = GripCal.OffHandReachability;
+
+	// Distinguish real player movement intent from residual root-motion deceleration right after a lunge!
+	// Remote simulated proxies lack local key input (bHasMoveInput), so use a tighter GroundSpeed threshold for crisp MMO sync.
+	const bool bIsCastMoving = Data.Air.bIsInAir || Data.Input.bHasMoveInput || Data.Movement.GroundSpeed >= 20.f;
+	const float SpeedDelay = Data.bIsLocallyControlled ? 0.14f : 0.06f;
+	const float SpeedThresh = Data.bIsLocallyControlled ? 38.f : 35.f;
+	const bool bIsRecoveryMoving = Data.Air.bIsInAir || Data.Input.bHasMoveInput
+		|| (!Data.Movement.bHasGameplayRootMotion && Data.Movement.GroundSpeed >= SpeedThresh && RecoveryPhaseAge > SpeedDelay);
+	AttackRecoveryFrame.bIsMoving = bIsRecoveryMoving;
+	AttackRecoveryFrame.bInterrupted = false;
+
+	// 1. Track any active CastUpperBody montage (standing brace + walking spine coupling).
+	const FAnimMontageInstance* ActiveCastInstance = nullptr;
+	for (const FAnimMontageInstance* Candidate : MontageInstances)
+	{
+		if (Candidate && Candidate->IsActive() && Candidate->Montage
+			&& Candidate->Montage->IsValidSlot(Project_J::Animation::CastUpperBodySlot))
+		{
+			ActiveCastInstance = Candidate;
+			break;
+		}
+	}
+	if (ActiveCastInstance && ActiveCastInstance->Montage)
+	{
+		const float CastLen = FMath::Max(0.1f, ActiveCastInstance->Montage->GetPlayLength());
+		const float CastPos = FMath::Clamp(ActiveCastInstance->GetPosition(), 0.f, CastLen);
+		const float CastRate = FMath::Max(0.01f, FMath::Abs(ActiveCastInstance->GetPlayRate() * ActiveCastInstance->Montage->RateScale));
+		AttackRecoveryFrame.bCastActive = true;
+		AttackRecoveryFrame.bCastStationary = !bIsCastMoving;
+		AttackRecoveryFrame.CastVisit = ActiveCastInstance->GetInstanceID();
+		AttackRecoveryFrame.CastDuration = CastLen / CastRate;
+		AttackRecoveryFrame.CastElapsed = CastPos / CastRate;
+		AttackRecoveryFrame.CastNormalizedTime = CastPos / CastLen;
+	}
+	else
+	{
+		AttackRecoveryFrame.bCastActive = false;
+		AttackRecoveryFrame.bCastStationary = false;
+		AttackRecoveryFrame.CastVisit = INDEX_NONE;
+		AttackRecoveryFrame.CastDuration = 0.f;
+		AttackRecoveryFrame.CastElapsed = 0.f;
+		AttackRecoveryFrame.CastNormalizedTime = 0.f;
+	}
+
+	// 2. Track combat attack montages for post-attack recovery (all grounded DefaultSlot attacks + upper settle).
+	const auto* Instance = GetActiveMontageInstance();
+	if (!Instance && ObservedRecoveryMontage != INDEX_NONE) { Instance = GetMontageInstanceForID(ObservedRecoveryMontage); }
+	auto* const Style = Player->GetCurrentCombatStyle();
+	if (Instance && Instance->GetInstanceID() != ObservedRecoveryMontage)
+	{
+		ObservedRecoveryMontage = Instance->GetInstanceID();
+		ObservedRecoveryAsset = Instance->Montage;
+		ObservedRecoveryStyle = Style;
+		AttackRecoveryFrame.Visit = INDEX_NONE;
+		AttackRecoveryFrame.bSettle = false;
+		AttackRecoveryFrame.bCapture = false;
+		AttackRecoveryFrame.bGroundedStance = false;
+		AttackRecoveryFrame.bHasTimeForPlantedStep = false;
+		PreviousRecoveryPosition = 0.f;
+		RecoveryPhaseAge = 0.f;
+		bRecoveryStartYawCaptured = false;
+		bObservedCastOnly = false;
+		bObservedAuthoredUpperReturn = false;
+		const auto* Catalog = Style ? Style->GetRuntimeAttackSet() : nullptr;
+		const auto* Montage = Instance->Montage.Get();
+		if (Montage && Montage->CompositeSections.Num() == 1 && Instance->GetNextSection().IsNone() && Catalog)
+		{
+			const auto* Entry = Catalog->Attacks.FindByPredicate([Montage](const auto& Attack)
+			{
+				return Attack && Attack->bMontageDriven && Attack->Montage == Montage;
+			});
+			if (Entry)
+			{
+				const bool bIsDefaultSlot = Montage->IsValidSlot(TEXT("DefaultSlot"));
+				// CastUpperBody montages (Focus/Mend/Haste) are handled exclusively by EvaluateCastStanceBrace;
+				// never run DefaultSlot post-attack weapon recovery on them.
+				if (bIsDefaultSlot)
+				{
+					const float End = Montage->GetPlayLength();
+					const float PlayRate = FMath::Max(0.01f, FMath::Abs(Instance->GetPlayRate() * Montage->RateScale));
+					// Handle BlendOutTriggerTime <= 0 (e.g. Bash/Twin/GroundGush where trigger time is 0.0) using BlendOut.GetBlendTime()!
+					const float DefaultBlendOut = FMath::Max(0.15f, Montage->BlendOut.GetBlendTime());
+					const float EffectiveFade = (Montage->BlendOutTriggerTime <= 0.01f)
+						? (DefaultBlendOut * PlayRate)
+						: Montage->BlendOutTriggerTime;
+					const float FadeStart = FMath::Max(0.05f, End - EffectiveFade);
+					float LastMontageNotifyTime = 0.f;
+					for (const auto& Event : Montage->Notifies)
+					{
+						if (Event.NotifyStateClass.IsA<UProject_JAnimNotifyState_ComboWindow>()) { continue; }
+						LastMontageNotifyTime = FMath::Max(LastMontageNotifyTime, FMath::Min(End, Event.GetEndTriggerTime() + 1.f / 120.f));
+					}
+					bool bHasSpedUpTail = false;
+					float SpedUpTailStart = FadeStart;
+					for (const auto& Slot : Montage->SlotAnimTracks)
+					{
+						const int32 NumSegs = Slot.AnimTrack.AnimSegments.Num();
+						for (int32 SegIdx = 0; SegIdx < NumSegs; ++SegIdx)
+						{
+							const auto& Segment = Slot.AnimTrack.AnimSegments[SegIdx];
+							const float SegRate = FMath::Max(0.01f, FMath::Abs(Segment.AnimPlayRate));
+							// Detect sped-up montage return tails (e.g. Spellblade 1.6x..2.23x compressed tails).
+							if (SegIdx == NumSegs - 1 && SegRate > 1.25f && Segment.StartPos > 0.10f)
+							{
+								bHasSpedUpTail = true;
+								SpedUpTailStart = Segment.StartPos;
+							}
+						}
+					}
+					const auto* Handoff = Montage->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>();
+					const float AuthoredReturnLen = (Handoff && Handoff->RecoveryStart >= 0.f)
+						? (FadeStart - Handoff->RecoveryStart) : 0.f;
+					// Data-driven split:
+					// - Authored upper return (e.g. Greatsword shoulder-hoist >= 0.55s at normal speed, or keep-return-travel):
+					//   let the authored return play cleanly while stationary, then capture right before DefaultSlot fades
+					//   into Motion Matching Idle so our lower body steps in and stands up smoothly over ~1.15s!
+					// - Fast/sped-up tail or no return clip (e.g. Spellblade BasicCut/RightAttack/ChargeRelease/Flurry_1..3/Greatsword LMB1):
+					//   capture directly at Handoff->RecoveryStart / SpedUpTailStart BEFORE the 1.6x..2.23x rushed tail
+					//   or DefaultSlot blend-out pulls the pose! (Never pushed late by cosmetic foley notifies in the tail!)
+					bObservedAuthoredUpperReturn = (!bHasSpedUpTail && AuthoredReturnLen >= 0.55f)
+						|| (Handoff && Handoff->bKeepReturnTravelUntilMoveInput);
+					if (bObservedAuthoredUpperReturn)
+					{
+						RecoveryPoseStart = FMath::Max(LastMontageNotifyTime, FadeStart - 0.04f);
+					}
+					else if (Handoff && Handoff->RecoveryStart >= 0.f)
+					{
+						RecoveryPoseStart = bHasSpedUpTail
+							? FMath::Min(Handoff->RecoveryStart, SpedUpTailStart)
+							: FMath::Min(Handoff->RecoveryStart, FadeStart - 0.04f);
+					}
+					else if (bHasSpedUpTail)
+					{
+						RecoveryPoseStart = FMath::Max(LastMontageNotifyTime, SpedUpTailStart);
+					}
+					else
+					{
+						RecoveryPoseStart = FMath::Max(LastMontageNotifyTime, FadeStart - 0.04f);
+					}
+					RecoveryPoseStart = FMath::Clamp(RecoveryPoseStart, 0.05f, FMath::Max(0.05f, End - 0.03f));
+					const auto& Attack = **Entry;
+					bObservedCastOnly = false;
+					bRecoveryCanMoveFeet = !Attack.bUseFlyingMovementModeForRootMotion
+						&& !Attack.bLockLocomotionDuringAction
+						&& Attack.MovementPolicy != EProject_JAttackMovementPolicy::RootMotionWarped;
+					AttackRecoveryFrame.bHasTimeForPlantedStep = bRecoveryCanMoveFeet;
+					AttackRecoveryFrame.bAuthoredUpperReturn = bObservedAuthoredUpperReturn;
+					AttackRecoveryFrame.Visit = ObservedRecoveryMontage;
+				}
+			}
+		}
+	}
+	if (ObservedRecoveryStyle.Get() != Style)
+	{
+		AttackRecoveryFrame.Visit = INDEX_NONE;
+		AttackRecoveryFrame.bSettle = false;
+		AttackRecoveryFrame.bCapture = false;
+		AttackRecoveryFrame.bGroundedStance = false;
+		AttackRecoveryFrame.bAuthoredUpperReturn = false;
+		return;
+	}
+	if (AttackRecoveryFrame.Visit == INDEX_NONE) { return; }
+
+	AttackRecoveryFrame.bGroundedStance = bRecoveryCanMoveFeet && !bIsRecoveryMoving;
+	AttackRecoveryFrame.bAuthoredUpperReturn = bObservedAuthoredUpperReturn;
+	if (!Instance)
+	{
+		// Independent post-montage recovery runway derived from DA MaxRecoveryDuration (+0.65s settle margin).
+		const float MaxRunway = FMath::Max(1.85f, AttackRecoveryFrame.MaxRecoveryDuration + 0.65f);
+		if (PreviousRecoveryPosition + 0.14f < RecoveryPoseStart || RecoveryPhaseAge >= MaxRunway)
+		{
+			AttackRecoveryFrame.Visit = INDEX_NONE;
+			AttackRecoveryFrame.bSettle = false;
+			AttackRecoveryFrame.bCapture = false;
+			AttackRecoveryFrame.bGroundedStance = false;
+			AttackRecoveryFrame.bAuthoredUpperReturn = false;
+		}
+		else
+		{
+			AttackRecoveryFrame.bSettle = true;
+			RecoveryPhaseAge += Data.DeltaTime;
+		}
+		return;
+	}
+	const float Position = Instance->GetPosition();
+	if (Instance->GetNextSection() != NAME_None)
+	{
+		AttackRecoveryFrame.Visit = INDEX_NONE;
+		AttackRecoveryFrame.bSettle = false;
+		AttackRecoveryFrame.bCapture = false;
+		return;
+	}
+	AttackRecoveryFrame.bSettle = Position >= RecoveryPoseStart;
+	if (AttackRecoveryFrame.bSettle)
+	{
+		if (!bRecoveryStartYawCaptured)
+		{
+			RecoveryStartActorYawDeg = AttackRecoveryFrame.ActorYawDeg;
+			bRecoveryStartYawCaptured = true;
+		}
+		RecoveryPhaseAge += Data.DeltaTime;
+	}
+	// Generous 0.24s pre-settle capture window for smooth Dead-Blending velocity estimation.
+	AttackRecoveryFrame.bCapture = Position + 0.24f >= RecoveryPoseStart;
+	PreviousRecoveryPosition = Position;
 }
 
 void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -195,6 +530,7 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const FVector Move = Input ? Input->GetMoveInput_WorldSpace() : FVector::ZeroVector;
 	Data.Input.bHasMoveInput = !Move.IsNearlyZero();
 	UpdateActionLocomotionHandoff(Data);
+	UpdateAttackRecoveryPresentation(Data);
 	Data.Input.MovementDirection = Move.IsNearlyZero()?0.f:FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,Move.Rotation().Yaw);
 	Data.Movement.Acceleration = Move.GetSafeNormal() * (Settings ? Settings->Acceleration : 4000.f);
 	Data.Movement.RelativeVelocityDirection = FMath::UnwindDegrees(Data.Movement.Velocity.Rotation().Yaw - Pawn->GetActorRotation().Yaw);

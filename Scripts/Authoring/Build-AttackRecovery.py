@@ -1,4 +1,4 @@
-"""Bake a contact-aware return after an existing combat montage's last action.
+"""Bake a return to an equipped guard into a montage's private source tail.
 
 The JSON request supplies a body mesh, exact attack and sequence references,
 an idle PIE capture, and the bones to settle in order. A different weapon can
@@ -204,9 +204,22 @@ def prepare(mesh, request, case, config):
     events = milestones(montage)
     protected = max((at + duration for name, at, duration in events if name != "Project_JComboWindow"), default=0.0)
     handoffs = [value for value in LIB.get_meta_data(montage) if isinstance(value, u.Project_JMontageLocomotionHandoff)]
-    assert len(handoffs) == 1
-    release = prop(handoffs[0], "recovery_start")
-    assert release >= 0.0, "Only grounded montages with an existing authored release are eligible"
+    if request.get("upper_only_cast", False):
+        slot, = prop(montage, "slot_anim_tracks")
+        assert str(prop(slot, "slot_name")) == "CastUpperBody", montage
+        assert prop(definition, "movement_policy") == u.Project_JAttackMovementPolicy.IN_PLACE, definition
+        assert not prop(definition, "use_flying_movement_mode_for_root_motion"), definition
+        segments = prop(prop(slot, "anim_track"), "anim_segments")
+        assert all(isinstance(prop(segment, "anim_reference"), u.AnimSequence)
+                   and not LIB.is_root_motion_enabled(prop(segment, "anim_reference"))
+                   for segment in segments), montage
+        # The cast slot already leaves moving legs with locomotion. There is no
+        # grounded action root release to wait for when editing its upper tail.
+        release = None
+    else:
+        assert len(handoffs) == 1
+        release = prop(handoffs[0], "recovery_start")
+        assert release >= 0.0, "Only grounded montages with an existing authored release are eligible"
 
     model = prop(sequence, "data_model_interface")
     assert model.get_number_of_transform_curves() == 0, sequence
@@ -215,7 +228,7 @@ def prepare(mesh, request, case, config):
     source_end = track[-1][3]
     # The optional overlap applies only to spine/arm settling after contact.
     # Root motion and leg tracks are never written by this script.
-    release_floor = protected if request.get("upper_during_exit_travel") else release
+    release_floor = protected if release is None or request.get("upper_during_exit_travel") else release
     protected_end = max(protected, release_floor, track[0][0])
     _, protected_rate = source_position(track, protected_end)
     begin = max(request["start"], protected_end + 1.0 / 60.0 + 1.0 / (fps * protected_rate))
@@ -321,8 +334,11 @@ def archive_originals(root, report, assets):
         pending = locations.with_name("ArchiveLocations.attack-recovery-pending.json")
         pending.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
         pending.replace(locations)
-        with (archive / "ArchiveStore/INDEX.csv").open("a", encoding="utf8", newline="") as file:
-            writer = csv.DictWriter(file, fieldnames=list(rows[0]), quoting=csv.QUOTE_ALL)
+        index = archive / "ArchiveStore/INDEX.csv"
+        with index.open(encoding="utf-8-sig", newline="") as file:
+            columns = next(csv.reader(file))
+        with index.open("a", encoding="utf8", newline="") as file:
+            writer = csv.DictWriter(file, fieldnames=columns, quoting=csv.QUOTE_ALL)
             writer.writerows(rows)
     report.with_name("Originals.json").write_text(json.dumps(restore, indent=2), encoding="utf8")
     return restore

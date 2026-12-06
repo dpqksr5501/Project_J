@@ -1,4 +1,6 @@
 #include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JBiomechanicalRecovery.h"
 #include "GameFramework/Pawn.h"
 #include "Movement/Project_JMovementQueries.h"
 // Copyright Epic Games, Inc. All Rights Reserved.
@@ -311,6 +313,25 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SnapshotOwningCompWorldTransform = OwningComp->GetComponentTransform();
 	GripTargetSnapshotFrame = GFrameCounter;
 
+	const FProject_JHandGripCalibration Calibration = GetHandGripCalibration();
+	SnapshotOffHandReachability = Calibration.OffHandReachability;
+	SnapshotSecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
+
+	// Check whether leader AttackRecovery (pure runtime biomechanical recovery) currently owns post-attack upper-body motion.
+	// Suppress passive off-hand carry during early/mid recovery so the off-hand stays in clean pure FK
+	// and never chases the weapon behind the head/back before it re-enters the front combat guard (85%..99% catch)!
+	float RecoveryPassiveGripScale = 1.0f;
+	if (const auto* PlayerLeader = Cast<UProject_JPlayerAnimInstance>(LeaderAnim))
+	{
+		float RecoveryPhase = 0.0f;
+		bool bAuthoredUpperReturn = false;
+		if (PlayerLeader->GetAttackRecoveryOwnership(RecoveryPhase, bAuthoredUpperReturn) && !bAuthoredUpperReturn)
+		{
+			const float SuppressEnd = Calibration.OffHandReachability.RecoveryPassiveGripSuppressEndPhase;
+			RecoveryPassiveGripScale = Project_J::Animation::BioRecovery::SmootherStep(SuppressEnd, 0.99f, RecoveryPhase);
+		}
+	}
+
 	// 3. Check Leader AnimInstance curves (supports authored high-precision Float Curves on attack montages)
 	float LeaderLeftCurveValue = -1.0f;
 	float LeaderRightCurveValue = -1.0f;
@@ -351,7 +372,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			bCarryOverlapsActionSnapshot = bActionPlaying || ActionWeight > UE_SMALL_NUMBER;
 			float Carry = 0.f;
 			if (bIsCombatMode && !bActionPlaying && LeaderAnim->GetCurveValue(Project_J::Animation::LeftHandCarryIKCurve, Carry))
-				LeftCarryAlpha = FMath::Min(FMath::Clamp(Carry, 0.f, 1.f), 1.f - ActionWeight);
+				LeftCarryAlpha = FMath::Min(FMath::Clamp(Carry, 0.f, 1.f), 1.f - ActionWeight) * RecoveryPassiveGripScale;
 			float AuthoredRotation = 0.f;
 			bAuthoredCarryRotation = LeaderAnim->GetCurveValue(Project_J::Animation::LeftHandCarryAuthoredRotationCurve, AuthoredRotation)
 				&& AuthoredRotation > UE_SMALL_NUMBER;
@@ -401,11 +422,11 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			{
 				LeftCarryAlphaSnapshot = LeftCarryAlpha;
 				bAuthoredCarryRotationSnapshot = bAuthoredCarryRotation;
-				// An action owns the hand from its first frame. Explicit curves and
-				// notify windows still opt into contact; passive carry returns with the fade.
-				bPassiveLeftActionBlendSnapshot = bCarryOverlapsActionSnapshot;
-				SecondaryBaseAlpha *= bActionPlaying ? 0.f : 1.f - ActionWeight;
+				// An action or post-attack recovery owns the hand until the weapon re-enters the front guard.
+				bPassiveLeftActionBlendSnapshot = bCarryOverlapsActionSnapshot || RecoveryPassiveGripScale < 0.99f;
+				SecondaryBaseAlpha *= (bActionPlaying ? 0.f : 1.f - ActionWeight) * RecoveryPassiveGripScale;
 			}
+			SnapshotSecondaryReachMode = GripTargets.SecondaryReachMode;
 			TargetLeftAlphaSnapshot = bIsCombatMode
 				? (bEnableCombatGripIK ? SecondaryBaseAlpha : 0.0f)
 				: SecondaryBaseAlpha;
@@ -506,7 +527,6 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// The shared value conversion has exactly one owner. Solver inputs are WRIST
 	// targets; neither a graph node nor a downstream rig should convert them again.
 	{
-		const FProject_JHandGripCalibration Calibration = GetHandGripCalibration();
 		auto ResolveWristTarget = [this, OwningComp, &Calibration, PrimaryHand = SnapshotPrimaryHandBoneName](bool bPrimary,
 			const FTransform& BodyOffset, FTransform& InOutGripWorld, FTransform* InOutHandSpace)
 		{
@@ -628,6 +648,8 @@ void UProject_JRetargetAnimInstance::NativeThreadSafeUpdateAnimation(float Delta
 	Contacts.bUsePrimaryHandSpace = bUsePrimaryHandSpaceGrip;
 	Contacts.bUseAuthoredCarryRotation = UsesAuthoredCarryRotation();
 	Contacts.bLimitCarryReach = ShouldLimitCarryReach();
+	Contacts.OffHandReachability = SnapshotOffHandReachability;
+	Contacts.SecondaryReachMode = SnapshotSecondaryReachMode;
 }
 
 void UProject_JRetargetAnimInstance::NativePostEvaluateAnimation()

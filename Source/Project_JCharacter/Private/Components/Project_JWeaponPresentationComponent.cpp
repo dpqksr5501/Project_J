@@ -1052,7 +1052,7 @@ void UProject_JWeaponPresentationComponent::EndTwoHandGrip()
 }
 
 void UProject_JWeaponPresentationComponent::BeginTwoHandGripNotify(int32 NotifyInstanceID, float SecondaryIKAlpha,
-	float PrimaryIKAlpha, bool bOverridePrimaryIK)
+	float PrimaryIKAlpha, bool bOverridePrimaryIK, EProject_JOffHandReachMode ReachModeOverride)
 {
 	check(IsInGameThread());
 	const int32 Existing = NotifyInstanceID == INDEX_NONE ? INDEX_NONE
@@ -1063,6 +1063,7 @@ void UProject_JWeaponPresentationComponent::BeginTwoHandGripNotify(int32 NotifyI
 	Request.SecondaryAlpha = FMath::IsFinite(SecondaryIKAlpha) ? FMath::Clamp(SecondaryIKAlpha, 0.0f, 1.0f) : 0.0f;
 	Request.PrimaryAlpha = FMath::IsFinite(PrimaryIKAlpha) ? FMath::Clamp(PrimaryIKAlpha, 0.0f, 1.0f) : 0.0f;
 	Request.bOverridePrimary = bOverridePrimaryIK;
+	Request.ReachMode = ReachModeOverride;
 	UpdateGripTargets();
 	LogGripTraceEvent(TEXT("TwoHandGripBegin"));
 }
@@ -1258,10 +1259,12 @@ void UProject_JWeaponPresentationComponent::UpdateGripTargets()
 
 	// Hand-contact windows are orthogonal to weapon trajectory ownership. Apply
 	// the latest surviving window after the source/Motion/default base alphas.
+	GripTargets.SecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 	if (bWeaponDrawn && !TwoHandGripRequests.IsEmpty())
 	{
 		const FTwoHandGripRequest& Request = TwoHandGripRequests.Last();
 		GripTargets.SecondaryIKAlpha = GripTargets.bHasSecondaryGrip ? Request.SecondaryAlpha : 0.0f;
+		GripTargets.SecondaryReachMode = Request.ReachMode;
 		if (Request.bOverridePrimary) { GripTargets.PrimaryIKAlpha = GripTargets.bHasPrimaryGrip ? Request.PrimaryAlpha : 0.0f; }
 	}
 

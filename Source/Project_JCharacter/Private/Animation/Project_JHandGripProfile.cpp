@@ -33,6 +33,16 @@ EDataValidationResult UProject_JHandGripProfile::IsDataValid(FDataValidationCont
 				NSLOCTEXT("ProjectJHandGripProfile", "IncompleteArm", "Upper-arm and elbow roles must be set together and be distinct from the hand. Hand may be inferred from its palm socket. Empty upper/elbow roles retain immediate-parent discovery."));
 		}
 	}
+	if (!Calibration.OffHandReachability.IsValid())
+	{
+		Project_J::DataValidation::AddError(Context, bHasError,
+			NSLOCTEXT("ProjectJHandGripProfile", "InvalidOffHandReachability", "Off-hand reachability requires valid finite hysteresis thresholds (Reattach <= Detach) and positive blend durations."));
+	}
+	if (!Calibration.AttackRecovery.IsValid())
+	{
+		Project_J::DataValidation::AddError(Context, bHasError,
+			NSLOCTEXT("ProjectJHandGripProfile", "InvalidAttackRecovery", "Attack recovery pacing requires valid finite [Min, Max] durations and hold fraction in [0..0.45]."));
+	}
 	return Project_J::DataValidation::MakeResult(Result, bHasError);
 }
 #endif

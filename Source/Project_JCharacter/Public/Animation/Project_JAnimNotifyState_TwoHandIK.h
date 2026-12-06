@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
+#include "Animation/Project_JHandGripProfile.h"
 #include "Project_JAnimNotifyState_TwoHandIK.generated.h"
 
 /**
@@ -32,4 +33,8 @@ public:
 	/** If true, also overrides primary hand IK alpha during this notify. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Two-Hand IK")
 	bool bOverridePrimaryIK = false;
+
+	/** Optional per-window override for anatomical off-hand reachability (e.g. ForceDetach for 1H strikes, ExtendedReach for wide swings). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Two-Hand IK")
+	EProject_JOffHandReachMode ReachabilityOverride = EProject_JOffHandReachMode::UseProfileDefault;
 };

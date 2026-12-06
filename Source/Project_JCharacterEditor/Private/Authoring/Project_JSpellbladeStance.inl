@@ -2433,10 +2433,10 @@ bool PrepareCastLayer(bool bApply)
 	return Save(Blueprint);
 }
 
-bool PrepareActionHandoffGraph(bool bApply)
+bool PrepareActionHandoffGraph(bool bApply, bool bCheckCastAssets = true)
 {
 	auto* Master = Asset<UAnimBlueprint>(TEXT("/Game/Animation_Logic/ABPs/ABP_Player_Master"));
-	if (!Master || !PrepareCastLayer(false)) { return false; }
+	if (!Master || (bCheckCastAssets && !PrepareCastLayer(false))) { return false; }
 	TArray<UEdGraph*> Graphs;
 	Master->GetAllGraphs(Graphs);
 	UAnimGraphNode_Slot* Full = nullptr;
