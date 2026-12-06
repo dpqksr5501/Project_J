@@ -1,7 +1,8 @@
 #pragma once
 
 #include "Animation/Project_JCharacterAnimInstance.h"
-#include "Animation/Project_JAnimNode_AttackRecovery.h"
+#include "Animation/Project_JAttackRecoveryFrame.h"
+#include "UObject/ObjectKey.h"
 #include "Animation/Project_JPlayerLocomotionTypes.h"
 #include "Combat/Project_JCombatQueryTypes.h"
 #include "Animation/AnimExecutionContext.h"
@@ -33,6 +34,7 @@ class PROJECT_JCHARACTER_API UProject_JPlayerAnimInstance : public UProject_JCha
 	bool bNeedsLocomotionHistorySeed = true;
 	void SeedLocomotionHistory();
  friend struct FProject_JCharacterAnimInstanceProxy;
+ friend struct FProject_JAnimNode_AttackRecovery;
  bool TryPrepareNativeTrajectory(float DeltaSeconds,int32 PredictionHz,FProject_JAnimThreadSafeData& Data,FProject_JPreparedAnimTrajectory& Out);
  void CommitPreparedTrajectorySnapshot(const FProject_JAnimThreadSafeData& Data,uint64 SourceGeneration);
  uint64 LocomotionSourceGeneration=0;
@@ -84,24 +86,26 @@ private:
  UFUNCTION()
  void OnAttackRecoveryMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
  TWeakObjectPtr<UAnimMontage> ObservedRecoveryAsset;
- TWeakObjectPtr<UProject_JCombatStyleDefinition> ObservedRecoveryStyle;
- TWeakObjectPtr<class UProject_JWeaponPresentationComponent> CachedRecoveryWeaponComp;
+ FObjectKey RecoveryStyle;
+ FObjectKey RecoveryWeaponProfile;
+ FObjectKey RecoveryWeapon;
+ FObjectKey RecoveryBodyProfile;
+ FProject_JAttackRecoveryOwnership CompletedRecoveryOwnership;
+ uint32 RecoveryPresentationRevision = 0;
+ bool bRecoveryPresentationEnabled = false;
  int32 ObservedRecoveryMontage = INDEX_NONE;
  float RecoveryPoseStart = 0.f;
  float PreviousRecoveryPosition = 0.f;
  float RecoveryPhaseAge = 0.f;
- float RecoveryStartActorYawDeg = 0.f;
- bool bRecoveryStartYawCaptured = false;
  bool bRecoveryCanMoveFeet = false;
  bool bObservedAuthoredUpperReturn = false;
- bool bObservedCastOnly = false;
  int32 HandoffMontageInstanceId = INDEX_NONE;
  bool bRecoveryHasHandedOffLegs = false;
  bool bCastHasHandedOffLegs = false;
 
 public:
  /** Returns true while post-attack recovery owns presentation, with normalized phase [0..1] and authored-return flag. */
- bool GetAttackRecoveryOwnership(float& OutPhase, bool& bOutAuthoredUpperReturn) const;
+ bool GetAttackRecoveryOwnership(float& OutPhase) const;
  /** Game-thread pose completion used by the visible animation budget. */
  uint64 GetLastLocomotionEvaluationFrame() const
  { check(IsInGameThread()); return LastLocomotionEvaluationFrame; }

@@ -107,6 +107,7 @@ void UProject_JPlayerAnimInstance::SeedLocomotionHistory()
 void UProject_JPlayerAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();
+	CompletedRecoveryOwnership = GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().GetEvaluatedAttackRecovery();
 	PlayerForceFootPlacementReset = false;
 	if (PlayerHasLocomotionSource)
 	{

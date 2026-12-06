@@ -2,49 +2,53 @@
 
 갱신일: 2026-12-06.
 
-`FProject_JAnimNode_AttackRecovery`는 별도 차용 리턴 모캡 없이 **순수 런타임 C++ 생체역학 솔버**로 공격·캐스팅 직후 포즈에서 전투 대기(Idle) 또는 이동(Motion Matching)으로 자연스럽게 이어 주는 공용 플레이어 애니메이션 계층이다. 특정 직업(예: Spellblade) 전용이 아니라 공통 `ABP_Player_Master` + `UProject_JPlayerAnimInstance` + `UProject_JHandGripProfile` 계약을 통해 **모든 현재·미래 직업(양손·한손·쌍수·방패·스태프·활·맨손·왼손잡이 포함)**에 동일하게 적용된다.
+`FProject_JAnimNode_AttackRecovery`는 별도 차용 리턴 모캡 없이 **순수 런타임 C++ 생체역학 솔버**로 공격·캐스팅 직후 포즈에서 전투 대기(Idle) 또는 이동(Motion Matching)으로 자연스럽게 이어 주는 공용 플레이어 애니메이션 계층이다. 공용 마스터의 본 체인과 그립 프로필에서 주손, 보조손 역할과 회복 템포를 읽는다. 리타깃 팔로워에서는 마스터의 회복 포즈를 대상 몸체의 손 접촉과 합성한다.
 
 ## 1. 핵심 설계 원칙
 
 - **Zero Borrowed Mocap (`Mode 1` 기본값):** 다른 공격 클립의 리턴 모션을 잘라 붙이지 않는다. `ProjectJ.Animation.AttackRecoveryPose = 1`이 기본값이며, `0`으로 비교/바이패스할 수 있다.
-- **게임플레이·물리 비침투:** 루트 모션, 이동 입력, GAS 콤보 윈도우, 타격 판정 수명을 절대 변경하지 않으며, 전용 서버(`NM_DedicatedServer`)와 원거리 LOD(`LOD > 1` 또는 `RemoteLocomotionLOD > NearCompactMM`)에서는 즉시 0ms 바이패스한다.
-- **제로 힙 할당 & 100% 워커 스레드 안전:** `UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation`이 게임 스레드에서 불변 스냅샷(`FProject_JAttackRecoveryFrame`)을 게시하고, 모든 솔버 연산은 `Evaluate_AnyThread`의 고정 스택 메모리(`TStaticArray`, `TInlineAllocator`)만으로 수행한다.
+- **표현 전용:** 루트 모션, 이동 입력, GAS 콤보 창과 판정은 기존 소유자가 처리한다. 전용 서버, 모든 메시의 예상 LOD 2 이상, 원격 `NearCompactMM` 초과에서는 소스 포즈를 통과시킨다. 전용 서버와 제외 LOD에서도 엔진의 소스 그래프는 자체 정책대로 평가한다.
+- **스레드 경계:** 엔진의 GT 애니메이션 갱신에서 몽타주와 장비를 읽고, 그래프 업데이트 전에 `FProject_JCharacterAnimInstanceProxy`에 프레임을 게시한다. AnimGraph의 기존 `RecoveryFrame` 핀은 저장된 마스터와의 호환성을 위해 남긴다. 네이티브 솔버는 프록시에서 복사한 프레임을 읽는다.
+- **평가 시계:** URO가 업데이트와 평가를 다르게 실행할 때 업데이트 델타를 합산하고 실제 평가 때 한 번 소비한다. 평가당 회복 진행 시간은 최대 100ms다. 정지 회복은 팔 IK와 몸통 보정 후의 주손 컴포넌트 회전을 평가당 최대 9.95°로 제한한다. 무기 부착·리타깃과 액터 회전은 최종 월드 칼날 각도에 별도로 기여한다.
 - **데이터 에셋 최소화:** 물리 솔버 내부 상수(필터 시간상수, 회피 반경 등)는 C++ 내부에서 캡슐화하고, [Project_JHandGripProfile.h](../../../Source/Project_JCharacter/Public/Animation/Project_JHandGripProfile.h)에는 디자이너가 직업별 템포와 보조손 스타일만 고를 수 있는 고수준 옵션(`FProject_JAttackRecoverySettings`, `EProject_JOffHandReadyStyle`, `RecoveryOffHandRejoinStartPhase`, `RecoveryPassiveGripSuppressEndPhase`)만 노출한다.
 
 ## 2. 다직업·다무기 무충돌 공존 구조 (3-Tier 자동 판별)
 
-향후 제작 방식이 서로 다른 직업·무기가 추가되어도 별도 분기 하드코딩이나 충돌 없이 자동으로 동작한다.
+몽타주의 제작 리턴 길이와 유효한 마스터 본 체인, 실제 종료 포즈로 경로를 선택한다.
 
 | 직업 / 공격 유형 | 자동 판별 조건 | 런타임 동작 |
 | :--- | :--- | :--- |
-| **전신 제작 리턴 보유** (향후 추가 직업) | `bAuthoredUpperReturn` + `HipDrop < 4cm` + `MaxFootSpan < 7cm` + `HandTravel < 14cm` | `bRecoveryBypassedAlreadyIdle = true`로 **즉시 0ms 바이패스** (제작 리턴 보존) |
+| **전신 제작 리턴 보유** (향후 추가 직업) | 유효한 다리·팔 체인 + `bAuthoredUpperReturn` + `HipDrop < 4cm` + `MaxFootSpan < 7cm` + `HandTravel < 14cm` | `bRecoveryBypassedAlreadyIdle = true`로 **첫 분류 뒤 솔버 바이패스** (제작 리턴 보존) |
 | **상체만 제작 리턴 보유** (예: 대검 `LMB2`/`RMB2`) | 가속 테일 없고 `AuthoredReturnLen >= 0.55s` 또는 `bKeepReturnTravelUntilMoveInput` | 상체 외측 IK 스킵(`bSkipOuterIK`), **하체 1스텝 + 허리 점진적 기립**(`1.05~1.35s`)만 수행해 Motion Matching Idle 급끌림 방지 |
 | **리턴 없음 / 가속 테일** (예: 스펠블레이드 `BasicCut01`/`RightAttack`, 대검 `LMB1`) | 가속 테일(`SegRate > 1.25x`) 또는 짧은 복귀 구간 | **전신 순수 런타임 회복**(`1.40~1.65s` Effort 자동 스케일) + 무기 3D 회피 + 보조손 순수 FK → `85%..99%` 소켓 캐치 |
-| **한손 / 쌍수 / 방패 / 맨손 / 왼손잡이** | `GoalHand` 간격 `>= 24cm` 또는 `CounterBalanceSide`/`KeepOwnIdle`, `PrimaryArm.Hand` 기반 주손 자동 판별 | 양손 지연 캐치 비활성(고유 Idle로 직접 Dead Blend), 무기 팁 소켓 미존재 시 손목/전완 회피로 안전 폴백 |
+| **한손 / 쌍수 / 방패 / 맨손 / 왼손잡이** | 보조 그립 소켓 유효 여부, 가드 손 간격 24cm, `CounterBalanceSide`/`KeepOwnIdle`, 주손 본 또는 손바닥 소켓 | 양손 지연 캐치 비활성(고유 Idle로 직접 Dead Blend), 무기 팁 소켓 미존재 시 손목/전완 회피로 안전 폴백 |
 
 ## 3. 파이프라인 및 핵심 솔버
 
 1. **Idle 패시브 캐시 + 몽타주 잔여 마스킹:**
-   - 전투 Idle 정지 중 `CachedIdle*`를 약 8Hz(`IdleCacheCooldown = 0.125s`)로 패시브 캐싱하고, 스타일/무기 교체(`StyleCacheKey`) 시 즉시 무효화한다.
+   - 전투 Idle 정지 중 `CachedIdle*`를 약 8Hz(`IdleCacheCooldown = 0.125s`)로 패시브 캐싱하고, 스타일·무기·몸체 변경 또는 복귀 경로 재활성화 시 무효화한다.
    - 회복 초입에 `DefaultSlot`의 가속 몽타주 테일(`MontageSlotWeight`)이 남아 있더라도 `CachedIdle`과 가중 블렌드해 회복 타깃 오염과 검 튐을 원천 차단한다.
 2. **5-Spine 연속 Dead Blending (`spine_01..spine_05`, `neck_01`, `clavicle_l/r`):**
    - UE5 5-Spine(Manny/Quinn)과 3-Spine 커스텀 리그를 모두 자동 지원하며, 최상단 유효 흉추(`TopSpineBone`)를 기준으로 `BuildTorsoFrame`을 계산한다.
    - `BuildTorsoFrame`은 레퍼런스 포즈에서 1회 도출한 `RefForwardCrossSign`과 `Cross(Right, Up)` 외적으로 가슴 전방을 계산하므로, 90°~180° 비틀림·급선회에서도 좌표계 180° 반전이 발생하지 않는다.
 3. **하체 발 고정 1스텝 & Soft-IK 기립:**
    - 정지 회복 시 `SwingFoot`을 4단계(관성 흡수 → 체중 이동 + 외측 1스텝 → 지지발 정리 → Soft-IK 기립)로 복귀해 무릎 팝과 발 미끄러짐을 억제한다.
-   - 이동 입력이나 공중 전환 시 즉시 `bLowerBodyReleased = true`를 래치해 하체를 모션 매칭에 부드럽게 넘기고 상체만 회복한다.
+   - 이동 입력이나 공중 전환 시 즉시 `bLowerBodyReleased = true`를 래치해 하체를 모션 매칭에 부드럽게 넘기고 상체만 회복한다. 같은 방문 안의 착지나 입력 해제는 하체를 재획득하지 않는다. 다리 솔버만 제외된 정지 포즈는 정지 상체 시계와 손목 상한을 유지한다.
+   - 스텝은 소스의 컴포넌트 공간 발목 높이와 이동 곡선을 사용한다. 마스터의 기존 FootPlacement 경로 및 표시 몸체의 FootClearance는 지형 접촉을 처리한다. 모델의 양 끝 발목 높이 중 최솟값을 재적용하던 `FloorZ`는 지형을 읽지 않아 제거했다. Soft-IK는 컴포넌트 공간에서 다리 길이와 수평 오프셋으로 최대 골반 높이를 구한다. 캡처에서 지지발도 높이 들려 있으면 스윙이 체중을 넘기기 전에 지지발부터 내린다.
 4. **무기손 Torso-Relative 외측 아크 + 전완·3D 칼날 실린더 회피:**
    - 공격/회복 활성 구간에서만 캐시된 `UProject_JWeaponPresentationComponent`에서 `WeaponGroundProbe_Tip` 소켓을 조회해 실제 칼날 축(`WeaponBladeAxisInHandLocal`)과 길이를 얻는다(평상시 이동/Idle 게임 스레드 비용 0).
-   - `EvaluateOuterArcHandPosition`은 반대측 `148°` 한계 내 앞쪽 반구 원통 궤적으로 이동시키며, `EnforceBladeAndTorsoClearance`가 $O(1)$ 연산으로 **손목 + 어깨~손목 전완 선분 + 3D 칼날 선분**의 몸통/목/머리 실린더 침투를 막고 필요 시 칼끝을 외측으로 최대 `24°` 자연스럽게 비켜 세운다.
-   - `ComputeAnatomicalElbowPole`을 `SolveGuidedArm`의 `ExplicitElbowGuide`로 블렌드 전달해 교차 슬래시 직후에도 팔꿈치가 흉곽 안쪽으로 파고들지 않으며, `TorsoQuat` 기준 지수 필터 + 선속도/각속도 상한으로 단발 튐을 차단한다.
+   - `EvaluateOuterArcHandPosition`이 가슴 바깥쪽으로 손목 목표를 만든다. 가드가 유한 높이 구간으로 잘린 실제 전체 칼날 선분의 최소 방사 거리를 구하고, 필요할 때 최대 24° 팁 편향과 위치 보정을 적용한다. 그 뒤 손과 어깨 사이의 원위 구간을 다시 검사한다. 전완 폴과 팔 길이, 목표 필터 및 최종 FK/IK 혼합을 통과한 메시의 관통 여부는 별도 측정 대상이다.
+   - 단일 라이브 `FCSPose`를 시작 노력도와 목표 읽기에 공유한다. 골반 아래 다리와 상완 아래 팔은 해당 체인만 FK로 합성하고, 솔브 결과를 부모 기준 로컬 변환으로 되돌린다. 정지 전신 회복의 전체 포즈 복사는 종전 정상 4회에서 2회로 줄었으며, 양쪽 사지 경로의 전체 로컬 변환 순회를 제거했다. `ProjectJ_AttackRecovery_Evaluate`와 `ProjectJ_AttackRecovery_Solve`로 CPU 추적에서 확인할 수 있다.
 5. **역방향 급선회(`90°~180°`) 이동 회복:**
    - `ActorYaw`와 라이브 상체 전방 회전(`MaxTurnDeg`)을 동시 측정해 `0.48~0.58s` 템포로 단조 진행(`UpperProgress`)하며, 무기쪽 골반 바깥을 낮게 감아 도는 스윕 궤적과 선형 `UpperPhase` 종료 페이드(`0.54..0.94` / `0.76..1.00`)로 이동 캐리 자세에 매끄럽게 합류한다.
 6. **보조손 100% 순수 FK + 85% 지연 소켓 캐치:**
-   - `AttackRecovery` 내부에서는 보조손 IK를 일절 실행하지 않는다(치킨윙·이중 IK 충돌 원천 제거).
-   - 정지 양손 무기 시 `0..58%` 순수 FK(몸통 침투 시에만 `upperarm_off` 단일 본 로컬 스윙 `<= 26°` 가드) → `58..96%` 대기 포즈 합류 후, 하류 `UProject_JRetargetAnimInstance`가 `85%..99%` 구간에서 `WeaponSocket_LeftHand` IK를 부드럽게 인계받는다. 이동 시작 시에는 보조손을 즉시 해제해 달리기 팔 스윙에 합류시킨다.
+   - `AttackRecovery`는 보조손을 FK로 평가한다. 하류 손 접촉 노드가 무기 소켓 IK를 담당한다.
+   - 정지 양손 무기는 기본 설정에서 58%부터 FK 대기 자세에 합류한다. 솔버가 해당 포즈의 `UpperProgress`를 게시한다. 직접 몸체의 `HandContactGoals`는 입력 포즈의 속성에서 그 페이즈를 읽고, 팔로워는 리더의 마지막 완료 평가를 사용한다. 기본 85%부터 패시브 그립만 부드럽게 켜며 99%에 완료한다. 짧은 홀드나 LOD 건너뜀에 별도 명목 시계를 적용하지 않는다.
+   - 직접 몸체에서 목표 마커가 도달 가드를 적용했다면 뒤의 Guided IK는 같은 목표에 가드를 재적용하지 않는다. 마커 없이 직접 타깃을 받는 Guided IK는 거리, 몸통 차폐, 양손 대칭과 히스테리시스를 적용한다.
+   - 키 기반 독립 무기 모션과 주손을 직접 덮는 노티파이는 접촉을 소유하며, 마스터는 그동안 소스 포즈를 캡처한다. 소스 포즈를 따르는 자동 무기 모션과 몽타주 가중치 기반 `ContactRecovery`에는 마스터 회복이 계속 공급된다. 보조손 전용 노티파이는 기존 접촉을 유지하고 캐치 곡선은 패시브 접촉에 적용한다.
 7. **MMO 네트워킹 및 캐스팅 지원:**
    - 원격 프록시(`!bIsLocallyControlled`)는 로컬 입력 부재를 보완해 `GroundSpeed >= 35`, `0.06s` 임계치로 이동 전환을 동기화한다.
-   - `CastUpperBody` 슬롯 캐스팅은 독립적으로 정지 지지 스탠스 및 보행 허리 커플링(`EvaluateCastStanceBrace`)을 제공한다.
+   - `CastUpperBody`의 보행 허리 커플링은 별도로 평가한다. 기존 정지 다리 포즈 창이 있는 캐스트의 정지 지지는 저작 경로가 소유한다.
 
 ## 4. 주요 소스 위치
 
@@ -54,11 +58,25 @@
 - [Project_JPlayerAnimInstance.h](../../../Source/Project_JCharacter/Public/Animation/Project_JPlayerAnimInstance.h) / [Project_JPlayerAnimInstance.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp): GT 스냅샷 수집, 다직업 자동 판별, 무기 팁 지연 조회, 소유권 페이즈 제공
 - [Project_JRetargetAnimInstance.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstance.cpp): `85%..99%` 보조손 소켓 캐치 인계
 
-## 5. 검증 요약 (2026-12-06)
+## 5. 감사와 검증
 
-- Direct `UnrealBuildTool.exe` `Project_JEditor Win64 Development` 증분 빌드 통과 (0 errors).
-- 네이티브 자동화 테스트 **7/7 통과**: `HandContactConversion`, `HandContactRig`, `SecondaryHandContact`, `ComboBlendOutWindows`, `ComboInputSubscription`, `WeaponAttackLifetime`, `ProductionGraph`.
-- 스펠블레이드 30fps 고정 타임스텝 PIE 텔레메트리 및 전 프레임 육안 검수(`BasicCut01` 정지, `RightAttack` 정지, `BasicCut01` 150° 역방향 급선회 이동):
-  - 정지 회복 최대 칼날 1프레임 변화량: `9.9°~10.0°` (수정 전 `92.8°~131.4°`)
-  - 정지 회복 중심선 최소 이격 거리: `hand_r >= 38.0cm`, `elbow_r >= 20.1cm`, `hand_l >= 27.4cm` (수정 전 `elbow_r` 최소 `4.8cm`)
-- **남은 검증 범위:** 시각 PIE 캡처는 스펠블레이드 기준이며, 대검 및 향후 추가될 전신 제작 리턴/왼손잡이/쌍수 직업의 최종 시각 외형은 해당 직업 PIE 시점에 추가 검수한다.
+### 코드와 에셋 대조
+
+- 몽타주 방문과 장비 식별자가 바뀌면 이전 회복 및 접촉 소유권을 폐기한다. 동일 마스터의 LOD 0↔1에서 사용 본 체인이 같으면 캡처를 유지한다. LOD 2, 사망, 탑승, 피격, 회피에서 제외된 방문은 복귀 후 다시 시작하지 않는다. 늦은 첫 평가가 같은 활성 방문의 캡처 구간을 놓친 경우 현재 소스 포즈에서 시작한다.
+- `2087e9ef`의 일곱 변경 에셋은 현재 로컬 SHA-256이 LFS 포인터와 모두 일치한다. 변경 범위는 대검 몽타주 네 개와 시퀀스 하나, 스펠블레이드 캐스트 시퀀스 하나, 공용 마스터 하나다.
+- 폐기된 Plan A 차용 모캡 5개(`Content/Anim_Assets/Shared/Recovery/`)와 `Scripts/Authoring/Build-SharedRecoveryArchetypes.py`는 소스·설정·스크립트·제작 문서 및 PIE 에셋 레지스트리에서 하드·소프트·관리 참조 0건을 재확인한 뒤 제거했다.
+
+### 회귀 기준
+
+- `2087e9ef` 문서는 기존 빌드와 자동화 7종의 성공, 스펠블레이드 30fps PIE에서 정지 검 1프레임 변화량 9.9°~10.0°, 정지 중심선 이격 `hand_r >= 38.0cm`, `elbow_r >= 20.1cm`, `hand_l >= 27.4cm`을 기록했다. 이 수치는 감사 변경 전 기준이다.
+- 신규 `ProjectJ.Animation.BiomechanicalRecovery` 테스트는 360° 몸통 축, 양손 교차 아크와 칼날 선분, 데드블렌드와 Soft-IK, 보조손 히스테리시스, 회복 방문·중단·히치·바이패스를 검사한다.
+
+### 감사 변경의 검증 상태
+
+- 공백 오류 검사와 제작 스크립트 두 개의 Python 구문 검사를 통과했다. 독립 수치 대조에서 양손 교차 궤적 50표본의 최소 방사 이격은 손목 목표 44.81cm, 팔 원위부 목표 16.66cm, 전체 칼날 목표 0.10cm였다.
+- 설치된 UE 5.9의 직접 `UnrealBuildTool.exe Project_JEditor Win64 Development -WaitMutex -NoUBA` 빌드가 통과했다. 최초 UBA 세션 폴더 생성 오류를 기록하고 사용자 승인 후 해당 UBT만 종료했다. 최종 네이티브 자동화는 기존 7종과 신규 5종 모두 성공했고, 테스트 실패와 경고는 0건이다. [빌드 로그](../../../Saved/Validation/BiomechanicalRecoveryAudit_20261206/BuildNoUBA_SupportFoot.log) · [자동화 결과](../../../Saved/Validation/BiomechanicalRecoveryAudit_20261206/AutomationSupportFoot/index.json)
+- 30fps 실제 PIE 입력으로 스펠블레이드 `BasicCut01`·`RightAttack`과 대검 `LMB1`·`LMB2`·`RMB2`를 평지 정지, 방향 반전, 12° 경사와 계단에서 11개 실행했다. 정지 프레임 최대 칼날 방향 변화량은 평지 `BasicCut01 8.52°`, `RightAttack 9.91°`, 대검 `LMB1 9.50°`, `LMB2 1.42°`, `RMB2 0.84°`였다. 12° 경사 `BasicCut01 8.53°`과 계단 `LMB1 9.52°`를 확인했다. [최종 PIE 지표](../../../Saved/Validation/BiomechanicalRecoveryAudit_20261206/PIE_Mode1_FinalMetrics.json)
+- 스펠블레이드 150° 역방향 급선회에서는 소스 무기 모션에서 몽타주 가중치 기반 `ContactRecovery`를 거쳐 파지로 인계했다. Mode 0 대비 캐릭터 기준 각도 변화량은 45.15°에서 25.07°로 감소했다. 대검 `LMB1` 급선회는 캐릭터 기준 27.71°에서 24.39°로 줄었으며, 월드 기준 최대 변화량은 38.20°에서 40.06°였다. 대조한 열한 경로의 마지막 공격 활성 표본은 일치했다. [Mode 0/1 대조](../../../Saved/Validation/BiomechanicalRecoveryAudit_20261206/PIE_Final_Flat_A_B.json)
+- 12° 경사에서 지지발 착지 수정 후 회복 0.22~0.53초 구간의 지면에 가까운 발볼 높이 중앙값은 3.25cm였다. 수정 전 평면 추정치는 18.42cm였다. 같은 시작 높이의 지형 대조에서는 12° 경사의 마지막 발볼 높이가 Mode 0과 Mode 1에서 모두 약 2.34~2.58cm였다. 계단의 마지막 발볼은 두 모드 모두 충돌면 아래 약 17cm였다. 테스트 대검 몸체의 계단 접촉 제약은 남아 있다. [지형 충돌 트레이스](../../../Saved/Validation/BiomechanicalRecoveryAudit_20261206/PIE_Grounded_Terrain_A_B.json)
+- 동일한 최종 시계와 무기 인계를 사용한 지지발 수정 직전 단일 PIE 트레이스에서 회복 솔버 514회, 회당 평균 약 11μs, 최대 112μs를 관찰했다. 원격 군중이나 전용 서버의 부하 수치에는 해당하지 않는다.
+- 스펠블레이드는 `ABP_Spellblade_Body` 직접 후처리 경로를 실행했다. 대검 테스트는 `SKM_Manny_Simple` 마스터 직접 몸체에서 수행했다. 테스트 픽스처에서 대검 발도 몽타주가 자연 부착을 완료하지 않아, 공격 검증 시작 전에 발도 소켓을 명시적으로 연결했다. 현재 체크아웃에서 대검의 이전 Bip01 표시 몸체 패키지를 찾지 못했다. Bip01 팔로워, 새 무기 유형, 원격 복제 지연, 실제 LOD 왕복, 전용 서버와 대규모 교전은 별도 런타임 검증 범위다. 표시 메시의 피부 관통은 수학 테스트의 목표 선분과 구분해서 평가해야 한다.

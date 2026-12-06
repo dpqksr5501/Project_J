@@ -1,5 +1,6 @@
 #pragma once
 #include "Animation/AnimInstanceProxy.h"
+#include "Animation/Project_JAttackRecoveryFrame.h"
 #include "Animation/Project_JAnimationSnapshot.h"
 #include "Animation/Project_JPreparedAnimTrajectory.h"
 #include "MoveLibrary/MovementUtils.h"
@@ -18,6 +19,10 @@ struct FProject_JCharacterAnimInstanceProxy : public FAnimInstanceProxy
  /** GT source retirement; never lets an old completion populate a new source. */
  void RetirePreparedTrajectory();
  const FProject_JAnimThreadSafeData& GetThreadSafeData() const { return ThreadSafeData; }
+ void SetAttackRecoveryFrame(const FProject_JAttackRecoveryFrame& Frame) { check(IsInGameThread()); AttackRecoveryFrame = Frame; }
+ const FProject_JAttackRecoveryFrame& GetAttackRecoveryFrame() const { return AttackRecoveryFrame; }
+ void SetEvaluatedAttackRecovery(const FProject_JAttackRecoveryOwnership& Ownership) { EvaluatedAttackRecovery = Ownership; }
+ const FProject_JAttackRecoveryOwnership& GetEvaluatedAttackRecovery() const { check(IsInGameThread()); return EvaluatedAttackRecovery; }
  /** Engine-published playback data shared with worker-side pose evaluation. */
  const TArray<FMontageEvaluationState>& GetPresentationMontages() const { return GetMontageEvaluationData(); }
  /** GT-only observation of the last completed traversal; scans nodes only on demand. */
@@ -26,6 +31,7 @@ protected:
  virtual void Initialize(UAnimInstance* Instance) override;
  virtual void AddReferencedObjects(UAnimInstance* Instance,FReferenceCollector& Collector) override;
  virtual void PreUpdate(UAnimInstance* Instance,float DeltaSeconds) override;
+ virtual void PreEvaluateAnimation(UAnimInstance* Instance) override;
  virtual void PostUpdate(UAnimInstance* Instance) const override;
  virtual void UpdateAnimationNode_WithRoot(const FAnimationUpdateContext& Context,FAnimNode_Base* Root,FName Layer) override;
 private:
@@ -37,6 +43,8 @@ private:
  void CapturePlayerLocomotionPostSelection() const;
  FProject_JAnimThreadSafeData PendingGameThreadData;
  FProject_JAnimThreadSafeData ThreadSafeData;
+ FProject_JAttackRecoveryFrame AttackRecoveryFrame;
+ FProject_JAttackRecoveryOwnership EvaluatedAttackRecovery;
  TOptional<FProject_JPreparedAnimTrajectory> PendingPreparedTrajectory;
  TOptional<FProject_JPreparedAnimTrajectory> PreparedTrajectory;
  TArray<FTrajectorySampleInfo> PreparedTrajectoryScratch;

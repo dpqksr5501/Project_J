@@ -227,6 +227,7 @@ protected:
 	bool bAuthoredCarryRotationSnapshot = false;
 	bool bCarryOverlapsActionSnapshot = false;
 	bool bPassiveLeftActionBlendSnapshot = false;
+	bool bScalePassiveGripFromInputPoseSnapshot = false;
 	bool bHasValidRightSnapshot = false;
 	/** A hand-driven weapon cannot be an IK target for that same hand, even for one fading frame. */
 	bool bPrimaryIKSuppressedSnapshot = false;

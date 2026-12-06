@@ -18,10 +18,12 @@ struct FProject_JRetargetAnimInstanceProxy : FAnimInstanceProxy
 		bool bUsePrimaryHandSpace = false;
 		bool bUseAuthoredCarryRotation = false;
 		bool bLimitCarryReach = false;
+		bool bScalePassiveGripFromInputPose = false;
 		FProject_JOffHandReachabilitySettings OffHandReachability;
 		EProject_JOffHandReachMode SecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 	};
 	FHandContactUpdate HandContacts;
+	bool HasHandContactGoals() const { return bHasHandContactGoals; }
 
 	explicit FProject_JRetargetAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
 	virtual void Initialize(UAnimInstance* Instance) override;
@@ -40,4 +42,5 @@ private:
 	TWeakObjectPtr<UClass> CachedClass;
 	TArray<FNodeDefaults> Nodes;
 	TArray<int32> FootContactNodes;
+	bool bHasHandContactGoals = false;
 };

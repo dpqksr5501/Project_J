@@ -62,6 +62,7 @@ void FProject_JCharacterAnimInstanceProxy::Initialize(UAnimInstance* Instance)
 {
  FAnimInstanceProxy::Initialize(Instance);
  PendingGameThreadData={}; ThreadSafeData={}; LatestPostSelection={};
+ AttackRecoveryFrame={}; EvaluatedAttackRecovery={};
  RetirePreparedTrajectory();
  PublishedSnapshotRevision=ConsumedSnapshotRevision=0;
  PlaybackUpdateRevision=CapturedPlaybackRevision=PlaybackUpdateFrame=0;
@@ -90,6 +91,11 @@ void FProject_JCharacterAnimInstanceProxy::PreUpdate(UAnimInstance* Instance,flo
  FAnimInstanceProxy::PreUpdate(Instance,DeltaSeconds);
  ConsumeQueuedGameThreadData();
  ThreadSafeData.DeltaTime=DeltaSeconds;
+}
+void FProject_JCharacterAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* Instance)
+{
+ FAnimInstanceProxy::PreEvaluateAnimation(Instance);
+ EvaluatedAttackRecovery = {};
 }
 void FProject_JCharacterAnimInstanceProxy::UpdateAnimationNode_WithRoot(const FAnimationUpdateContext& Context,FAnimNode_Base* Root,FName Layer)
 {

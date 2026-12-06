@@ -126,10 +126,9 @@ private:
 	FCompactPoseBoneIndex OtherShoulderIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	FCompactPoseBoneIndex PelvisBoneIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	FCompactPoseBoneIndex SpineTopBoneIndex = FCompactPoseBoneIndex(INDEX_NONE);
-	float OffHandReachGateAlpha = 1.0f;
-	float OffHandReattachTimer = 0.0f;
-	bool bOffHandDetached = false;
-	bool bOffHandReachInit = false;
+	Project_J::Animation::BioRecovery::FOffHandReachabilityState OffHandReachState;
+	double RefForwardCrossSign = 1.0;
+	bool bIsRightOffHand = false;
 #if !UE_BUILD_SHIPPING
 	TSharedPtr<FProject_JGuidedHandIKTraceState> TraceState;
 #endif

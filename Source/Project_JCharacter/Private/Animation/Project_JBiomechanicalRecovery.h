@@ -1,10 +1,43 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BoneContainer.h"
+#include "Animation/BuiltInAttributeTypes.h"
 #include "Animation/Project_JHandGripProfile.h"
 
 namespace Project_J::Animation::BioRecovery
 {
+	inline const FName RecoveryUpperPhaseAttribute(TEXT("ProjectJ.AttackRecovery.UpperPhase"));
+	inline const FName GuardedHandGoalAttribute(TEXT("ProjectJ.HandContact.GuardedGoal"));
+
+	inline constexpr float MaxRecoveryEvaluationDelta = 0.1f;
+
+	inline float SanitizeRecoveryDelta(float Delta)
+	{
+		return FMath::IsFinite(Delta) ? FMath::Clamp(Delta, 0.f, 1.f) : 0.f;
+	}
+
+	inline bool ShouldBypassAuthoredReturn(bool bAuthored, float HipDrop, float FootSpan, float HandTravel)
+	{
+		return bAuthored && HipDrop < 4.f && FootSpan < 7.f && HandTravel < 14.f;
+	}
+
+	inline void LimitWristTargetStep(FVector& Position, FQuat& Rotation, const FVector& NextPosition,
+		const FQuat& NextRotation, float Delta, bool bMoving)
+	{
+		// The rate limit also has a per-evaluation ceiling for hitches and skipped evaluations.
+		const double StepTime = FMath::Min(SanitizeRecoveryDelta(Delta), 1.f / 28.f);
+		Position += (NextPosition - Position).GetClampedToMaxSize((bMoving ? 380.0 : 220.0) * StepTime);
+		const double Angle = Rotation.AngularDistance(NextRotation);
+		const double Limit = FMath::DegreesToRadians((bMoving ? 540.0 : 280.0) * StepTime);
+		Rotation = Angle > Limit
+			? FQuat::Slerp(Rotation, NextRotation, Limit / Angle).GetNormalized()
+			: NextRotation;
+	}
+
+	void ResolveReachTorsoBones(const FBoneContainer& Bones, FCompactPoseBoneIndex& Pelvis, FCompactPoseBoneIndex& Spine);
+	double ResolveReachForwardSign(const FBoneContainer& Bones, FCompactPoseBoneIndex Left, FCompactPoseBoneIndex Right);
+
 	/** Rig-agnostic torso + neck/head coordinate frame & avoidance cylinder in component space. */
 	struct FTorsoFrame
 	{
@@ -21,8 +54,16 @@ namespace Project_J::Animation::BioRecovery
 
 	inline float SmootherStep(float Edge0, float Edge1, float X)
 	{
-		const float T = FMath::Clamp((X - Edge0) / FMath::Max(UE_SMALL_NUMBER, Edge1 - Edge0), 0.f, 1.f);
+		if (!FMath::IsFinite(X) || !FMath::IsFinite(Edge0) || !FMath::IsFinite(Edge1)) { return 0.f; }
+		const float Range = Edge1 - Edge0;
+		if (FMath::Abs(Range) <= UE_SMALL_NUMBER) { return X >= Edge0 ? 1.f : 0.f; }
+		const float T = FMath::Clamp((X - Edge0) / Range, 0.f, 1.f);
 		return T * T * T * (T * (T * 6.f - 15.f) + 10.f);
+	}
+
+	inline float EvaluatePassiveGripScale(float StartPhase, float UpperPhase)
+	{
+		return SmootherStep(FMath::Clamp(StartPhase, 0.f, 0.98f), 0.99f, UpperPhase);
 	}
 
 	/** Keep Target in the same quaternion hemisphere as Reference to prevent 360-deg flips. */
@@ -34,17 +75,10 @@ namespace Project_J::Animation::BioRecovery
 	/** Compute clamped angular velocity vector (rad/s) from Prev to Curr over Delta seconds. */
 	FVector ComputeClampedAngularVelocity(const FQuat& Prev, const FQuat& Curr, float Delta, double MaxRadPerSec = 10.0);
 
-	/** Daniel Holden style Dead Blending for positions: extrapolates velocity with exponential decay, then cross-fades. */
-	FVector DeadBlendPosition(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
-		float Age, float Duration, float HalfLife);
 
 	/** Staged Dead Blending for positions: holds extrapolated follow-through for [0..HoldDur], then blends over [HoldDur..TotalDur]. */
 	FVector DeadBlendPositionStaged(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
 		float Age, float HoldDuration, float TotalDuration, float HalfLife);
-
-	/** Daniel Holden style Dead Blending for orientations with safe hemisphere continuity. */
-	FQuat DeadBlendRotation(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
-		float Age, float Duration, float HalfLife);
 
 	/** Staged Dead Blending for orientations: holds follow-through inertia for [0..HoldDur], then blends over [HoldDur..TotalDur]. */
 	FQuat DeadBlendRotationStaged(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
@@ -85,34 +119,10 @@ namespace Project_J::Animation::BioRecovery
 	FVector ComputeAnatomicalElbowPole(const FVector& ShoulderPos, const FVector& ElbowPos,
 		const FVector& HandPos, const FTorsoFrame& Torso, bool bIsRightArm);
 
-	/**
-	 * Decompose local rotation relative to RefLocal into Swing * Twist around TwistAxis,
-	 * clamp both to anatomical limits, and keep hemisphere continuous with PrevLocal.
-	 */
-	FQuat ClampAnatomicalJointRotation(const FQuat& CandidateLocal, const FQuat& RefLocal,
-		const FQuat& PrevLocal, const FVector& TwistAxis, float MaxSwingDegrees, float MaxTwistDegrees);
-
 	/** Clamp Pelvis height softly so neither leg exceeds SoftRatio * MaxLegLength (eliminates knee snap). */
 	FVector ApplySoftIKPelvisClamp(const FVector& DesiredPelvis, const FVector& HipToThighL,
 		const FVector& HipToThighR, const FVector& FootL, const FVector& FootR,
 		double MaxLegLenL, double MaxLegLenR, const FVector& UpAxis, double SoftRatio = 0.972);
-
-	/** Per-instance stateful hysteresis memory for anatomical off-hand reachability gating. */
-	struct FOffHandReachabilityState
-	{
-		float SmoothedGateAlpha = 1.0f;
-		float ReattachConfirmTimer = 0.0f;
-		bool bDetached = false;
-		bool bInitialized = false;
-
-		void Reset()
-		{
-			SmoothedGateAlpha = 1.0f;
-			ReattachConfirmTimer = 0.0f;
-			bDetached = false;
-			bInitialized = false;
-		}
-	};
 
 	struct FOffHandReachabilityResult
 	{

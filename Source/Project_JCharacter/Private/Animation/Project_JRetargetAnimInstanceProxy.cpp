@@ -2,6 +2,7 @@
 #include "Animation/Project_JRetargetAnimInstance.h"
 #include "Animation/Project_JRetargetBodyProfile.h"
 #include "Animation/Project_JAnimNode_FootClearance.h"
+#include "Animation/Project_JAnimNode_HandContactGoals.h"
 #include "Animation/AnimClassInterface.h"
 #include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -22,7 +23,7 @@ void FProject_JRetargetAnimInstanceProxy::Initialize(UAnimInstance* Instance)
 				auto* Node = Interface->GetAnimNodeProperties()[Entry.Index]->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(Instance);
 				Node->IKRetargeterAsset = Entry.Asset; Node->bUseCustomOverrideSets = Entry.bOverrideSets; Node->OverrideSetsToApply = Entry.Sets;
 			}
-	CachedClass.Reset(); Nodes.Reset(); FootContactNodes.Reset();
+	CachedClass.Reset(); Nodes.Reset(); FootContactNodes.Reset(); bHasHandContactGoals = false;
 	FAnimInstanceProxy::Initialize(Instance);
 }
 
@@ -42,11 +43,13 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 		if (CachedClass.Get() != Instance->GetClass())
 		{
 			Nodes.Reset(); FootContactNodes.Reset(); CachedClass = Instance->GetClass();
+			bHasHandContactGoals = false;
 			if (Interface)
 			{
 				const auto& Properties = Interface->GetAnimNodeProperties();
 				for (int32 Index = 0; Index < Properties.Num(); ++Index)
 				{
+					bHasHandContactGoals |= Properties[Index]->Struct == FProject_JAnimNode_HandContactGoals::StaticStruct();
 					if (Properties[Index]->Struct == FProject_JAnimNode_FootClearance::StaticStruct()) FootContactNodes.Add(Index);
 					if (Properties[Index]->Struct != FAnimNode_RetargetPoseFromMesh::StaticStruct()) continue;
 					const auto* Node = Properties[Index]->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(Instance);

@@ -1,7 +1,55 @@
 #include "Animation/Project_JBiomechanicalRecovery.h"
+#include "BoneContainer.h"
+#include "BonePose.h"
+#include "Misc/MemStack.h"
 
 namespace Project_J::Animation::BioRecovery
 {
+	namespace
+	{
+		FCompactPoseBoneIndex ResolveReachBone(const FBoneContainer& Bones, const TCHAR* Name)
+		{
+			FBoneReference Ref(Name);
+			Ref.Initialize(Bones);
+			return Ref.IsValidToEvaluate(Bones) ? Ref.GetCompactPoseIndex(Bones) : FCompactPoseBoneIndex(INDEX_NONE);
+		}
+	}
+
+	void ResolveReachTorsoBones(const FBoneContainer& Bones, FCompactPoseBoneIndex& Pelvis, FCompactPoseBoneIndex& Spine)
+	{
+		Pelvis = ResolveReachBone(Bones, TEXT("pelvis"));
+		if (Pelvis == INDEX_NONE) { Pelvis = ResolveReachBone(Bones, TEXT("Bip01-Pelvis")); }
+		Spine = FCompactPoseBoneIndex(INDEX_NONE);
+		for (const TCHAR* Name : {TEXT("spine_05"), TEXT("spine_04"), TEXT("spine_03"), TEXT("spine_02"),
+			TEXT("Bip01-Spine3"), TEXT("Bip01-Spine2"), TEXT("Bip01-Spine1")})
+		{
+			Spine = ResolveReachBone(Bones, Name);
+			if (Spine != INDEX_NONE) { break; }
+		}
+	}
+
+	double ResolveReachForwardSign(const FBoneContainer& Bones, FCompactPoseBoneIndex Left, FCompactPoseBoneIndex Right)
+	{
+		if (Left == INDEX_NONE || Right == INDEX_NONE) { return 1.0; }
+		FMemMark Mark(FMemStack::Get());
+		FCompactPose Ref;
+		Ref.ResetToRefPose(Bones);
+		FCSPose<FCompactPose> Pose;
+		Pose.InitPose(MoveTemp(Ref));
+		const FVector Width = Pose.GetComponentSpaceTransform(Right).GetLocation() - Pose.GetComponentSpaceTransform(Left).GetLocation();
+		auto Foot = ResolveReachBone(Bones, TEXT("foot_l"));
+		auto Toe = ResolveReachBone(Bones, TEXT("ball_l"));
+		if (Foot == INDEX_NONE || Toe == INDEX_NONE)
+		{
+			Foot = ResolveReachBone(Bones, TEXT("Bip01-L-Foot"));
+			Toe = ResolveReachBone(Bones, TEXT("Bip01-L-Toe0"));
+		}
+		const FVector Forward = Foot != INDEX_NONE && Toe != INDEX_NONE
+			? Pose.GetComponentSpaceTransform(Toe).GetLocation() - Pose.GetComponentSpaceTransform(Foot).GetLocation()
+			: FVector::YAxisVector;
+		return FVector::DotProduct(FVector::CrossProduct(Width, FVector::UpVector), Forward) < 0.0 ? -1.0 : 1.0;
+	}
+
 	FVector ComputeClampedAngularVelocity(const FQuat& Prev, const FQuat& Curr, float Delta, double MaxRadPerSec)
 	{
 		if (Delta <= UE_SMALL_NUMBER) { return FVector::ZeroVector; }
@@ -13,12 +61,6 @@ namespace Project_J::Animation::BioRecovery
 		if (Angle > PI) { Angle -= TWO_PI; }
 		const double Rate = FMath::Clamp(static_cast<double>(Angle) / static_cast<double>(Delta), -MaxRadPerSec, MaxRadPerSec);
 		return Axis * Rate;
-	}
-
-	FVector DeadBlendPosition(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
-		float Age, float Duration, float HalfLife)
-	{
-		return DeadBlendPositionStaged(StartPos, StartVel, TargetPos, Age, 0.f, Duration, HalfLife);
 	}
 
 	FVector DeadBlendPositionStaged(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
@@ -34,27 +76,28 @@ namespace Project_J::Animation::BioRecovery
 		return FMath::Lerp(Extrapolated, TargetPos, Blend);
 	}
 
-	FQuat DeadBlendRotation(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
-		float Age, float Duration, float HalfLife)
-	{
-		return DeadBlendRotationStaged(StartRot, StartAngVel, TargetRot, Age, 0.f, Duration, HalfLife);
-	}
-
 	FQuat DeadBlendRotationStaged(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
 		float Age, float HoldDuration, float TotalDuration, float HalfLife, double MaxExtrapDegrees)
 	{
-		if (TotalDuration <= UE_SMALL_NUMBER || Age >= TotalDuration) { return TargetRot.GetNormalized(); }
-		const double Lambda = 0.69314718056 / FMath::Max(0.015, static_cast<double>(HalfLife));
-		const double DecayIntegral = (1.0 - FMath::Exp(-Lambda * static_cast<double>(FMath::Max(0.f, Age)))) / Lambda;
-		const FVector ScaledAxis = StartAngVel * DecayIntegral;
-		const double Angle = FMath::Min(ScaledAxis.Size(), FMath::DegreesToRadians(MaxExtrapDegrees));
-		FQuat Extrapolated = StartRot.GetNormalized();
+		const FQuat SafeStart = StartRot.ContainsNaN() ? FQuat::Identity : StartRot.GetNormalized();
+		const FQuat SafeEnd = TargetRot.ContainsNaN() ? SafeStart : TargetRot.GetNormalized();
+		if (!FMath::IsFinite(TotalDuration) || TotalDuration <= UE_SMALL_NUMBER || Age >= TotalDuration) { return SafeEnd; }
+		if (!FMath::IsFinite(Age) || Age <= 0.f) { return SafeStart; }
+		const double SafeHalfLife = FMath::IsFinite(HalfLife) ? FMath::Max(0.015, static_cast<double>(HalfLife)) : 0.11;
+		const double Lambda = 0.69314718056 / SafeHalfLife;
+		const double DecayIntegral = (1.0 - FMath::Exp(-Lambda * static_cast<double>(Age))) / Lambda;
+		const FVector ScaledAxis = StartAngVel.ContainsNaN() ? FVector::ZeroVector : StartAngVel * DecayIntegral;
+		const double MaxAngle = FMath::IsFinite(MaxExtrapDegrees) ? FMath::DegreesToRadians(FMath::Max(0., MaxExtrapDegrees)) : 0.;
+		const double Angle = FMath::Min(ScaledAxis.Size(), MaxAngle);
+		FQuat Extrapolated = SafeStart;
 		if (Angle > UE_DOUBLE_SMALL_NUMBER)
 		{
 			Extrapolated = (FQuat(ScaledAxis.GetSafeNormal(), Angle) * Extrapolated).GetNormalized();
 		}
-		const FQuat SafeTarget = EnsureSameHemisphere(TargetRot.GetNormalized(), Extrapolated);
-		const float Blend = SmootherStep(HoldDuration, TotalDuration, Age);
+		const FQuat SafeTarget = EnsureSameHemisphere(SafeEnd, Extrapolated);
+		const float LastHold = FMath::Max(0.f, TotalDuration - 0.015f);
+		const float Hold = FMath::IsFinite(HoldDuration) ? FMath::Clamp(HoldDuration, 0.f, LastHold) : 0.f;
+		const float Blend = SmootherStep(Hold, TotalDuration, Age);
 		return FQuat::Slerp(Extrapolated, SafeTarget, Blend).GetNormalized();
 	}
 
@@ -63,6 +106,10 @@ namespace Project_J::Animation::BioRecovery
 		const FVector& RefForwardHint, double ForwardCrossSign)
 	{
 		FTorsoFrame Frame;
+		if (PelvisPos.ContainsNaN() || SpineTopPos.ContainsNaN() || LeftShoulderPos.ContainsNaN() || RightShoulderPos.ContainsNaN())
+		{
+			return Frame;
+		}
 		const FVector SpineVec = SpineTopPos - PelvisPos;
 		const FVector ShoulderVec = RightShoulderPos - LeftShoulderPos;
 		if (SpineVec.SizeSquared() < 1.0 || ShoulderVec.SizeSquared() < 1.0)
@@ -206,6 +253,56 @@ namespace Project_J::Animation::BioRecovery
 		return FMath::Lerp(HandPos, PushedPos, ZWeight);
 	}
 
+	namespace
+	{
+		// Closest radial point on the segment portion inside the cylinder's vertical band.
+		bool FindCylinderClosestPoint(const FTorsoFrame& Torso, const FVector& Start, const FVector& End,
+			FVector& OutRadial, double& OutT)
+		{
+			const FVector Segment = End - Start;
+			double MinT = 0., MaxT = 1.;
+			if (FMath::Abs(Segment.Z) > UE_DOUBLE_SMALL_NUMBER)
+			{
+				const double A = (Torso.MinZ - Start.Z) / Segment.Z;
+				const double B = (Torso.MaxZ - Start.Z) / Segment.Z;
+				MinT = FMath::Max(MinT, FMath::Min(A, B));
+				MaxT = FMath::Min(MaxT, FMath::Max(A, B));
+				if (MinT > MaxT) { return false; }
+			}
+			else if (Start.Z < Torso.MinZ || Start.Z > Torso.MaxZ)
+			{
+				return false;
+			}
+
+			const FVector RadialStart = FVector::VectorPlaneProject(Start - Torso.Center, Torso.Up);
+			const FVector RadialDir = FVector::VectorPlaneProject(Segment, Torso.Up);
+			const double LengthSq = RadialDir.SizeSquared();
+			OutT = LengthSq > UE_DOUBLE_SMALL_NUMBER
+				? FMath::Clamp(-FVector::DotProduct(RadialStart, RadialDir) / LengthSq, MinT, MaxT) : MinT;
+			OutRadial = RadialStart + RadialDir * OutT;
+			return true;
+		}
+
+		FVector GetCylinderPenetration(const FTorsoFrame& Torso, const FVector& Start, const FVector& End,
+			const FVector& SafeOut, double Radius, double& OutT)
+		{
+			FVector Radial;
+			if (!FindCylinderClosestPoint(Torso, Start, End, Radial, OutT)) { return FVector::ZeroVector; }
+			const double Dist = Radial.Size();
+			if (Dist >= Radius) { return FVector::ZeroVector; }
+			FVector Direction = Dist > UE_DOUBLE_SMALL_NUMBER ? Radial / Dist : SafeOut;
+			if (Dist <= UE_DOUBLE_SMALL_NUMBER)
+			{
+				const FVector Tangent = FVector::CrossProduct(End - Start, Torso.Up).GetSafeNormal();
+				if (!Tangent.IsNearlyZero())
+				{
+					Direction = FVector::DotProduct(Tangent, SafeOut) >= 0. ? Tangent : -Tangent;
+				}
+			}
+			return Direction * (Radius - Dist);
+		}
+	}
+
 	FVector EnforceBladeAndTorsoClearance(const FVector& HandPos, const FQuat& HandRot, const FTorsoFrame& Torso,
 		bool bIsRightArm, double HandClearance,
 		const FVector* BladeAxisInHandLocal, float BladeLengthCm, FQuat* InOutHandRot,
@@ -255,82 +352,50 @@ namespace Project_J::Animation::BioRecovery
 		}
 
 		// 2. Real 3D blade-segment clearance (O(1) segment-to-cylinder closest point + outward tip tilt)
-		const double BladeKeepOut = Torso.Radius + 11.5;
-		FVector PushAccum = FVector::ZeroVector;
-		double MaxPenetration = 0.0;
-
-		if (BladeAxisInHandLocal && !BladeAxisInHandLocal->IsNearlyZero() && BladeLengthCm > 15.f)
+		const bool bHasBlade = BladeAxisInHandLocal && !BladeAxisInHandLocal->ContainsNaN()
+			&& !BladeAxisInHandLocal->IsNearlyZero() && FMath::IsFinite(BladeLengthCm) && BladeLengthCm > 15.f;
+		const FVector BladeAxis = bHasBlade ? BladeAxisInHandLocal->GetSafeNormal() : FVector::ZeroVector;
+		FVector BladeDir = bHasBlade ? HandRot.RotateVector(BladeAxis).GetSafeNormal() : FVector::ZeroVector;
+		if (bHasBlade)
 		{
-			const FVector BladeDir = HandRot.RotateVector(BladeAxisInHandLocal->GetSafeNormal()).GetSafeNormal();
-			const double CheckLen = static_cast<double>(FMath::Clamp(BladeLengthCm * 0.82f, 20.f, 115.f));
-			const FVector RelStart = SafeHand - Torso.Center;
-			const FVector PlanarStart = RelStart - Torso.Up * FVector::DotProduct(RelStart, Torso.Up);
-			const FVector PlanarDir = BladeDir - Torso.Up * FVector::DotProduct(BladeDir, Torso.Up);
-			const double PlanarDirSq = PlanarDir.SizeSquared();
-			const double BestS = (PlanarDirSq > UE_DOUBLE_SMALL_NUMBER)
-				? FMath::Clamp(-FVector::DotProduct(PlanarStart, PlanarDir) / PlanarDirSq, 0.0, CheckLen)
-				: 0.0;
-
-			const double SampleS[2] = { BestS, FMath::Min(CheckLen, 36.0) };
-			for (int32 Idx = 0; Idx < 2; ++Idx)
+			double UnusedT = 0.;
+			const FVector SoftPush = GetCylinderPenetration(Torso, SafeHand, SafeHand + BladeDir * BladeLengthCm,
+				SafeOut, Torso.Radius + 11.5, UnusedT);
+			const double Penetration = SoftPush.Size();
+			if (Penetration > 0.5)
 			{
-				const FVector BladePt = SafeHand + BladeDir * SampleS[Idx];
-				const double ProbeZWeight = static_cast<double>(
-					SmootherStep(static_cast<float>(Torso.MinZ - 8.0), static_cast<float>(Torso.MinZ + 6.0), static_cast<float>(BladePt.Z))
-					* (1.f - SmootherStep(static_cast<float>(Torso.MaxZ - 8.0), static_cast<float>(Torso.MaxZ + 6.0), static_cast<float>(BladePt.Z))));
-				if (ProbeZWeight <= UE_DOUBLE_SMALL_NUMBER) { continue; }
-				const FVector D = BladePt - Torso.Center;
-				const FVector Planar = D - Torso.Up * FVector::DotProduct(D, Torso.Up);
-				const double Dist = Planar.Size();
-				if (Dist < BladeKeepOut)
+				const FVector TargetDir = (BladeDir * 0.62 + SafeOut * 0.38).GetSafeNormal();
+				const FVector Axis = FVector::CrossProduct(BladeDir, TargetDir).GetSafeNormal();
+				if (InOutHandRot && !Axis.IsNearlyZero())
 				{
-					const double Pen = (BladeKeepOut - Dist) * ProbeZWeight;
-					MaxPenetration = FMath::Max(MaxPenetration, Pen);
-					const FVector Away = (Dist > 1.0 && FVector::DotProduct(Planar / Dist, Torso.Forward) > -0.1)
-						? FMath::Lerp(Planar / Dist, SafeOut, 0.58).GetSafeNormal()
-						: SafeOut;
-					PushAccum += Away * (Pen * 0.78) - Torso.Up * (Pen * 0.12);
+					const double Deflection = FMath::DegreesToRadians(24.0 * FMath::Clamp(Penetration / 16.0, 0.0, 1.0));
+					*InOutHandRot = (FQuat(Axis, Deflection) * HandRot).GetNormalized();
+					BladeDir = InOutHandRot->RotateVector(BladeAxis).GetSafeNormal();
 				}
-			}
-
-			// Gently tilt the blade tip outward away from the chest/neck (up to 24 deg) so the sword clears naturally!
-			if (InOutHandRot && MaxPenetration > 0.5)
-			{
-				const double DeflectRatio = FMath::Clamp(MaxPenetration / 16.0, 0.0, 1.0);
-				const FVector TargetBladeDir = (BladeDir * 0.62 + SafeOut * 0.38).GetSafeNormal();
-				const FVector RotAxis = FVector::CrossProduct(BladeDir, TargetBladeDir).GetSafeNormal();
-				if (!RotAxis.IsNearlyZero())
-				{
-					const double DeflectRad = FMath::DegreesToRadians(24.0 * DeflectRatio);
-					*InOutHandRot = (FQuat(RotAxis, DeflectRad) * (*InOutHandRot)).GetNormalized();
-				}
-			}
-		}
-		else
-		{
-			const FVector ProbeAxes[2] = { HandRot.GetAxisY(), HandRot.GetAxisZ() };
-			for (int32 AxisIdx = 0; AxisIdx < 2; ++AxisIdx)
-			{
-				const FVector BladePt = SafeHand + ProbeAxes[AxisIdx] * 30.0;
-				const double ProbeZWeight = static_cast<double>(
-					SmootherStep(static_cast<float>(Torso.MinZ - 8.0), static_cast<float>(Torso.MinZ + 6.0), static_cast<float>(BladePt.Z))
-					* (1.f - SmootherStep(static_cast<float>(Torso.MaxZ - 8.0), static_cast<float>(Torso.MaxZ + 6.0), static_cast<float>(BladePt.Z))));
-				if (ProbeZWeight <= UE_DOUBLE_SMALL_NUMBER) { continue; }
-				const FVector D = BladePt - Torso.Center;
-				const FVector Planar = D - Torso.Up * FVector::DotProduct(D, Torso.Up);
-				const double Dist = Planar.Size();
-				if (Dist < BladeKeepOut)
-				{
-					const double Pen = (BladeKeepOut - Dist) * ProbeZWeight;
-					PushAccum += SafeOut * (Pen * 0.58) - Torso.Up * (Pen * 0.14);
-				}
+				SafeHand = EnforceTorsoClearance(SafeHand + (SoftPush * 0.78).GetClampedToMaxSize(20.), Torso, bIsRightArm, HandClearance);
 			}
 		}
 
-		if (!PushAccum.IsNearlyZero())
+		// Correct residual penetration after the soft bias. Limit the work to fixed passes;
+		// the IK solver still constrains the final pose to real arm length.
+		for (int32 Pass = 0; Pass < 3; ++Pass)
 		{
-			SafeHand += PushAccum.GetClampedToMaxSize(20.0);
-			SafeHand = EnforceTorsoClearance(SafeHand, Torso, bIsRightArm, HandClearance);
+			double T = 0.;
+			FVector Push = FVector::ZeroVector;
+			if (ShoulderPos)
+			{
+				const FVector ChordStart = FMath::Lerp(*ShoulderPos, SafeHand, 0.20);
+				Push = GetCylinderPenetration(Torso, ChordStart, SafeHand, SafeOut, Torso.Radius + 0.1, T);
+				SafeHand += (Push / FMath::Lerp(0.20, 1.0, T)).GetClampedToMaxSize(24.);
+			}
+			if (bHasBlade)
+			{
+				const FVector BladePush = GetCylinderPenetration(Torso, SafeHand, SafeHand + BladeDir * BladeLengthCm,
+					SafeOut, Torso.Radius + 0.1, T);
+				SafeHand += BladePush;
+				if (BladePush.IsNearlyZero() && Push.IsNearlyZero()) { break; }
+			}
+			else if (Push.IsNearlyZero()) { break; }
 		}
 		return SafeHand;
 	}
@@ -378,100 +443,31 @@ namespace Project_J::Animation::BioRecovery
 		return Pole.IsNearlyZero() ? DefaultPole : Pole;
 	}
 
-	FQuat ClampAnatomicalJointRotation(const FQuat& CandidateLocal, const FQuat& RefLocal,
-		const FQuat& PrevLocal, const FVector& TwistAxis, float MaxSwingDegrees, float MaxTwistDegrees)
-	{
-		const FQuat SafeRef = RefLocal.GetNormalized();
-		const FQuat SafeCand = EnsureSameHemisphere(CandidateLocal.GetNormalized(), SafeRef);
-		const FQuat Delta = (SafeRef.Inverse() * SafeCand).GetNormalized();
-
-		const FVector Axis = TwistAxis.GetSafeNormal();
-		const FVector QVec(Delta.X, Delta.Y, Delta.Z);
-		const FVector Proj = Axis * FVector::DotProduct(QVec, Axis);
-		FQuat Twist(Proj.X, Proj.Y, Proj.Z, Delta.W);
-		if (Twist.SizeSquared() < UE_DOUBLE_SMALL_NUMBER)
-		{
-			Twist = FQuat::Identity;
-		}
-		else
-		{
-			Twist.Normalize();
-		}
-		FQuat Swing = (Delta * Twist.Inverse()).GetNormalized();
-
-		{
-			FVector TAxis;
-			float TAngle = 0.f;
-			Twist.ToAxisAndAngle(TAxis, TAngle);
-			if (TAngle > PI) { TAngle -= TWO_PI; }
-			const float MaxT = FMath::DegreesToRadians(MaxTwistDegrees);
-			if (FMath::Abs(TAngle) > MaxT)
-			{
-				Twist = FQuat(TAxis, FMath::Clamp(TAngle, -MaxT, MaxT));
-			}
-		}
-		{
-			FVector SAxis;
-			float SAngle = 0.f;
-			Swing.ToAxisAndAngle(SAxis, SAngle);
-			if (SAngle > PI) { SAngle -= TWO_PI; }
-			const float MaxS = FMath::DegreesToRadians(MaxSwingDegrees);
-			if (FMath::Abs(SAngle) > MaxS)
-			{
-				Swing = FQuat(SAxis, FMath::Clamp(SAngle, -MaxS, MaxS));
-			}
-		}
-
-		const FQuat Clamped = (SafeRef * Swing * Twist).GetNormalized();
-		return EnsureSameHemisphere(Clamped, PrevLocal.GetNormalized());
-	}
-
 	FVector ApplySoftIKPelvisClamp(const FVector& DesiredPelvis, const FVector& HipToThighL,
 		const FVector& HipToThighR, const FVector& FootL, const FVector& FootR,
 		double MaxLegLenL, double MaxLegLenR, const FVector& UpAxis, double SoftRatio)
 	{
-		FVector Pelvis = DesiredPelvis;
-		const auto ClampOne = [&](const FVector& HipToThigh, const FVector& Foot, double MaxLen)
-		{
-			if (MaxLen <= 1.0) { return; }
-			const FVector ThighPos = Pelvis + HipToThigh;
-			const double Dist = FVector::Distance(ThighPos, Foot);
-			const double Limit = MaxLen * SoftRatio;
-			if (Dist > Limit)
-			{
-				const double Excess = Dist - Limit;
-				Pelvis -= UpAxis * (Excess * 1.04);
-			}
-		};
-		ClampOne(HipToThighL, FootL, MaxLegLenL);
-		ClampOne(HipToThighR, FootR, MaxLegLenR);
-		return Pelvis;
-	}
+		if (DesiredPelvis.ContainsNaN()) { return FVector::ZeroVector; }
+		if (UpAxis.ContainsNaN() || !FMath::IsFinite(SoftRatio) || SoftRatio <= 0.) { return DesiredPelvis; }
+		const FVector Up = UpAxis.GetSafeNormal();
+		if (Up.IsNearlyZero()) { return DesiredPelvis; }
 
-	namespace
-	{
-		double SegmentToVerticalAxisMinDistance(const FVector& SegA, const FVector& SegB,
-			const FVector& AxisBottom, const FVector& AxisTop)
+		const auto Lowering = [&](const FVector& HipToThigh, const FVector& Foot, double MaxLen)
 		{
-			const FVector AxisVec = AxisTop - AxisBottom;
-			const double AxisLenSq = AxisVec.SizeSquared();
-			if (AxisLenSq <= UE_DOUBLE_SMALL_NUMBER)
-			{
-				return FMath::PointDistToSegment(AxisBottom, SegA, SegB);
-			}
-			// Sample 5 interior points along the arm reach segment (0.15..0.85) against the torso/neck/head segment.
-			double BestDistSq = TNumericLimits<double>::Max();
-			for (int32 I = 1; I <= 5; ++I)
-			{
-				const double T = static_cast<double>(I) / 6.0;
-				const FVector P = FMath::Lerp(SegA, SegB, T);
-				const double U = FMath::Clamp(FVector::DotProduct(P - AxisBottom, AxisVec) / AxisLenSq, 0.0, 1.0);
-				const FVector Q = AxisBottom + AxisVec * U;
-				const double DistSq = FVector::DistSquared(P, Q);
-				if (DistSq < BestDistSq) { BestDistSq = DistSq; }
-			}
-			return FMath::Sqrt(BestDistSq);
-		}
+			if (!FMath::IsFinite(MaxLen) || MaxLen <= 1.0 || HipToThigh.ContainsNaN() || Foot.ContainsNaN()) { return 0.0; }
+			const FVector Offset = DesiredPelvis + HipToThigh - Foot;
+			const double Height = FVector::DotProduct(Offset, Up);
+			const double Limit = MaxLen * FMath::Min(SoftRatio, 1.0);
+			const double HorizontalSq = (Offset - Height * Up).SizeSquared();
+			const double ReachableHeight = FMath::Sqrt(FMath::Max(0., Limit * Limit - HorizontalSq));
+			// An already raised foot cannot be made more reachable by lowering the hips past it.
+			return FMath::Max(0., Height - ReachableHeight);
+		};
+		// Invalid or laterally unreachable goals must not collapse the stance.
+		constexpr double MaxLowering = 35.0;
+		const double RequiredLowering = FMath::Max(Lowering(HipToThighL, FootL, MaxLegLenL),
+			Lowering(HipToThighR, FootR, MaxLegLenR));
+		return DesiredPelvis - Up * FMath::Min(RequiredLowering, MaxLowering);
 	}
 
 	FOffHandReachabilityResult EvaluateOffHandReachability(
@@ -487,20 +483,23 @@ namespace Project_J::Animation::BioRecovery
 		FOffHandReachabilityState& InOutState)
 	{
 		FOffHandReachabilityResult Out;
-
-		// Handle explicit animator overrides first
-		if (ModeOverride == EProject_JOffHandReachMode::UnconstrainedLegacy
-			|| (ModeOverride == EProject_JOffHandReachMode::UseProfileDefault && !Settings.bEnableReachabilityGate)
-			|| MaxArmLength <= 1.0)
+		const bool bForceDetach = ModeOverride == EProject_JOffHandReachMode::ForceDetach;
+		if (!bForceDetach && (ModeOverride == EProject_JOffHandReachMode::UnconstrainedLegacy
+			|| (ModeOverride == EProject_JOffHandReachMode::UseProfileDefault && !Settings.bEnableReachabilityGate)))
 		{
-			InOutState.bDetached = false;
-			InOutState.SmoothedGateAlpha = 1.0f;
-			InOutState.ReattachConfirmTimer = 0.0f;
-			InOutState.bInitialized = true;
+			InOutState = {};
 			return Out;
 		}
+		if (ShoulderPos.ContainsNaN() || TargetPos.ContainsNaN() || !FMath::IsFinite(MaxArmLength) || MaxArmLength <= 1.0)
+		{
+			InOutState = {};
+			Out.bDetached = true;
+			Out.GateAlpha = 0.f;
+			return Out;
+		}
+		const FProject_JOffHandReachabilitySettings DefaultSettings;
+		const auto& SafeSettings = Settings.IsValid() ? Settings : DefaultSettings;
 
-		const bool bForceDetach = (ModeOverride == EProject_JOffHandReachMode::ForceDetach);
 		const float ReachBoost = (ModeOverride == EProject_JOffHandReachMode::ExtendedReach) ? 0.06f : 0.0f;
 		const float ForwardMargin = (ModeOverride == EProject_JOffHandReachMode::ExtendedReach) ? 8.0f : 0.0f;
 
@@ -508,8 +507,8 @@ namespace Project_J::Animation::BioRecovery
 		const float ReachRatio = static_cast<float>(Dist / MaxArmLength);
 		Out.ReachRatio = ReachRatio;
 
-		const float DetachReach = FMath::Clamp(Settings.DetachReachRatio + ReachBoost, 0.65f, 1.15f);
-		const float ReattachReach = FMath::Clamp(FMath::Min(Settings.ReattachReachRatio + ReachBoost * 0.5f, DetachReach - 0.04f), 0.55f, 1.05f);
+		const float DetachReach = FMath::Clamp(SafeSettings.DetachReachRatio + ReachBoost, 0.65f, 1.15f);
+		const float ReattachReach = FMath::Clamp(FMath::Min(SafeSettings.ReattachReachRatio + ReachBoost * 0.5f, DetachReach - 0.04f), 0.55f, 1.05f);
 
 		bool bShouldDetach = bForceDetach || (ReachRatio > DetachReach);
 		bool bCanReattach = !bForceDetach && (ReachRatio <= ReattachReach);
@@ -526,31 +525,35 @@ namespace Project_J::Animation::BioRecovery
 			const double SafeShoulderW = FMath::Max(20.0, ShoulderWidth);
 
 			// 1. Behind shoulder plane (wrapping behind the back)
-			const bool bBehindBackDetach = Forward < static_cast<double>(Settings.MinForwardOffsetCm - ForwardMargin);
-			const bool bBehindBackSafe = Forward >= static_cast<double>(Settings.ReattachForwardOffsetCm - ForwardMargin * 0.5f);
+			const bool bBehindBackDetach = Forward < static_cast<double>(SafeSettings.MinForwardOffsetCm - ForwardMargin);
+			const bool bBehindBackSafe = Forward >= static_cast<double>(SafeSettings.ReattachForwardOffsetCm - ForwardMargin * 0.5f);
 
 			// 2. Behind / above head (left arm whipping behind the head/ear during high swings & recoveries!)
-			const bool bBehindHeadDetach = (Up > static_cast<double>(Settings.BehindHeadHeightCm))
-				&& (Forward < static_cast<double>(Settings.BehindHeadForwardCm - ForwardMargin));
-			const bool bBehindHeadSafe = (Up <= static_cast<double>(Settings.BehindHeadHeightCm - 3.0f))
-				|| (Forward >= static_cast<double>(Settings.BehindHeadForwardCm + 6.0f));
+			const bool bBehindHeadDetach = (Up > static_cast<double>(SafeSettings.BehindHeadHeightCm))
+				&& (Forward < static_cast<double>(SafeSettings.BehindHeadForwardCm - ForwardMargin));
+			const bool bBehindHeadSafe = (Up <= static_cast<double>(SafeSettings.BehindHeadHeightCm - 3.0f))
+				|| (Forward >= static_cast<double>(SafeSettings.BehindHeadForwardCm + 6.0f));
 
 			// 3. Extreme cross-body pull behind opposite shoulder
-			const bool bCrossDetach = (Inward > SafeShoulderW * static_cast<double>(Settings.MaxCrossBodyRatio + ReachBoost))
+			const bool bCrossDetach = (Inward > SafeShoulderW * static_cast<double>(SafeSettings.MaxCrossBodyRatio + ReachBoost))
 				&& (Forward < 14.0);
-			const bool bCrossSafe = (Inward <= SafeShoulderW * static_cast<double>(Settings.MaxCrossBodyRatio - 0.14f))
+			const bool bCrossSafe = (Inward <= SafeShoulderW * static_cast<double>(SafeSettings.MaxCrossBodyRatio - 0.14f))
 				|| (Forward >= 20.0);
 
 			// 4. Arm segment slicing deep through torso / neck / head cylinder
 			bool bOccludedDetach = false;
 			bool bOccludedSafe = true;
-			if (Settings.TorsoOcclusionRatio > UE_SMALL_NUMBER && Forward < 18.0)
+			if (SafeSettings.TorsoOcclusionRatio > UE_SMALL_NUMBER && Forward < 18.0)
 			{
 				const FVector AxisBottom = Torso.Center - Torso.Up * 18.0;
 				const FVector AxisTop = Torso.SpineTop + Torso.Up * 34.0;
-				const double MinAxisDist = SegmentToVerticalAxisMinDistance(ShoulderPos, TargetPos, AxisBottom, AxisTop);
-				const double DetachRadius = Torso.Radius * static_cast<double>(Settings.TorsoOcclusionRatio);
-				const double ReattachRadius = Torso.Radius * static_cast<double>(Settings.TorsoOcclusionRatio + 0.14f);
+				FVector OnArm, OnTorso;
+				// Exclude the shoulder attachment and use exact closest points on the remaining reach.
+				FMath::SegmentDistToSegmentSafe(FMath::Lerp(ShoulderPos, TargetPos, 1.0 / 6.0),
+					TargetPos, AxisBottom, AxisTop, OnArm, OnTorso);
+				const double MinAxisDist = FVector::Distance(OnArm, OnTorso);
+				const double DetachRadius = Torso.Radius * static_cast<double>(SafeSettings.TorsoOcclusionRatio);
+				const double ReattachRadius = Torso.Radius * static_cast<double>(SafeSettings.TorsoOcclusionRatio + 0.14f);
 				bOccludedDetach = MinAxisDist < DetachRadius;
 				bOccludedSafe = MinAxisDist >= ReattachRadius;
 			}
@@ -560,7 +563,7 @@ namespace Project_J::Animation::BioRecovery
 		}
 
 		// Hysteresis state update
-		const float SafeDt = FMath::Clamp(DeltaTime, 0.0f, 0.10f);
+		const float SafeDt = FMath::Min(SanitizeRecoveryDelta(DeltaTime), MaxRecoveryEvaluationDelta);
 		if (!InOutState.bInitialized)
 		{
 			InOutState.bInitialized = true;
@@ -578,7 +581,7 @@ namespace Project_J::Animation::BioRecovery
 			if (bCanReattach)
 			{
 				InOutState.ReattachConfirmTimer += SafeDt;
-				if (InOutState.ReattachConfirmTimer >= Settings.ReattachConfirmSeconds)
+				if (InOutState.ReattachConfirmTimer >= SafeSettings.ReattachConfirmSeconds)
 				{
 					InOutState.bDetached = false;
 					InOutState.ReattachConfirmTimer = 0.0f;
@@ -594,13 +597,9 @@ namespace Project_J::Animation::BioRecovery
 		if (SafeDt > UE_SMALL_NUMBER)
 		{
 			const float Rate = (TargetAlpha < InOutState.SmoothedGateAlpha)
-				? (1.0f / FMath::Max(0.01f, Settings.DetachBlendTime))
-				: (1.0f / FMath::Max(0.02f, Settings.ReattachBlendTime));
+				? (1.0f / FMath::Max(0.01f, SafeSettings.DetachBlendTime))
+				: (1.0f / FMath::Max(0.02f, SafeSettings.ReattachBlendTime));
 			InOutState.SmoothedGateAlpha = FMath::FInterpConstantTo(InOutState.SmoothedGateAlpha, TargetAlpha, SafeDt, Rate);
-		}
-		else
-		{
-			InOutState.SmoothedGateAlpha = TargetAlpha;
 		}
 
 		// Apply smoothstep shaping for silky C1 release & re-grip
@@ -608,7 +607,7 @@ namespace Project_J::Animation::BioRecovery
 		Out.GateAlpha = ShapedAlpha;
 		Out.bDetached = InOutState.bDetached;
 		// Subtle organic clavicle protraction right before detaching (80%..94% reach)
-		Out.ClavicleProtractAlpha = SmootherStep(Settings.ClavicleProtractStartRatio, DetachReach, ReachRatio) * ShapedAlpha;
+		Out.ClavicleProtractAlpha = SmootherStep(SafeSettings.ClavicleProtractStartRatio, DetachReach, ReachRatio) * ShapedAlpha;
 		return Out;
 	}
 }

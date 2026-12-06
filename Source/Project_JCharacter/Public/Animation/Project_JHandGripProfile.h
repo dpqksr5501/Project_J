@@ -7,6 +7,23 @@
 #endif
 #include "Project_JHandGripProfile.generated.h"
 
+namespace Project_J::Animation::BioRecovery
+{
+	/** Per-instance stateful hysteresis memory for anatomical off-hand reachability gating. */
+	struct FOffHandReachabilityState
+	{
+		float SmoothedGateAlpha = 1.0f;
+		float ReattachConfirmTimer = 0.0f;
+		bool bDetached = false;
+		bool bInitialized = false;
+
+		void Reset()
+		{
+			*this = {};
+		}
+	};
+}
+
 UENUM(BlueprintType)
 enum class EProject_JMissingPalmPolicy : uint8
 {
@@ -33,9 +50,9 @@ enum class EProject_JOffHandReadyStyle : uint8
 	CounterBalanceReady UMETA(DisplayName = "Pure-FK Counter-Balance Ready + Late Catch"),
 	/** Compact disciplined chest-level pure-FK ready posture rejoining 2H guard at the end of recovery. */
 	GuardChestReady UMETA(DisplayName = "Pure-FK Tight Chest Ready + Late Catch"),
-	/** Pure-FK return directly to the weapon's own 1H idle without waiting on hand_r (1H weapons). */
+	/** Pure-FK return directly to the weapon's own 1H idle without waiting on the primary hand (1H weapons). */
 	CounterBalanceSide UMETA(DisplayName = "1H Pure-FK to Own Idle"),
-	/** Keep the off-hand's own idle/guard trajectory without waiting on hand_r (shields, dual-wield, catalysts). */
+	/** Keep the off-hand's own idle/guard trajectory without waiting on the primary hand (shields, dual-wield, catalysts). */
 	KeepOwnIdle UMETA(DisplayName = "Keep Own Idle / Off-Hand Guard")
 };
 
@@ -122,6 +139,11 @@ struct PROJECT_JCHARACTER_API FProject_JOffHandReachabilitySettings
 			&& DetachReachRatio >= ReattachReachRatio && ReattachReachRatio >= 0.4f
 			&& FMath::IsFinite(MinForwardOffsetCm) && FMath::IsFinite(ReattachForwardOffsetCm)
 			&& ReattachForwardOffsetCm >= MinForwardOffsetCm
+			&& FMath::IsFinite(BehindHeadHeightCm) && BehindHeadHeightCm >= 0.f
+			&& FMath::IsFinite(BehindHeadForwardCm)
+			&& FMath::IsFinite(MaxCrossBodyRatio) && MaxCrossBodyRatio >= 0.5f
+			&& FMath::IsFinite(TorsoOcclusionRatio) && TorsoOcclusionRatio >= 0.f
+			&& FMath::IsFinite(ClavicleProtractStartRatio) && ClavicleProtractStartRatio >= 0.f
 			&& FMath::IsFinite(DetachBlendTime) && DetachBlendTime > 0.f
 			&& FMath::IsFinite(ReattachBlendTime) && ReattachBlendTime > 0.f
 			&& FMath::IsFinite(ReattachConfirmSeconds) && ReattachConfirmSeconds >= 0.f
@@ -170,11 +192,11 @@ struct PROJECT_JCHARACTER_API FProject_JAttackRecoverySettings
 	bool IsValid() const
 	{
 		return FMath::IsFinite(MinRecoveryDuration) && FMath::IsFinite(MaxRecoveryDuration)
-			&& MinRecoveryDuration >= 0.4f && MaxRecoveryDuration >= MinRecoveryDuration
+			&& MinRecoveryDuration >= 0.4f && MaxRecoveryDuration >= MinRecoveryDuration && MaxRecoveryDuration <= 6.f
 			&& FMath::IsFinite(AuthoredReturnMinLowerDuration) && FMath::IsFinite(AuthoredReturnMaxLowerDuration)
-			&& AuthoredReturnMinLowerDuration >= 0.3f && AuthoredReturnMaxLowerDuration >= AuthoredReturnMinLowerDuration
+			&& AuthoredReturnMinLowerDuration >= 0.3f && AuthoredReturnMaxLowerDuration >= AuthoredReturnMinLowerDuration && AuthoredReturnMaxLowerDuration <= 4.f
 			&& FMath::IsFinite(MovingUpperDurationMin) && FMath::IsFinite(MovingUpperDurationMax)
-			&& MovingUpperDurationMin >= 0.2f && MovingUpperDurationMax >= MovingUpperDurationMin;
+			&& MovingUpperDurationMin >= 0.2f && MovingUpperDurationMax >= MovingUpperDurationMin && MovingUpperDurationMax <= 2.5f;
 	}
 };
 
@@ -224,6 +246,13 @@ struct PROJECT_JCHARACTER_API FProject_JGripArmBones
 	FName Elbow = NAME_None;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hand IK")
 	FName Hand = NAME_None;
+
+	static bool IsLeftHandBone(FName Bone)
+	{
+		static const FName MannyLeft(TEXT("hand_l"));
+		static const FName BipLeft(TEXT("Bip01-L-Hand"));
+		return Bone == MannyLeft || Bone == BipLeft || Bone.ToString().EndsWith(TEXT("_l"), ESearchCase::IgnoreCase);
+	}
 };
 
 /** Body alignment is independent of weapon sockets and gameplay class. */

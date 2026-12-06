@@ -223,6 +223,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	bAuthoredCarryRotationSnapshot = false;
 	bCarryOverlapsActionSnapshot = false;
 	bPassiveLeftActionBlendSnapshot = false;
+	bScalePassiveGripFromInputPoseSnapshot = false;
 
 	// Dedicated server early-out: visual IK and retargeting evaluation are client-only concerns.
 	if (const UWorld* World = GetWorld())
@@ -314,21 +315,24 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	GripTargetSnapshotFrame = GFrameCounter;
 
 	const FProject_JHandGripCalibration Calibration = GetHandGripCalibration();
-	SnapshotOffHandReachability = Calibration.OffHandReachability;
+	SnapshotOffHandReachability = Calibration.OffHandReachability.IsValid()
+		? Calibration.OffHandReachability : FProject_JOffHandReachabilitySettings{};
 	SnapshotSecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 
 	// Check whether leader AttackRecovery (pure runtime biomechanical recovery) currently owns post-attack upper-body motion.
 	// Suppress passive off-hand carry during early/mid recovery so the off-hand stays in clean pure FK
 	// and never chases the weapon behind the head/back before it re-enters the front combat guard (85%..99% catch)!
+	const bool bScaleFromInputPose = bDirectBody && GetRetargetProxyOnGameThread().HasHandContactGoals();
+	bool bRecoveryOwnsGrip = false;
 	float RecoveryPassiveGripScale = 1.0f;
 	if (const auto* PlayerLeader = Cast<UProject_JPlayerAnimInstance>(LeaderAnim))
 	{
 		float RecoveryPhase = 0.0f;
-		bool bAuthoredUpperReturn = false;
-		if (PlayerLeader->GetAttackRecoveryOwnership(RecoveryPhase, bAuthoredUpperReturn) && !bAuthoredUpperReturn)
+		bRecoveryOwnsGrip = PlayerLeader->GetAttackRecoveryOwnership(RecoveryPhase);
+		if (bRecoveryOwnsGrip && !bScaleFromInputPose)
 		{
-			const float SuppressEnd = Calibration.OffHandReachability.RecoveryPassiveGripSuppressEndPhase;
-			RecoveryPassiveGripScale = Project_J::Animation::BioRecovery::SmootherStep(SuppressEnd, 0.99f, RecoveryPhase);
+			RecoveryPassiveGripScale = Project_J::Animation::BioRecovery::EvaluatePassiveGripScale(
+				SnapshotOffHandReachability.RecoveryPassiveGripSuppressEndPhase, RecoveryPhase);
 		}
 	}
 
@@ -423,7 +427,8 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 				LeftCarryAlphaSnapshot = LeftCarryAlpha;
 				bAuthoredCarryRotationSnapshot = bAuthoredCarryRotation;
 				// An action or post-attack recovery owns the hand until the weapon re-enters the front guard.
-				bPassiveLeftActionBlendSnapshot = bCarryOverlapsActionSnapshot || RecoveryPassiveGripScale < 0.99f;
+				bScalePassiveGripFromInputPoseSnapshot = bScaleFromInputPose;
+				bPassiveLeftActionBlendSnapshot = bCarryOverlapsActionSnapshot || bRecoveryOwnsGrip;
 				SecondaryBaseAlpha *= (bActionPlaying ? 0.f : 1.f - ActionWeight) * RecoveryPassiveGripScale;
 			}
 			SnapshotSecondaryReachMode = GripTargets.SecondaryReachMode;
@@ -648,6 +653,7 @@ void UProject_JRetargetAnimInstance::NativeThreadSafeUpdateAnimation(float Delta
 	Contacts.bUsePrimaryHandSpace = bUsePrimaryHandSpaceGrip;
 	Contacts.bUseAuthoredCarryRotation = UsesAuthoredCarryRotation();
 	Contacts.bLimitCarryReach = ShouldLimitCarryReach();
+	Contacts.bScalePassiveGripFromInputPose = bScalePassiveGripFromInputPoseSnapshot;
 	Contacts.OffHandReachability = SnapshotOffHandReachability;
 	Contacts.SecondaryReachMode = SnapshotSecondaryReachMode;
 }

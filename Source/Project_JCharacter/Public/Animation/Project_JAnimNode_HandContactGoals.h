@@ -21,6 +21,7 @@ public:
 	virtual void PreUpdate(const UAnimInstance* Instance) override;
 	virtual void Initialize_AnyThread(const FAnimationInitializeContext& Context) override;
 	virtual void UpdateInternal(const FAnimationUpdateContext& Context) override;
+	virtual void EvaluateComponentPose_AnyThread(FComponentSpacePoseContext& Output) override;
 	virtual void InitializeBoneReferences(const FBoneContainer& Bones) override;
 	virtual bool IsValidToEvaluate(const USkeleton*, const FBoneContainer& Bones) override;
 	virtual void EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output, TArray<FBoneTransform>& Transforms) override;
@@ -40,6 +41,7 @@ private:
 	bool bFollowPublishedPrimary = false;
 	bool bKeepSecondaryRotation = false;
 	bool bLimitSecondaryCarryReach = false;
+	bool bScalePassiveGripFromInputPose = false;
 	FVector SecondaryPalmInHand = FVector::ZeroVector;
 	bool bBonesValid = false;
 	// Data-driven off-hand anatomical reachability & hysteresis state (zero heap allocations)
@@ -50,11 +52,10 @@ private:
 	FCompactPoseBoneIndex PrimaryUpperIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	FCompactPoseBoneIndex PelvisIndex = FCompactPoseBoneIndex(INDEX_NONE);
 	FCompactPoseBoneIndex SpineTopIndex = FCompactPoseBoneIndex(INDEX_NONE);
-	FVector RefForwardAxis = FVector(0.0, 1.0, 0.0);
+	FGraphTraversalCounter LastUpdate;
 	float PendingDeltaTime = 0.0f;
-	float OffHandReachGateAlpha = 1.0f;
-	float OffHandReattachTimer = 0.0f;
-	bool bOffHandDetached = false;
-	bool bOffHandReachInit = false;
+	Project_J::Animation::BioRecovery::FOffHandReachabilityState OffHandReachState;
+	double RefForwardCrossSign = 1.0;
+	bool bIsRightOffHand = false;
 	FName ReferenceName(int32 Side) const;
 };

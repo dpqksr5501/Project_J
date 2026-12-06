@@ -41,7 +41,7 @@ EDataValidationResult UProject_JHandGripProfile::IsDataValid(FDataValidationCont
 	if (!Calibration.AttackRecovery.IsValid())
 	{
 		Project_J::DataValidation::AddError(Context, bHasError,
-			NSLOCTEXT("ProjectJHandGripProfile", "InvalidAttackRecovery", "Attack recovery pacing requires valid finite [Min, Max] durations and hold fraction in [0..0.45]."));
+			NSLOCTEXT("ProjectJHandGripProfile", "InvalidAttackRecovery", "Attack recovery pacing requires ordered finite duration ranges within the supported limits."));
 	}
 	return Project_J::DataValidation::MakeResult(Result, bHasError);
 }

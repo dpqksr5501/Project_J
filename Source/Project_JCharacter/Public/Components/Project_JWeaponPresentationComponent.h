@@ -196,6 +196,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Combat|Weapon Motion")
 	bool IsIndependentMotionActive() const { return bIndependentMotionActive; }
 
+	/** Keyed motion and explicit grip windows own contact independently of the source pose. */
+	bool OwnsAttackRecoveryGrip() const
+	{
+		return (bIndependentMotionActive && !bAutoAttackMotionActive)
+			|| (bContactRecoveryActive && ContactRecoverySourceInstanceID == INDEX_NONE)
+			|| (!TwoHandGripRequests.IsEmpty() && TwoHandGripRequests.Last().bOverridePrimary
+				&& TwoHandGripRequests.Last().PrimaryAlpha > UE_SMALL_NUMBER);
+	}
+
 	/** Called by the montage notify state with its normalized local play position. */
 	void SetIndependentMotionPosition(float NormalizedTime);
 
