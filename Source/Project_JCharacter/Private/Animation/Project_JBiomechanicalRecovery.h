@@ -27,9 +27,9 @@ namespace Project_J::Animation::BioRecovery
 	{
 		// The rate limit also has a per-evaluation ceiling for hitches and skipped evaluations.
 		const double StepTime = FMath::Min(SanitizeRecoveryDelta(Delta), 1.f / 28.f);
-		Position += (NextPosition - Position).GetClampedToMaxSize((bMoving ? 380.0 : 220.0) * StepTime);
+		Position += (NextPosition - Position).GetClampedToMaxSize((bMoving ? 520.0 : 220.0) * StepTime);
 		const double Angle = Rotation.AngularDistance(NextRotation);
-		const double Limit = FMath::DegreesToRadians((bMoving ? 540.0 : 280.0) * StepTime);
+		const double Limit = FMath::DegreesToRadians((bMoving ? 720.0 : 280.0) * StepTime);
 		Rotation = Angle > Limit
 			? FQuat::Slerp(Rotation, NextRotation, Limit / Angle).GetNormalized()
 			: NextRotation;
@@ -51,6 +51,15 @@ namespace Project_J::Animation::BioRecovery
 		double MaxZ = 180.0;
 		bool bValid = false;
 	};
+
+	inline float SmoothStep(float Edge0, float Edge1, float X)
+	{
+		if (!FMath::IsFinite(X) || !FMath::IsFinite(Edge0) || !FMath::IsFinite(Edge1)) { return 0.f; }
+		const float Range = Edge1 - Edge0;
+		if (FMath::Abs(Range) <= UE_SMALL_NUMBER) { return X >= Edge0 ? 1.f : 0.f; }
+		const float T = FMath::Clamp((X - Edge0) / Range, 0.f, 1.f);
+		return T * T * (3.f - 2.f * T);
+	}
 
 	inline float SmootherStep(float Edge0, float Edge1, float X)
 	{

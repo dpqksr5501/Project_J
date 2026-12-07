@@ -72,7 +72,7 @@ namespace Project_J::Animation::BioRecovery
 		// Extrapolate momentum smoothly with bounded displacement so high attack velocities settle cleanly.
 		const FVector ExtrapOffset = (StartVel * DecayIntegral).GetClampedToMaxSize(12.0);
 		const FVector Extrapolated = StartPos + ExtrapOffset;
-		const float Blend = SmootherStep(HoldDuration, TotalDuration, Age);
+		const float Blend = SmoothStep(HoldDuration, TotalDuration, Age);
 		return FMath::Lerp(Extrapolated, TargetPos, Blend);
 	}
 
@@ -97,7 +97,7 @@ namespace Project_J::Animation::BioRecovery
 		const FQuat SafeTarget = EnsureSameHemisphere(SafeEnd, Extrapolated);
 		const float LastHold = FMath::Max(0.f, TotalDuration - 0.015f);
 		const float Hold = FMath::IsFinite(HoldDuration) ? FMath::Clamp(HoldDuration, 0.f, LastHold) : 0.f;
-		const float Blend = SmootherStep(Hold, TotalDuration, Age);
+		const float Blend = SmoothStep(Hold, TotalDuration, Age);
 		return FQuat::Slerp(Extrapolated, SafeTarget, Blend).GetNormalized();
 	}
 

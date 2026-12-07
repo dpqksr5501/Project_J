@@ -65,6 +65,8 @@ private:
 	// Resolved compact bone indices
 	TStaticArray<FCompactPoseBoneIndex, UpperJointCount> Joints;
 	FCompactPoseBoneIndex TopSpineBone = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex Neck02Bone = FCompactPoseBoneIndex(INDEX_NONE);
+	FCompactPoseBoneIndex HeadBone = FCompactPoseBoneIndex(INDEX_NONE);
 	FCompactPoseBoneIndex Hip = FCompactPoseBoneIndex(INDEX_NONE);
 	TStaticArray<TStaticArray<FCompactPoseBoneIndex, 3>, 2> Legs; // thigh, calf, foot
 	TStaticArray<TStaticArray<FCompactPoseBoneIndex, 3>, 2> Arms; // upperarm, lowerarm, hand
@@ -83,6 +85,7 @@ private:
 
 	// Dead-blended capture snapshot (pose + velocities)
 	TStaticArray<FQuat, UpperJointCount> AnchorLocalRot;
+	TStaticArray<FVector, SpineJointCount> AnchorSpineLocalPos;
 	TStaticArray<FVector, UpperJointCount> AnchorLocalAngVel;
 	TStaticArray<FQuat, UpperJointCount> PrevCapturedLocalRot;
 	TStaticArray<FQuat, UpperJointCount> PrevSolvedLocalRot;
@@ -94,6 +97,12 @@ private:
 	FVector AnchorHipAngVel = FVector::ZeroVector;
 	FQuat PrevCapturedHipRot = FQuat::Identity;
 	FQuat PrevSolvedHipRot = FQuat::Identity;
+	FQuat AnchorHeadCSRot = FQuat::Identity;
+	FQuat AnchorNeck02LocalRot = FQuat::Identity;
+	FQuat AnchorHeadLocalRot = FQuat::Identity;
+	FQuat PrevSolvedNeck02Rot = FQuat::Identity;
+	FQuat PrevSolvedHeadRot = FQuat::Identity;
+	bool bHasAnchorHeadCS = false;
 	float AnchorActorYawDeg = 0.f;
 	FVector AnchorTorsoForward = FVector(0.0, 1.0, 0.0);
 	bool bHasAnchorTorsoForward = false;
@@ -115,6 +124,7 @@ private:
 	float UpperDuration = 0.f;
 	float MovingUpperDuration = 0.f;
 	float LowerBodyWeight = 0.f;
+	float DeepCrouchFactor = 0.f;
 	int32 SwingFootIndex = 0;
 
 	bool bArmDepartCaptured = false;
@@ -125,6 +135,8 @@ private:
 	FQuat PreviousStationaryWristCS = FQuat::Identity;
 	bool bHasStationaryWrist = false;
 	bool bWristNeedsCatchup = false;
+	FQuat PreviousMovingWristRelTorso = FQuat::Identity;
+	bool bHasMovingWristRelTorso = false;
 
 	bool bHasFilteredLiveTargets = false;
 	FVector FilteredTargetHipPos = FVector::ZeroVector;
@@ -138,8 +150,13 @@ private:
 	uint32 CachedIdleStyleKey = 0;
 	float IdleCacheCooldown = 0.f;
 	TStaticArray<FQuat, UpperJointCount> CachedIdleLocalRot;
+	TStaticArray<FVector, SpineJointCount> CachedIdleSpineLocalPos;
 	FVector CachedIdleHipPos = FVector::ZeroVector;
 	FQuat CachedIdleHipRot = FQuat::Identity;
+	FQuat CachedIdleHeadCSRot = FQuat::Identity;
+	FQuat CachedIdleNeck02LocalRot = FQuat::Identity;
+	FQuat CachedIdleHeadLocalRot = FQuat::Identity;
+	bool bHasCachedIdleHeadCS = false;
 	TStaticArray<FTransform, 2> CachedIdleFeetCS;
 	TStaticArray<FTransform, 2> CachedIdleHandsCS;
 
