@@ -25,14 +25,28 @@ Spellblade Longblade 장비는 `DA_CombatStyle_Spellblade_Longblade`를 사용�
 | 지상 우클릭 | `RightAttack` |
 | 지상 좌·우클릭 동시 입력 | `ChordLunge` 진입. 기본 1·2타에서 분기 가능하며 R로 이어서 `ChargeRelease` |
 | 전투 중 전력 질주 + 좌클릭 | `SprintAttack` |
-| 지상 W + Shift + 우클릭 | `MovementDash`, 카메라 기준 정면 이동 대시 |
+| 지상 Shift + 우클릭 | `MovementDash`, 이동 입력 방향으로 회피. 이동 입력이 없으면 카메라 정면 |
 | Q / R / T | `QuickSkill` / `ChargeRelease` / `Finisher` |
 | Q + 좌클릭 | Q의 `QuickSkill` 이후 `QuickFollow`. Q를 떼고 좌클릭해도 같은 연계 창을 사용 |
 | 공중 좌클릭 / 우클릭 | `AirLight` / `AirHeavy` |
 
 Longblade 커맨드 세트가 입력을 `Command.Spellblade.*` 태그로 변환한다. `GA_Spellblade`가 공격 입력을 받고, `GA_Spellblade_MovementDash`가 대시 커맨드를 받는다. 조합 키는 장착한 스타일의 커맨드에 따라 활성화하며, 연계 전용 조합은 현재 노드에 해당 전이가 있어야 일반 입력을 대신한다.
 
-이동 대시 GA는 입력 이벤트에서 카메라 기준 전방 구간을 판정한다. 키보드에서는 W가 필요하며, 정지·좌우·대각선·후방 입력에는 기존 로코모션을 유지한다. 원격 서버는 Mover가 수신한 동일 입력 샘플의 이동 의도와 시야 방향으로 판정한다. GA가 승인과 몽타주 수명을 관리하고 Mover가 루트 모션의 이동량과 충돌을 처리한다. 첫 이동 스텝에 몸을 입력 시점의 카메라 정면으로 맞춘다. 몽타주의 전체 재생 시간은 0.05초 단축하고, 루트 이동이 끝나면 현재 이동 의도와 허용된 속도로 로코모션을 이어간다. Shift를 유지하면 대시 아래에서도 질주 의도를 보존하고 복귀는 이동 루프로 시작한다. 보행 스프링은 충돌을 반영한 복귀 속도로 다시 시작하며, 애니메이션의 회수 구간은 블렌드아웃까지 재생된다. 현재 이동 대시의 입력 태그는 `Command.Spellblade.ShortDash`이고, 콤보 그래프에 남은 `Attack.Spellblade.ShortDash`는 G 팔꿈치 공격의 에셋 식별자다.
+회피 GA는 이동 입력과 시야 방향을 읽는다. 원격 서버는 Mover가 수신한 입력 샘플에서 방향을 결정한다. 회피 발동이 승인되면 진행 중인 공격 어빌리티를 취소한다. 회피 몽타주가 시작되면 서버가 0.22초 동안 체력 감소를 막는다. GA가 승인과 몽타주 수명을 관리하고 Mover가 루트 모션과 충돌을 처리한다. 루트 이동이 끝나면 현재 이동 의도와 허용된 속도로 로코모션을 이어가고 애니메이션의 회수 구간은 블렌드아웃까지 재생된다. 입력 태그 `Command.Spellblade.ShortDash`는 회피에 연결되고 `Attack.Spellblade.ShortDash`는 G 팔꿈치 공격의 에셋 식별자다.
+
+회피 연출은 전투 스타일의 `Dodge Presentation` 프로필에서 고른다. 회피 GA가 이동을 시작하면 소유자에게 즉시 연출을 요청하고, 서버는 관찰자에게 시작 위치·방향·시간·이동 범위·프로필을 한 번 복제한다. 클라이언트는 표시되는 이동 경로에서 연기와 입자 위치를 샘플링한다. 여러 Mover 스텝이 한 프레임에 합쳐지면 회피의 루트 모션 범위 안에서 지면을 나누어 샘플링한다. 첫 경로를 그리기 전에 위치가 보정되면 출발점을 한 번 옮겨 보정 구간을 건너뛴다. 프로필을 비우면 회피 연출은 꺼진다. `Remote Distance` 안에서는 주요 효과가 재생되고, `Remote Detail Distance`와 연출 예산은 재·불티에 적용된다. 출발과 도착 Niagara는 월드 단발로 재생한다. 이동 Niagara는 경로의 앞을 따라가는 연속 방출로 설정하고 월드 공간 파티클을 사용한다. 출발 압축파는 첫 가속 구간에서만 표시하고 이동 종료·충돌·중단 시 즉시 종료한다. 이동 마력 결은 경로를 따라 몸통 높이까지 겹치는 열린 면으로 그린다. 몸통 구간의 결은 실제 이동 방향을 유지하고 텍스처는 밀도를 변화시킨다. 먼저 지나온 끝부분은 위로 말리며, 보라색 잔광은 같은 면에 이어져 흐른다. 끝부분의 생성 시각을 유지해 도착할 때 밀도가 다시 올라오지 않는다. 스펠블레이드는 SlashTrail 텍스처와 월드 공간 Niagara 이동 이미터를 사용한다. 주요 결은 거리 범위 안에서 유지하고 Niagara 잔결은 가까운 카메라의 디테일 예산을 따른다. 출발·도착 머티리얼은 각 연출의 초 단위 `StageAge`를 받는다.
+
+이동 중 `M_DodgeSoot`는 기존 경로 메시의 검은 중심부를 연속해서 그린다. `T_SpellbladeDodgeWindGrain`은 Wind VFX의 `T_VFX_Noise_Anisotropic_Vertical_02`를 경로 방향으로 늘려 상·하층의 밀도를 바꾼다. `T_SpellbladeDodgeEnergyFlow`는 Magic Energy VFX Materials Lite의 `T_MagicEnergy_Dark_01`을 흑백 512×512로 줄이고 부드럽게 전처리한 마스크다. 가운데 층에만 보라색을 입혀 경로를 따라 흐르게 한다. IAMPOPO Studio의 `T_SpellbladeDodgeWakeBreakup`은 꼬리 가장자리와 `M_DodgeWakeWisp`에 쓰인다. 꼬리는 위로 풀리고 각 구간의 소멸은 생성 시각을 따른다. 몸에 가까운 끝은 정지 뒤 시간이 지날수록 투명해지는 구간이 넓어져, 측면에서도 둥글게 풀리며 사라진다. [Wind VFX](https://www.fab.com/listings/9a43e3f8-1375-4dbc-b8c6-bfe10fe8a7cd) · [Magic Energy VFX Materials Lite](https://www.fab.com/listings/5d240930-5cdf-4eed-b788-66483790e5fd) · [IAMPOPO Studio 마스크 팩](https://iampopo.itch.io/free-30-seamless-2k-vfx-noise-masks-non-ai)
+
+`T_SpellbladeDodgePressureRim`은 Vefects의 `T_VFX_Easy_Shockwaves_Radial_Glow_01`에서 가져온 256×256 선형 마스크다. `M_DodgeLaunchPressure`가 기존 곡면 위에 짧은 압력파를 그린다. 같은 머티리얼의 2D Offset은 Distortion VFX의 `T_VFX_Noises_Packed_Perlin_01`의 R·G 채널을 읽어 카메라 가까이에서만 선단 배경을 짧게 굴절시킨다. 가장 긴 표시 시간은 0.108초이며 진행 거리가 한계에 이르거나 대시가 종료되면 먼저 꺼진다. 원본 경로와 해시는 각 마스크의 `ProjectJ.Source*` 메타데이터에 기록한다. 로컬 보관소에서 임포트 원본과 변경 전 패키지를 찾을 수 있다. [Vefects 충격파 팩](https://vefects.itch.io/easy-shockwaves-vfx-unreal-engine) · [Distortion VFX](https://www.fab.com/listings/4f001dd6-88d3-4189-9dde-150f6c7f71c9) · [대시 연출 제작 스크립트](../../../Scripts/Authoring/Bind-SpellbladeDodgeWake.py)
+
+스펠블레이드의 `Launch System`은 `NS_SpellbladeDodgeLaunchGust`의 바람 입자를 출발 방향 뒤쪽으로 짧게 펼친다. `Travel System`은 `NS_SpellbladeDodgeWisps`의 검은 안개, 가장자리가 부드러운 바람 입자, 보라색 마력 입자를 허리와 몸통 높이에서 방출한다. 바람과 마력 입자는 각각 44cm와 32cm 간격으로 방출 후보를 계산하고 위치·크기·수명을 달리한다. 회피 컴포넌트가 유효하다고 판단한 경로를 사용한다. 길게 이어지는 바람 결은 연속 경로 머티리얼 안에서 표현하고, 속도 방향에 정렬된 바람 스프라이트는 출발 순간에 사용한다. 방출된 입자는 월드 공간에서 뒤와 위로 흩어지고 수명에 따라 흐려진다. `Arrival System`은 `NS_SpellbladeDodgeArrivalEmbers`로 도착 지점에서 짧게 흩어지는 입자를 재생한다. `T_SpellbladeDodgeParticleMasks`의 R 채널은 Wind VFX의 바람 형태, G 채널은 먼지 입자 패턴을 담고 있다. 다른 캐릭터는 전투 스타일의 회피 프로필에서 세 시스템을 각자 지정하거나 비울 수 있다. [Wind VFX](https://www.fab.com/listings/9a43e3f8-1375-4dbc-b8c6-bfe10fe8a7cd)
+
+`NS_SpellbladeDodgeTravelMotes`는 Epic의 `T_Plasma_Wisps`에서 뽑은 네 프레임을 512×128 마스크에 담아 보간한다. `Travel Detail Burst`가 지정된 프로필에서는 실제 지면 경로를 따라 `Travel Detail Spacing`마다 허리 높이에서 입자를 재생한다. 선형 보간한 월드 좌표에서 뒤와 위를 중심으로 흩어지며, 대시당 최대 네 번과 기존 근거리 연출 예산이 적용된다. 스펠블레이드 대시는 310cm 간격으로 재생한다. [Epic Niagara Examples Pack](https://www.fab.com/listings/0e188eca-4e54-4fb2-a9ed-d8b8a565e600)
+
+회피 실행은 VFX 프로필이 비어 있어도 동작한다. 대시 연출의 제작 스크립트는 해당 라이브러리에서 가공한 텍스처가 준비된 프로젝트에서 실행한다. 편집 가능한 Fab 텍스처가 포함된 연출 패키지는 해당 라이선스로 함께 작업하는 협업자에게 공유한다. [Fab 표준 라이선스](https://www.fab.com/eula)
+
+번개가 어울리는 다른 스킬의 단발 Zap은 전투 프레젠테이션 큐의 `Niagara System`에 `NS_CombatZapBurst`를 지정해 재생한다. `Attachment Target`, 소켓과 `Relative Transform`으로 재생 위치와 크기를 정한다. 캐릭터별 색과 강도가 필요하면 `M_CombatZapArc`의 인스턴스에서 `Tint`, `Intensity`, `Glow`, `Opacity`, `Variant`를 조정하고 해당 연출의 스프라이트 렌더러에 지정한다. [Vefects Zap VFX](https://vefects.itch.io/zap-vfx-unreal-engine) · [제작 스크립트](../../../Scripts/Authoring/CombatZapAssets.py)
 
 전투 스타일이 부여하는 대시 GA의 클래스 기본값에서 `Forward Input Half Angle Degrees`와 `Preserve Sprint During Dash`를 설정한다. 첫 값은 허용하는 입력 범위이며 실제 돌진은 카메라 정면을 향한다. 두 번째 값은 캐릭터의 기존 질주 조건을 통과한 입력에 적용된다. 현재 Spellblade는 22.5°와 질주 유지 활성 상태를 상속한다. 무기나 전직이 독자적인 대시 설정을 필요로 하면 해당 스타일의 대시 GA 변형에서 값을 지정하고, 같은 입력을 사용하는 기존 GA 부여를 그 변형으로 교체한다. GA 인스턴스는 부여될 때 클래스 기본값을 가져오므로 에디터에서 값을 바꾼 뒤에는 새 PIE 세션에서 확인한다.
 
@@ -338,7 +352,7 @@ Caps 확장 7개 타격 시퀀스와 E Flurry 4타·복귀는 `Project_JSpellbla
 | 독립 실행 PIE의 Enhanced Input | 방향 이동 3개, 이동 대시 4개, 좌클릭 3연타, Q+좌클릭, 좌·우클릭 조합 후 R, 지상 단독 공격과 질주 공격, 공중 좌·우클릭, 공격 복귀 후 대시 5개 등 23개 시나리오가 통과했다. |
 | 복귀 후 대시 | 테스트에서 R·T·질주 공격 시작 후 약 1.51 / 3.27 / 1.44초에 대시가 시작했다. 공중 좌·우 공격은 착지 후 대시를 입력해 공격 시작 후 약 1.17 / 1.18초에 대시가 시작했다. 정해진 테스트 입력 시점의 관측값이며 최단 입력 가능 시점은 아니다. |
 | W/A/D 상체 BS | 491~493cm/s에서 방향 입력은 각각 0°/−90°/+90°였다. 오른팔 평균 팔꿈치 굽힘은 각각 45.8°/42.5°/42.1°였다. |
-| 이동 전용 대시 | 초기 350cm 제작본과 방향 키 없이 실행한 이전 1,000cm 표본은 제작 이력이다. 현재는 전방 입력과 Shift+우클릭이 필요한 1,000cm 정면 대시다. |
+| 회피 이동 | Shift+우클릭 회피에 기존 이동 몽타주의 루트 모션을 사용한다. |
 | 공격 이동 실측 | 기본 1·3타 42/38cm, 우클릭 60cm, Q·R·T 16/42/44cm, Q 후속 59cm, 찌르기 65cm, 질주 공격 280cm. 공중 좌·우 공격은 각각 45/72cm 이동을 마치고 착지했다. 벽과 원격 예측·보정은 별도 검증 항목이다. |
 | 이전 실행 소유권 검증 | 마우스 조합 키 수명, 입력 라우터의 취소·재진입, 근접 공격 수명, 콤보 블렌드아웃 자동화 4개가 통과했다. |
 | 타별 공격 방향 | 좌클릭 3연타 중 카메라를 먼저 100°, 이어서 −110°로 돌렸다. 각 타의 몸 방향은 0°/100°/−110°에 고정됐고, 각 방향으로 42/53/38cm 전진했다. |

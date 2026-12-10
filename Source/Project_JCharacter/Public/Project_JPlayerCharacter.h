@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/NetSerialization.h"
 #include "Components/Project_JPlayerInputBindingComponent.h"
 #include "Animation/Project_JAnimationLocomotionMode.h"
 #include "Animation/Project_JReplicatedAnimEventTypes.h"
@@ -31,6 +32,7 @@ class UProject_JWeaponPresentationProfile;
 class UProject_JEquipmentItemDefinition;
 class UProject_JCombatAnimProfile;
 class UProject_JCombatStyleDefinition;
+class UProject_JDodgePresentationProfile;
 class UProject_JCharacterViewModel;
 class UProject_JCharacterUIBindingComponent;
 class UProject_JReplicatedAnimEventComponent;
@@ -51,6 +53,21 @@ class UAbilitySystemComponent;
 struct FGameplayTag;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogProjectJPlayer, Log, All);
+
+/** Latest accepted cosmetic start. Retained across snapshots shorter than the dodge montage. */
+USTRUCT()
+struct FProject_JDodgePresentationStart
+{
+	GENERATED_BODY()
+
+	UPROPERTY() FVector Origin = FVector::ZeroVector;
+	UPROPERTY() FVector_NetQuantizeNormal Direction = FVector::ForwardVector;
+	UPROPERTY() TObjectPtr<UProject_JDodgePresentationProfile> Profile;
+	UPROPERTY() double ServerTime = 0.;
+	UPROPERTY() float TravelSeconds = 0.f;
+	UPROPERTY() float TravelDistance = 0.f;
+	UPROPERTY() uint16 Sequence = 0;
+};
 
 USTRUCT(BlueprintType)
 struct FProject_JPlayerHandoverSnapshot
@@ -88,6 +105,7 @@ public:
 	virtual FProject_JMoverPolicy ResolveMoverPolicy(const FProject_JMoverInputs& Requested,const FCharacterDefaultInputs* Input=nullptr) const override;
 	virtual float GetMoverMaxSpeed(bool bAcceptedSprint) const override;
 	void GrantServerMovementIntegrityAllowance(double DurationSeconds);
+	void PresentGameplayDodge(FVector Direction, const UAnimMontage& Montage, float TravelEndPosition, float PlayRate);
 	virtual float GetEffectiveJumpLaunchSpeed() const final override;
 #if WITH_EDITOR
 	virtual bool CanEditChange(const FProperty* InProperty) const override;
@@ -339,6 +357,8 @@ public:
 	/** Receives the server-authoritative combat presentation state on simulated proxies. */
 	UFUNCTION()
 	void OnRep_ReplicatedCombatModePresentation();
+	UFUNCTION()
+	void OnRep_DodgePresentationStart();
 
 	/** Receives the cosmetic draw transition before the authoritative combat tag is applied. */
 	UFUNCTION()
@@ -583,6 +603,10 @@ public:
 	/** Cosmetic replication for remote AnimBPs and weapon presentation; gameplay remains ASC-authoritative. */
 	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedCombatModePresentation, Transient)
 	bool bReplicatedCombatModePresentation = false;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DodgePresentationStart, Transient)
+	FProject_JDodgePresentationStart DodgePresentationStart;
+	uint16 DodgePresentationSequence = 0;
 
 	/** Replicates draw presentation immediately, without waiting for the post-montage combat Gameplay Effect. */
 	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedCombatIntroPresentation, Transient)

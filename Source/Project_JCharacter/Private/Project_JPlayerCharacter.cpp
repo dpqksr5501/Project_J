@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Project_JPlayerCharacter.h"
+#include "Animation/Project_JAnimNotify_DodgeWake.h"
 #include "Security/Project_JServerIntegritySubsystem.h"
 #include "MoverSimulationTypes.h"
 #include "Movement/Project_JMovementQueries.h"
@@ -23,6 +24,7 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JWeaponAnimProfile.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
+#include "Combat/Project_JDodgePresentationProfile.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "Equipment/Project_JEquipmentItemDefinition.h"
 #include "Engine/LocalPlayer.h"
@@ -35,6 +37,7 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameplayTagContainer.h"
 #include "Project_JGameplayTags.h"
 #include "Camera/Project_JCameraComponent.h"
@@ -184,6 +187,7 @@ void AProject_JPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimePrope
 	DOREPLIFETIME(AProject_JPlayerCharacter, CurrentWeaponPresentationProfile);
 	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, bReplicatedCombatModePresentation, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, bReplicatedCombatIntroPresentation, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, DodgePresentationStart, COND_SkipOwner);
 }
 
 ELifetimeCondition AProject_JPlayerCharacter::AllowActorComponentToReplicate(const UActorComponent* ComponentToReplicate) const
@@ -1070,6 +1074,49 @@ void AProject_JPlayerCharacter::OnCombatStateTagChanged(const FGameplayTag Callb
 	UpdateMaxWalkSpeed();
 	ApplySprintAnimationState();
 	RefreshSprintAbilityFromInput();
+}
+
+void AProject_JPlayerCharacter::PresentGameplayDodge(FVector Direction, const UAnimMontage& Montage,
+	float TravelEndPosition, float PlayRate)
+{
+	const auto* Style = GetCombatStyleDefinition();
+	auto* Profile = Style ? Style->DodgePresentation.Get() : nullptr;
+	if (!Profile || !Profile->HasPresentation() || !GetWorld()) return;
+	if (++DodgePresentationSequence == 0) ++DodgePresentationSequence;
+
+	const auto* GameState = GetWorld()->GetGameState();
+	FProject_JDodgePresentationStart Start;
+	Start.Sequence = DodgePresentationSequence;
+	Start.Origin = GetActorLocation();
+	Start.Direction = Direction.GetSafeNormal2D();
+	Start.ServerTime = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+	Start.TravelSeconds = TravelEndPosition / (Montage.RateScale * PlayRate);
+	// Mover advances along the captured direction by each root-motion step's length.
+	// Sum the authored interval so clients can distinguish catch-up from a teleport.
+	constexpr int32 TravelSamples = 12;
+	for (int32 Index = 0; Index < TravelSamples; ++Index)
+	{
+		const float From = TravelEndPosition * Index / TravelSamples;
+		const float To = TravelEndPosition * (Index + 1) / TravelSamples;
+		Start.TravelDistance += static_cast<float>(
+			Montage.ExtractRootMotionFromTrackRange(From, To, FAnimExtractContext()).GetTranslation().Size2D());
+	}
+	Start.Profile = Profile;
+	if (HasAuthority())
+	{
+		DodgePresentationStart = Start;
+		ForceNetUpdate();
+	}
+	UProject_JDodgeWakeComponent::Play(*this, Start);
+}
+
+void AProject_JPlayerCharacter::OnRep_DodgePresentationStart()
+{
+	if (IsLocallyControlled() || !DodgePresentationStart.Sequence || !GetWorld()) return;
+	const auto* GameState = GetWorld()->GetGameState();
+	const double Now = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+	if (Now - DodgePresentationStart.ServerTime > .85) return;
+	UProject_JDodgeWakeComponent::Play(*this, DodgePresentationStart);
 }
 
 void AProject_JPlayerCharacter::OnRep_ReplicatedCombatModePresentation()
