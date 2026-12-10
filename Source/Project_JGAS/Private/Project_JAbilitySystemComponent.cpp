@@ -125,8 +125,8 @@ void UProject_JAbilitySystemComponent::ProtectAvatarHealthLoss(const AActor* Ava
 {
 	check(IsInGameThread());
 	if (!IsValid(Avatar) || !Avatar->HasAuthority() || Avatar != GetAvatarActor() || !FMath::IsFinite(UntilWorldSeconds)) return;
+	HealthLossProtectedUntil = ProtectedAvatar == Avatar ? FMath::Max(HealthLossProtectedUntil, UntilWorldSeconds) : UntilWorldSeconds;
 	ProtectedAvatar = Avatar;
-	HealthLossProtectedUntil = UntilWorldSeconds;
 }
 
 bool UProject_JAbilitySystemComponent::IsAvatarHealthLossProtected(const AActor* Avatar, double NowWorldSeconds) const

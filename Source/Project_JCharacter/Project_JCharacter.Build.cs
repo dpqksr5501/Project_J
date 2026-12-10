@@ -44,6 +44,8 @@ public class Project_JCharacter : ModuleRules
             "RenderCore",
             "RHI",
 			"PhysicsCore",
+			"GeometryCore",
+			"GeometryFramework",
 			"ChaosCloth",
 			"ClothingSystemRuntimeCommon",
 			"ClothingSystemRuntimeInterface",

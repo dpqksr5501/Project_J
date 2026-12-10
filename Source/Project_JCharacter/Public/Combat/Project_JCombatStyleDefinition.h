@@ -14,6 +14,7 @@ class UProject_JCombatCommandSet;
 class UProject_JComboDefinition;
 class UProject_JWeaponAnimProfile;
 class UProject_JCombatPresentationSet;
+class UProject_JDodgePresentationProfile;
 
 /**
  * Stable aggregation root for one job/weapon combat style. Gameplay systems
@@ -79,6 +80,10 @@ public:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
 	TObjectPtr<UProject_JCombatPresentationSet> CombatPresentationSet = nullptr;
+
+	/** Optional cosmetics for gameplay dodges using this combat style. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	TObjectPtr<UProject_JDodgePresentationProfile> DodgePresentation = nullptr;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UProject_JComboDefinition> ComboDefinition = nullptr;

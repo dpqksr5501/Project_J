@@ -33,16 +33,15 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Dash", meta = (ClampMin = "0"))
 	float DurationReduction = .05f;
 
-	/** Half-angle of the accepted input cone. Travel still follows camera forward. */
-	UPROPERTY(EditDefaultsOnly, Category = "Dash|Input", meta = (ClampMin = "0", ClampMax = "90", Units = "deg"))
-	float ForwardInputHalfAngleDegrees = 22.5f;
+	UPROPERTY(EditDefaultsOnly, Category = "Dash", meta = (ClampMin = "0", ClampMax = "0.35"))
+	float EvasionSeconds = 0.22f;
 
 	/** Preserve an eligible held sprint through the movement handoff. */
 	UPROPERTY(EditDefaultsOnly, Category = "Dash|Recovery")
 	bool bPreserveSprintDuringDash = true;
 
 private:
-	FVector ResolveForwardDashDirection(const class AProject_JPlayerCharacter& Player) const;
+	FVector ResolveDodgeDirection(const class AProject_JPlayerCharacter& Player) const;
 	UFUNCTION() void OnCompleted();
 	UFUNCTION() void OnInterrupted();
 };

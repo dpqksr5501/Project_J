@@ -8,16 +8,15 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Project_JGameplayTags.h"
+#include "Project_JAbilitySystemComponent.h"
 #include "Project_JPlayerCharacter.h"
 
-FVector UProject_JGameplayAbility_Dash::ResolveForwardDashDirection(const AProject_JPlayerCharacter& Player) const
+FVector UProject_JGameplayAbility_Dash::ResolveDodgeDirection(const AProject_JPlayerCharacter& Player) const
 {
 	FVector Forward;
 	const FVector Input = Player.GetGameplayMoveDirection(&Forward);
-	if (Input.IsNearlyZero() || !FMath::IsFinite(ForwardInputHalfAngleDegrees)) { return FVector::ZeroVector; }
-	const double HalfAngle = FMath::Clamp(ForwardInputHalfAngleDegrees, 0.f, 90.f);
-	const double MinimumDot = FMath::Cos(FMath::DegreesToRadians(HalfAngle));
-	return FVector::DotProduct(Input, Forward) >= MinimumDot - UE_DOUBLE_SMALL_NUMBER ? Forward : FVector::ZeroVector;
+	if (!Input.IsNearlyZero()) return Input;
+	return Forward.IsNearlyZero() ? Player.GetActorForwardVector().GetSafeNormal2D() : Forward;
 }
 
 UProject_JGameplayAbility_Dash::UProject_JGameplayAbility_Dash()
@@ -29,7 +28,6 @@ UProject_JGameplayAbility_Dash::UProject_JGameplayAbility_Dash()
 	ActivationOwnedTags.AddTag(Tags.State_Dodging);
 	ActivationRequiredTags.AddTag(Tags.State_CombatMode);
 	ActivationBlockedTags.AddTag(Tags.State_Dodging);
-	ActivationBlockedTags.AddTag(Tags.State_Attacking);
 	ActivationBlockedTags.AddTag(Tags.State_HitReacting);
 	ActivationBlockedTags.AddTag(Tags.State_Dead);
 }
@@ -42,7 +40,7 @@ bool UProject_JGameplayAbility_Dash::CanActivateAbility(FGameplayAbilitySpecHand
 	return Montage && Montage->HasRootMotion() && Montage->RateScale > UE_KINDA_SMALL_NUMBER &&
 		TravelEndPosition > 0.f && TravelEndPosition < Montage->GetPlayLength() &&
 		Player && !Player->IsMoveInputIgnored() && Player->GetMover() && Player->GetMover()->IsOnGround() &&
-		!ResolveForwardDashDirection(*Player).IsNearlyZero() &&
+		!ResolveDodgeDirection(*Player).IsNearlyZero() &&
 		Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 }
 
@@ -51,13 +49,19 @@ void UProject_JGameplayAbility_Dash::ActivateAbility(FGameplayAbilitySpecHandle 
 {
 	auto* Player = Cast<AProject_JPlayerCharacter>(GetAvatarActorFromActorInfo());
 	auto* Mover = Player ? Cast<UProject_JMoverComponent>(Player->GetMover()) : nullptr;
-	const FVector Direction = Player ? ResolveForwardDashDirection(*Player) : FVector::ZeroVector;
+	const FVector Direction = Player ? ResolveDodgeDirection(*Player) : FVector::ZeroVector;
 	if (!Mover || Direction.IsNearlyZero() || !CommitAbility(Handle, ActorInfo, ActivationInfo))
 	{
 		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
 		return;
 	}
 	if (!IsActive() || GetAvatarActorFromActorInfo() != Player) { return; }
+	if (auto* ASC = GetAbilitySystemComponentFromActorInfo())
+	{
+		const FGameplayTagContainer Attacks(FProject_JGameplayTags::Get().State_Attacking);
+		ASC->CancelAbilities(&Attacks, nullptr, this);
+	}
+	if (!IsActive() || GetAvatarActorFromActorInfo() != Player) return;
 
 	const float OriginalDuration = Montage->GetPlayLength() / Montage->RateScale;
 	const float NewDuration = FMath::Max(OriginalDuration - DurationReduction, OriginalDuration * .5f);
@@ -74,6 +78,16 @@ void UProject_JGameplayAbility_Dash::ActivateAbility(FGameplayAbilitySpecHandle 
 	Task->OnInterrupted.AddDynamic(this, &ThisClass::OnInterrupted);
 	Task->OnCancelled.AddDynamic(this, &ThisClass::OnInterrupted);
 	Mover->StartGameplayDashMontage(Montage, Direction, TravelEndPosition, [Task] { Task->ReadyForActivation(); });
+	auto* ASC = GetAbilitySystemComponentFromActorInfo();
+	if (IsActive() && ASC && ASC->GetCurrentMontage() == Montage)
+	{
+		Player->PresentGameplayDodge(Direction, *Montage, TravelEndPosition, PlayRate);
+	}
+	if (IsActive() && Player->HasAuthority())
+	{
+		if (auto* ProjectASC = Cast<UProject_JAbilitySystemComponent>(ASC))
+			ProjectASC->ProtectAvatarHealthLoss(Player, GetWorld()->GetTimeSeconds() + FMath::Clamp(EvasionSeconds, 0.f, .35f));
+	}
 }
 
 void UProject_JGameplayAbility_Dash::OnCompleted()
