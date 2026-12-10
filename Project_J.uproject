@@ -153,6 +153,10 @@
       "TargetAllowList": ["Editor"]
     },
     {
+      "Name": "Fab",
+      "Enabled": false
+    },
+    {
       "Name": "ModelContextProtocol",
       "Enabled": true,
       "TargetAllowList": [

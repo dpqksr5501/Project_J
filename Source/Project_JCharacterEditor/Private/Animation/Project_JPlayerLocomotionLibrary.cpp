@@ -192,7 +192,7 @@ int32 UProject_JPlayerLocomotionLibrary::ConfigureGroundedLandingSearch(UChooser
     // One authored frame of anticipation keeps a blend into impact available.
     if (Impact==MAX_flt || Block==MAX_flt || Impact<=0.f || Block<=0.f) return INDEX_NONE;
     const float Frame=Sequence->GetSamplingFrameRate().AsInterval();
-    const auto Effective=Data.GetEffectiveSamplingRange(FVector::ZeroVector);
+    const auto Effective=Data.GetEffectiveSamplingRange(FVector::ZeroVector,nullptr);
     const float Minimum=FMath::Max(Effective.Min,FMath::Max(0.f,FMath::Min(Impact,Block)-Frame));
     if (!FMath::IsFinite(Minimum) || Minimum>=FMath::Min(Block,Effective.Max)) return INDEX_NONE;
     ++LandingRows;
