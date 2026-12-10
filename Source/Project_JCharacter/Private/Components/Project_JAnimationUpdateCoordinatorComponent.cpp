@@ -40,6 +40,9 @@ void UProject_JAnimationUpdateCoordinatorComponent::OnRegister()
 void UProject_JAnimationUpdateCoordinatorComponent::OnUnregister()
 {
 	Super::OnUnregister();
+	RestoreVisualBudget();
+	RestoreRemoteAnimationUpdateRateOptimization();
+	VisualSource.Reset();
 	InvalidateOwnerMeshCoordinatorCaches();
 }
 
@@ -72,7 +75,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::SetComponentTickEnabled(bool
 void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimationUpdate(
 	float DurationSeconds)
 {
-	if (!FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f)
+	if (!IsRegistered() || !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f)
 	{
 		return;
 	}
@@ -167,7 +170,6 @@ void UProject_JAnimationUpdateCoordinatorComponent::BeginPlay()
 	{
 		VisualSource = Character->GetMesh();
 		AddTickPrerequisiteActor(GetOwner());
-		DiscoverVisualMeshes();
 	}
 }
 
@@ -193,6 +195,10 @@ bool UProject_JAnimationUpdateCoordinatorComponent::CanManageVisualMesh(const US
 
 void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 {
+	auto* Source = VisualSource.Get();
+	if (!Source) { return; }
+	const FTickPrerequisite SourcePose(Source, Source->PrimaryComponentTick);
+	const FTickPrerequisite CoordinatorOrder(this, PrimaryComponentTick);
 	TInlineComponentArray<USkeletalMeshComponent*> Meshes(GetOwner());
 	for (auto* Mesh : Meshes)
 	{
@@ -208,7 +214,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 		if (!CanManageVisualMesh(Mesh)) continue;
 		if (Visuals.ContainsByPredicate([Mesh](const FVisualMesh& Entry) { return Entry.Mesh.Get() == Mesh; })) continue;
 		if (Mesh->IsUsingExternalTickRateControl()) continue; // A different allocator owns it.
-		if (auto* Native = Cast<UProject_JCharacterAnimInstance>(VisualSource->GetAnimInstance());
+		if (auto* Native = Cast<UProject_JCharacterAnimInstance>(Source->GetAnimInstance());
 			Native && Native->FallbackFollowerTickMesh.Get() == Mesh)
 		{
 			// Capture authored controls, not the source fallback's hidden-policy override.
@@ -216,10 +222,12 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 		}
 		FVisualMesh Entry; Entry.Mesh = Mesh; Entry.bSavedURO = Mesh->bEnableUpdateRateOptimizations;
 		Entry.bSavedTick = Mesh->IsComponentTickEnabled(); Entry.SavedVisibility = Mesh->VisibilityBasedAnimTickOption;
-		Entry.bAddedSourcePrerequisite = !Mesh->PrimaryComponentTick.GetPrerequisites().ContainsByPredicate(
-			[this](const FTickPrerequisite& Prerequisite) { return Prerequisite.PrerequisiteObject.Get() == VisualSource.Get(); });
-		if (Entry.bAddedSourcePrerequisite) Mesh->AddTickPrerequisiteComponent(VisualSource.Get());
-		Visuals.Add(Entry); Mesh->AddTickPrerequisiteComponent(this);
+		const auto& Prerequisites = Mesh->PrimaryComponentTick.GetPrerequisites();
+		Entry.bAddedSourcePrerequisite = !Prerequisites.Contains(SourcePose);
+		Entry.bAddedCoordinatorPrerequisite = !Prerequisites.Contains(CoordinatorOrder);
+		if (Entry.bAddedSourcePrerequisite) Mesh->AddTickPrerequisiteComponent(Source);
+		if (Entry.bAddedCoordinatorPrerequisite) Mesh->AddTickPrerequisiteComponent(this);
+		Visuals.Add(Entry);
 		Mesh->bEnableUpdateRateOptimizations = false;
 		Mesh->EnableExternalTickRateControl(true);
 		// Group visibility, not an independently hidden source/garment timestamp, owns evaluation.
@@ -255,7 +263,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::FVisualMesh::Restore(UActorC
 		if (Component->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones)
 			Component->VisibilityBasedAnimTickOption = SavedVisibility;
 		if (bDisabledTick) Component->SetComponentTickEnabled(bSavedTick);
-		Component->RemoveTickPrerequisiteComponent(Coordinator);
+		if (bAddedCoordinatorPrerequisite) Component->RemoveTickPrerequisiteComponent(Coordinator);
 		if (bAddedSourcePrerequisite && Source) Component->RemoveTickPrerequisiteComponent(Source);
 	}
 }
@@ -289,6 +297,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshSourceRequirement()
 void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float DeltaTime)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_VisualAnimationBudget);
+	if (!IsRegistered()) { return; }
 	auto* Character = Cast<AProject_JBaseCharacter>(GetOwner());
 	auto* Source = Character ? Cast<UProject_JBudgetedSkeletalMeshComponent>(Character->GetMesh()) : nullptr;
 	auto* Native = Source ? Cast<UProject_JCharacterAnimInstance>(Source->GetAnimInstance()) : nullptr;
@@ -309,8 +318,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 	if (bSawAuthoredPresentation && !bAuthored) AuthoredReturnUntil = Now + .2;
 	bSawAuthoredPresentation = bAuthored;
 	bool bProtected = bLocal || Source->IsCombatCritical() || Source->HasAnimationUpdateRequirement() ||
-		Source->GetAnimInstance()->RootMotionMode == ERootMotionMode::RootMotionFromEverything ||
-		Source->GetAnimInstance()->IsAnyMontagePlaying() ||
+		Native->RootMotionMode == ERootMotionMode::RootMotionFromEverything || Native->IsAnyMontagePlaying() ||
 		bAuthored || Now < AuthoredReturnUntil;
 	if (!bProtected) for (const auto& Entry : Visuals) if (const auto* Mesh = Entry.Mesh.Get())
 	{
@@ -373,15 +381,15 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 		// A hidden modular pose producer is still required by its visible
 		// LeaderPose consumers. Group visibility owns their shared evaluation;
 		// suppress the producer only when none of those consumers can render.
-		const bool bVisiblePoseConsumer = Mesh->GetFollowerPoseComponents().ContainsByPredicate(
+		const bool bMeshHidden = Mesh->bHiddenInGame || !Mesh->GetVisibleFlag();
+		const bool bDisable = bHidden || (bMeshHidden && !Mesh->GetFollowerPoseComponents().ContainsByPredicate(
 			[Mesh](const TWeakObjectPtr<USkinnedMeshComponent>& Entry)
 			{
 				const auto* Consumer = Entry.Get();
 				return IsValid(Consumer) && Consumer->IsRegistered() && Consumer->GetOwner() == Mesh->GetOwner() &&
 					Consumer->LeaderPoseComponent.Get() == Mesh && Consumer->GetSkinnedAsset() &&
 					!Consumer->bHiddenInGame && Consumer->GetVisibleFlag();
-			});
-		const bool bDisable = bHidden || ((Mesh->bHiddenInGame || !Mesh->GetVisibleFlag()) && !bVisiblePoseConsumer);
+			}));
 		if (bDisable && !Entry.bDisabledTick) { Entry.bSavedTick = Mesh->IsComponentTickEnabled(); Mesh->SetComponentTickEnabled(false); Entry.bDisabledTick = true; }
 		else if (!bDisable && Entry.bDisabledTick) { Mesh->SetComponentTickEnabled(Entry.bSavedTick); Entry.bDisabledTick = false; }
 		Mesh->EnableExternalUpdate(bEvaluateVisuals);

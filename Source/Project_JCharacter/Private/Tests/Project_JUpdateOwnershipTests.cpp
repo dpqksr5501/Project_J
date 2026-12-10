@@ -322,6 +322,14 @@ bool FProjectJUrgentAnimationWindowTest::RunTest(const FString&)
 	TestFalse(TEXT("An originally disabled URO policy stays disabled"), Mesh->bEnableUpdateRateOptimizations);
 	Mesh->bEnableUpdateRateOptimizations = true;
 	Coordinator->RequestUrgentRemoteAnimationUpdate(1.0f);
+	Coordinator->UnregisterComponent();
+	TestTrue(TEXT("Unregistration restores the mesh's authored URO immediately"), Mesh->bEnableUpdateRateOptimizations);
+	Coordinator->RequestUrgentRemoteAnimationUpdate(1.0f);
+	TestFalse(TEXT("Late replicated requests cannot reopen an unregistered window"), Coordinator->HasUrgentRemoteAnimationUpdate());
+	TestTrue(TEXT("Late requests preserve the restored mesh policy"), Mesh->bEnableUpdateRateOptimizations);
+	Coordinator->RegisterComponent();
+	Coordinator->RequestUrgentRemoteAnimationUpdate(1.0f);
+	TestTrue(TEXT("Registration permits new urgent requests"), Coordinator->HasUrgentRemoteAnimationUpdate());
 	Coordinator->DestroyComponent();
 	TestTrue(TEXT("Component teardown releases its override immediately"), Mesh->bEnableUpdateRateOptimizations);
 	return !HasAnyErrors();

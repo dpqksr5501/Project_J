@@ -155,8 +155,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverClothMesh(USkeletalM
     FClothMesh Entry;
     if(Entry.Bind(Part))
     {
-        Entry.bAddedCoordinatorPrerequisite=!Part->PrimaryComponentTick.GetPrerequisites().ContainsByPredicate(
-            [this](const FTickPrerequisite& Item){return Item.PrerequisiteObject.Get()==this;});
+        Entry.bAddedCoordinatorPrerequisite = !Part->PrimaryComponentTick.GetPrerequisites().Contains(
+            FTickPrerequisite(this, PrimaryComponentTick));
         if(Entry.bAddedCoordinatorPrerequisite) Part->AddTickPrerequisiteComponent(this);
         ClothMeshes.Add(MoveTemp(Entry));
     }
