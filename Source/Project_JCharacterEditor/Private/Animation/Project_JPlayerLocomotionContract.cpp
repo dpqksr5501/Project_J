@@ -241,7 +241,7 @@ FString UProject_JPlayerLocomotionLibrary::InspectVisualRetargetPose(UAnimInstan
   Source->HandleExistingParallelEvaluationTask(true,true);
   Result->SetStringField(TEXT("retargeter"),GetPathNameSafe(Node->IKRetargeterAsset));
   Result->SetNumberField(TEXT("target_lod"),Mesh->GetPredictedLODLevel());
-  Result->SetNumberField(TEXT("ik_lod_threshold"),Node->LODThresholdForIK);
+  Result->SetNumberField(TEXT("ik_lod_threshold"),Node->MaxLODForIK);
   FString ProfileText;FRetargetProfile::StaticStruct()->ExportText(ProfileText,&Node->CustomRetargetProfile,nullptr,nullptr,PPF_None,nullptr);
   Result->SetStringField(TEXT("custom_profile"),ProfileText);
   Result->SetBoolField(TEXT("custom_override_sets"),Node->bUseCustomOverrideSets);

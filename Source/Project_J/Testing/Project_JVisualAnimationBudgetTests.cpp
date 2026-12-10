@@ -188,7 +188,7 @@ public:
 						const auto* Node = Property->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(BodyAnim);
 						Test->AddInfo(FString::Printf(TEXT("BodyPolicy Frame=%d Tier=%d PolicyIK=%d BodyLOD=%d NodeLOD=%d NodeIKLOD=%d CustomForceIKOff=%d"),
 							Frame, int32(BodyAnim->CurrentQualityTier), BodyAnim->bTierAllowsRetargetIK, Body->GetPredictedLODLevel(),
-							Node->LODThreshold, Node->LODThresholdForIK, Node->CustomRetargetProfile.bForceAllIKOff));
+							Node->GetLODThreshold(), Node->MaxLODForIK, Node->CustomRetargetProfile.bForceAllIKOff));
 					}
 		}
 		if (Frame >= 60 && Frame < 180) FullUpdates += bUpdated;

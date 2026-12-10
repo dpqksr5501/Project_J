@@ -9,6 +9,7 @@
 #include "Animation/AnimBlueprintGeneratedClass.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
+#include "BlendSpaceController.h"
 #include "Animation/DebugSkelMeshComponent.h"
 #include "Animation/Project_JAnimNotifyState_CombatPresentationCue.h"
 #include "Animation/Project_JAnimNotifyState_ComboWindow.h"

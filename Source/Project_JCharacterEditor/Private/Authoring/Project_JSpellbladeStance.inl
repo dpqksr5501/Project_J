@@ -19,6 +19,8 @@ constexpr FStanceTake GuardTakes[] = {
 	{TEXT("Backward"), TEXT("move_run_b_00")}, {TEXT("Left"), TEXT("move_run_l_00")},
 	{TEXT("Right"), TEXT("move_run_r_00")}
 };
+// Ready and Forward feed gameplay. The directional takes remain available to authoring trials.
+const TConstArrayView<FStanceTake> GameplayGuardTakes(GuardTakes, 2);
 
 constexpr FStanceTake CastTakes[] = {
 	{TEXT("Buff"), TEXT("01_01_att_skill_buff_00")},
@@ -35,12 +37,10 @@ constexpr FStanceTake LongbladeActionTakes[] = {
 	{TEXT("MovementDash"), TEXT("01_01_att_move_dash_ing_01")}
 };
 
-FString GuardSampleName(const FVector& Point)
+const FStanceTake& GuardTakeAtSpeed(double Speed)
 {
-	if (FMath::IsNearlyZero(Point.Y)) { return FString(GuardPrefix) + GuardTakes[0].Name; }
-	const int32 Sector = FMath::RoundToInt(Point.X / 90.);
-	const int32 Index = FMath::Abs(Sector) == 2 ? 2 : Sector == -1 ? 3 : Sector == 1 ? 4 : 1;
-	return FString(GuardPrefix) + GuardTakes[Index].Name;
+	// All directions use the same weapon carry. Speed blends it back to Ready.
+	return GameplayGuardTakes[FMath::IsNearlyZero(Speed) ? 0 : 1];
 }
 
 void InspectArmTwist(const UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegacy)
@@ -113,15 +113,22 @@ void InspectStancePose(UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegacy)
 bool VerifyStance(const UBlendSpace& Blend)
 {
 	const auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-	if (!Body || Blend.GetBlendSamples().Num() != 10) { return false; }
-	const UAnimSequence* Idle = nullptr;
+	const auto* Ready = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + GuardTakeAtSpeed(0.).Name);
+	const auto* Forward = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + GuardTakeAtSpeed(500.).Name);
+	if (!Body || !Ready || !Forward || Blend.GetBlendSamples().Num() != 10) { return false; }
+	TSet<FIntPoint> Positions;
 	for (const auto& Sample : Blend.GetBlendSamples())
 	{
-		const bool bIdle = FMath::IsNearlyZero(Sample.SampleValue.Y);
-		if (!Sample.Animation || Sample.Animation->GetSkeleton() != Body->GetSkeleton()
+		const FVector Point = Sample.SampleValue;
+		const bool bIdle = FMath::IsNearlyZero(Point.Y);
+		const int32 Direction = FMath::RoundToInt(Point.X / 90.);
+		const FIntPoint Position(Direction, bIdle ? 0 : 1);
+		if (Sample.Animation != (bIdle ? Ready : Forward) || Sample.Animation->GetSkeleton() != Body->GetSkeleton()
 			|| Sample.Animation->HasRootMotion()
-			|| (!bIdle && !FMath::IsNearlyEqual(Sample.SampleValue.Y, 500.))
-			|| Sample.Animation->GetName() != GuardSampleName(Sample.SampleValue))
+			|| (!bIdle && !FMath::IsNearlyEqual(Point.Y, 500.)) || !FMath::IsNearlyZero(Point.Z)
+			|| FMath::Abs(Direction) > 2 || !FMath::IsNearlyEqual(Point.X, 90. * Direction)
+			|| Positions.Contains(Position) || Sample.bMirror || Sample.bUseSingleFrameForBlending
+			|| !FMath::IsNearlyEqual(Sample.RateScale, 1.f))
 		{
 			UE_LOG(LogTemp, Display, TEXT("Spellblade stance invalid sample %s at speed %.1f (skeleton=%s root motion=%d)"),
 				*GetNameSafe(Sample.Animation.Get()), Sample.SampleValue.Y,
@@ -129,14 +136,34 @@ bool VerifyStance(const UBlendSpace& Blend)
 				Sample.Animation && Sample.Animation->HasRootMotion());
 			return false;
 		}
-		if (bIdle) { Idle = Sample.Animation; }
+		Positions.Add(Position);
 	}
-	if (!Idle) { return false; }
+	// Test Unreal's derived interpolation as well as the editable sample table.
+	for (const double Direction : {-180., -135., -90., -45., 0., 45., 90., 135., 180.})
+	{
+		int32 CachedTriangle = INDEX_NONE;
+		TArray<FBlendSampleData> Samples;
+		for (const double Speed : {0., 250., 500.})
+		{
+			if (!Blend.GetSamplesFromBlendInput(FVector(Direction, Speed, 0.), Samples, CachedTriangle, true)) { return false; }
+			double ForwardWeight = 0.;
+			for (const auto& Sample : Samples)
+			{
+				if (Sample.Animation == Forward) { ForwardWeight += Sample.TotalWeight; }
+			}
+			if (!FMath::IsNearlyEqual(ForwardWeight, Speed / 500., .01))
+			{
+				UE_LOG(LogTemp, Error, TEXT("Spellblade guard has an unexpected forward weight %.3f at %.0f degrees and %.0f cm/s."),
+					ForwardWeight, Direction, Speed);
+				return false;
+			}
+		}
+	}
 	for (const FName Bone : {FName(TEXT("clavicle_r")), FName(TEXT("upperarm_r")), FName(TEXT("lowerarm_r")), FName(TEXT("hand_r")),
 		FName(TEXT("clavicle_l")), FName(TEXT("upperarm_l")), FName(TEXT("lowerarm_l")), FName(TEXT("hand_l"))})
 	{
 		TArray<FTransform> IdleKeys;
-		Idle->GetDataModel()->GetBoneTrackTransforms(Bone, IdleKeys);
+		Ready->GetDataModel()->GetBoneTrackTransforms(Bone, IdleKeys);
 		if (IdleKeys.IsEmpty()) { return false; }
 	}
 	UE_LOG(LogTemp, Display, TEXT("SpellbladeStanceVerified Body=%s Samples=10"), *Body->GetName());
@@ -896,8 +923,9 @@ bool FitCarryContact(UAnimSequence& Clip, USkeletalMesh& Body, const FTransform&
 		&& Controller.SetCurveKeys(ContactCurve, {{0.f, 1.f}, {Clip.GetPlayLength(), 1.f}}, false);
 }
 
-bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
+bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr, TConstArrayView<FStanceTake> Takes = GuardTakes)
 {
+	if (Takes.IsEmpty()) { return false; }
 	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
 	auto* Weapon = Asset<USkeletalMesh>(TEXT("/Game/Weapons/Spellblade/SK_Spellblade_longblade"));
 	const auto* Defaults = StanceBodyDefaults();
@@ -924,7 +952,7 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
 	const FVector TipInHand = (Tip->GetSocketLocalTransform() * WeaponInHand).GetLocation();
 
 	TArray<UAnimSequence*> Clips;
-	for (const auto& Take : GuardTakes)
+	for (const auto& Take : Takes)
 	{
 		auto* Clip = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + Take.Name);
 		if (!Clip) { return false; }
@@ -932,20 +960,23 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
 	}
 	if (TrialSource)
 	{
-		const auto Retargeted = RetargetStanceTakes(*TrialSource, GuardTakes, TEXT("SourceCarryTrial_"), false);
-		for (int32 Index = 0; Index < UE_ARRAY_COUNT(GuardTakes); ++Index)
+		const auto Retargeted = RetargetStanceTakes(*TrialSource, Takes, TEXT("SourceCarryTrial_"), false);
+		for (int32 Index = 0; Index < Takes.Num(); ++Index)
 		{
-			const FString Expected = FString(TEXT("SourceCarryTrial_")) + GuardTakes[Index].Name;
+			const FString Expected = FString(TEXT("SourceCarryTrial_")) + Takes[Index].Name;
 			UAnimSequence* const* Match = Retargeted.FindByPredicate([&](const UAnimSequence* Candidate) { return Candidate->GetName() == Expected; });
 			if (!Match) { return false; }
 			Clips[Index] = *Match;
 		}
 	}
+	const auto* ReadyClip = TrialSource ? Clips[0]
+		: Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + GuardTakeAtSpeed(0.).Name);
+	if (!ReadyClip) { return false; }
 	FAnimPoseEvaluationOptions Options;
 	Options.OptionalSkeletalMesh = Body;
 	Options.bShouldRetarget = false;
 	FAnimPose Ready;
-	UAnimPoseExtensions::GetAnimPoseAtFrame(Clips[0], 0, Options, Ready);
+	UAnimPoseExtensions::GetAnimPoseAtFrame(ReadyClip, 0, Options, Ready);
 	if (!Ready.IsValid())
 	{
 		UE_LOG(LogTemp, Error, TEXT("Longblade carry could not evaluate the Ready sequence."));
@@ -973,7 +1004,7 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
 			for (int32 Index = 0; Index < Clips.Num(); ++Index)
 			{
 				auto* Clip = Clips[Index];
-				const bool bMoving = Index != 0;
+				const bool bMoving = Clip != ReadyClip;
 				const bool bBackward = Clip->GetName().EndsWith(TEXT("_Backward"));
 				FTransform Candidate = Grip;
 				Candidate.SetRotation(FQuat::Slerp(Grip.GetRotation(), ReadyGrip, !bMoving || bBackward ? 1. : .5).GetNormalized());
@@ -1001,7 +1032,7 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
 			{
 				const FName Name = MakeUniqueObjectName(GetTransientPackage(), UAnimSequence::StaticClass(), SourceClip->GetFName());
 				auto* TestClip = DuplicateObject<UAnimSequence>(SourceClip, GetTransientPackage(), Name);
-				const bool bMoving = SourceClip != Clips[0];
+				const bool bMoving = SourceClip != ReadyClip;
 				if (TestClip && FitCarryContact(*TestClip, *Body, WeaponInHand, Candidate, PalmInHand, Calibration.SecondaryHandOffset,
 					Ready, TipInHand, Defaults->LeftHandIKCurveName, true, bMoving, true))
 				{
@@ -1023,7 +1054,7 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr)
 	bool bAllValid = true;
 	for (auto* Clip : Clips)
 	{
-		const bool bMoving = Clip != Clips[0];
+		const bool bMoving = Clip != ReadyClip;
 		const bool bBake = bApply && !Clip->GetDataModel()->FindFloatCurve(RotationCurve);
 		if (!FitCarryContact(*Clip, *Body, WeaponInHand, Grip, PalmInHand, Calibration.SecondaryHandOffset,
 			Ready, TipInHand, Defaults->LeftHandIKCurveName, bBake, bMoving, TrialSource != nullptr)
@@ -1712,16 +1743,17 @@ bool FitStrafeCarry(UAnimSequence& Clip, double BladeLiftDegrees, const UAnimSeq
 	return true;
 }
 
-bool VerifyGuardBlendArmEnvelope(const UAnimSequence* TrialLeft = nullptr, const UAnimSequence* TrialReady = nullptr)
+bool VerifyGuardBlendArmEnvelope(const UAnimSequence* TrialLeft = nullptr, const UAnimSequence* TrialReady = nullptr,
+	TConstArrayView<FStanceTake> Takes = GameplayGuardTakes)
 {
 	const FName Bones[] = {TEXT("clavicle_l"), TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"),
 		TEXT("clavicle_r"), TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r")};
 	TArray<FTransform> Keys[UE_ARRAY_COUNT(GuardTakes)][UE_ARRAY_COUNT(Bones)];
-	for (int32 Take = 0; Take < UE_ARRAY_COUNT(GuardTakes); ++Take)
+	for (int32 Take = 0; Take < Takes.Num(); ++Take)
 	{
-		const FStringView Name(GuardTakes[Take].Name);
+		const FStringView Name(Takes[Take].Name);
 		const UAnimSequence* Clip = Name == TEXT("Ready") ? TrialReady : Name == TEXT("Left") ? TrialLeft : nullptr;
-		if (!Clip) { Clip = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + GuardTakes[Take].Name); }
+		if (!Clip) { Clip = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + Takes[Take].Name); }
 		if (!Clip) { return false; }
 		for (int32 Bone = 0; Bone < UE_ARRAY_COUNT(Bones); ++Bone)
 		{
@@ -1739,9 +1771,9 @@ bool VerifyGuardBlendArmEnvelope(const UAnimSequence* TrialLeft = nullptr, const
 	// One consistent hemisphere also keeps the sign stable when three samples contribute.
 	constexpr double MaxSeparation = 160.;
 	bool bValid = true;
-	for (int32 A = 0; A < UE_ARRAY_COUNT(GuardTakes); ++A)
+	for (int32 A = 0; A < Takes.Num(); ++A)
 	{
-		for (int32 B = A + 1; B < UE_ARRAY_COUNT(GuardTakes); ++B)
+		for (int32 B = A + 1; B < Takes.Num(); ++B)
 		{
 			double Peak = 0.;
 			FName PeakBone;
@@ -1759,7 +1791,7 @@ bool VerifyGuardBlendArmEnvelope(const UAnimSequence* TrialLeft = nullptr, const
 			}
 			const double Degrees = FMath::RadiansToDegrees(Peak);
 			UE_LOG(LogTemp, Display, TEXT("SpellbladeGuardBlendEnvelope %s %s %.2f deg %s"),
-				GuardTakes[A].Name, GuardTakes[B].Name, Degrees, *PeakBone.ToString());
+				Takes[A].Name, Takes[B].Name, Degrees, *PeakBone.ToString());
 			bValid &= Degrees < MaxSeparation;
 		}
 	}
@@ -1846,7 +1878,7 @@ bool AuthorStrafeCarry(bool bApply = true)
 		// Left and Right share the same weapon arm plane before they blend with Idle and Forward.
 		if (!Left || !FitStrafeCarry(*Left, LeftVersion.IsEmpty() ? StrafeCarryLift(TEXT("Left")) : 0., *Right)) { return false; }
 	}
-	if (!VerifyGuardBlendArmEnvelope(Left)) { return false; }
+	if (!VerifyGuardBlendArmEnvelope(Left, nullptr, GuardTakes)) { return false; }
 	if (!bApply) { return true; }
 	if (!PrepareCarryContact(false)) { return false; }
 	if (bChangeRight)
@@ -1904,7 +1936,7 @@ bool InstallStanceGripTrial()
 	if (!Forward || !Left || !Right || !FitForwardGuard(*Forward, *Targets[0])
 		|| !FitStrafeCarry(*Right, StrafeCarryLift(TEXT("Right")), *Right)
 		|| !FitStrafeCarry(*Left, StrafeCarryLift(TEXT("Left")), *Right)
-		|| !VerifyGuardBlendArmEnvelope(Left) || !PrepareCarryContact(false)) { return false; }
+		|| !VerifyGuardBlendArmEnvelope(Left, nullptr, GuardTakes) || !PrepareCarryContact(false)) { return false; }
 	Forward->GetOutermost()->GetMetaData().SetValue(Forward, ForwardGuardMarker, TEXT("1"));
 	Right->GetOutermost()->GetMetaData().SetValue(Right, StrafeCarryMarker, StrafeCarryVersion);
 	Left->GetOutermost()->GetMetaData().SetValue(Left, StrafeCarryMarker, LeftStrafeBlendVersion);
@@ -1915,7 +1947,7 @@ bool InstallStanceGripTrial()
 bool AuthorGuardStance(const FString& Params, UBlendSpace& Blend)
 {
 	TArray<FStanceTake> Missing;
-	for (const auto& Take : GuardTakes)
+	for (const auto& Take : GameplayGuardTakes)
 	{
 		if (!FPackageName::DoesPackageExist(StanceFolder + FString(GuardPrefix) + Take.Name)) { Missing.Add(Take); }
 	}
@@ -1926,21 +1958,35 @@ bool AuthorGuardStance(const FString& Params, UBlendSpace& Blend)
 		if (Clips.Num() != Missing.Num()) { return false; }
 		for (auto* Clip : Clips)
 		{
-			if (Clip->GetName() == FString(GuardPrefix) + GuardTakes[0].Name && (!Source || !FitReadyGrip(*Clip, *Source)))
+			if (Clip->GetName() == FString(GuardPrefix) + GuardTakeAtSpeed(0.).Name && (!Source || !FitReadyGrip(*Clip, *Source)))
 			{
 				return false;
 			}
 		}
 		for (auto* Clip : Clips) { if (!Save(Clip)) { return false; } }
 	}
+	// Existing carry curves mark authored clips. Rebinding must not refit their poses.
+	const FAnimationCurveIdentifier CarryCurve(Project_J::Animation::LeftHandCarryIKCurve, ERawCurveTrackTypes::RCT_Float);
+	TArray<FStanceTake> NeedsCarryAuthoring;
+	for (const auto& Take : GameplayGuardTakes)
+	{
+		const auto* Clip = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + Take.Name);
+		if (!Clip) { return false; }
+		if (!Clip->GetDataModel()->FindFloatCurve(CarryCurve)) { NeedsCarryAuthoring.Add(Take); }
+	}
+	if ((!NeedsCarryAuthoring.IsEmpty() && !PrepareCarryContact(true, nullptr, NeedsCarryAuthoring))
+		|| !VerifyGuardBlendArmEnvelope()) { return false; }
+	if (VerifyStance(Blend)) { return true; }
+
+	auto* Controller = UBlendSpaceController::Get(&Blend);
+	if (!Controller) { return false; }
 	for (int32 Index = 0; Index < Blend.GetBlendSamples().Num(); ++Index)
 	{
 		const auto& Sample = Blend.GetBlendSamples()[Index];
-		auto* Clip = Asset<UAnimSequence>(StanceFolder + GuardSampleName(Sample.SampleValue));
-		if (!Clip || (Sample.Animation != Clip && !Blend.ReplaceSampleAnimation(Index, Clip))) { return false; }
+		auto* Clip = Asset<UAnimSequence>(StanceFolder + FString(GuardPrefix) + GuardTakeAtSpeed(Sample.SampleValue.Y).Name);
+		if (!Clip || (Sample.Animation != Clip && !Controller->ReplaceSampleAnimation(Index, Clip, false))) { return false; }
 	}
-	return UProject_JAssetMigrationLibrary::RebuildBlendSpaceInterpolation(&Blend) && VerifyStance(Blend)
-		&& PrepareCarryContact(true) && AuthorStrafeCarry() && Save(&Blend);
+	return UProject_JAssetMigrationLibrary::RebuildBlendSpaceInterpolation(&Blend) && VerifyStance(Blend) && Save(&Blend);
 }
 
 bool PrepareStance(const FString& Params, UBlendSpace& Blend, bool bApply)
@@ -2006,7 +2052,7 @@ bool VerifyGuardPose(UProject_JCombatStyleDefinition& Style, UBlendSpace& Blend)
 		UE_LOG(LogTemp, Display, TEXT("SpellbladeGuardVerified %s TipRise>=%.1fcm TipForward>=%.1fcm"),
 			*Clip->GetName(), MinTipRise, MinTipForward);
 	}
-	return Checked.Num() == UE_ARRAY_COUNT(GuardTakes);
+	return Checked.Num() == GameplayGuardTakes.Num();
 }
 
 bool InspectGuardGraph()
