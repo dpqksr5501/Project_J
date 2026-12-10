@@ -132,6 +132,7 @@ private:
 		TWeakObjectPtr<class USkeletalMeshComponent> Mesh;
 		bool bSavedURO = false, bSavedTick = true, bDisabledTick = false;
 		bool bAddedSourcePrerequisite = false;
+		bool bAddedCoordinatorPrerequisite = false;
 		bool bDisabledParentLODSync = false;
 		bool bEnabledIndependentLeaderLOD = false;
 		EVisibilityBasedAnimTickOption SavedVisibility = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;

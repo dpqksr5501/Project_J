@@ -232,10 +232,11 @@ bool UProject_JBudgetedSkeletalMeshComponent::IsHiddenMontageOnlySafe(bool bAfte
 	// LeaderPose consumers may be attached to a sibling instead of the source.
 	TArray<const USceneComponent*, TInlineAllocator<24>> Children;
 	Children.Add(this);
-	for (const auto* Component : GetOwner()->GetComponents())
+	const AActor* Owner = GetOwner();
+	for (const auto& Follower : GetFollowerPoseComponents())
 	{
-		const auto* Part = Cast<USkinnedMeshComponent>(Component);
-		if (!IsValid(Part) || Part->LeaderPoseComponent.Get() != this || !Part->IsRegistered()
+		const auto* Part = Follower.Get();
+		if (!IsValid(Part) || Part->GetOwner() != Owner || Part->LeaderPoseComponent.Get() != this || !Part->IsRegistered()
 			|| !Part->IsVisible() || Part->bHiddenInGame || !Part->GetSkinnedAsset()) continue;
 		// The managed modular parts and native cloth have source prerequisites.
 		// An unknown consumer can run before the late source: keep full pose.
@@ -251,7 +252,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::IsHiddenMontageOnlySafe(bool bAfte
 		if (!IsValid(Parent) || !Parent->IsRegistered() || Children.Num() > 128) return false;
 		for (const USceneComponent* Child : Parent->GetAttachChildren())
 		{
-			if (!IsValid(Child)) continue;
+			if (!IsValid(Child) || Children.Contains(Child)) continue;
 			Children.Add(Child);
 			const auto* Part = Cast<UMeshComponent>(Child);
 			if (Part && Part->IsRegistered() && Part->IsVisible() && !Part->bHiddenInGame && IsDemanding(*Part)) return false;

@@ -49,12 +49,26 @@ bool FProjectJVisualAssetAdmissions::RunTest(const FString&)
         return Part;
     };
     auto* Part=MakePart(Quinn);
+    FActorComponentTickFunction SecondarySourceTick;
+    SecondarySourceTick.bCanEverTick = true;
+    Part->RemoveTickPrerequisiteComponent(Source);
+    Part->PrimaryComponentTick.AddPrerequisite(Source, SecondarySourceTick);
+    ON_SCOPE_EXIT { Part->PrimaryComponentTick.RemovePrerequisite(Source, SecondarySourceTick); };
+    Part->AddTickPrerequisiteComponent(Coordinator);
+    const FTickPrerequisite SourcePose(Source, Source->PrimaryComponentTick);
+    const FTickPrerequisite AuthoredOrder(Coordinator, Coordinator->PrimaryComponentTick);
     Coordinator->RefreshVisualBudget(.5f);
     TestTrue(TEXT("Generic animated part is eligible without asset-name or retarget-class matching"),Part->IsUsingExternalTickRateControl());
+    TestTrue(TEXT("A secondary source tick cannot substitute for the source pose prerequisite"),
+        Part->PrimaryComponentTick.GetPrerequisites().Contains(SourcePose));
     Part->AnimScriptInstance=nullptr;
     Coordinator->RefreshVisualBudget(1.f/60);
     TestFalse(TEXT("Removing the last animation instance releases previous external ownership"),Part->IsUsingExternalTickRateControl());
     TestEqual(TEXT("Released part receives its original visibility policy"),Part->VisibilityBasedAnimTickOption,EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered);
+    TestFalse(TEXT("Lease release removes the added source pose prerequisite"),
+        Part->PrimaryComponentTick.GetPrerequisites().Contains(SourcePose));
+    TestTrue(TEXT("Lease release preserves the authored coordinator order"),
+        Part->PrimaryComponentTick.GetPrerequisites().Contains(AuthoredOrder));
     Part->SetSkeletalMeshAsset(Manny);
     Part->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(Part);
     Part->SetComponentTickEnabled(true);
@@ -128,6 +142,13 @@ bool FProjectJVisualAssetAdmissions::RunTest(const FString&)
     Part->GetAnimInstance()->RootMotionMode=ERootMotionMode::RootMotionFromMontagesOnly;
     Coordinator->RefreshVisualBudget(.5f);
     TestTrue(TEXT("Eligible replacement graph can rejoin"),Part->IsUsingExternalTickRateControl());
+    Coordinator->UnregisterComponent();
+    TestFalse(TEXT("Unregistering the coordinator releases visual mesh controls immediately"), Part->IsUsingExternalTickRateControl());
+    Coordinator->RefreshVisualBudget(.5f);
+    TestFalse(TEXT("An unregistered coordinator cannot reacquire visual controls"), Part->IsUsingExternalTickRateControl());
+    Coordinator->RegisterComponent();
+    Coordinator->RefreshVisualBudget(.5f);
+    TestTrue(TEXT("A registered coordinator can reacquire the same mesh"), Part->IsUsingExternalTickRateControl());
     Part->SetLeaderPoseComponent(Source);
     Coordinator->RefreshVisualBudget(1.f/60);
     TestFalse(TEXT("Switching to engine LeaderPose releases independent graph budgeting"),Part->IsUsingExternalTickRateControl());
