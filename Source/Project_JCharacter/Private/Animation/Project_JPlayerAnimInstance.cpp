@@ -68,6 +68,11 @@ int32 UProject_JPlayerAnimInstance::GetTrajectoryPredictionRate() const
 
 void UProject_JPlayerAnimInstance::NativeInitializeAnimation()
 {
+#if WITH_EDITOR
+ PendingGroundPoseIndexes.Reset();
+ GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
+ bGroundSelectionDeferred = false;
+#endif
  BindLocomotionSource(nullptr);
  // A retained anim instance must wait for this owner's first completed source
  // frame. Proxy reinitialization alone does not clear these graph admission flags.
@@ -78,6 +83,11 @@ void UProject_JPlayerAnimInstance::NativeInitializeAnimation()
 
 void UProject_JPlayerAnimInstance::NativeUninitializeAnimation()
 {
+#if WITH_EDITOR
+ PendingGroundPoseIndexes.Empty();
+ GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
+ bGroundSelectionDeferred = false;
+#endif
  OnMontageBlendingOut.RemoveDynamic(this, &ThisClass::OnAttackRecoveryMontageBlendingOut);
  BindLocomotionSource(nullptr);
  PlayerHasOwningActor = PlayerHasLocomotionSource = PlayerUseThreadSafeUpdateAnimation = false;
@@ -503,6 +513,10 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_PlayerGTUpdate);
+#if WITH_EDITOR
+	if (GroundPoseIndexStartup != EGroundPoseIndexStartup::Settled && GetWorld() && GetWorld()->IsGameWorld())
+		PrepareGroundPoseSearch();
+#endif
 	auto* Pawn = TryGetPawnOwner();
 	auto* Mover = Project_J::Movement::FindMover(Pawn);
 	if (!Mover)

@@ -80,6 +80,10 @@ void UProject_JPlayerAnimInstance::UpdateNativeLocomotionLogic()
 	UpdateNativeTrajectory();
 	if (bNeedsLocomotionHistorySeed) SeedLocomotionHistory();
 	UpdateNativeEssentialValues();UpdateNativeStates();UpdateNativeAimOffset();UpdateNativeAdditiveLean();
+#if WITH_EDITOR
+	if (bGroundSelectionDeferred && GroundPoseIndexStartup == EGroundPoseIndexStartup::Settled)
+		SelectNativeStateAnimation(PlayerStateName, static_cast<uint8>(PlayerStateMachineState), false);
+#endif
 }
 
 void UProject_JPlayerAnimInstance::SeedLocomotionHistory()
@@ -488,7 +492,6 @@ void UProject_JPlayerAnimInstance::SelectNativeStateAnimation(FName Name,uint8 S
 #if WITH_EDITOR
 	// Asset/map previews have no simulated locomotion source. Do not run pose
 	// matching with empty character state while their async indexes are loading.
-	// Runtime state entry retains its existing initialization/retry contract.
 	if (!PlayerHasLocomotionSource && GetWorld() && !GetWorld()->IsGameWorld()) return;
 #endif
  // Preserve selection at state entry, including per-node pose history.
@@ -511,6 +514,11 @@ void UProject_JPlayerAnimInstance::SelectNativeStateAnimation(FName Name,uint8 S
  PlayerStateName=Name;PlayerStateMachineState=static_cast<EProject_JPlayerPlaybackState>(State);
  PlayerNotifyTransitionReTransition=PlayerNotifyTransitionToLoop=false;
  PlayerNoValidAnim=false;
+#if WITH_EDITOR
+ bGroundSelectionDeferred = GroundAnimationChooser && GroundPoseIndexStartup != EGroundPoseIndexStartup::Settled &&
+  GetWorld() && GetWorld()->IsGameWorld();
+ if (bGroundSelectionDeferred) return;
+#endif
  TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocomotionGroundSelection);
  FProject_JPlayerGroundChooserOutput Output;
  FChooserEvaluationContext Context;Context.AddObjectParam(this);Context.AddStructParam(Output);

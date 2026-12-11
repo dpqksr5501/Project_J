@@ -15,6 +15,7 @@
 struct FProject_JPreparedAnimTrajectory;
 class UAnimSequence;
 class UProject_JCombatStyleDefinition;
+class UPoseSearchDatabase;
 
 #if !UE_BUILD_SHIPPING
 /** GT-only diagnostic counters. Elapsed scope time can include waits; this is not worker CPU. */
@@ -33,6 +34,13 @@ class PROJECT_JCHARACTER_API UProject_JPlayerAnimInstance : public UProject_JCha
 	GENERATED_BODY()
 	bool bNeedsLocomotionHistorySeed = true;
 	void SeedLocomotionHistory();
+#if WITH_EDITOR
+	enum class EGroundPoseIndexStartup : uint8 { Unrequested, Waiting, Settled };
+	void PrepareGroundPoseSearch();
+	TArray<TWeakObjectPtr<UPoseSearchDatabase>> PendingGroundPoseIndexes;
+	EGroundPoseIndexStartup GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
+	bool bGroundSelectionDeferred = false;
+#endif
  friend struct FProject_JCharacterAnimInstanceProxy;
  friend struct FProject_JAnimNode_AttackRecovery;
  bool TryPrepareNativeTrajectory(float DeltaSeconds,int32 PredictionHz,FProject_JAnimThreadSafeData& Data,FProject_JPreparedAnimTrajectory& Out);
