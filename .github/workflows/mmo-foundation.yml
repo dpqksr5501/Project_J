@@ -64,6 +64,7 @@ jobs:
         shell: pwsh
         env:
           PUSH_BEFORE: ${{ github.event.before }}
+          LFS_ENDPOINT: https://github.com/${{ github.repository }}.git/info/lfs/objects/batch
         run: |
           $base = $env:PUSH_BEFORE
           if ($env:GITHUB_EVENT_NAME -ne 'push' -or !$base -or $base -eq ('0' * 40)) {
@@ -76,7 +77,7 @@ jobs:
             git fetch --no-tags --depth=1 origin $base
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          python Scripts/Validation/Validate-LfsAssets.py --base $base
+          python Scripts/Validation/Validate-LfsAssets.py --base $base --lfs-endpoint $env:LFS_ENDPOINT
           exit $LASTEXITCODE
       - name: Module and MMO contract validation
         run: python Scripts/Validation/Validate-MMOArchitecture.py
