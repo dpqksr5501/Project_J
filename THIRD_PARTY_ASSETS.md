@@ -49,8 +49,8 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 | --- | --- |
 | Spellblade·Winger | 전환 직전의 공개 `main`과 공개 `5.9` 양쪽에 캐릭터 에셋이 있었다. 출처·권리 상태와 패키지 배포 검토는 아래 A01·A10 세부 기록을 따른다. |
 | 기존 공개 `5.9` 사냥·필드 보스·전투 이펙트 | Stickman, Armored Stone Golem, MountainDragon과 Free Magic Niagara의 파일은 공개 `5.9`에 이미 포함돼 있다. 각 팩의 공개 소스 배포 권리 상태는 위 항목과 배포 전 점검을 따른다. |
-| 검은맥 광산의 제작 원본과 연결된 맵 | 제작용 `Content/Scene_OldMine/`, `Content/minotaur1/`, `Content/Maps/BlackveinMine/`은 별도 제작 작업본에 있다. Old Mine과 Minotaur는 Fab의 Personal/Professional 라이선스 선택으로 취득하는 팩이다. 권리 조건을 충족하는 제작 환경에서 사용한다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) |
-| 회피·Zap 제작 에셋 | 공개 브랜치에는 회피 런타임과 제작 스크립트가 있다. 외부 텍스처를 넣은 `Content/Effects/ProjectJ/Combat/Dodge/` 및 `Content/Effects/ProjectJ/Combat/Zap/` 패키지는 별도 제작 작업본에 있다. 팩별 출처는 [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md)에 적었다. |
+| 검은맥 광산의 제작 원본과 연결된 맵 | 5.9 통합분에 `Content/Scene_OldMine/`, `Content/minotaur1/`, `Content/Maps/BlackveinMine/`이 포함된다. Old Mine과 Minotaur는 Fab의 Personal/Professional 라이선스 선택으로 취득하는 팩이다. 편집 가능한 원본의 공개 Git/LFS 재배포 허락은 미확인이다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) |
+| 회피·Zap 제작 에셋 | 5.9 통합분에 회피 런타임, 제작 스크립트와 외부 텍스처를 포함한 `Content/Effects/ProjectJ/Combat/Dodge/` 및 `Content/Effects/ProjectJ/Combat/Zap/` 패키지가 있다. 편집 가능한 텍스처의 공개 Git/LFS 재배포 허락은 출처별로 확인해야 한다. [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md) |
 
 [Fab 표준 라이선스 안내](https://www.fab.com/eula?lang=en)는 프로젝트에 통합한 콘텐츠의 배포와 제작 협업자에게 공유하는 범위를 설명한다. 무료로 취득한 팩도 원본을 독립적으로 재배포하는 조건은 별도다.
 

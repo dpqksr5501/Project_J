@@ -125,7 +125,7 @@ $projectFile = (Resolve-Path './Project_J.uproject').Path
 
 Spellblade 캐릭터·의상·연관 무기의 원 게임은 **Black Desert**, 원 권리자는 **Pearl Abyss**, 추출·업로드 출처는 **P3DM `:Dim0s`**입니다. [원 게임](https://www.kr.playblackdesert.com/) · [취득 출처](https://p3dm.ru/files/characters/human/19623-dark-knight.html). Project J는 Pearl Abyss의 공식·승인·후원 프로젝트가 아니며, 원본 아트와 프로젝트의 리깅·통합 작업을 구분합니다. **이 캐릭터의 공개 Git/LFS 재배포 허락은 미확인입니다.**
 
-저장소는 학습·기술 검증용 개발 스냅샷입니다. 프로젝트 작성자는 실험용 외부 캐릭터를 포함한 빌드를 유료 배포할 계획이 없다고 안내합니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. 검은맥 광산 제작 에셋과 외부 소스 기반 회피 VFX는 별도 제작 작업본에서 관리합니다. [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement)
+저장소는 학습·기술 검증용 개발 스냅샷입니다. 프로젝트 작성자는 실험용 외부 캐릭터를 포함한 빌드를 유료 배포할 계획이 없다고 안내합니다. 5.9 통합분에는 검은맥 광산의 맵·보스와 스펠블레이드 회피·Zap의 제작 에셋이 포함됩니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. [검은맥 광산](Docs/Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#검은맥-광산의-보스-전투) · [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement)
 
 ## 문서와 기여
 

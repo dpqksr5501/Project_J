@@ -15,10 +15,12 @@ Preview 2의 추가 실행은 [2026-12-01 로컬 후속](#2026-12-01-로컬-후�
 | 검증 경계 | 결과 |
 | --- | --- |
 | 공개 통합의 실행 코드·에셋 `8b7f71d6` | Windows Editor 직접 UBT 성공. D3D12 집중 자동화 65건 무경고·무실패, Python 81건 및 문서 검사 통과. 컴파일에는 기존 Pose Search 실험 API 경고 2건이 있었다. 로컬 결과는 중앙 보관소의 `UE59_Publish_PublicEditor.log`, `UE59_Publish_PublicAutomation/index.json`에 있다. |
+| 검은맥 광산 및 회피·Zap을 포함한 제작본 `3b11210d` | Windows Editor 직접 UBT 성공. D3D12 집중 자동화 6건에서 던전 목록·입장·복귀, 월드 포털, 부활, 전투 권위, 회피 VFX와 주민을 확인했다. 중앙 보관소의 `UE59_Publish_WorkingEditor.log`, `UE59_Publish_WorkingAutomation/index.json`에 결과가 있다. |
+| 광산 포털 후속 수정 | Windows Editor 직접 UBT 성공. 게임 인스턴스가 없는 월드의 포털 입장 거부, 던전 목록·입장·복귀, 부활과 회피 연출을 다룬 D3D12 자동화 4건이 경고·실패 없이 통과했다. 중앙 보관소의 `UE59_Publish_PortalReviewEditor.log`, `UE59_Publish_PortalReviewAutomation/index.json`에 결과가 있다. |
 | 같은 엔진에서의 선행 검증 | 별도 후보에서 4개 맵, 3,655개 패키지의 Windows Cook이 오류·경고 없이 통과했다. Iris 객체 수명은 무손실 두 번, 지연·손실 한 번의 로컬 소켓 검증에서 두 클라이언트의 관측 완료와 정상 종료를 확인했다. 이 결과의 소스·바이너리 증거는 `UE59_MainPreparation` 실행에 속한다. |
 | 운영 배포와 재접속 | 공개 `5.9`의 배포용 Windows 패키지, 정식판 Linux 전용 서버 패키지, 운영 DB 마이그레이션과 장시간 재접속·부하는 배포 단계의 검증 대상이다. 운영 서버와 클라이언트에는 같은 엔진과 커밋으로 만든 빌드를 사용한다. [Linux 전용 서버와 배포](../../../Infra/deploy/agones/k3s-local-setup.md) |
 
-공개 통합은 원격 `5.9`에 이미 있는 콘텐츠 범위를 따른다. 검은맥 광산 제작 프로젝트의 소스 팩과 외부 텍스처 기반 회피 VFX는 별도 작업본에 있다. [공개·제작 에셋 범위](../../../THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋)
+후속 `5.9` 통합에는 검은맥 광산 맵·보스와 회피·Zap 연출이 포함된다. 광산에서 실서비스로 연결되는 워커 등록과 보상·복귀의 운영 검증은 위 배포 범위를 따른다. [광산의 입장과 복귀](../../Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#검은맥-광산-입장과-복귀) · [공개·제작 에셋 범위](../../../THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋)
 
 ## 수정한 결함
 
