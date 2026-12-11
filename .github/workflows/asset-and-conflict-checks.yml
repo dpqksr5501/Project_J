@@ -12,40 +12,38 @@ permissions:
 jobs:
   integrity:
     name: Asset and conflict checks
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          lfs: false
-          fetch-depth: 2
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.14'
-      - name: Check for committed merge conflict markers
-        shell: pwsh
+      - name: Fetch the exact GitHub revision
+        shell: bash
         run: |
-          git grep -I -n -E '^(<{7,}|>{7,}|[|]{7,})([[:space:]]|$)' HEAD --
-          if ($LASTEXITCODE -ne 1) { exit 1 }
-          exit 0
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=2 --no-recurse-submodules origin "$GITHUB_SHA"
+          GIT_LFS_SKIP_SMUDGE=1 git -c advice.detachedHead=false switch --detach FETCH_HEAD
+      - name: Check for committed merge conflict markers
+        shell: bash
+        run: |
+          result=0
+          git grep -I -n -E '^(<{7,}|>{7,}|[|]{7,})([[:space:]]|$)' HEAD -- || result=$?
+          if [[ "$result" != 1 ]]; then exit 1; fi
       - name: Check changed Git LFS assets
-        shell: pwsh
+        shell: bash
         env:
           PUSH_BEFORE: ${{ github.event.before }}
           LFS_ENDPOINT: https://github.com/${{ github.repository }}.git/info/lfs/objects/batch
         run: |
-          $base = $env:PUSH_BEFORE
-          # pull_request checks out GitHub's proposed merge. Parent 1 is the tested main revision.
-          if ($env:GITHUB_EVENT_NAME -ne 'push' -or !$base -or $base -eq ('0' * 40)) {
-            $base = git rev-parse --verify 'HEAD^1'
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          if ($base -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Invalid comparison base' }
-          git cat-file -e "${base}^{commit}" 2>$null
-          if ($LASTEXITCODE) {
-            git fetch --no-tags --depth=1 origin $base
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          python Scripts/Validation/Validate-LfsAssets.py --base $base --lfs-endpoint $env:LFS_ENDPOINT
-          exit $LASTEXITCODE
+          base="$PUSH_BEFORE"
+          # pull_request uses GitHub's proposed merge. Parent 1 is the tested main revision.
+          if [[ "$GITHUB_EVENT_NAME" != push || -z "$base" || "$base" =~ ^0+$ ]]; then
+            base=$(git rev-parse --verify 'HEAD^1')
+          fi
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ ]]; then
+            printf 'Invalid comparison base\n' >&2
+            exit 1
+          fi
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          python3 Scripts/Validation/Validate-LfsAssets.py --base "$base" --lfs-endpoint "$LFS_ENDPOINT"
