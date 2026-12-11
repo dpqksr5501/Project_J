@@ -45,6 +45,13 @@
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JAttributeSet.h"
 #include "Project_JGameplayTags.h"
+#include "Animation/Project_JAnimNotify_DodgeWake.h"
+#include "Combat/Project_JDodgePresentationProfile.h"
+#include "Components/DynamicMeshComponent.h"
+#include "DynamicMesh/DynamicMesh3.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Materials/Material.h"
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TestAttackTag, "ProjectJ.Tests.Presentation.Attack");
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TestCueTag, "ProjectJ.Tests.Presentation.Cue");
@@ -100,6 +107,90 @@ public:
 private:
 	TFunction<bool()> Body;
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJDodgeWakeLimitsTest, "ProjectJ.Presentation.DodgeWakeLimits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJDodgeWakeLimitsTest::RunTest(const FString&)
+{
+	FSoftCueWorld S;
+	auto* Floor = S.World->SpawnActor<AActor>();
+	auto* Box = NewObject<UBoxComponent>(Floor);
+	Floor->SetRootComponent(Box);
+	Box->InitBoxExtent(FVector(1000., 1000., 25.));
+	Box->SetCollisionProfileName(TEXT("BlockAll"));
+	Box->RegisterComponent();
+	Floor->SetActorLocation(FVector(0., 0., -25.));
+
+	S.World->InitializeActorsForPlay(FURL());
+	auto* View = S.World->SpawnActor<APlayerController>();
+	auto* Camera = S.World->SpawnActor<ACameraActor>();
+	if (!TestTrue(TEXT("The fixture has a registered observer"), View && Camera && S.World->GetFirstPlayerController() == View)) return false;
+	View->SetViewTarget(Camera);
+	const FVector Origin(0., 320., 100.);
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* Player = S.World->SpawnActor<AProject_JSpellbladeCharacter>(
+		AProject_JSpellbladeCharacter::StaticClass(), Origin, FRotator::ZeroRotator, Spawn);
+	if (!TestNotNull(TEXT("Spellblade observer target spawns"), Player)) return false;
+	// The game module owns the replicated player state and the player's ASC.
+	auto* StateClass = LoadClass<APlayerState>(nullptr, TEXT("/Script/Project_J.Project_JPlayerState"));
+	if (!TestNotNull(TEXT("Project player state class is available"), StateClass)) return false;
+	auto* State = S.World->SpawnActor<APlayerState>(StateClass);
+	if (!TestNotNull(TEXT("Project player state spawns"), State)) return false;
+	Player->SetPlayerState(State);
+	auto* ASC = Player->GetAbilitySystemComponent();
+	if (!TestNotNull(TEXT("The observed player has its player-state ASC"), ASC)) return false;
+	ASC->InitAbilityActorInfo(State, Player);
+	ASC->AddLooseGameplayTag(FProject_JGameplayTags::Get().State_Dodging);
+
+	auto* Profile = NewObject<UProject_JDodgePresentationProfile>(Player);
+	Profile->Wake = UMaterial::GetDefaultMaterial(MD_Surface);
+	FProject_JDodgePresentationStart Start;
+	Start.Sequence = 1;
+	Start.Origin = Origin;
+	Start.TravelSeconds = .9f;
+	Start.TravelDistance = 160.f;
+	Start.Profile = Profile;
+
+	auto* Budget = S.World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
+	const auto Attempts = [Budget]()
+	{
+		return Budget->GetStats().ImmediateApplications + Budget->GetStats().ImmediateRejected;
+	};
+	const uint64 Before = Attempts();
+	UProject_JDodgeWakeComponent::Play(*Player, Start);
+	UActorComponent* Wake = Player->FindComponentByClass<UProject_JDodgeWakeComponent>();
+	auto* Mesh = Player->FindComponentByClass<UDynamicMeshComponent>();
+	if (!TestNotNull(TEXT("Main wake still renders with no detail"), Mesh) ||
+		!TestNotNull(TEXT("Wake component was created"), Wake)) return false;
+	TestEqual(TEXT("A profile with only the main trail leaves the detail budget available"), Attempts(), Before);
+
+	const auto Advance = [this, Player, Wake, &Origin](double Distance)
+	{
+		TestTrue(TEXT("Set the next observed pawn location"), Player->SetActorLocation(
+			Origin + FVector(Distance, 0., 0.), false, nullptr, ETeleportType::TeleportPhysics));
+		Wake->TickComponent(.016f, LEVELTICK_All, &Wake->PrimaryComponentTick);
+	};
+	for (double Step : {80., 160., 240.}) Advance(Step);
+	const double BeforeLimit = Mesh->GetMesh()->GetBounds().Max.X;
+	TestTrue(FString::Printf(TEXT("Three short frames build the path to 240 cm (max X %.2f)"), BeforeLimit), BeforeLimit > 240.);
+	Advance(320.);
+	TestEqual(TEXT("An additional short frame cannot grow the trail past the cumulative limit"),
+		Mesh->GetMesh()->GetBounds().Max.X, BeforeLimit);
+
+	auto* DetailedProfile = NewObject<UProject_JDodgePresentationProfile>(Player);
+	DetailedProfile->Wake = Profile->Wake;
+	DetailedProfile->TravelSystem = NewObject<UNiagaraSystem>(Player);
+	Start.Sequence = 2;
+	Start.Origin = Player->GetActorLocation();
+	Start.Profile = DetailedProfile;
+	const uint64 BeforeDetail = Attempts();
+	UProject_JDodgeWakeComponent::Play(*Player, Start);
+	UProject_JDodgeWakeComponent::Play(*Player, Start);
+	TestEqual(TEXT("One nearby detailed start makes exactly one budget attempt, even if delivered twice"),
+		Attempts(), BeforeDetail + 1);
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJGroundAttackLifecycleTest, "ProjectJ.Integrated.GroundAttackLifecycle",

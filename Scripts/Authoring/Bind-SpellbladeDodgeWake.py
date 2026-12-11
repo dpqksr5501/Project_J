@@ -401,7 +401,11 @@ def main():
     filament = particle_material('M_DodgeWindFilament', WIND_PARTICLE_SHADER)
     mote = particle_material('M_DodgeMagicMote', MAGIC_PARTICLE_SHADER, flow=True)
 
-    def particle_system(name, expected_count, author, *, compatible_counts=(0,)):
+    def emitter_layout(system):
+        return {str(info.emitter_name): tuple(info.used_renderer_materials) if info.is_enabled else ()
+                for info in u.NiagaraFunctionLibrary.get_all_emitters(system)}
+
+    def particle_system(name, renderers, author, *, legacy_emitters=()):
         path = f'{FOLDER}/{name}'
         if library.does_asset_exist(path):
             system = library.load_asset(path)
@@ -410,12 +414,15 @@ def main():
         else:
             system = scope.own(tools.create_asset(name, FOLDER, u.NiagaraSystem, u.NiagaraSystemFactoryNew()))
             library.set_metadata_tag(system, 'ProjectJ.Authoring', OWNER)
-        count = len(system.get_editor_property('emitter_handles'))
-        if count != expected_count:
-            assert count in compatible_counts, (system, count)
+        expected = {emitter: (material,) for emitter, material in renderers.items()}
+        actual = emitter_layout(system)
+        if actual != expected:
+            compatible = {emitter: expected[emitter] for emitter in legacy_emitters}
+            if actual and actual != compatible:
+                raise RuntimeError(f'{path} has an unexpected Niagara emitter layout: {actual}')
             scope.own(system).modify()
-            edit_particle_system(system, lambda context: author(context, count))
-            assert len(system.get_editor_property('emitter_handles')) == expected_count, system
+            edit_particle_system(system, lambda context: author(context, len(actual)))
+            assert emitter_layout(system) == expected, path
         return system
 
     def build_travel(context, old_count):
@@ -431,11 +438,12 @@ def main():
                          spread=((-29., -51., -21.), (23., 51., 38.)),
                          probability=.76, lifetime_min=.19, size_min=(7., 10.), align_velocity=False)
 
-    wisps = particle_system('NS_SpellbladeDodgeWisps', 3, build_travel, compatible_counts=(0, 1))
-    gust = particle_system('NS_SpellbladeDodgeLaunchGust', 1, lambda context, _: add_dodge_sprite(
+    wisps = particle_system('NS_SpellbladeDodgeWisps', dict(DarkWakeWisps=wisp, WindDrift=wisp, MagicDust=mote),
+                            build_travel, legacy_emitters=('DarkWakeWisps',))
+    gust = particle_system('NS_SpellbladeDodgeLaunchGust', dict(LaunchWind=filament), lambda context, _: add_dodge_sprite(
         context, 'LaunchWind', filament, .12, (31., 117.), duration=.13, count=11,
         velocity=(-.91, 0., .09), cone=(79., 948.)))
-    settling = particle_system('NS_SpellbladeDodgeArrivalEmbers', 1, lambda context, _: add_dodge_sprite(
+    settling = particle_system('NS_SpellbladeDodgeArrivalEmbers', dict(ArrivalDust=mote), lambda context, _: add_dodge_sprite(
         context, 'ArrivalDust', mote, .33, (13., 21.), duration=.35, count=8,
         velocity=(.23, 0., .65), cone=(118., 237.)))
     accents = runpy.run_path(str(Path(__file__).resolve().with_name('CombatZapAssets.py')))

@@ -61,27 +61,31 @@ void UProject_JDodgeWakeComponent::Play(AProject_JPlayerCharacter& Player, const
 		|| !Start.Profile || !Start.Profile->HasPresentation() || !FMath::IsFinite(Start.TravelSeconds)
 		|| Start.TravelSeconds <= 0.f || !FMath::IsFinite(Start.TravelDistance) || Start.Direction.IsNearlyZero()) return;
 
+	auto* Previous = Player.FindComponentByClass<UProject_JDodgeWakeComponent>();
+	if (Previous && Previous->DodgeSequence == Start.Sequence) return;
+
 	const auto* View = World->GetFirstPlayerController();
 	if (!View) return;
 	const bool bLocalView = Player.IsLocallyControlled() || View->GetViewTarget() == &Player;
-	bool bDetail = true;
+	const auto& Profile = *Start.Profile;
+	bool bDetail = bLocalView;
 	if (!bLocalView)
 	{
 		FVector Eye;
 		FRotator ViewRotation;
 		View->GetPlayerViewPoint(Eye, ViewRotation);
 		const double DistanceSq = FVector::DistSquared(Eye, Player.GetActorLocation());
-		if (DistanceSq > FMath::Square(Start.Profile->RemoteDistance)) return;
-		auto* Budget = World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
-		bDetail = DistanceSq <= FMath::Square(Start.Profile->RemoteDetailDistance) &&
-			Budget && Budget->TryAcquireOneShot(Player.GetCombatPresentationComponent());
+		if (DistanceSq > FMath::Square(Profile.RemoteDistance)) return;
+		const bool bHasOptionalDetail = (Profile.Plane && Profile.Cinders) ||
+			(Profile.Wake && (Profile.TravelSystem || Profile.TravelDetailBurst));
+		if (bHasOptionalDetail && DistanceSq <= FMath::Square(Profile.RemoteDetailDistance))
+		{
+			auto* Budget = World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
+			bDetail = Budget && Budget->TryAcquireOneShot(Player.GetCombatPresentationComponent());
+		}
 	}
 
-	if (auto* Previous = Player.FindComponentByClass<UProject_JDodgeWakeComponent>())
-	{
-		if (Previous->DodgeSequence == Start.Sequence) return;
-		Previous->DestroyComponent();
-	}
+	if (Previous) Previous->DestroyComponent();
 	auto* Wake = NewObject<UProject_JDodgeWakeComponent>(&Player, NAME_None, RF_Transient);
 	Player.AddInstanceComponent(Wake);
 	Wake->RegisterComponent();
@@ -489,7 +493,7 @@ void UProject_JDodgeWakeComponent::UpdateSmoke(FVector Position, float Age)
 	}
 	const FVector Heading = Move.GetSafeNormal2D();
 	const double Alignment = FVector::DotProduct(Heading, LastHeading);
-	if (Distance > 165. && (Alignment < .35 || Head.Distance + Distance > TravelDistanceLimit))
+	if ((Distance > 165. && Alignment < .35) || Head.Distance + Distance > TravelDistanceLimit)
 	{
 		// A prediction correction can arrive between activation and the first
 		// visible root-motion sample. Start on the corrected side of the gap.

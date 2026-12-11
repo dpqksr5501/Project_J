@@ -131,6 +131,7 @@ bool Project_J::Combat::CanAffectCombatTarget(const AActor* Source, const AActor
 	{
 		return false;
 	}
+	if (IsValid(TargetASC) && !Target->CanBeDamaged()) return false;
 	if (AreFriendlyCombatParticipants(Source, Target)) return false;
 	const FGameplayTag DeadTag = FProject_JGameplayTags::Get().State_Dead;
 	if (const UAbilitySystemComponent* SourceASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Source))
