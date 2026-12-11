@@ -65,6 +65,30 @@ $entry = Get-Content './Saved/StorageCleanup_20261104/Compressed.jsonl' | Select
 
 원래 경로와 해시, 완료 영수증, 기록은 기존 `Saved/StorageCleanup_20261104` 장부의 `SupersededScratchStages`, `RetiredLocalUnrealCaches`, `MongoSymbols` 기록에 있다. 정리는 완료된 생성물과 검증한 복제본에 한정했다. Git/LFS 객체, 소스·에셋, 진단 보존본, 사용 중인 Python 플러그인과 OS 가상 메모리 파일은 보존했다.
 
+## 2026-12-10 반복 UBA 오류 로그 정리
+
+12월 8일 `Saved/Validation/BlackveinIntegration`의 종료된 UBT 실행은 `-NoUBA`가 전달된 상태에서도 `C:/ProgramData/Epic/UnrealBuildAccelerator/sessions` 아래 세션 폴더를 만들다 접근 거부를 반복했다. 당시 UBT가 쓴 `Build.log`와 `Build.json`의 합계는 9,307,768,169바이트였다.
+
+첫 정리에서는 두 원본을 압축하고 해제 스트림의 크기와 SHA-256을 검증했다. 당시 보관본은 합계 258,789,206바이트였고 C:의 관측 여유 공간은 약 8.43GiB 늘었다. 당시 원래 경로와 해시는 `BlackveinUBTLogCompression_20261210.json`에 남아 있다.
+
+이후 저장소 안의 기존 `Saved/Validation/BlackveinCombat/UBA`를 `-UBARootDir`로 지정한 UE 5.9 직접 UBT 빌드와 반복 빌드가 모두 종료 코드 0을 반환했다. 두 실행 로그에 세션 폴더 접근 거부가 없었다. 이는 이 저장소의 빌드 명령에서 확인한 우회이며 ProgramData 권한의 교정은 별도 범위다.
+
+후속 요청에 따라 검은맥 광산 압축본 2개, 같은 오류를 반복한 `ResidentGreeting`과 `UAFMasterMigration_20261130`의 UBT 로그 4개, 임시 검증 로그와 자동 SDK 검사 백업을 삭제했다. 삭제 파일은 총 59개로 논리 크기는 2,516,642,405바이트였고, C:의 관측 여유 공간은 2,296,922,112바이트(약 2.14GiB) 늘었다. 압축본 2개의 활성 복원 항목은 제거했다. 삭제 경로와 해시는 `Saved/StorageCleanup_20261104/RetiredClosedRunLogs_20261210.json`에 기록했고, 로컬 플레이·전용 서버·자동 테스트 결과 보고서는 보존했다.
+
+## 2026-12-10 종료된 검증 캐시 정리
+
+종료된 제작·검증 9곳의 전용 Asset Registry 캐시 27개와 `ResidentGreeting`의 교체된 Zen 예약 파일, 실패한 Cook의 셰이더 캐시, 끊어진 레지스트리 참조와 빈 임시 파일을 삭제했다. 파일은 총 31개이며, C:의 관측 여유 공간은 약 1.54GiB 늘었다. 경로·크기·수정 시각·SHA-256은 `Saved/StorageCleanup_20261104/RetiredValidationCaches_20261210.json`에 기록했다. 해당 검증을 다시 실행하면 Unreal이 현재 에셋으로 캐시를 재생성한다.
+
+현재 에디터의 증분 빌드 캐시, 최근 회피 검증에서 사용한 `ResidentGreeting/FileDDC`, 플러그인의 Python 설치 환경, 대표 Cook·패키지와 복구 자료는 보존했다. `Intermediate/UE59Verification`의 큰 성능 트레이스에는 중앙 보관본과 동일한 NTFS 파일을 가리키는 하드링크가 있어 정리 대상에서 제외했다.
+
+## 2026-12-10 중앙 보관소의 반복 트레이스와 폐기된 Stage 정리
+
+원격 망토의 A2/B2와 UAF 밀집 200체의 B Mode 0/1 원본 트레이스를 폐기했다. 각 실험의 변경 전후 대표 원본과 모든 반복의 측정 CSV·설정·결과를 남겼다. UAF B 트레이스의 중앙 경로와 검증 폴더 경로는 각각 같은 NTFS 파일을 가리켜 두 경로를 함께 제거했다.
+
+`Batch129Stage1`과 `Batch129Stage3`는 Stage 실행 파일과 IoStore 목차가 이미 폐기된 상태였다. 두 Stage의 복원 목록에만 연결된 2.22GiB `.ucas` 한 개를 폐기했다. Stage 영수증과 로그, 대표 패키지 복원 매핑은 보존했다. `INDEX.csv`와 활성 복원 명세에서 해당 항목을 제거했다.
+
+고유 파일 5개의 경로 7개를 삭제했고 C:의 관측 여유 공간은 4,357,746,688바이트(약 4.06GiB) 늘었다. 경로·크기·해시와 종료한 복원 항목은 `Saved/StorageCleanup_20261104/RetiredRepeatArchiveRuns_20261210.json`에 기록했다. 폐기한 원본이 다시 필요하면 성능 측정을 재실행하거나 새 검증 경로에서 Cook과 Stage를 실행한다.
+
 ## 외부 보관 판단
 
 이번 정리로 공간을 확보했으므로 별도 GitHub 저장소를 즉시 만들 필요는 없다. 소스/에셋 버전 관리와 대형 진단/복구 아카이브를 구분해 보관한다. GitHub는 Git을 백업 도구로 권장하지 않고 일반 파일100MiB 제한을 둔다([공식 안내](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github)). 장기 보관이 필요하면 별도 드라이브나 백업 저장소에 원본 에셋/저장소와 보관 명세·압축본·보존 payload를 함께 복사하고 복원 검증 뒤 로컬 보관량을 결정한다. 현재 원격 백업 여부와 다른 디스크 전체의 정리 가능 여부는 검증하지 않았다.

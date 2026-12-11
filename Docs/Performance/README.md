@@ -32,7 +32,7 @@ Epic의 Cloth 문서는 렌더 메시와 저해상도 시뮬레이션 메시를 
 
 다섯 체인은 같은 깊이에서 회전축과 각도가 같다. 한 포즈 평가에서 회전을 깊이별로 한 번씩 만들고, 각 체인의 현재 앵커를 기준으로 25개 본에 모두 적용한다. 회전 생성은 25회에서 5회로 줄었다. 기존 가중치·거리별 LOD·애니메이션 갱신 주기와 소유 캐릭터의 물리 설정을 사용한다. UE 5.9의 스킨드 Nanite 컬링 개선은 지원되는 메시에서 자동 적용된다. 5.9의 Dynamic Wind는 식생용 실험 기능이다. Godot의 공개 스프링 본도 실시간 본 축과 고정 축의 비용 차이를 다루지만, 여기서는 현재 포즈의 본 축과 앵커를 계속 사용한다. [UE 5.9 릴리스 노트](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes) · [Godot SpringBoneSimulator3D](https://docs.godotengine.org/en/4.6/classes/class_springbonesimulator3d.html)
 
-같은 D3D12 50체 근거리 장면을 변경 전후 각각 두 번 실행했다. Unreal Insights의 `ProjectJ_SkinnedCapeMotion` 호출당 평균은 1.03/1.13µs에서 0.96/0.97µs로 줄었다. 정지해서 본을 회전하지 않는 호출도 포함한다. 동시 공격 프레임 p95는 변경 전 14.34/14.21ms, 변경 후 13.88/14.66ms로 실행에 따라 달라졌다. 전체 FPS 개선은 확인되지 않았다. 네 실행의 유효 공격 표본에서 몸체 50개가 모두 LOD0이고, 소유 망토 1개는 물리를 유지했으며 원격 49개의 천은 정지했다. 물리 플래그가 재설정된 뒤 50개 모두 원래 상태로 복귀했고, 집중 천 회귀 3개가 통과했다. 원자료는 `Saved/Validation/WholeProjectAudit_20261013/UE59RemoteCapeRotation{A1,A2,B1,B2}_20261201`의 `CapeScope.csv`와 `frames.csv`다. 원본 트레이스는 중앙 `INDEX.csv`에서 원래 `Run.utrace` 경로로 찾을 수 있다.
+같은 D3D12 50체 근거리 장면을 변경 전후 각각 두 번 실행했다. Unreal Insights의 `ProjectJ_SkinnedCapeMotion` 호출당 평균은 1.03/1.13µs에서 0.96/0.97µs로 줄었다. 정지해서 본을 회전하지 않는 호출도 포함한다. 동시 공격 프레임 p95는 변경 전 14.34/14.21ms, 변경 후 13.88/14.66ms로 실행에 따라 달라졌다. 전체 FPS 개선은 확인되지 않았다. 네 실행의 유효 공격 표본에서 몸체 50개가 모두 LOD0이고, 소유 망토 1개는 물리를 유지했으며 원격 49개의 천은 정지했다. 물리 플래그가 재설정된 뒤 50개 모두 원래 상태로 복귀했고, 집중 천 회귀 3개가 통과했다. 원자료는 `Saved/Validation/WholeProjectAudit_20261013/UE59RemoteCapeRotation{A1,A2,B1,B2}_20261201`의 `CapeScope.csv`와 `frames.csv`다. A1·B1의 대표 원본 트레이스는 중앙 `INDEX.csv`에서 원래 `Run.utrace` 경로로 찾을 수 있다. A2·B2는 측정 CSV, 실행 설정과 결과를 보존했다.
 
 ## 스펠블레이드 원격 경량 망토 적용 · 2026-11-24
 
