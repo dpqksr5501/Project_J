@@ -2,7 +2,23 @@
 
 2026-11-30 · `5.9` 브랜치 `d1711fb9` 및 이 감사의 워킹트리 변경 · 설치 엔진 CL 60738873. 엔진 전환 범위 `c29fe2e5..d1711fb9`의 변경과 전투, 네트워크, 월드, 온라인 저장의 현재 소비 경로를 확인했다. 이전 감사의 적용 조건과 결과는 [프로젝트 맥락](../../Overview/ProjectContext.md)과 [Phase A~D 감사](../../Architecture/Planning/Project_J_PhaseAD_Codex_Audit_2026-11-25.md)에 있다. 이번 감사는 담당 모듈과 위험 경계를 표본 검토했다.
 
-후속 실행과 최신 판정은 [2026-12-01 로컬 후속](#2026-12-01-로컬-후속)에 기록했다.
+Preview 2의 추가 실행은 [2026-12-01 로컬 후속](#2026-12-01-로컬-후속)에 기록했다. 현재 개발 엔진과 공개 반영의 기준은 아래 정식판 전환을 따른다.
+
+## 2026-12-11 정식판 전환
+
+공개 통합은 UE 5.9.0 정식판 (CL 61469031)에서 검증한 원격 `5.9`의 게임 코드와 설정을 기준으로 한다. 이전 공개 `main`의 UE 5.8 기준점은 `c29fe2e5`다. 운영 데이터를 복구하거나 엔진을 되돌릴 때는 이전 커밋, 그에 맞는 엔진 및 클라이언트·서버 빌드, 확인된 데이터 백업을 함께 사용한다. [Epic 정식 릴리스](https://forums.unrealengine.com/t/unreal-engine-5-9-released/2880274) · [프로젝트 업그레이드 안내](https://dev.epicgames.com/documentation/unreal-engine/updating-projects-to-newer-versions-of-unreal-engine)
+
+- Winger의 Run/Sprint Blend Space 제작은 정식판의 `UBlendSpaceController`를 사용한다. 에디터 게임 월드의 지상 Pose Search는 비동기 인덱스 준비 뒤 선택을 시작한다. [Winger 제작 코드](../../../Source/Project_JCharacterEditor/Private/Authoring/Project_JAssetMigrationLibrary.Retarget.cpp) · [로코모션 구조](../../Animation/Architecture/Player_Locomotion_Architecture.md)
+- 엔진 설치본에는 Mover의 새 이동 효과 오버로드 등 API 차이가 있다. 공개 후보는 Preview 2 (CL 60738873) 기반의 프로젝트 Mover·NetworkPrediction을 함께 컴파일한다. 정식판의 순정 플러그인으로 교체할 때는 프로젝트 롤백·시계·Iris 변경을 다시 대조하고 접속 수명까지 검증한다. [Mover 패치](../../../Plugins/Mover/PROJECT_J_PATCH.md) · [NetworkPrediction 패치](../../../Plugins/NetworkPrediction/PROJECT_J_PATCH.md) · [Epic 5.9 변경 내역](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes)
+- Fab과 Semantic Search는 Editor 전용 선택 플러그인이다. Fab은 엔진과 동일한 빌드의 모듈을 사용하고, Semantic Search 제공자 설정은 에디터 사용자별로 관리한다. [프로젝트 설정](../../../Project_J.uproject)
+
+| 검증 경계 | 결과 |
+| --- | --- |
+| 공개 통합의 실행 코드·에셋 `8b7f71d6` | Windows Editor 직접 UBT 성공. D3D12 집중 자동화 65건 무경고·무실패, Python 81건 및 문서 검사 통과. 컴파일에는 기존 Pose Search 실험 API 경고 2건이 있었다. 로컬 결과는 중앙 보관소의 `UE59_Publish_PublicEditor.log`, `UE59_Publish_PublicAutomation/index.json`에 있다. |
+| 같은 엔진에서의 선행 검증 | 별도 후보에서 4개 맵, 3,655개 패키지의 Windows Cook이 오류·경고 없이 통과했다. Iris 객체 수명은 무손실 두 번, 지연·손실 한 번의 로컬 소켓 검증에서 두 클라이언트의 관측 완료와 정상 종료를 확인했다. 이 결과의 소스·바이너리 증거는 `UE59_MainPreparation` 실행에 속한다. |
+| 운영 배포와 재접속 | 공개 `5.9`의 배포용 Windows 패키지, 정식판 Linux 전용 서버 패키지, 운영 DB 마이그레이션과 장시간 재접속·부하는 배포 단계의 검증 대상이다. 운영 서버와 클라이언트에는 같은 엔진과 커밋으로 만든 빌드를 사용한다. [Linux 전용 서버와 배포](../../../Infra/deploy/agones/k3s-local-setup.md) |
+
+공개 통합은 원격 `5.9`에 이미 있는 콘텐츠 범위를 따른다. 검은맥 광산 제작 프로젝트의 소스 팩과 외부 텍스처 기반 회피 VFX는 별도 작업본에 있다. [공개·제작 에셋 범위](../../../THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋)
 
 ## 수정한 결함
 

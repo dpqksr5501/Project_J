@@ -17,6 +17,7 @@
 | 하려는 일 | 시작 문서 |
 | --- | --- |
 | 프로젝트와 코드 책임 이해 | [프로젝트 개요](Overview/ProjectOverview.md) → [작업 문맥](Overview/ProjectContext.md) |
+| UE 5.9 설치·빌드와 5.8 작업본 전환 | [빌드와 버전 전환](../README.md#58에서-59로-전환) · [정식판 검증 범위](Review/Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-11-정식판-전환) |
 | 외부 에셋 출처·라이선스·공개/LFS·향후 교체 확인 | [에셋 현황](../THIRD_PARTY_ASSETS.md) → [정확한 검토 경로](Reference/Asset_Review_Paths_2026-11-01.md) |
 | 코드·콘텐츠 개선 기여와 PR 검증 준비 | [기여 안내](../CONTRIBUTING.md) |
 | 버그 수정·리팩터링 후 잔여 로직·중복 에셋 점검 | [공통 작업 규칙](../AGENTS.md) → [변경 마감·중복과 레거시 관리](Maintenance/Change_Completion_Policy.md) |

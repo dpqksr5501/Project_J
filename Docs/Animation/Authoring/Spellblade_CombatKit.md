@@ -44,6 +44,8 @@ Longblade 커맨드 세트가 입력을 `Command.Spellblade.*` 태그로 변환�
 
 `NS_SpellbladeDodgeTravelMotes`는 Epic의 `T_Plasma_Wisps`에서 뽑은 네 프레임을 512×128 마스크에 담아 보간한다. `Travel Detail Burst`가 지정된 프로필에서는 실제 지면 경로를 따라 `Travel Detail Spacing`마다 허리 높이에서 입자를 재생한다. 선형 보간한 월드 좌표에서 뒤와 위를 중심으로 흩어지며, 대시당 최대 네 번과 기존 근거리 연출 예산이 적용된다. 스펠블레이드 대시는 310cm 간격으로 재생한다. [Epic Niagara Examples Pack](https://www.fab.com/listings/0e188eca-4e54-4fb2-a9ed-d8b8a565e600)
 
+공개 체크아웃에는 회피 런타임과 제작 스크립트가 포함된다. 외부 텍스처를 사용하는 회피 연출 패키지는 해당 에셋의 제작·협업 환경에서 연결한다. 아래의 시각 효과는 프로필을 연결한 작업본의 구성이다.
+
 회피 실행은 VFX 프로필이 비어 있어도 동작한다. 대시 연출의 제작 스크립트는 해당 라이브러리에서 가공한 텍스처가 준비된 프로젝트에서 실행한다. 이미 생성한 Niagara는 이미터별 활성 상태와 머티리얼 연결을 확인한다. 편집 가능한 Fab 텍스처가 포함된 연출 패키지는 해당 라이선스로 함께 작업하는 협업자에게 공유한다. [Fab 표준 라이선스](https://www.fab.com/eula)
 
 번개가 어울리는 다른 스킬의 단발 Zap은 전투 프레젠테이션 큐의 `Niagara System`에 `NS_CombatZapBurst`를 지정해 재생한다. `Attachment Target`, 소켓과 `Relative Transform`으로 재생 위치와 크기를 정한다. 캐릭터별 색과 강도가 필요하면 `M_CombatZapArc`의 인스턴스에서 `Tint`, `Intensity`, `Glow`, `Opacity`, `Variant`를 조정하고 해당 연출의 스프라이트 렌더러에 지정한다. [Vefects Zap VFX](https://vefects.itch.io/zap-vfx-unreal-engine) · [제작 스크립트](../../../Scripts/Authoring/CombatZapAssets.py)

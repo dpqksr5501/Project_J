@@ -6,7 +6,7 @@
 
 | 확인할 내용 | 기준 기록 |
 | --- | --- |
-| UE 5.9 Preview 2 통합 감사 | [11월 30일 통합 감사](Audits/Project_J_UE59_Integration_Audit_2026-11-30.md) · [12월 1일 전투·의상·월드 로컬 후속과 재현 방법](Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-01-로컬-후속) |
+| UE 5.9 통합과 검증 | [12월 11일 정식판 전환](Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-11-정식판-전환) · [11월 30일 Preview 2 통합 감사](Audits/Project_J_UE59_Integration_Audit_2026-11-30.md) · [12월 1일 전투·의상·월드 로컬 후속과 재현 방법](Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-01-로컬-후속) |
 | 첨부 `점검.md`의 후속 구현·검증 | [11월 24일 현황과 200인 병목](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md) · [11월 23일 초기 발견과 단계별 검증](../Architecture/Planning/Project_J_MMO_Independent_Audit_2026-11-23.md). 온라인 저장·월드 이동·런타임 수정과 근거가 있는 성능 판정을 연결한다. |
 | MMORPG 아키텍처 167차까지의 기반 구현 | [단계별 작업 기록](../Architecture/Planning/Project_J_MMO_Architecture_Work_2026-10-26.md). 수명·요청·변경분 복제·저장 worker·서버 이벤트와 해당 단계의 검증. |
 | 전체 MMORPG 실행·확장 기반 감사 | [2026-10-26 전체 구조 감사](Audits/Project_J_MMO_Foundation_Audit_2026-10-26.md). 현재 실행 흐름·20개 영역·우선 발견·설계 순서를 대조했다. Mover GC 묶음 회귀 크래시와 단독 통과, 실제 에셋 조회·빌드 성공 및 부하 미검증을 구분한다. 생산 코드/에셋 수정은 없다. |

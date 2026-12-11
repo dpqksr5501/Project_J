@@ -2,7 +2,7 @@
 
 ## 한 줄 설명
 
-Project J는 Unreal Engine 5.9 Preview 2 기반의 **3인칭 액션 MMORPG 프로토타입**이다.
+Project J는 Unreal Engine **5.9.0 정식판 (CL 61469031)** 기반의 **3인칭 액션 MMORPG 프로토타입**이다. [빌드와 버전 전환](../../README.md#58에서-59로-전환)
 
 현재 개발의 중심은 플레이어 캐릭터의 반응성 높은 이동과 전투 기반이며, 장기적으로 직업·무기·스킬·장비·다수 플레이어·NPC·월드 인스턴스·백엔드 서비스가 결합되는 MMORPG 구조를 목표로 한다.
 
@@ -137,7 +137,7 @@ NPC는 PlayerState가 없을 수 있으므로 `AProject_JBaseCharacter`의 chara
 - 대규모 환경에서는 모든 Actor를 같은 빈도로 복제하거나 갱신하지 않는다.
 - 거리, owner, combat, party, guild, public event 같은 relevance 이유를 정책으로 표현한다.
 
-Gateway와 handover는 서버 이동 계약을 제공한다. 실제 로컬 던전 경로에서는 두 Unreal 서버와 Nakama·PostgreSQL의 예약·워커 확인·입장 티켓·채널 임대를 사용한다. 채널 정원은 설정과 실제 NetDriver 한도를 함께 적용한다. 설치형 UE 5.8의 현행 Iris 드라이버에서 관측한 유효 슬롯은 127이었다. 운영 정원과 여러 서버가 공유하는 단일 월드의 수용량은 별도 검증 범위다. [네트워크 구현과 검증](../Networking/README.md)
+Gateway와 handover는 서버 이동 계약을 제공한다. 실제 로컬 던전 경로에서는 두 Unreal 서버와 Nakama·PostgreSQL의 예약·워커 확인·입장 티켓·채널 임대를 사용한다. 채널 정원은 설정과 실제 NetDriver 한도를 함께 적용한다. UE 5.8.4에서 유효 슬롯 127을 관측했고, 5.9 Preview 2의 24인 재검증에서도 서버가 한도 127을 보고했다. 운영 정원과 여러 서버가 공유하는 단일 월드의 수용량은 별도 검증 범위다. [네트워크 구현과 검증](../Networking/README.md)
 
 ## 애니메이션 원칙
 
