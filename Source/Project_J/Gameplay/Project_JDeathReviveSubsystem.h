@@ -58,7 +58,8 @@ public:
 	bool OfferHealerRevive(AProject_JBaseCharacter* DeadCharacter, const FVector& ReviveLocation, double NowSeconds);
 
 	/** Executes an authoritative revive via Graveyard, HealerSkill, or ReviveItem. */
-	bool ExecuteRevive(AProject_JBaseCharacter* Character, EProject_JRevivePath Path, double NowSeconds, FVector& OutReviveLocation);
+	bool ExecuteRevive(AProject_JBaseCharacter* Character, EProject_JRevivePath Path, double NowSeconds, FVector& OutReviveLocation,
+		FName GraveyardId = NAME_None);
 
 	/** Returns true when a dead character has exceeded the 180s corpse wait limit. */
 	bool ShouldAutoReleaseCorpse(const AProject_JBaseCharacter* Character, double NowSeconds) const;

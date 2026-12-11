@@ -56,6 +56,7 @@ public:
 	bool HasOnlineSnapshotEdit(FGuid Character) const { return OnlineInventoryPending.Contains(Character); }
 	void PublishRecoveredQuestProgress(FGuid Character, const FJsonObject& Snapshot) const;
 	int32 GetOnlineChannelId() const { return OnlineChannelId; }
+	FName GetOnlineDungeonId() const { return OnlineDungeonId; }
 	void NotifyServerDraining();
 	bool IsServerDraining() const;
 	bool HasOnlineChannelLease() const { return FPlatformTime::Seconds() < OnlineChannelLeaseDeadline; }

@@ -525,9 +525,12 @@ bool FProjectJPhase2PvEThreatReviveLootTest::RunTest(const FString&)
 	TestFalse(TEXT("An unprovisioned revive item cannot revive for free"), Revive->ExecuteRevive(Tank, EProject_JRevivePath::ReviveItem, 12.0, RevLoc));
 	TestFalse(TEXT("Graveyard revive blocked during dungeon boss fight"), Revive->ExecuteRevive(Tank, EProject_JRevivePath::Graveyard, 12.0, RevLoc));
 	Revive->SetDungeonBossFightActive(false);
-	TestTrue(TEXT("Graveyard revive succeeds outside boss fight"), Revive->ExecuteRevive(Tank, EProject_JRevivePath::Graveyard, 15.0, RevLoc));
+	Scope.World->TimeSeconds = 15.0;
+	const double RevivedAt = Scope.World->GetTimeSeconds();
+	const double ProtectionEndsAt = RevivedAt + UProject_JDeathReviveSubsystem::PostReviveInvulnerabilitySeconds;
+	TestTrue(TEXT("Graveyard revive succeeds outside boss fight"), Revive->ExecuteRevive(Tank, EProject_JRevivePath::Graveyard, RevivedAt, RevLoc));
 	TestTrue(TEXT("Revived character can act again"), UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Tank));
-	TestTrue(TEXT("Post-revive 3s invulnerability active"), Revive->HasPostReviveInvulnerability(Tank, 16.5));
+	TestTrue(TEXT("Post-revive 3s invulnerability active"), Revive->HasPostReviveInvulnerability(Tank, RevivedAt + 1.5));
 	auto* ASC = Cast<UProject_JAbilitySystemComponent>(Tank->GetAbilitySystemComponent());
 	if (!TestNotNull(TEXT("Revived target ASC"), ASC)) return false;
 	auto* Damage = NewObject<UGameplayEffect>();
@@ -538,7 +541,12 @@ bool FProjectJPhase2PvEThreatReviveLootTest::RunTest(const FString&)
 	const float RestoredHealth = Tank->GetAttributeSet()->GetHealth();
 	ASC->ApplyGameplayEffectToSelf(Damage, 1.0f, ASC->MakeEffectContext());
 	TestEqual(TEXT("Revive protection rejects instant Health losses"), Tank->GetAttributeSet()->GetHealth(), RestoredHealth);
-	ASC->ProtectAvatarHealthLoss(Tank, Scope.World->GetTimeSeconds());
+	Scope.World->TimeSeconds = ProtectionEndsAt - .25;
+	ASC->ProtectAvatarHealthLoss(Tank, ProtectionEndsAt - .05);
+	Scope.World->TimeSeconds = ProtectionEndsAt - .01;
+	ASC->ApplyGameplayEffectToSelf(Damage, 1.0f, ASC->MakeEffectContext());
+	TestEqual(TEXT("A shorter protection window cannot shorten the active revive protection"), Tank->GetAttributeSet()->GetHealth(), RestoredHealth);
+	Scope.World->TimeSeconds = ProtectionEndsAt;
 	ASC->ApplyGameplayEffectToSelf(Damage, 1.0f, ASC->MakeEffectContext());
 	TestEqual(TEXT("Instant Health losses resume at the protection deadline"), Tank->GetAttributeSet()->GetHealth(), RestoredHealth - 10.0f);
 	Tank->GetAttributeSet()->SetHealth(0.0f);

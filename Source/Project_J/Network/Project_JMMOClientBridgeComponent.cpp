@@ -15,6 +15,7 @@
 #include "Security/Project_JServerIntegritySubsystem.h"
 #include "Social/Project_JSocialSubsystem.h"
 #include "TimerManager.h"
+#include "World/Project_JWorldPortal.h"
 
 struct UProject_JMMOClientBridgeComponent::FOnlineDungeonEntry
 {
@@ -194,6 +195,16 @@ bool UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(
 	}
 
 	const FGuid RequestingCharId = RequestingPS->GetCharacterId().Value;
+	const auto* Definition = Dungeon->FindDungeonDefinition(DungeonId);
+	if ((bOnline && !Definition) || (Definition && Source == EProject_JDungeonEntrySource::MenuUI && !Definition->bAllowMenuEntry)
+		|| (Mode && !Mode->GetOnlineDungeonId().IsNone())) return false;
+	const bool bCatalog = Dungeon->IsCatalogDungeon(DungeonId);
+	if (!bOnline && bCatalog && Definition && bAutoTravel && World->GetNetMode() == NM_Standalone)
+	{
+		const auto* Pawn = Cast<AProject_JBaseCharacter>(RequestingPC->GetPawn());
+		return Pawn && UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Pawn)
+			&& Dungeon->EnterStandaloneDungeon(*Definition, *Pawn);
+	}
 	TArray<FGuid> PartyIds;
 	TMap<FGuid, APlayerController*> OnlineControllersByChar;
 
@@ -203,6 +214,7 @@ bool UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(
 		FProject_JSocialGroupSnapshot PartySnap;
 		if (!PartyId.IsNone() && Social->GetGroupSnapshot(EProject_JSocialGroupKind::Party, PartyId, PartySnap) && !PartySnap.Members.IsEmpty())
 		{
+			if (bCatalog && PartySnap.LeaderCharacterId != RequestingCharId) return false;
 			PartyIds = PartySnap.Members;
 		}
 	}
@@ -229,7 +241,8 @@ bool UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(
 		if (!MemberPC || !MemberPC->FindComponentByClass<UProject_JMMOClientBridgeComponent>()) return false;
 		const APawn* MemberPawn = MemberPC->GetPawn();
 		if (const auto* Character = Cast<AProject_JBaseCharacter>(MemberPawn);
-			Character && !UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Character)) return false;
+			((bCatalog || bOnline) && !MemberPawn)
+			|| (Character && !UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Character))) return false;
 		FProject_JReturnAnchor Anchor;
 		Anchor.ZoneId = CurrentMapName;
 		Anchor.ChannelId = bOnline && Mode ? Mode->GetOnlineChannelId() : 1;
@@ -337,8 +350,10 @@ void UProject_JMMOClientBridgeComponent::ReadOnlineDungeonStatus(const TSharedRe
 	{
 		const auto* PC = Member.Value.Key.Get();
 		const auto* State = PC ? PC->GetPlayerState<AProject_JPlayerState>() : nullptr;
-		if (Mode->GetOnlineEpoch(State) != Member.Value.Value || State->GetCharacterId().Value != Member.Key
-			|| !PC->GetPawn()) { Reject(); return; }
+		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		const auto* Character = Cast<AProject_JBaseCharacter>(Pawn);
+		if (!State || Mode->GetOnlineEpoch(State) != Member.Value.Value || State->GetCharacterId().Value != Member.Key
+			|| !Pawn || (Character && !UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Character))) { Reject(); return; }
 	}
 	FString Status;
 	if (!Response->TryGetStringField(TEXT("status"), Status) || (Status != TEXT("RESERVED") && Status != TEXT("READY")))
@@ -397,6 +412,27 @@ void UProject_JMMOClientBridgeComponent::ServerRequestDungeonEntryFromMenu_Imple
 		ClientNotifyMMOActionResult(TEXT("DungeonEntry"), bOk, bOk ? TEXT("Allocated") : TEXT("AllocationFailed"));
 }
 
+void UProject_JMMOClientBridgeComponent::ServerConfirmDungeonEntrance_Implementation(AProject_JWorldPortal* Portal, FName DungeonId)
+{
+	FGuid Character;
+	auto* PC = Cast<APlayerController>(GetOwner());
+	if (!AdmitAuthoritativePlayer(true, Character) || !IsValid(Portal) || Portal->GetWorld() != GetWorld()
+		|| !Portal->RequiresDungeonConfirmation() || DungeonId.IsNone() || Portal->GetDungeonId() != DungeonId
+		|| !Portal->TryEnterDungeon(PC->GetPawn()))
+	{
+		ClientNotifyMMOActionResult(TEXT("DungeonEntry"), false, TEXT("EntranceUnavailable"));
+	}
+	else if (!UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
+	{
+		ClientNotifyMMOActionResult(TEXT("DungeonEntry"), true, TEXT("Allocated"));
+	}
+}
+
+void UProject_JMMOClientBridgeComponent::ClientShowDungeonEntrance_Implementation(AProject_JWorldPortal* Portal, FName DungeonId)
+{
+	if (IsValid(Portal) && !DungeonId.IsNone()) OnDungeonEntrance.Broadcast(Portal, DungeonId);
+}
+
 void UProject_JMMOClientBridgeComponent::ClientReceiveDungeonTicket_Implementation(const FProject_JDungeonJoinTicket& Ticket, bool bAutoTravel)
 {
 	OnDungeonTicketReceived.Broadcast(Ticket);
@@ -419,12 +455,26 @@ void UProject_JMMOClientBridgeComponent::ClientReceiveDungeonTicket_Implementati
 void UProject_JMMOClientBridgeComponent::ServerRequestDungeonReturn_Implementation()
 {
 	FGuid Character;
-	if (!AdmitAuthoritativePlayer(false, Character)) return;
+	if (!AdmitAuthoritativePlayer(false, Character))
+	{
+		ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("Denied"));
+		return;
+	}
 	auto* GI = GetWorld()->GetGameInstance();
 	auto* Dungeon = GI ? GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>() : nullptr;
+	if (Dungeon && GetWorld()->GetNetMode() == NM_Standalone && Dungeon->RequestStandaloneReturn())
+	{
+		ClientNotifyMMOActionResult(TEXT("DungeonReturn"), true, TEXT("Allocated"));
+		return;
+	}
 	if (UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
 	{
 		FProject_JReturnAnchor Anchor;
+		if (Dungeon && Dungeon->IsOnlineClearPending(Character))
+		{
+			ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("ClearPending"));
+			return;
+		}
 		if (!Dungeon || !Dungeon->GetCharacterReturnAnchor(Character, Anchor))
 		{
 			ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("ReturnUnavailable"));
@@ -438,7 +488,7 @@ void UProject_JMMOClientBridgeComponent::ServerRequestDungeonReturn_Implementati
 		const double Started = Dungeon->GetCurrentUtcEpochSeconds();
 		auto Body = MakeShared<FJsonObject>();
 		Body->SetStringField(TEXT("zone"), Anchor.ZoneId.ToString());
-		UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("World"), TEXT("Channel_List"), Body, {},
+		const bool bStarted = UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("World"), TEXT("Channel_List"), Body, {},
 			[WeakThis, WeakDungeon, WeakPlayer, Lease, Character, Zone = Anchor.ZoneId, Started](const TSharedPtr<FJsonObject>& Response)
 			{
 				auto* Self = WeakThis.Get();
@@ -469,17 +519,22 @@ void UProject_JMMOClientBridgeComponent::ServerRequestDungeonReturn_Implementati
 					FProject_JDungeonJoinTicket Ticket;
 					if (Allocator->TryIssueReturnTicket(Character, Now, Ticket, true))
 					{
+						Self->ClientNotifyMMOActionResult(TEXT("DungeonReturn"), true, TEXT("Allocated"));
 						Self->ClientReceiveDungeonTicket(Ticket, true);
 						return;
 					}
 				}
 				Self->ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("ReturnUnavailable"));
 			});
+		if (!bStarted) ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("ReturnUnavailable"));
 		return;
 	}
 	FProject_JDungeonJoinTicket Ticket;
 	if (Dungeon && Dungeon->TryIssueReturnTicket(Character, Dungeon->GetCurrentUtcEpochSeconds(), Ticket))
+	{
+		ClientNotifyMMOActionResult(TEXT("DungeonReturn"), true, TEXT("Allocated"));
 		ClientReceiveDungeonTicket(Ticket, true);
+	}
 	else
 		ClientNotifyMMOActionResult(TEXT("DungeonReturn"), false, TEXT("ReturnUnavailable"));
 }

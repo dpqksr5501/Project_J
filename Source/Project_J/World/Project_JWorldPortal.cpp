@@ -89,6 +89,27 @@ bool AProject_JWorldPortal::IsSpatiallyAvailable(const APawn* Interactor) const
     return !bStandaloneMap || HasUsableStandaloneDestination();
 }
 bool AProject_JWorldPortal::CanInteract_Implementation(APawn* Interactor) const { return IsSpatiallyAvailable(Interactor); }
+FName AProject_JWorldPortal::GetDungeonId() const
+{
+    return !DungeonId.IsNone() ? DungeonId : (DungeonDefinition ? DungeonDefinition->DungeonId : NAME_None);
+}
+
+bool AProject_JWorldPortal::RequiresDungeonConfirmation() const
+{
+    const auto* GI = GetGameInstance();
+    const auto* Dungeon = GI ? GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>() : nullptr;
+    return Dungeon && Dungeon->IsCatalogDungeon(GetDungeonId());
+}
+
+bool AProject_JWorldPortal::TryEnterDungeon(APawn* Interactor)
+{
+    if (!HasAuthority() || !IsSpatiallyAvailable(Interactor) || GetDungeonId().IsNone()) return false;
+    if (auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>(); DungeonDefinition && Dungeon)
+        Dungeon->RegisterDungeonDefinition(DungeonDefinition);
+    return UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(Cast<APlayerController>(Interactor->GetController()),
+        EProject_JDungeonEntrySource::WorldPortal, GetDungeonId(), bAutoTravelOnTicket);
+}
+
 void AProject_JWorldPortal::Interact_Implementation(APawn* Interactor)
 {
     const TStrongObjectPtr<ThisClass> KeepSelf(this);
@@ -107,21 +128,16 @@ void AProject_JWorldPortal::Interact_Implementation(APawn* Interactor)
         }
         return;
     }
-    const FName EffectiveDungeonId = !DungeonId.IsNone() ? DungeonId : (DungeonDefinition ? DungeonDefinition->DungeonId : NAME_None);
+    const FName EffectiveDungeonId = GetDungeonId();
     if (!EffectiveDungeonId.IsNone())
     {
-        if (DungeonDefinition)
+        auto* Bridge = PC ? PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>() : nullptr;
+        if (RequiresDungeonConfirmation())
         {
-            if (UGameInstance* GI = GetWorld()->GetGameInstance())
-            {
-                if (auto* Dungeon = GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>())
-                {
-                    Dungeon->RegisterDungeonDefinition(DungeonDefinition);
-                }
-            }
+            if (Bridge) Bridge->ClientShowDungeonEntrance(this, EffectiveDungeonId);
+            return;
         }
-        UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(
-            PC, EProject_JDungeonEntrySource::WorldPortal, EffectiveDungeonId, bAutoTravelOnTicket);
+        TryEnterDungeon(Interactor);
         return;
     }
     if (auto* Preparation = PC ? PC->FindComponentByClass<UProject_JWorldStreamingComponent>() : nullptr)

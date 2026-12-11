@@ -99,7 +99,8 @@ public:
 
     /** Populate a fresh hunt graph with looping idle/walk and a combat montage slot. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
-    static bool BuildHuntLocomotion(UAnimBlueprint* Blueprint, UAnimSequence* Idle, UAnimSequence* Walk, bool bMountainDragonIK = false);
+    static bool BuildHuntLocomotion(UAnimBlueprint* Blueprint, UAnimSequence* Idle, UAnimSequence* Walk,
+        bool bMountainDragonIK = false, UAnimSequence* Run = nullptr);
 
     /** Build a box brush and navigation for an authored bounds actor in an editor level. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Navigation")

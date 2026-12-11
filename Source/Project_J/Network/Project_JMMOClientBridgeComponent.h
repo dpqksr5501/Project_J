@@ -11,8 +11,10 @@
 class FJsonObject;
 class AProject_JGameMode;
 class AProject_JPlayerState;
+class AProject_JWorldPortal;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FProjectJOnDungeonTicketReceived, const FProject_JDungeonJoinTicket&, Ticket);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FProjectJOnDungeonEntrance, AProject_JWorldPortal*, Portal, FName, DungeonId);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FProjectJOnMMOActionResult, FName, ActionName, bool, bSucceeded, FName, ReasonCode);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FProjectJOnChatMessageReceived, FGuid, SenderCharId, EProject_JChatChannel, Channel, const FString&, Message);
 
@@ -46,6 +48,7 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "MMO|Dungeon")
 	FProjectJOnDungeonTicketReceived OnDungeonTicketReceived;
+	FProjectJOnDungeonEntrance OnDungeonEntrance;
 
 	UPROPERTY(BlueprintAssignable, Category = "MMO|Bridge")
 	FProjectJOnMMOActionResult OnMMOActionResult;
@@ -65,6 +68,12 @@ public:
 	// --- Dungeon Menu Entry ---
 	UFUNCTION(Server, Reliable)
 	void ServerRequestDungeonEntryFromMenu(FName DungeonId);
+
+	UFUNCTION(Server, Reliable)
+	void ServerConfirmDungeonEntrance(AProject_JWorldPortal* Portal, FName DungeonId);
+
+	UFUNCTION(Client, Reliable)
+	void ClientShowDungeonEntrance(AProject_JWorldPortal* Portal, FName DungeonId);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestDungeonReturn();

@@ -8,6 +8,22 @@
 
 B01 산악룡의 출현 예약은 같은 월드와 채널이 공유하는 `Saved/WorldEvents` 영속 볼륨을 사용한다. 처치 후 보상은 기존 우편·Outbox 계약에서 정산한다. 채널 여러 대가 전역 보스를 공유하는 운영 구성은 별도 목표로 둔다. [산악룡의 출현 및 보상](../../World/MountainDragon_FieldBoss.md#출현과-보상)
 
+## 검은맥 광산의 보스 전투
+
+독립 맵 `L_BlackveinMine`의 진행 액터는 작업장 완료, 보스 시작, 전멸과 재도전을 관리한다. `WorldEncounter`는 개체의 출현과 처치를 확정하고, 미노타우르스의 일반 공격은 기존 NPC 어빌리티와 애니메이션 노티파이를 사용한다. 선로와 방 구조에 의존하는 패턴은 맵에 기록된 순서·예고 시간·몽타주·Gameplay Effect를 사용한다. 서버는 경고 구역과 시각을 복제하고, 돌진에는 취소 가능한 Mover 이동을 발행한다. 돌진 피해는 서버가 실제 지나간 구간에서 대상마다 한 번 계산한다. [던전 진행과 보스 패턴](../../../Source/Project_J/World/Project_JBlackveinMine.cpp)
+
+충격파와 내려찍기는 위험 구역이 만료된 후에도 공격 몽타주의 후속 동작을 재생한다. 보스의 일반 행동은 그 동작과 패턴의 회복 시간을 기준으로 재개된다. 전멸 후 체크포인트는 24개 위치를 사용하고, 보스 체력은 시도 시작 때 최대 18인까지 보정한다. 서비스 입장 인원은 던전 정의의 정원과 채널 수용량을 따른다. 환경과 보스 연결을 다시 제작할 때는 [Old Mine 배치 스크립트](../../../Scripts/Authoring/Dress-BlackveinMine.py)와 [미노타우르스 연결 스크립트](../../../Scripts/Authoring/Bind-BlackveinMinotaur.py)를 사용한다.
+
+제작 프로젝트에는 Fab의 Old Mine을 `Content/Scene_OldMine`에, Minotaur를 `Content/minotaur1`에 설치한다. 이 경로는 저장된 맵과 몽타주가 참조한다. 편집 가능한 원본과 연결된 제작 맵을 공유할 때는 해당 에셋의 협업 조건을 따른다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) · [Fab 라이선스](https://www.fab.com/eula)
+
+미노타우르스는 발차기 동작으로 광차를 내보낸다. 평상시에는 한 선로에 광차 두 대가 달리고, 체력 절반 이하부터는 양쪽 바깥 선로에 반대 방향으로 달리는 패턴을 사용한다. 서버가 예고된 선로 안에서 광차가 지나간 구간을 판정하고, 클라이언트는 같은 서버 시각으로 광차 위치를 표시한다. 보스방 전투 중 상단 체력바는 미노타우르스의 복제된 체력을 표시한다.
+
+### 검은맥 광산 입장과 복귀
+
+던전 카탈로그는 `/Game/DataAssetSets/Dungeons`의 `UProject_JDungeonDefinition`으로 구성한다. 맵은 소프트 참조로 등록하고, 서버와 HUD가 월드 포털의 스트리밍 상태와 관계없이 정의를 조회한다. HUD의 `던전` 버튼은 목록을 열고, H08 갱구 상호작용은 같은 창에서 광산 상세를 연다. 현장 입장 확인은 서버가 포털 ID와 플레이어의 거리·접근 가능 상태를 검사한다. 각 정의에서 HUD 입장을 허용할 수 있다. 새 던전의 진행 액터는 맵 내부 상태를 소유하고, 공용 코드가 입장·이동·복귀를 관리한다. [입구와 카탈로그 제작](../../../Scripts/Authoring/Bind-BlackveinEntrance.py)
+
+온라인 광산 워커는 `/Game/Maps/BlackveinMine/L_BlackveinMine`을 열고 `Project_JGameMode`의 `OnlineDungeonId=BlackveinMine`과 고유한 서비스 주소를 등록한다. 현재 파티의 장이 입장을 요청하며, 현재 채널에 접속한 파티원 각각의 위치와 세션을 저장한다. 미노타우르스 처치 시 기존 던전 완료 트랜잭션이 실행별·참가 캐릭터별 보상을 확정한다. 완료 기록이 처리되는 동안 복귀 요청은 대기 안내를 받는다. 기존 복귀는 원래 채널과 같은 구역의 대체 채널을 순서대로 시도한다. 스탠드얼론은 같은 정의로 맵을 이동하고 해당 게임 세션 동안 출발 지점을 보관한다.
+
 ## 온라인 전직 배포와 복구
 
 스키마 017은 `pj_characters.advancement_history`를 추가하고 기존 캐릭터의 이력을 빈 배열로 초기화한다. `j_world_advancement`는 전용 서버의 취득 요청을 받아 현재 epoch와 프로필 revision에서만 이력을 추가한다. 로그인과 채널·던전 이동이 읽는 스냅샷도 같은 이력을 반환한다. 전직의 게임플레이 자격과 가산·교체 해석은 UE 전용 서버의 전직 정의가 담당한다. [스키마 017](../../../Infra/migrations/017_online_advancements.sql) · [전직 저장 계약](../Extensions/Extension_Foundation_2026-09-19.md#온라인-전직)

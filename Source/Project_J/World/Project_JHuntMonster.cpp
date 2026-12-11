@@ -32,8 +32,12 @@ void UProject_JHuntAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
     Super::NativeUpdateAnimation(DeltaSeconds);
     const auto* Mob = Cast<AProject_JHuntMonster>(TryGetPawnOwner());
-    const float Target = Mob ? FMath::Clamp(float(Mob->GetVelocity().Size2D()) / FMath::Max(1.f, Mob->WalkSpeed), 0.f, 1.f) : 0.f;
+    const float Speed = Mob ? Mob->GetVelocity().Size2D() : 0.0f;
+    const float Target = Mob ? FMath::Clamp(Speed / FMath::Max(1.f, Mob->WalkSpeed), 0.f, 1.f) : 0.f;
     WalkWeight = FMath::FInterpTo(WalkWeight, Target, DeltaSeconds, 10.f);
+    const float Run = Mob && Mob->RunBlendFullSpeed > Mob->WalkSpeed
+        ? FMath::GetMappedRangeValueClamped(FVector2f(Mob->WalkSpeed, Mob->RunBlendFullSpeed), FVector2f(0, 1), Speed) : 0.0f;
+    RunWeight = FMath::FInterpTo(RunWeight, Run, DeltaSeconds, 7.f);
 }
 
 AProject_JHuntMonster::AProject_JHuntMonster()

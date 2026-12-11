@@ -249,6 +249,13 @@ bool FProjectJWorldPreparedArrivalTest::RunTest(const FString&)
     TestEqual(TEXT("A saved map resolves without loading it"), Portal->IsDataValid(ExistingDestination), EDataValidationResult::Valid);
     auto* Dungeons = Instance->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
     if (!TestNotNull(TEXT("Dungeon allocator"), Dungeons)) return false;
+    const auto* Blackvein = Dungeons->FindDungeonDefinition(TEXT("BlackveinMine"));
+    if (TestNotNull(TEXT("Blackvein catalog resolves before any world entrance has spawned"), Blackvein))
+    {
+        TestTrue(TEXT("The HUD catalog includes Blackvein"), Dungeons->GetDungeonCatalog().Contains(Blackvein));
+        TestEqual(TEXT("Blackvein resolves to the authored dungeon package"), Blackvein->DungeonMap.GetLongPackageName(),
+            FString(TEXT("/Game/Maps/BlackveinMine/L_BlackveinMine")));
+    }
     auto* Registered = NewObject<UProject_JDungeonDefinition>(Instance.Get());
     Registered->DungeonId = TEXT("Test.PortalRegistration");
     const auto SpawnDungeonPortal = [&](UProject_JDungeonDefinition* Dungeon, bool bAlsoStandalone, FName ExplicitId = NAME_None)

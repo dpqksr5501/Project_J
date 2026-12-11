@@ -156,7 +156,7 @@ bool UProject_JDeathReviveSubsystem::ExecuteRevive(
 	AProject_JBaseCharacter* Character,
 	EProject_JRevivePath Path,
 	double NowSeconds,
-	FVector& OutReviveLocation)
+	FVector& OutReviveLocation, FName GraveyardId)
 {
 	if (!IsValid(Character) || Character->IsActorBeingDestroyed() || !Character->HasAuthority() || Character->GetWorld() != GetWorld()
 		|| !FMath::IsFinite(NowSeconds) || ActiveRevives.Contains(Character) || CanCharacterPerformAliveAction(Character))
@@ -189,6 +189,7 @@ bool UProject_JDeathReviveSubsystem::ExecuteRevive(
 		double BestDistSq = TNumericLimits<double>::Max();
 		for (const FProject_JGraveyardPoint& Pt : Graveyards)
 		{
+			if (!GraveyardId.IsNone() && Pt.GraveyardId != GraveyardId) continue;
 			const double DistSq = FVector::DistSquared(Character->GetActorLocation(), Pt.Location);
 			if (DistSq < BestDistSq)
 			{
@@ -197,6 +198,7 @@ bool UProject_JDeathReviveSubsystem::ExecuteRevive(
 				TargetRotation = Pt.Rotation;
 			}
 		}
+		if (BestDistSq == TNumericLimits<double>::Max()) return false;
 		RestoreFraction = 0.75f;
 	}
 	else return false; // Item revives require an authoritative item-consumption path.

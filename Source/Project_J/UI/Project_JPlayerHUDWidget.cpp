@@ -46,6 +46,11 @@
 #include "Rendering/DrawElements.h"
 
 #include "UI/Project_JWidgetPresentationHelpers.h"
+#include "World/Project_JWorldPortal.h"
+#include "World/Project_JBlackveinMine.h"
+#include "EngineUtils.h"
+#include "Project_JNPCCharacter.h"
+#include "Project_JAttributeSet.h"
 using namespace ProjectJ::UI;
 
 namespace
@@ -97,6 +102,23 @@ UProject_JHUDWindow *UProject_JPlayerHUDWidget::AddWindow(FName Id, const FText 
 	Windows.Add(Id, Window);
 	return Window;
 }
+UTextBlock* UProject_JPlayerHUDWidget::MakeHUDText(const FText& Value, int32 Size)
+{
+	auto* Label = WidgetTree->ConstructWidget<UTextBlock>();
+	Label->SetText(Value);
+	auto Font = Label->GetFont();
+	Font.Size = HUDStyle && Size == 12 ? FMath::Clamp(HUDStyle->FontSize, 10, 18) : Size;
+	Label->SetFont(Font);
+	return Label;
+}
+
+UProject_JUICommandButton* UProject_JPlayerHUDWidget::MakeHUDCommand(FName Id, const FText& Label)
+{
+	auto* Button = WidgetTree->ConstructWidget<UProject_JUICommandButton>();
+	Button->InitializeCommand(this, Id, Label);
+	return Button;
+}
+
 void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 {
 	ScreenCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("ScreenCanvas"));
@@ -104,21 +126,8 @@ void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 	ScreenCanvas->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	SetIsFocusable(true);
-	auto Text = [&](const FText &Value, int32 Size = 12)
-	{
-		auto *Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(Value);
-		auto Font = Label->GetFont();
-		Font.Size = HUDStyle && Size == 12 ? FMath::Clamp(HUDStyle->FontSize, 10, 18) : Size;
-		Label->SetFont(Font);
-		return Label;
-	};
-	auto Command = [&](FName Id, const FText &Label)
-	{
-		auto *Button = WidgetTree->ConstructWidget<UProject_JUICommandButton>();
-		Button->InitializeCommand(this, Id, Label);
-		return Button;
-	};
+	auto Text = [this](const FText &Value, int32 Size = 12) { return MakeHUDText(Value, Size); };
+	auto Command = [this](FName Id, const FText &Label) { return MakeHUDCommand(Id, Label); };
 	AttributeLabel = Text(FText::GetEmpty(), 16);
 	auto *LevelSlot = ScreenCanvas->AddChildToCanvas(AttributeLabel);
 	LevelSlot->SetPosition(FVector2D(16, 14));
@@ -162,6 +171,20 @@ void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 	TargetHealth->SetFillColorAndOpacity(FLinearColor(.75f, .12f, .15f));
 	TargetBox->AddChildToVerticalBox(TargetSize);
 	TargetBox->SetVisibility(ESlateVisibility::Collapsed);
+	BossBox = WidgetTree->ConstructWidget<UVerticalBox>();
+	auto* BossSlot = ScreenCanvas->AddChildToCanvas(BossBox);
+	BossSlot->SetAnchors(FAnchors(.23f, 0.f, .77f, 0.f));
+	BossSlot->SetOffsets(FMargin(0, 16, 0, 42));
+	auto* BossName = Text(NSLOCTEXT("ProjectJUI", "BlackveinBossName", "검은맥 광산의 미노타우르스"), 16);
+	BossName->SetJustification(ETextJustify::Center);
+	BossBox->AddChildToVerticalBox(BossName);
+	BossHealth = WidgetTree->ConstructWidget<UProgressBar>();
+	BossHealth->SetFillColorAndOpacity(FLinearColor(.76f, .16f, .09f));
+	auto* BossSize = WidgetTree->ConstructWidget<USizeBox>();
+	BossSize->SetHeightOverride(10);
+	BossSize->SetContent(BossHealth);
+	BossBox->AddChildToVerticalBox(BossSize)->SetPadding(FMargin(0, 4, 0, 0));
+	BossBox->SetVisibility(ESlateVisibility::Collapsed);
 	PartyBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PartyBox"));
 	auto* PartySlot = ScreenCanvas->AddChildToCanvas(PartyBox);
 	PartySlot->SetPosition(FVector2D(16, 230));
@@ -203,6 +226,8 @@ void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 	Menu->AddChildToHorizontalBox(Command(TEXT("Quests"), NSLOCTEXT("ProjectJUI", "QuestButton", "의뢰")))
 		->SetPadding(FMargin(2, 0));
 	Menu->AddChildToHorizontalBox(Command(TEXT("Crafting"), NSLOCTEXT("ProjectJUI", "CraftingButton", "제작")))
+		->SetPadding(FMargin(2, 0));
+	Menu->AddChildToHorizontalBox(Command(TEXT("Dungeons"), NSLOCTEXT("ProjectJUI", "DungeonButton", "던전")))
 		->SetPadding(FMargin(2, 0));
 	Menu->AddChildToHorizontalBox(Command(TEXT("Settings"), NSLOCTEXT("ProjectJUI", "SettingsButton", "설정")))
 		->SetPadding(FMargin(2, 0));
@@ -265,6 +290,12 @@ void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 	MailWindow->BodyBox->AddChildToVerticalBox(MailStatus);
 	MailList = WidgetTree->ConstructWidget<UScrollBox>();
 	MailWindow->BodyBox->AddChildToVerticalBox(MailList)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	auto* Dungeons = AddWindow(TEXT("Dungeons"), NSLOCTEXT("ProjectJUI", "DungeonTitle", "던전"), FVector2D(400, 390));
+	DungeonStatus = Text(FText::GetEmpty(), 11);
+	DungeonStatus->SetAutoWrapText(true);
+	Dungeons->BodyBox->AddChildToVerticalBox(DungeonStatus)->SetPadding(FMargin(8, 4));
+	DungeonList = WidgetTree->ConstructWidget<UScrollBox>();
+	Dungeons->BodyBox->AddChildToVerticalBox(DungeonList)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	auto *Gear = AddWindow(TEXT("Equipment"), NSLOCTEXT("ProjectJUI", "GearTitle", "장비"), FVector2D(250, 350));
 	EquipmentList = WidgetTree->ConstructWidget<UProject_JInventoryTileView>(UProject_JInventoryTileView::StaticClass(),
 																			 TEXT("EquipmentList"));
@@ -374,6 +405,23 @@ void UProject_JPlayerHUDWidget::NativeConstruct()
 {
     bQuestPresentationRetired = false;
 	Super::NativeConstruct();
+	if (GetWorld() && BossBox)
+	{
+		for (TActorIterator<AProject_JBlackveinMine> It(GetWorld()); It; ++It)
+		{
+			BossMine = *It;
+			break;
+		}
+	}
+	if (auto* PC = GetOwningPlayer())
+	{
+		DungeonBridge = PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>();
+		if (auto* Bridge = DungeonBridge.Get())
+		{
+			Bridge->OnDungeonEntrance.AddUniqueDynamic(this, &ThisClass::ShowDungeonEntrance);
+			Bridge->OnMMOActionResult.AddUniqueDynamic(this, &ThisClass::HandleDungeonAction);
+		}
+	}
 	if (CloseButton)
 		CloseButton->OnClicked.AddUniqueDynamic(this, &ThisClass::CloseMenu);
 	if (SearchBox)
@@ -381,6 +429,15 @@ void UProject_JPlayerHUDWidget::NativeConstruct()
 }
 void UProject_JPlayerHUDWidget::NativeDestruct()
 {
+	if (auto* Bridge = DungeonBridge.Get())
+	{
+		Bridge->OnDungeonEntrance.RemoveAll(this);
+		Bridge->OnMMOActionResult.RemoveAll(this);
+	}
+	DungeonBridge.Reset();
+	DungeonEntrance.Reset();
+	EntranceDungeonId = NAME_None;
+	PendingDungeonAction = NAME_None;
 	if (auto* Bridge = MailBridge.Get())
 	{
 		Bridge->OnMailInbox.RemoveAll(this);
@@ -551,6 +608,15 @@ void UProject_JPlayerHUDWidget::ApplyMenuLayout()
 void UProject_JPlayerHUDWidget::NativeTick(const FGeometry &Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (BossMine.IsValid())
+	{
+		BossHealthElapsed += DeltaTime;
+		if (BossHealthElapsed >= .10f)
+		{
+			BossHealthElapsed = 0.f;
+			RefreshBossHealth();
+		}
+	}
 
 	const float Intensity = FMath::Clamp(DashEdgeIntensity.GetValueOnGameThread(), 0.f, 1.f);
 	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwningPlayerPawn());
@@ -924,6 +990,7 @@ void UProject_JPlayerHUDWidget::ToggleWindow(FName Id)
 		ScreenOwner->SetMenuOpen(true);
 	ApplyMenuLayout();
 	RefreshQuests();
+	if (Id == TEXT("Dungeons")) RefreshDungeons();
 	if (Id == TEXT("Crafting") && CraftingJobsView)
 	{
 		CraftingClockElapsed = 0.f;
@@ -1041,8 +1108,111 @@ void UProject_JPlayerHUDWidget::ApplySearch()
 	if (InventoryModel)
 		InventoryModel->SetFilter(SearchBox ? SearchBox->GetText().ToString() : FString(), BagFilter, bSortBag);
 }
+void UProject_JPlayerHUDWidget::RefreshDungeons()
+{
+	if (!DungeonList) return;
+	DungeonList->ClearChildren();
+	const auto* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
+	const auto* Dungeons = GI ? GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>() : nullptr;
+	if (!Dungeons) return;
+	const auto AddLabel = [this](const FText& Value, int32 Size)
+	{
+		auto* Label = MakeHUDText(Value, Size);
+		Label->SetAutoWrapText(true);
+		DungeonList->AddChild(Label);
+	};
+	if (const auto* Current = Dungeons->FindCatalogDungeonForWorld())
+	{
+		AddLabel(Current->DisplayName, 16);
+		DungeonList->AddChild(MakeHUDCommand(TEXT("DungeonReturn"), NSLOCTEXT("ProjectJUI", "DungeonReturn", "월드로 복귀")));
+		DungeonList->SetIsEnabled(PendingDungeonAction.IsNone());
+		return;
+	}
+	const auto Definitions = Dungeons->GetDungeonCatalog();
+	if (Definitions.IsEmpty()) AddLabel(NSLOCTEXT("ProjectJUI", "DungeonListEmpty", "등록된 던전이 없습니다."), 12);
+	for (const auto* Definition : Definitions)
+	{
+		if (!EntranceDungeonId.IsNone() && EntranceDungeonId != Definition->DungeonId) continue;
+		AddLabel(Definition->DisplayName, 16);
+		const FText PartySize = FText::Format(NSLOCTEXT("ProjectJUI", "DungeonPartyRange", "{0}~{1}인"),
+			FText::AsNumber(Definition->MinPartySize), FText::AsNumber(Definition->MaxPartySize));
+		AddLabel(Definition->ActivityDescription.IsEmpty() ? PartySize
+			: FText::Format(NSLOCTEXT("ProjectJUI", "DungeonTypeAndSize", "{0} · {1}"), Definition->ActivityDescription, PartySize), 12);
+		if (!Definition->EntranceDescription.IsEmpty()) AddLabel(Definition->EntranceDescription, 12);
+		if (DungeonEntrance.IsValid() || (EntranceDungeonId.IsNone() && Definition->bAllowMenuEntry))
+		{
+			const FName EnterCommand(*FString::Printf(TEXT("DungeonEnter.%s"), *Definition->DungeonId.ToString()));
+			DungeonList->AddChild(MakeHUDCommand(EnterCommand, NSLOCTEXT("ProjectJUI", "DungeonEnter", "입장")));
+		}
+		else
+		{
+			AddLabel(NSLOCTEXT("ProjectJUI", "DungeonEntranceOnly", "월드 입구에서 입장할 수 있습니다."), 11);
+		}
+	}
+	if (!EntranceDungeonId.IsNone())
+		DungeonList->AddChild(MakeHUDCommand(TEXT("DungeonCatalog"), NSLOCTEXT("ProjectJUI", "DungeonCatalog", "전체 던전")));
+	DungeonList->SetIsEnabled(PendingDungeonAction.IsNone());
+}
+
+void UProject_JPlayerHUDWidget::ShowDungeonEntrance(AProject_JWorldPortal* Portal, FName DungeonId)
+{
+	if (!DungeonList || !PendingDungeonAction.IsNone() || !IsValid(Portal)) return;
+	DungeonEntrance = Portal;
+	EntranceDungeonId = DungeonId;
+	DungeonStatus->SetText(FText::GetEmpty());
+	if (WindowStack.Contains(TEXT("Dungeons")))
+	{
+		RaiseWindow(TEXT("Dungeons"));
+		RefreshDungeons();
+		FocusTopWindow();
+	}
+	else ToggleWindow(TEXT("Dungeons"));
+}
+
+bool UProject_JPlayerHUDWidget::ExecuteDungeonCommand(FName Command)
+{
+	if (Command == TEXT("Dungeons") || Command == TEXT("DungeonCatalog"))
+	{
+		DungeonEntrance.Reset();
+		EntranceDungeonId = NAME_None;
+		if (Command == TEXT("Dungeons")) ToggleWindow(TEXT("Dungeons"));
+		else RefreshDungeons();
+		return true;
+	}
+	const FString Value = Command.ToString();
+	const bool bReturn = Command == TEXT("DungeonReturn");
+	if (!bReturn && !Value.StartsWith(TEXT("DungeonEnter."))) return false;
+	auto* Bridge = DungeonBridge.Get();
+	if (!Bridge || !DungeonStatus || !PendingDungeonAction.IsNone()) return true;
+	PendingDungeonAction = bReturn ? TEXT("DungeonReturn") : TEXT("DungeonEntry");
+	DungeonStatus->SetText(bReturn ? NSLOCTEXT("ProjectJUI", "DungeonReturning", "복귀 채널을 확인하는 중…")
+		: NSLOCTEXT("ProjectJUI", "DungeonAllocating", "던전 입장을 준비하는 중…"));
+	DungeonList->SetIsEnabled(false);
+	if (bReturn) Bridge->ServerRequestDungeonReturn();
+	else
+	{
+		const FName DungeonId(*Value.RightChop(13));
+		if (!EntranceDungeonId.IsNone()) Bridge->ServerConfirmDungeonEntrance(DungeonEntrance.Get(), DungeonId);
+		else Bridge->ServerRequestDungeonEntryFromMenu(DungeonId);
+	}
+	return true;
+}
+
+void UProject_JPlayerHUDWidget::HandleDungeonAction(FName Action, bool bSuccess, FName Reason)
+{
+	if (!DungeonStatus || PendingDungeonAction.IsNone() || PendingDungeonAction != Action) return;
+	PendingDungeonAction = NAME_None;
+	DungeonList->SetIsEnabled(true);
+	DungeonStatus->SetText(bSuccess ? NSLOCTEXT("ProjectJUI", "DungeonTravelReady", "이동 중…")
+		: Reason == TEXT("EntranceUnavailable") ? NSLOCTEXT("ProjectJUI", "DungeonEntranceUnavailable", "입구 근처에서 입장 조건을 확인해 주세요.")
+		: Reason == TEXT("ClearPending") ? NSLOCTEXT("ProjectJUI", "DungeonRewardPending", "클리어 보상을 처리하는 중입니다. 잠시 후 복귀해 주세요.")
+		: Action == TEXT("DungeonReturn") ? NSLOCTEXT("ProjectJUI", "DungeonReturnUnavailable", "지금은 복귀할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+		: NSLOCTEXT("ProjectJUI", "DungeonEntryUnavailable", "입장할 수 없습니다. 파티장, 인원, 접속 상태를 확인해 주세요."));
+}
+
 void UProject_JPlayerHUDWidget::ExecuteCommand(FName Command)
 {
+	if (ExecuteDungeonCommand(Command)) return;
 	const FString Value = Command.ToString();
 	if (Command == TEXT("Mail") || Command == TEXT("MailRefresh") || Command == TEXT("MailNext") || Value.StartsWith(TEXT("MailClaim.")))
 	{
@@ -1641,6 +1811,22 @@ void UProject_JPlayerHUDWidget::PresentStatusEffects(const TArray<FProject_JStat
 	if (StatusOverflow) StatusOverflow->SetText(States.Num() > 12 ? FText::Format(NSLOCTEXT("ProjectJUI", "EffectOverflow", "+{0}"), FText::AsNumber(States.Num()-12)) : FText::GetEmpty());
 	StatusEffectBox->SetVisibility(States.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 }
+void UProject_JPlayerHUDWidget::RefreshBossHealth()
+{
+	const auto* Mine = BossMine.Get();
+	const auto* Boss = Mine ? Mine->GetActiveBoss() : nullptr;
+	const auto* Attributes = IsValid(Boss) ? Boss->GetAttributeSet() : nullptr;
+	const float Maximum = Attributes ? Attributes->GetMaxHealth() : 0.f;
+	const bool bVisible = Maximum > 0.f && Attributes->GetHealth() > 0.f;
+	const auto BossVisibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (BossBox->GetVisibility() != BossVisibility)
+	{
+		BossBox->SetVisibility(BossVisibility);
+		if (auto* TargetSlot = Cast<UCanvasPanelSlot>(TargetBox->Slot)) TargetSlot->SetPosition(FVector2D(0, bVisible ? 62 : 16));
+	}
+	if (bVisible) BossHealth->SetPercent(FMath::Clamp(Attributes->GetHealth() / Maximum, 0.f, 1.f));
+}
+
 void UProject_JPlayerHUDWidget::PresentTarget(const FText &Name, float Current, float Maximum)
 {
 	if (!TargetBox || !TargetLabel || !TargetHealth) return;

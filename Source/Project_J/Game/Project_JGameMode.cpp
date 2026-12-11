@@ -129,8 +129,18 @@ void AProject_JGameMode::BeginPlay()
 	if (auto* Integrity = GetGameInstance()->GetSubsystem<UProject_JServerIntegritySubsystem>())
 		Integrity->SetAntiCheatBridge(MakeShared<FProject_JBackendIntegrityBridge>(GetWorld()));
 	if (OnlineAdvertisedEndpoint.IsEmpty()) return;
+	auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
+	const bool bCatalogWorker = Dungeon->IsCatalogDungeon(OnlineDungeonId);
+	const bool bCatalogMap = Dungeon->FindCatalogDungeonForWorld() != nullptr;
+	if ((bCatalogMap && !bCatalogWorker) || (bCatalogWorker
+		&& Dungeon->FindDungeonDefinition(OnlineDungeonId)->DungeonMap.GetLongPackageName()
+			!= UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName())))
+	{
+		UE_LOG(LogGameMode, Error, TEXT("Dungeon worker map does not match OnlineDungeonId '%s'"), *OnlineDungeonId.ToString());
+		return;
+	}
 	OnlineIncarnation = FGuid::NewGuid();
-	GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>()->SetOnlineChannelId(OnlineChannelId);
+	Dungeon->SetOnlineChannelId(OnlineChannelId);
 	PublishOnlineHeartbeat();
 	OnlineHeartbeat = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
 	{
@@ -650,12 +660,25 @@ void AProject_JGameMode::HandleStartingNewPlayer_Implementation(APlayerControlle
 		const auto* State = NewPlayer ? NewPlayer->GetPlayerState<AProject_JPlayerState>() : nullptr;
 		if (!IsValid(State) || State->GetCharacterId().Value != Pending.Ticket.CharacterId || NewPlayer->GetPawn()) return;
 		RestartPlayerAtTransform(NewPlayer, FTransform(Pending.Anchor.Rotation, Pending.Anchor.Location));
+		if (IsValid(NewPlayer) && !NewPlayer->GetPawn())
+			Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 		if (IsValid(NewPlayer) && IsValid(NewPlayer->GetPawn()))
 		{
 			auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
 			if (Dungeon && Dungeon->FinishCharacterReturn(Pending.Ticket)) PendingDungeonReturns.Remove(NewPlayer);
 		}
 		return;
+	}
+	if (IsValid(NewPlayer) && !NewPlayer->GetPawn() && GetNetMode() == NM_Standalone)
+	{
+		auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
+		FTransform Arrival;
+		if (Dungeon && Dungeon->GetStandaloneReturnTransform(Arrival))
+		{
+			Dungeon->FinishStandaloneReturn();
+			RestartPlayerAtTransform(NewPlayer, Arrival);
+			if (NewPlayer->GetPawn()) return;
+		}
 	}
 	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 }

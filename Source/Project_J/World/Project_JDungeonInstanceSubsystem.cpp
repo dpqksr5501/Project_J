@@ -2,7 +2,9 @@
 #include "Backend/Project_JOnlineWorldSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Economy/Project_JEconomySubsystem.h"
+#include "Engine/AssetManager.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "Game/Project_JGameMode.h"
 #include "Game/Project_JPlayerState.h"
 #include "Game/Project_JQuestComponent.h"
@@ -11,9 +13,17 @@
 #include "HAL/PlatformMisc.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/SecureHash.h"
+#include "Misc/PackageName.h"
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
 #endif
+
+const FPrimaryAssetType UProject_JDungeonDefinition::CatalogAssetType(TEXT("Project_JDungeonDefinition"));
+
+FPrimaryAssetId UProject_JDungeonDefinition::GetPrimaryAssetId() const
+{
+	return FPrimaryAssetId(CatalogAssetType, GetFName());
+}
 
 #if WITH_EDITOR
 EDataValidationResult UProject_JDungeonDefinition::IsDataValid(FDataValidationContext& Context) const
@@ -49,6 +59,7 @@ void UProject_JDungeonInstanceSubsystem::Initialize(FSubsystemCollectionBase& Co
 	Super::Initialize(Collection);
 	const FString RuntimeSecret = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_DUNGEON_TICKET_KEY"));
 	if (RuntimeSecret.Len() >= 32 && RuntimeSecret.Len() <= 256) TicketSigningSecret = RuntimeSecret;
+	UAssetManager::CallOrRegister_OnCompletedInitialScan(FSimpleMulticastDelegate::FDelegate::CreateUObject(this, &ThisClass::LoadCatalog));
 }
 
 void UProject_JDungeonInstanceSubsystem::Deinitialize()
@@ -56,6 +67,8 @@ void UProject_JDungeonInstanceSubsystem::Deinitialize()
 	Channels.Reset();
 	WarmPoolEndpoints.Reset();
 	DungeonDefinitions.Reset();
+	Catalog.Reset();
+	bCatalogLoaded = false;
 	ActiveInstances.Reset();
 	CharacterToInstance.Reset();
 	ConsumedTicketNonces.Reset();
@@ -151,11 +164,97 @@ void UProject_JDungeonInstanceSubsystem::RegisterDungeonDefinition(const UProjec
 
 const UProject_JDungeonDefinition* UProject_JDungeonInstanceSubsystem::FindDungeonDefinition(FName DungeonId) const
 {
+	if (const auto* Definition = Catalog.FindRef(DungeonId).Get()) return Definition;
 	if (const TWeakObjectPtr<const UProject_JDungeonDefinition>* Found = DungeonDefinitions.Find(DungeonId))
 	{
 		return Found->Get();
 	}
 	return nullptr;
+}
+
+void UProject_JDungeonInstanceSubsystem::LoadCatalog()
+{
+	if (bCatalogLoaded) return;
+	bCatalogLoaded = true;
+	UAssetManager& Assets = UAssetManager::Get();
+	TArray<FPrimaryAssetId> Ids;
+	Assets.GetPrimaryAssetIdList(UProject_JDungeonDefinition::CatalogAssetType, Ids);
+	TSet<FName> DuplicateIds;
+	for (const FPrimaryAssetId& Id : Ids)
+	{
+		auto* Definition = Cast<UProject_JDungeonDefinition>(Assets.GetPrimaryAssetPath(Id).TryLoad());
+		if (!Definition || Definition->DungeonId.IsNone() || Definition->DungeonMap.IsNull()) continue;
+		if (DuplicateIds.Contains(Definition->DungeonId)) continue;
+		if (Catalog.Contains(Definition->DungeonId))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Duplicate dungeon catalog id: %s"), *Definition->DungeonId.ToString());
+			DuplicateIds.Add(Definition->DungeonId);
+			Catalog.Remove(Definition->DungeonId);
+			continue;
+		}
+		Catalog.Add(Definition->DungeonId, Definition);
+	}
+}
+
+TArray<const UProject_JDungeonDefinition*> UProject_JDungeonInstanceSubsystem::GetDungeonCatalog() const
+{
+	TArray<const UProject_JDungeonDefinition*> Definitions;
+	for (const auto& Entry : Catalog) Definitions.Add(Entry.Value.Get());
+	Definitions.Sort([](const UProject_JDungeonDefinition& A, const UProject_JDungeonDefinition& B)
+	{
+		return A.DungeonId.LexicalLess(B.DungeonId);
+	});
+	return Definitions;
+}
+
+const UProject_JDungeonDefinition* UProject_JDungeonInstanceSubsystem::FindCatalogDungeonForWorld() const
+{
+	const auto* World = GetWorld();
+	if (!World) return nullptr;
+	const FString Package = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	for (const auto& Entry : Catalog)
+	{
+		if (Entry.Value->DungeonMap.ToSoftObjectPath().GetLongPackageName() == Package) return Entry.Value.Get();
+	}
+	return nullptr;
+}
+
+bool UProject_JDungeonInstanceSubsystem::EnterStandaloneDungeon(const UProject_JDungeonDefinition& Definition, const APawn& Pawn)
+{
+	const auto* World = GetWorld();
+	if (!World || World->GetNetMode() != NM_Standalone || World->bIsTearingDown || !Pawn.IsLocallyControlled()
+		|| Pawn.GetWorld() != World || FindCatalogDungeonForWorld() || Definition.MinPartySize > 1) return false;
+	const FString Package = Definition.DungeonMap.ToSoftObjectPath().GetLongPackageName();
+	if (!FPackageName::DoesPackageExist(Package)) return false;
+	StandaloneReturnTransform = Pawn.GetActorTransform();
+	StandaloneOriginPackage = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	StandaloneDungeonPackage = Package;
+	UGameplayStatics::OpenLevelBySoftObjectPtr(World, Definition.DungeonMap);
+	return true;
+}
+
+bool UProject_JDungeonInstanceSubsystem::RequestStandaloneReturn()
+{
+	const auto* World = GetWorld();
+	if (!World || World->GetNetMode() != NM_Standalone || World->bIsTearingDown || StandaloneOriginPackage.IsEmpty()
+		|| UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) != StandaloneDungeonPackage) return false;
+	UGameplayStatics::OpenLevel(World, FName(*StandaloneOriginPackage));
+	return true;
+}
+
+bool UProject_JDungeonInstanceSubsystem::GetStandaloneReturnTransform(FTransform& Out) const
+{
+	const auto* World = GetWorld();
+	if (!World || World->GetNetMode() != NM_Standalone || StandaloneOriginPackage.IsEmpty()
+		|| UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) != StandaloneOriginPackage) return false;
+	Out = StandaloneReturnTransform;
+	return true;
+}
+
+void UProject_JDungeonInstanceSubsystem::FinishStandaloneReturn()
+{
+	StandaloneOriginPackage.Reset();
+	StandaloneDungeonPackage.Reset();
 }
 
 bool UProject_JDungeonInstanceSubsystem::HasActiveDungeonInstance(const FGuid& CharacterId) const
@@ -218,7 +317,8 @@ bool UProject_JDungeonInstanceSubsystem::RequestDungeonEntry(
 	const UProject_JDungeonDefinition* Definition = FindDungeonDefinition(DungeonId);
 	if (Definition)
 	{
-		if (PartyCharacterIds.Num() < Definition->MinPartySize || PartyCharacterIds.Num() > Definition->MaxPartySize)
+		if ((EntrySource == EProject_JDungeonEntrySource::MenuUI && !Definition->bAllowMenuEntry)
+			|| PartyCharacterIds.Num() < Definition->MinPartySize || PartyCharacterIds.Num() > Definition->MaxPartySize)
 		{
 			return false;
 		}
@@ -637,6 +737,12 @@ bool UProject_JDungeonInstanceSubsystem::IsDungeonClearedFor(const FGuid& Charac
 	return Record && Record->bCleared && Record->JoinedCharacters.Contains(Character);
 }
 
+bool UProject_JDungeonInstanceSubsystem::IsOnlineClearPending(const FGuid& Character) const
+{
+	const auto* Record = ActiveInstances.Find(OnlineWorkerAdmission);
+	return bOnlineClearEnqueued && Record && !Record->bCleared && Record->JoinedCharacters.Contains(Character);
+}
+
 bool UProject_JDungeonInstanceSubsystem::ResolveFinalBossDefeat(const UProject_JDungeonDefinition& Definition)
 {
 	auto* World = GetWorld();
@@ -705,7 +811,11 @@ bool UProject_JDungeonInstanceSubsystem::EnqueueOnlineClear(UWorld* World, const
 				|| Dungeon->OnlineWorkerAdmission != Instance || Dungeon->OnlineWorkerId != Worker) return;
 			// Outbox alone owns wire retry and quarantine. A final failure may be
 			// redriven by the operator under the original worker and instance fence.
-			if (!bConfirmed) return;
+			if (!bConfirmed)
+			{
+				Dungeon->bOnlineClearEnqueued = false;
+				return;
+			}
 			auto* Cleared = Dungeon->ActiveInstances.Find(Instance);
 			auto* World = Dungeon->GetWorld();
 			if (!Cleared || !World) return;

@@ -27,6 +27,9 @@ public:
     virtual bool CanInteract_Implementation(APawn* Interactor) const override;
     virtual void Interact_Implementation(APawn* Interactor) override;
     bool IsSpatiallyAvailable(const APawn* Interactor) const;
+    FName GetDungeonId() const;
+    bool RequiresDungeonConfirmation() const;
+    bool TryEnterDungeon(APawn* Interactor);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 #if WITH_EDITOR
     virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;

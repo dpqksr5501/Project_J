@@ -66,7 +66,8 @@ void AProject_JWorldEncounter::BeginPlay()
     if (!HasAuthority()) { return; }
     // Disabled owners still claim their stable ID, but must not enter runnable scheduling.
     if (NPCClass.IsNull() || !FMath::IsFinite(ActivationRadius) || ActivationRadius <= 0 || ActivationRadius > 1.e9 ||
-        !FMath::IsFinite(RespawnSeconds) || RespawnSeconds < 1 || (bUseSchedule && EndUtc <= StartUtc) || !HasValidInitialNavigation() || !HasValidCombatConfiguration())
+        !FMath::IsFinite(RespawnSeconds) || RespawnSeconds < 1 || (bUseSchedule && EndUtc <= StartUtc) || !HasValidInitialNavigation() || !HasValidCombatConfiguration() ||
+        (bManagedDungeonSpawn && (bTriggerDungeonClearOnDefeat || BossLootTable || bUseSchedule || bDailyBoss)))
     { Phase = EProject_JEncounterPhase::Disabled; }
     auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>();
     bRegistered = Registry && Registry->Register(EncounterId, this);
@@ -84,6 +85,16 @@ bool AProject_JWorldEncounter::HasValidCombatConfiguration() const
 AProject_JNPCCharacter* AProject_JWorldEncounter::GetActiveNPC() const
 {
     return Phase == EProject_JEncounterPhase::Active ? NPC.Get() : nullptr;
+}
+bool AProject_JWorldEncounter::SetManagedSpawnEnabled(bool bEnabled)
+{
+    if (!bManagedDungeonSpawn || !HasAuthority() || bStopping || Phase == EProject_JEncounterPhase::Disabled) return false;
+    if (bManagedSpawnEnabled == bEnabled) return true;
+    bManagedSpawnEnabled = bEnabled;
+    if (!bEnabled && (Phase == EProject_JEncounterPhase::Active || Phase == EProject_JEncounterPhase::Preparing))
+        EnterCooldown(false);
+    if (bEnabled && Phase == EProject_JEncounterPhase::Cooldown) NextSpawnServerTime = 0.0;
+    return true;
 }
 bool AProject_JWorldEncounter::IsScheduleOpen(FDateTime NowUtc) const
 {
@@ -133,6 +144,7 @@ bool AProject_JWorldEncounter::HasActivationDemand(bool& bKnown) const
 {
     bKnown = false;
     if (bStopping || IsActorBeingDestroyed() || !HasAuthority() || !GetWorld() || GetWorld()->bIsTearingDown) return false;
+    if (bManagedDungeonSpawn) { bKnown = true; return bManagedSpawnEnabled; }
     if (!IsScheduleOpen(FDateTime::UtcNow())) { bKnown = true; return false; }
     if (bDailyBoss) { bKnown = true; return true; }
     auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>();
@@ -178,7 +190,7 @@ void AProject_JWorldEncounter::UpdateEncounter()
         if (!bStopping && !IsActorBeingDestroyed() && HasAuthority() && GetWorld() && !GetWorld()->bIsTearingDown
             && Phase == EProject_JEncounterPhase::Active && SpawnRevision == Revision && NPC.Get() == CurrentNPC.Get()
             && bDefeated) { EnterCooldown(true); }
-        else if (auto* Mob = Cast<AProject_JHuntMonster>(GetActiveNPC()))
+        else if (auto* Mob = bManagedDungeonSpawn ? nullptr : Cast<AProject_JHuntMonster>(GetActiveNPC()))
         {
             bool bObserved = false;
             auto* Registry = World->GetSubsystem<UProject_JWorldEventRegistry>();
@@ -281,9 +293,12 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
     const FVector Origin = GetActorLocation();
     // Preserve blocking static/dynamic support; a player/NPC body is not spawn ground.
     // This collision projection still does not certify WP, Nav or GPU readiness.
+    // An authored dungeon marker sits above its own room's floor, below the ceiling.
+    const FVector TraceStart = bManagedDungeonSpawn ? Origin : Origin + FVector(0, 0, 5000);
+    const FVector TraceEnd = Origin - FVector(0, 0, bManagedDungeonSpawn ? 500 : 15000);
     FCollisionResponseParams GroundResponses(FCollisionResponseParams::DefaultResponseParam);
     GroundResponses.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
-    if (!Class || !GetWorld()->LineTraceSingleByChannel(Ground, Origin+FVector(0,0,5000), Origin-FVector(0,0,15000), ECC_WorldStatic,
+    if (!Class || !GetWorld()->LineTraceSingleByChannel(Ground, TraceStart, TraceEnd, ECC_WorldStatic,
         FCollisionQueryParams::DefaultQueryParam, GroundResponses))
     { RetireCandidate(nullptr, PreviousNPC); return; }
     if (!IsPreparing()) { RetireCandidate(nullptr, PreviousNPC); return; }
@@ -297,6 +312,7 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
     const TStrongObjectPtr<AProject_JNPCCharacter> KeepSpawned(Spawned);
     const TWeakObjectPtr<AProject_JNPCCharacter> CandidateNPC(Spawned);
     if (!IsPreparing() || NPC != PreviousNPC) { RetireCandidate(Spawned, PreviousNPC); return; }
+    if (auto* Mob = Cast<AProject_JHuntMonster>(Spawned); Mob && bManagedDungeonSpawn) Mob->bEncounterOwnsRewards = true;
     NPC = Spawned;
     Spawned->OnDestroyed.AddDynamic(this, &ThisClass::OnNPCDestroyed);
     Spawned->FinishSpawning(Transform);
@@ -369,7 +385,8 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
         }
     }
     auto* HuntMob = Cast<AProject_JHuntMonster>(OldNPC.Get());
-    if ((!HuntMob || HuntMob->bEncounterOwnsRewards) && bDefeated && bWasActive && IsValid(OldNPC.Get()))
+    if (bManagedDungeonSpawn && bDefeated) bManagedSpawnEnabled = false;
+    if (!bManagedDungeonSpawn && (!HuntMob || HuntMob->bEncounterOwnsRewards) && bDefeated && bWasActive && IsValid(OldNPC.Get()))
     {
         if (bTriggerDungeonClearOnDefeat)
         {

@@ -24,6 +24,8 @@ class PROJECT_J_API AProject_JWorldEncounter : public AInfo
 public:
     AProject_JWorldEncounter();
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter") FName EncounterId;
+    /** A dungeon room owns admission and retries for this spawn. Defeat consumes one admission. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter|Dungeon") bool bManagedDungeonSpawn = false;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter") TSoftClassPtr<AProject_JNPCCharacter> NPCClass;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter", meta=(ClampMin="1000")) float ActivationRadius = 150000;
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Encounter", meta=(ClampMin="1")) float RespawnSeconds = 300;
@@ -70,6 +72,7 @@ public:
     /** Current authority-owned spawn. Pawn ownership itself may move to its AI controller. */
     UFUNCTION(BlueprintPure, BlueprintAuthorityOnly, Category="Encounter")
     AProject_JNPCCharacter* GetActiveNPC() const;
+    bool SetManagedSpawnEnabled(bool bEnabled);
 #if WITH_EDITOR
     virtual EDataValidationResult IsDataValid(FDataValidationContext& Context) const override;
 #endif
@@ -114,5 +117,6 @@ private:
     FTimerHandle BossCameraTimerHandle;
     uint64 PreparationToken = 0;
     bool bRegistered = false;
+    bool bManagedSpawnEnabled = false;
     bool bStopping = false;
 };

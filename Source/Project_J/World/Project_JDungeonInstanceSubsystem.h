@@ -18,11 +18,23 @@ class PROJECT_J_API UProject_JDungeonDefinition : public UPrimaryDataAsset
 	GENERATED_BODY()
 
 public:
+	static const FPrimaryAssetType CatalogAssetType;
+	virtual FPrimaryAssetId GetPrimaryAssetId() const override;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
 	FName DungeonId = NAME_None;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
 	FText DisplayName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
+	FText EntranceDescription;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
+	FText ActivityDescription;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
+	bool bAllowMenuEntry = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dungeon")
 	TSoftObjectPtr<UWorld> DungeonMap;
@@ -202,6 +214,13 @@ public:
 	void RegisterWarmPoolServer(const FString& ServerEndpoint);
 	void RegisterDungeonDefinition(const UProject_JDungeonDefinition* Definition);
 	const UProject_JDungeonDefinition* FindDungeonDefinition(FName DungeonId) const;
+	TArray<const UProject_JDungeonDefinition*> GetDungeonCatalog() const;
+	bool IsCatalogDungeon(FName DungeonId) const { return Catalog.Contains(DungeonId); }
+	const UProject_JDungeonDefinition* FindCatalogDungeonForWorld() const;
+	bool EnterStandaloneDungeon(const UProject_JDungeonDefinition& Definition, const APawn& Pawn);
+	bool RequestStandaloneReturn();
+	bool GetStandaloneReturnTransform(FTransform& Out) const;
+	void FinishStandaloneReturn();
 	bool HasActiveDungeonInstance(const FGuid& CharacterId) const;
 	FGuid GetCharacterInstanceId(const FGuid& CharacterId) const { return CharacterToInstance.FindRef(CharacterId); }
 
@@ -242,6 +261,7 @@ public:
 	bool ClaimDungeonClearReward(const FGuid& InstanceId, const FGuid& CharacterId);
 	bool ResolveFinalBossDefeat(const UProject_JDungeonDefinition& Definition);
 	bool IsDungeonClearedFor(const FGuid& Character) const;
+	bool IsOnlineClearPending(const FGuid& Character) const;
 
 	/** Resolves the return anchor through a live channel with capacity in the same zone. */
 	bool ResolveCharacterReturn(const FGuid& CharacterId, FProject_JReturnAnchor& OutAnchor, FString& OutEndpoint, int32& OutChannelId) const;
@@ -285,6 +305,12 @@ private:
 	TMap<TPair<FName, int32>, FProject_JChannelInfo> Channels;
 	TArray<FString> WarmPoolEndpoints;
 	TMap<FName, TWeakObjectPtr<const UProject_JDungeonDefinition>> DungeonDefinitions;
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<UProject_JDungeonDefinition>> Catalog;
+	void LoadCatalog();
+	bool bCatalogLoaded = false;
+	FString StandaloneDungeonPackage;
+	FString StandaloneOriginPackage;
+	FTransform StandaloneReturnTransform;
 	TMap<FGuid, FProject_JDungeonInstanceRecord> ActiveInstances;
 	TMap<FGuid, FGuid> CharacterToInstance;
 	TMap<FGuid, double> ConsumedTicketNonces; // Nonce -> ExpiresAtSeconds for TTL pruning

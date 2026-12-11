@@ -32,10 +32,11 @@ bool UProject_JAssetMigrationLibrary::BuildHuntNavigation(ANavMeshBoundsVolume* 
     return true;
 }
 
-bool UProject_JAssetMigrationLibrary::BuildHuntLocomotion(UAnimBlueprint* Blueprint, UAnimSequence* Idle, UAnimSequence* Walk, bool bMountainDragonIK)
+bool UProject_JAssetMigrationLibrary::BuildHuntLocomotion(UAnimBlueprint* Blueprint, UAnimSequence* Idle, UAnimSequence* Walk,
+    bool bMountainDragonIK, UAnimSequence* Run)
 {
     if (!Blueprint || !Idle || !Walk || Idle->GetSkeleton() != Blueprint->TargetSkeleton ||
-        Walk->GetSkeleton() != Blueprint->TargetSkeleton) return false;
+        Walk->GetSkeleton() != Blueprint->TargetSkeleton || (Run && Run->GetSkeleton() != Blueprint->TargetSkeleton)) return false;
     TArray<UEdGraph*> Graphs;
     Blueprint->GetAllGraphs(Graphs);
     for (UEdGraph* Graph : Graphs)
@@ -77,6 +78,25 @@ bool UProject_JAssetMigrationLibrary::BuildHuntLocomotion(UAnimBlueprint* Bluepr
             return From && To && Graph->GetSchema()->TryCreateConnection(From, To);
         };
         UEdGraphPin* Locomotion = Blend->FindPin(TEXT("Pose"));
+        if (Run)
+        {
+            FGraphNodeCreator<UAnimGraphNode_TwoWayBlend> MakeRunBlend(*Graph);
+            auto* RunBlend = MakeRunBlend.CreateNode();
+            RunBlend->NodePosX = -210;
+            MakeRunBlend.Finalize();
+            FGraphNodeCreator<UK2Node_VariableGet> MakeRunWeight(*Graph);
+            auto* RunWeight = MakeRunWeight.CreateNode();
+            RunWeight->VariableReference.SetSelfMember(TEXT("RunWeight"));
+            RunWeight->NodePosX = -520;
+            RunWeight->NodePosY = 430;
+            MakeRunWeight.Finalize();
+            if (!Link(Locomotion, RunBlend->FindPin(TEXT("A"))) ||
+                !Link(Clip(Run, 350), RunBlend->FindPin(TEXT("B"))) ||
+                !Link(RunWeight->GetValuePin(), RunBlend->FindPin(TEXT("Alpha")))) return false;
+            Locomotion = RunBlend->FindPin(TEXT("Pose"));
+            Slot->NodePosX = 70;
+            Root->NodePosX = 340;
+        }
         if (bMountainDragonIK)
         {
             const auto Output = [](UEdGraphNode* Node) -> UEdGraphPin*

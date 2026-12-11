@@ -17,6 +17,7 @@ class PROJECT_J_API UProject_JHuntAnimInstance : public UAnimInstance
 public:
     virtual void NativeUpdateAnimation(float DeltaSeconds) override;
     UPROPERTY(BlueprintReadOnly, Transient, Category="Hunt") float WalkWeight = 0;
+    UPROPERTY(BlueprintReadOnly, Transient, Category="Hunt") float RunWeight = 0;
 };
 
 /** Ordinary PvE combatant. Each spawn has its own damage credit and replicated corpse state. */
@@ -30,6 +31,7 @@ public:
     UPROPERTY(EditDefaultsOnly, Category="Hunt|Rewards") bool bEncounterOwnsRewards = false;
     UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin="1", ClampMax="1000000")) int32 KillExperience = 25;
     UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin="1")) float WalkSpeed = 150;
+    UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin="0")) float RunBlendFullSpeed = 0;
     UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin="50")) float MeleeReach = 125;
     UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin=".1")) float AttackInterval = 1.7f;
     UPROPERTY(EditDefaultsOnly, Category="Hunt", meta=(ClampMin="1")) float BodyRadius = 44;
