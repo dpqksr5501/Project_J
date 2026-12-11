@@ -54,9 +54,11 @@ python Scripts/Maintenance/Merge-Main.py
 
 - `git status`로 충돌을 확인하고 **충돌 구간에서는 들어오는 `main` 변경을 유지**한다. 같은 파일의 나머지 작업은 살려 두고 해결한 파일만 `git add -- <경로>`로 올린다. 필요한 기능은 `main`의 구조 위에 다시 적용한다.
 - 바이너리, 이름 변경, 삭제와 수정의 충돌은 별도로 검토한다. `git show -s MERGE_HEAD`로 병합 대상을 확인한다. `main`에 해당 파일이 있으면 `git --literal-pathspecs restore --source=MERGE_HEAD --staged --worktree -- <경로>`로 해당 파일 전체를 채택할 수 있다. `main`에서 삭제됐으면 그 경로만 `git --literal-pathspecs rm -- <경로>`로 해결한다. 이동한 에셋은 기존·새 경로와 Blueprint·맵 참조를 함께 검토한다. [Git restore](https://git-scm.com/docs/git-restore) · [GitHub의 삭제 충돌 해결](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/resolving-a-merge-conflict-using-the-command-line)
-- `git diff --name-only --diff-filter=U`가 비어 있는지 확인한다. 병합 커밋을 만들기 전 `git diff --cached --check`와 `git diff --cached --stat MERGE_HEAD`로 남은 문제와 `main` 대비 변경 범위를 확인한다. 작업 브랜치의 API 호출, 데이터 스키마, 에셋 참조가 여전히 맞는지 점검한다.
+- `git diff --name-only --diff-filter=U`가 비어 있는지 확인한다. 병합 커밋을 만들기 전 `git diff --cached --check`와 `git diff --cached --stat MERGE_HEAD`로 남은 문제와 `main` 대비 변경 범위를 확인한다. 에셋을 바꿨다면 `python Scripts/Validation/Validate-LfsAssets.py --staged`로 스테이징한 LFS 포인터와 로컬 실파일 크기를 확인한다. `.umap`·Blueprint의 로드와 참조는 에디터에서 해당 에셋을 열어 확인한다.
 - 도구 도입 전에 만든 브랜치는 GitHub Desktop에서 최신 `main`을 작업 브랜치에 병합할 수 있다. 이미 병합을 시작했다면 `MERGE_HEAD`를 확인하고 남은 충돌을 처리한다. 커밋 전에 병합을 취소하려면 `git merge --abort`를 사용한다. [GitHub Desktop 브랜치 동기화](https://docs.github.com/en/desktop/working-with-your-remote-repository-on-github-or-github-enterprise/syncing-your-branch-in-github-desktop)
 - 병합을 검토한 뒤 작업 브랜치에 커밋·푸시해 PR을 갱신한다. `main`에는 PR을 통해 반영한다. PR 리뷰어는 겹친 부분에서 유지한 `main` 동작과 다시 적용한 변경을 확인한다.
+
+PR의 Git LFS 검사는 추가·수정된 파일의 저장 메타데이터를 확인한다. 0바이트 파일, 잘못된 포인터, LFS 속성이 빠진 Unreal 패키지가 있으면 경로와 함께 실패를 표시한다. 의도한 파일 삭제는 검사를 통과하며, 리뷰에서 삭제·이동의 참조 영향을 확인한다. [Git LFS 포인터 명세](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md#the-pointer)
 
 새 측정·진단·복구 자료는 [중앙 보관 규칙](Docs/Maintenance/Local_Archive_Policy.md)을 따른다. 대형 로컬 원자료는 Saved 중앙 보관소와 해시/위치 명세로 관리하고, PR에는 작은 공유 결과·조건·한계를 연결한다. 기존 복원 경로를 확인하며 동일 압축 사본을 반복 추가하지 않는다.
 
