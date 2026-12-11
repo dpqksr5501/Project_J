@@ -70,10 +70,9 @@ bool AProject_JWorldPortal::HasUsableStandaloneDestination() const
 
 bool AProject_JWorldPortal::IsSpatiallyAvailable(const APawn* Interactor) const
 {
-    const FName EffectiveDungeonId = !DungeonId.IsNone() ? DungeonId : (DungeonDefinition ? DungeonDefinition->DungeonId : NAME_None);
     const bool bStandaloneMap = !StandaloneDestination.IsNull();
     if (!IsValid(Interactor) || Interactor->IsActorBeingDestroyed() || IsActorBeingDestroyed() || !HasConsistentDungeonDefinition()
-        || (!bStandaloneMap && DestinationPlaceId.IsNone() && EffectiveDungeonId.IsNone())
+        || (!bStandaloneMap && DestinationPlaceId.IsNone() && GetDungeonId().IsNone())
         || !GetWorld() || GetWorld()->bIsTearingDown || Interactor->GetWorld() != GetWorld() || !InteractionTarget || !InteractionTarget->IsAvailable()) return false;
     if (bStandaloneMap && (GetNetMode() != NM_Standalone || !Interactor->IsLocallyControlled() || !Interactor->IsA<AProject_JPlayerCharacter>()
         || !DestinationPlaceId.IsNone() || !DungeonId.IsNone() || DungeonDefinition)) return false;
@@ -103,11 +102,15 @@ bool AProject_JWorldPortal::RequiresDungeonConfirmation() const
 
 bool AProject_JWorldPortal::TryEnterDungeon(APawn* Interactor)
 {
-    if (!HasAuthority() || !IsSpatiallyAvailable(Interactor) || GetDungeonId().IsNone()) return false;
-    if (auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>(); DungeonDefinition && Dungeon)
+    const FName EffectiveDungeonId = GetDungeonId();
+    if (!HasAuthority() || EffectiveDungeonId.IsNone() || !IsSpatiallyAvailable(Interactor)) return false;
+    auto* GI = GetGameInstance();
+    auto* Dungeon = GI ? GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>() : nullptr;
+    if (!Dungeon) return false;
+    if (DungeonDefinition)
         Dungeon->RegisterDungeonDefinition(DungeonDefinition);
     return UProject_JMMOClientBridgeComponent::DispatchDungeonEntryForPlayer(Cast<APlayerController>(Interactor->GetController()),
-        EProject_JDungeonEntrySource::WorldPortal, GetDungeonId(), bAutoTravelOnTicket);
+        EProject_JDungeonEntrySource::WorldPortal, EffectiveDungeonId, bAutoTravelOnTicket);
 }
 
 void AProject_JWorldPortal::Interact_Implementation(APawn* Interactor)
@@ -154,8 +157,7 @@ EDataValidationResult AProject_JWorldPortal::IsDataValid(FDataValidationContext&
 {
     const EDataValidationResult Base = Super::IsDataValid(Context);
     bool bValid = (Base != EDataValidationResult::Invalid);
-    const FName EffectiveDungeonId = !DungeonId.IsNone() ? DungeonId : (DungeonDefinition ? DungeonDefinition->DungeonId : NAME_None);
-    if (!IsTemplate() && StandaloneDestination.IsNull() && DestinationPlaceId.IsNone() && EffectiveDungeonId.IsNone())
+    if (!IsTemplate() && StandaloneDestination.IsNull() && DestinationPlaceId.IsNone() && GetDungeonId().IsNone())
     {
         Context.AddError(NSLOCTEXT("WorldPortal", "MissingDestination", "Portal instance requires a place, dungeon or standalone map destination."));
         bValid = false;

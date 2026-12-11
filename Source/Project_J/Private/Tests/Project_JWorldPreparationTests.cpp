@@ -268,9 +268,15 @@ bool FProjectJWorldPreparedArrivalTest::RunTest(const FString&)
         Placed->FinishSpawning(FTransform::Identity);
         return Placed;
     };
-    SpawnDungeonPortal(Registered, false);
+    auto* RegisteredPortal = SpawnDungeonPortal(Registered, false);
     TestTrue(TEXT("Valid dungeon portal registers its definition during map entry"),
         Dungeons->FindDungeonDefinition(Registered->DungeonId) == Registered);
+    if (TestTrue(TEXT("The avatar is in range of the valid dungeon portal"), RegisteredPortal->CanInteract_Implementation(Avatar)))
+    {
+        TestWorld->SetGameInstance(nullptr);
+        ON_SCOPE_EXIT { TestWorld->SetGameInstance(Instance.Get()); };
+        TestFalse(TEXT("Dungeon entry rejects a world without an allocator"), RegisteredPortal->TryEnterDungeon(Avatar));
+    }
     auto* Conflicting = NewObject<UProject_JDungeonDefinition>(Instance.Get());
     Conflicting->DungeonId = Registered->DungeonId;
     auto* Mixed = SpawnDungeonPortal(Conflicting, true);
