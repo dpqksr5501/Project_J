@@ -63,6 +63,9 @@ void FProject_JCharacterAnimInstanceProxy::Initialize(UAnimInstance* Instance)
  FAnimInstanceProxy::Initialize(Instance);
  PendingGameThreadData={}; ThreadSafeData={}; LatestPostSelection={};
  AttackRecoveryFrame={}; EvaluatedAttackRecovery={};
+ ResidentLookAngles = FVector2D::ZeroVector;
+ ResidentLookOffset = FQuat::Identity;
+ ResidentHeadMeshIndex = INDEX_NONE;
  RetirePreparedTrajectory();
  PublishedSnapshotRevision=ConsumedSnapshotRevision=0;
  PlaybackUpdateRevision=CapturedPlaybackRevision=PlaybackUpdateFrame=0;
@@ -96,6 +99,7 @@ void FProject_JCharacterAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* I
 {
  FAnimInstanceProxy::PreEvaluateAnimation(Instance);
  EvaluatedAttackRecovery = {};
+ PrepareResidentLook(Instance);
 }
 void FProject_JCharacterAnimInstanceProxy::UpdateAnimationNode_WithRoot(const FAnimationUpdateContext& Context,FAnimNode_Base* Root,FName Layer)
 {

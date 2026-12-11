@@ -12,6 +12,14 @@
 
 전용 메시, 머티리얼과 트랜스폼 공급자는 `Scripts/Authoring/Configure-AmbientCrowdProvider.py`로 생성한다. 원거리 전용 메시에는 Physics Asset을 할당하지 않고, 공급자의 바운드는 `Conservative`로 지정한다. 5.9에서 Physics Asset과 `Per Sequence` 바운드를 함께 사용하면 렌더러 접근 위반이 재현된다. 충돌과 물리는 기존 주민 메시에서 처리한다. 별도 모션매칭 그래프와 소켓에 장착물이 연결된 주민은 기존 표현으로 보낸다. [5.9 독립 재현 사례](https://forums.unrealengine.com/t/5-9-instanced-skinned-mesh-astpd-crashes-with-mesh-physics-asset-unless-bounds-quality-is-conservative/2856855)
 
+## 시작 마을 주민의 접근 시선
+
+`AProject_JResidentNPC`는 권위 서버에서 주변 플레이어의 거리, 정면 각도와 시야를 확인한다. 기본 진입 거리 5m, 해제 거리 6m다. 계속 유효한 대상을 유지하며, 새 대상은 가까운 후보 최대 네 명에서 찾는다. 대상이 없을 때는 0.45초, 추적할 때는 0.2초 간격으로 검사한다. 시선 대상이 바뀔 때 Pawn 참조를 복제한다.
+
+표시 클라이언트는 복제된 대상 방향을 게임 스레드에서 계산하고, 기존 Anim BP의 최종 포즈에서 `head` 본 회전에만 보간된 각도를 적용한다. `Build-StarterResidents.py`는 Manny 메시와 `ABP_NPC_Mover_Unarmed`를 설정한 `BP_StarterResident`를 제작한다. `L_MainWorld`의 `MainWorld_PlayerStart` 앞에는 `Resident_StarterGuard`와 `Resident_StarterQuartermaster`가 배치돼 있다.
+
+메인 월드 D3D12 2인 PIE에서 두 화면이 같은 경비병의 대상을 표시했다. 더 가까운 두 번째 플레이어가 들어와도 먼저 선택한 대상을 유지했고, 그 대상이 떠나면 남은 플레이어를 바라본 뒤 둘 다 떠났을 때 기본 포즈로 복귀했다. 로컬 PIE 결과는 `Saved/Validation/ResidentGreeting/ResidentPIE-Loopback.json`에 있다.
+
 ## 재현
 
 `Scripts/Validation/Measure-RenderedCrowd.ps1`에서 `-AmbientNPCOnly -AmbientNPCMode Independent -AmbientNPCCount 50 -Count 50 -CrowdDistance Far -CrowdLayout Dense -CrowdLocomotion OTM -Movement -LocalPlayer -DisableEditorPython -ForceResolution`으로 실제 RHI를 실행한다. 인원수 두 인수를 함께 50·100·200으로 바꾸고, `Dense`와 `Dispersed`를 각각 사용한다. `-AmbientNPCBaseline`은 전 구간을 기존 표현으로 실행한다. 두 표현 비교 모드에서는 같은 실행의 홀수 구간이 MassCharacters이고 짝수 구간이 일반 메시다. `ambient_npc_pose.csv`에서 실제 인스턴스 전환 인원을, `frames.csv`에서 프레임·게임 스레드·GPU 시간을 확인한다. 최초 구간의 워밍업과 전환·캡처 프레임은 분석에서 제외한다.

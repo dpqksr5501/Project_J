@@ -32,6 +32,7 @@ protected:
  virtual void AddReferencedObjects(UAnimInstance* Instance,FReferenceCollector& Collector) override;
  virtual void PreUpdate(UAnimInstance* Instance,float DeltaSeconds) override;
  virtual void PreEvaluateAnimation(UAnimInstance* Instance) override;
+ virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* Root) override;
  virtual void PostUpdate(UAnimInstance* Instance) const override;
  virtual void UpdateAnimationNode_WithRoot(const FAnimationUpdateContext& Context,FAnimNode_Base* Root,FName Layer) override;
 private:
@@ -41,10 +42,14 @@ private:
  friend class FProjectJPlaybackObservationLifetimeTest;
  void ConsumeQueuedGameThreadData();
  void CapturePlayerLocomotionPostSelection() const;
+ void PrepareResidentLook(const UAnimInstance* Instance);
  FProject_JAnimThreadSafeData PendingGameThreadData;
  FProject_JAnimThreadSafeData ThreadSafeData;
  FProject_JAttackRecoveryFrame AttackRecoveryFrame;
  FProject_JAttackRecoveryOwnership EvaluatedAttackRecovery;
+ FVector2D ResidentLookAngles = FVector2D::ZeroVector;
+ FQuat ResidentLookOffset = FQuat::Identity;
+ int32 ResidentHeadMeshIndex = INDEX_NONE;
  TOptional<FProject_JPreparedAnimTrajectory> PendingPreparedTrajectory;
  TOptional<FProject_JPreparedAnimTrajectory> PreparedTrajectory;
  TArray<FTrajectorySampleInfo> PreparedTrajectoryScratch;
