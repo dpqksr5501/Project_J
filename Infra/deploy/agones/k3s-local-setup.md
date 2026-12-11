@@ -21,7 +21,7 @@ docker compose -f Infra/docker-compose.yml --profile observability up -d
 
 ## 2. 소스 엔진과 Linux 전용 서버 빌드
 
-프로젝트 기준 엔진은 UE 5.9 Preview 2 (CL 60738873)입니다. Launcher 설치본에는 `Project_JServer`의 Server 타깃 지원이 없습니다. Linux `Project_JServer`는 SQLiteCore 설정을 위해 독립 빌드 환경을 사용하므로 프로젝트와 호환되는 소스 엔진을 준비합니다. [Epic 전용 서버 요구사항](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) · [Installed Build의 WithServer 옵션](https://dev.epicgames.com/documentation/unreal-engine/create-an-installed-build-of-unreal-engine)
+프로젝트 에디터와 Win64 Game의 엔진 기준은 UE 5.9.0 정식판 (CL 61469031)입니다. 프로젝트에 포함된 Mover와 NetworkPrediction의 소스 기반은 5.9 Preview 2 (CL 60738873)입니다. Launcher 설치본에는 `Project_JServer`의 Server 타깃 지원이 없습니다. Linux `Project_JServer`는 SQLiteCore 설정을 위해 독립 빌드 환경을 사용하므로, 정식판 소스 엔진에서 두 프로젝트 플러그인을 함께 빌드하고 서버를 패키징합니다. [Epic 전용 서버 요구사항](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) · [Installed Build의 WithServer 옵션](https://dev.epicgames.com/documentation/unreal-engine/create-an-installed-build-of-unreal-engine)
 
 1. Epic Games GitHub에 접근 권한을 연결하고 프로젝트 기준과 호환되는 소스를 준비합니다. 엔진의 `Engine/Build/Build.version`과 프로젝트의 [Mover·NetworkPrediction 패치 기준](../../../README.md#59에서-사용할-수-있는-기능)을 확인합니다.
 2. 기본 Iris의 Project J 입장 한도는 127입니다. 슬롯 확장은 별도 엔진 변경으로 다룹니다. NetDriver 정원, Iris 연결 ID와 할당 배열, 필터·우선순위 메모리, 프로토콜 비트 폭을 대조한 뒤 목표 인원을 단계적으로 실측합니다.

@@ -19,6 +19,7 @@
 #include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
 #include "AssetCompilingManager.h"
+#include "BlendSpaceController.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
 #include "Editor.h"
@@ -159,15 +160,24 @@ bool UProject_JAssetMigrationLibrary::InstallWingerWingMotions(
         }
         if (RunBlend->GetBlendSamples().IsEmpty())
         {
-            RunBlend->Modify();
-            if (RunBlend->AddSample(Motions[RunIndex], FVector::ZeroVector) == INDEX_NONE ||
-                RunBlend->AddSample(Sprint, FVector(100.f, 0.f, 0.f)) == INDEX_NONE)
+            auto* Controller = UBlendSpaceController::Get(RunBlend);
+            if (!Controller)
             {
                 return false;
             }
-            RunBlend->ValidateSampleData();
-            RunBlend->ResampleData();
-            RunBlend->MarkPackageDirty();
+
+            const UBlendSpaceController::FScopedBracket Edit(*Controller,
+                NSLOCTEXT("ProjectJLocomotion", "InstallWingerRunSprintSamples", "Install Winger run and sprint samples"), false);
+            const int32 RunSample = Controller->AddAnimationSample(Motions[RunIndex], FVector::ZeroVector, false);
+            if (RunSample == INDEX_NONE)
+            {
+                return false;
+            }
+            if (Controller->AddAnimationSample(Sprint, FVector(100.f, 0.f, 0.f), false) == INDEX_NONE)
+            {
+                Controller->RemoveSample(RunSample, false);
+                return false;
+            }
         }
         const auto& Samples = RunBlend->GetBlendSamples();
         if (Samples.Num() != 2 ||
