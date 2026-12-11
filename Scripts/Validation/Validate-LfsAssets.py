@@ -34,10 +34,9 @@ def git(*args, data=None):
 
 
 def changed_entries(base, staged):
-    base = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip().decode("ascii")
     target = ("--cached", base) if staged else (base, "HEAD")
     entries = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff",
-                  "--diff-filter=AMT", *target, "--").split(b"\0")
+                  "--diff-filter=AMTD", *target, "--").split(b"\0")
     result = {}
     for header, path in zip(entries[::2], entries[1::2]):
         _, mode, before_oid, oid, _ = header.split()
@@ -45,12 +44,20 @@ def changed_entries(base, staged):
     return result
 
 
-def lfs_paths(entries, staged):
-    attribute_source = "--cached" if staged else "--source=HEAD"
-    names = b"\0".join(entries) + b"\0"
-    result = git("check-attr", attribute_source, "-z", "--stdin", "filter", data=names).split(b"\0")
-    return {path: value for path, _, value in zip(result[::3], result[1::3], result[2::3])
-            if value == b"lfs" or path.lower().endswith(PACKAGE_SUFFIXES)}
+def filters(paths, source):
+    if not paths:
+        return {}
+    names = b"\0".join(paths) + b"\0"
+    result = git("check-attr", source, "-z", "--stdin", "filter", data=names).split(b"\0")
+    return {path: value for path, _, value in zip(result[::3], result[1::3], result[2::3])}
+
+
+def untracked_by_lfs(base, staged, source):
+    # Attribute-only edits can affect unchanged assets. Read pathnames and attributes only.
+    command = ("ls-files", "--cached", "-z") if staged else ("ls-tree", "-r", "--name-only", "-z", "HEAD")
+    paths = git(*command).split(b"\0")[:-1]
+    previous = [path for path, value in filters(paths, f"--source={base}").items() if value == b"lfs"]
+    return [path for path, value in filters(previous, source).items() if value != b"lfs"]
 
 
 def small_blobs(oids):
@@ -147,11 +154,20 @@ def validate(base, staged, endpoint=None):
     os.chdir(root)
     if staged and git("ls-files", "-u", "-z"):
         raise ValueError("Unresolved merge conflicts remain.")
+    base = git("rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}").strip().decode("ascii")
     entries = changed_entries(base, staged)
-    paths = lfs_paths(entries, staged) if entries else {}
+    attribute_source = "--cached" if staged else "--source=HEAD"
+    removed_filters = []
+    if any(path.rsplit(b"/", 1)[-1] == b".gitattributes" for path in entries):
+        removed_filters = untracked_by_lfs(base, staged, attribute_source)
+        for path in removed_filters:
+            report(path, "attribute change removes filter=lfs from a path in the result")
+    live_paths = [path for path, (mode, _, _) in entries.items() if mode != b"000000"]
+    paths = {path: value for path, value in filters(live_paths, attribute_source).items()
+             if value == b"lfs" or path.lower().endswith(PACKAGE_SUFFIXES)}
     objects = {oid for path in paths for oid in entries[path][1:] if oid.strip(b"0")}
     documents = small_blobs(objects) if objects else {}
-    passed = True
+    passed = not removed_filters
     inspected = []
     for path, attribute in paths.items():
         mode, old_oid, oid = entries[path]

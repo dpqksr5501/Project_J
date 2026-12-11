@@ -104,6 +104,24 @@ class ValidateLfsAssetsTests(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn(b"'UntrackedPackage.umap': Unreal package is missing the filter=lfs attribute", result.stderr)
 
+    def test_attribute_only_change_cannot_untrack_an_unchanged_lfs_asset(self):
+        self.write("Preview.png", pointer(25))
+        base = self.commit().decode("ascii")
+        self.write(".gitattributes", b"*.umap filter=lfs -text\n*.uasset filter=lfs -text\n")
+        self.commit()
+        result = self.invoke("--base", base)
+        self.assertEqual(1, result.returncode)
+        self.assertIn(b"'Preview.png': attribute change removes filter=lfs", result.stderr)
+
+    def test_deleting_an_asset_alongside_its_lfs_rule_is_allowed(self):
+        self.write("Preview.png", pointer(25))
+        base = self.commit().decode("ascii")
+        self.git("rm", "--", "Preview.png")
+        self.write(".gitattributes", b"*.umap filter=lfs -text\n*.uasset filter=lfs -text\n")
+        self.commit()
+        result = self.invoke("--base", base)
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_checks_staged_pointer_against_actual_working_asset_size(self):
         valid = b"\xc1\x83\x2a\x9e" + b"sample\0" * 8 + b"\xc1\x83\x2a\x9e"
         path = "Staged.umap"
@@ -147,7 +165,8 @@ class ValidateLfsAssetsTests(unittest.TestCase):
 
     def test_opaque_binary_truncation_is_visible_without_rejecting_intentional_edits(self):
         previous = b"raw bulk contents\0" * 500
-        self.write(".gitattributes", b"*.ubulk filter=lfs -text\n")
+        attrs = (self.root / ".gitattributes").read_bytes()
+        self.write(".gitattributes", attrs + b"*.ubulk filter=lfs -text\n")
         self.git("add", ".gitattributes")
         self.stage_payload("Level.ubulk", previous)
         self.cache_payload(previous)
@@ -177,7 +196,8 @@ class ValidateLfsAssetsTests(unittest.TestCase):
             archive.writestr("payload.bin", b"asset data")
             archive.comment = b"optional ZIP comment"
 
-        self.write(".gitattributes", b"*.png filter=lfs -text\n*.wav filter=lfs -text\n*.zip filter=lfs -text\n")
+        attrs = (self.root / ".gitattributes").read_bytes()
+        self.write(".gitattributes", attrs + b"*.wav filter=lfs -text\n*.zip filter=lfs -text\n")
         self.git("add", ".gitattributes")
         assets = {"Image.png": png, "Sound.wav": audio.getvalue(), "Archive.zip": compressed.getvalue()}
         for path, payload in assets.items():
