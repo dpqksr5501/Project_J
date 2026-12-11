@@ -84,15 +84,19 @@ class AProject_JNPBlobLifecycleController : public APlayerController
 {
 	GENERATED_BODY()
 public:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(EEndPlayReason::Type Reason) override;
 	virtual void PlayerTick(float DeltaSeconds) override;
 	UFUNCTION(Client, Reliable) void ClientExpect(int32 Generation, int32 Case, int32 InSlot);
 	UFUNCTION(Server, Reliable) void ServerObserved(int32 Generation, int32 Case, uint8 ObservedRole, uint64 Digest, int32 Frame, int32 Bits, uint64 EmptyDelta, bool bAbsent);
-	UFUNCTION(Client, Reliable) void ClientComplete(bool bSuccess, const FString& Reason);
+	UFUNCTION(Client, Reliable) void ClientFail(const FString& Reason);
 	int32 Slot = INDEX_NONE;
 private:
+	void CompleteLocal(bool bSuccess, const FString& Reason);
 	int32 ExpectedGeneration = 0, ExpectedCase = INDEX_NONE, ReportedCase = INDEX_NONE, LastAcceptedFrame = INDEX_NONE;
 	uint64 EmptyBefore = 0;
 	bool bTerminal = false; // First completion owns the receipt and exit status.
+	FDelegateHandle NetworkFailureHandle;
 	double NextObserve = 0, StableSince = 0, ExpectedSince = 0;
 	TWeakObjectPtr<AProject_JNPBlobLifecyclePawn> PreviousRoot;
 	TWeakObjectPtr<UProject_JNPBlobLifecycleComponent> PreviousComponent;
@@ -116,17 +120,19 @@ private:
 	bool CreateProbe();
 	void StartCase(int32 Next);
 	void Finish(bool bSuccess, const FString& Reason);
+	void Complete(bool bSuccess, const FString& Reason);
 	void ReleaseGroup();
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JNPBlobLifecycleController>> Clients;
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JNetworkProbeNPC>> Refs;
 	UPROPERTY(Transient) TObjectPtr<AProject_JNPBlobLifecyclePawn> Root;
 	UE::Net::FNetObjectGroupHandle ReentryGroup;
-	uint64 LastRootHandle = 0, LostAtStart = 0;
+	uint64 LastRootHandle = 0, LostAtStart = 0, LostAtFinalObservation = 0;
 	uint64 StableCaseStartEngineFrame = 0, StableCaseHoldEngineFrames = 0;
 	int32 Generation = 1, Case = INDEX_NONE;
 	int32 LastFrames[2] = {INDEX_NONE, INDEX_NONE};
 	bool Ack[2] = {false, false}, bFinished = false, bActive = false, bGroupBound = false;
 	int32 CaseFrame = INDEX_NONE;
 	double Started = 0, CaseStarted = 0;
+	TOptional<FString> AwaitingClientExit;
 	FString Rows = TEXT("generation,case,slot,role,bits,digest,frame,empty_delta,absent,exact\n");
 };

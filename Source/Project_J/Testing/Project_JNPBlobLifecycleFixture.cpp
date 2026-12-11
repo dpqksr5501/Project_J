@@ -124,14 +124,10 @@ uint64 Digest(const FProjectJNPBlobSync& S)
 	for (int32 I = 0; I < 6; ++I) { const auto* Ref = S.Refs[I].Get(); AddInt(Ref ? Ref->ProbeId : 0); AddName(S.Names[I]); AddName(S.Tokens[I]); }
 	return H;
 }
-uint64 LostPackets(const UWorld* World)
+uint64 LostPackets(const UNetConnection& Connection)
 {
-	uint64 Count = 0;
-	if (const auto* Driver = World->GetNetDriver()) for (const UNetConnection* Connection : Driver->ClientConnections)
-		// The non-Total counters reset each connection stats period. A difference
-		// of those snapshots can miss losses or underflow across the reset.
-		if (Connection) Count += uint64(FMath::Max(Connection->OutTotalPacketsLost, 0)) + uint64(FMath::Max(Connection->InTotalPacketsLost, 0));
-	return Count;
+	// The non-Total counters reset each connection stats period.
+	return uint64(FMath::Max(Connection.OutTotalPacketsLost, 0)) + uint64(FMath::Max(Connection.InTotalPacketsLost, 0));
 }
 }
 
@@ -269,6 +265,28 @@ void AProject_JNPBlobLifecyclePawn::GetLifetimeReplicatedProps(TArray<FLifetimeP
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps); DOREPLIFETIME(AProject_JNPBlobLifecyclePawn, Generation); DOREPLIFETIME(AProject_JNPBlobLifecyclePawn, CaseMarker);
 }
 
+void AProject_JNPBlobLifecycleController::BeginPlay()
+{
+	Super::BeginPlay();
+	if (Enabled() && GetNetMode() == NM_Client && GEngine)
+	{
+		NetworkFailureHandle = GEngine->OnNetworkFailure().AddWeakLambda(this,
+			[this](UWorld* World, UNetDriver* Driver, ENetworkFailure::Type, const FString& Error)
+			{
+				if (World == GetWorld() && Driver && Driver == GetNetDriver())
+				{
+					CompleteLocal(false, TEXT("Fixture connection closed before completion: ") + Error.Left(950));
+				}
+			});
+	}
+}
+
+void AProject_JNPBlobLifecycleController::EndPlay(EEndPlayReason::Type Reason)
+{
+	if (GEngine && NetworkFailureHandle.IsValid()) GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
+	Super::EndPlay(Reason);
+}
+
 void AProject_JNPBlobLifecycleController::ClientExpect_Implementation(int32 InGeneration, int32 InCase, int32 InSlot)
 {
 	if (!Enabled() || bTerminal || InSlot < 0 || InSlot > 1 || InCase < 0 || InCase > LastCase || InGeneration < 1 || InGeneration > 2) return;
@@ -299,9 +317,9 @@ void AProject_JNPBlobLifecycleController::PlayerTick(float DeltaSeconds)
 			if (S->Tokens[I] != Expected.Tokens[I]) TokenMismatch |= 1U << I;
 			if (S->Tokens[I].IsNone()) TokenNone |= 1U << I;
 		}
-		ClientComplete(false, FString::Printf(TEXT("Client deadline expected=%d/%d actual marker=%d model=%d/%d bits=%d frame=%d iris=%d tokens=%d bytes=%d ref_valid=%u ref_mismatch=%u name_mismatch=%u token_mismatch=%u token_none=%u"), ExpectedGeneration, ExpectedCase, ObservedPawn ? ObservedPawn->CaseMarker : INDEX_NONE, S ? S->Generation : 0, S ? S->Case : INDEX_NONE, S ? S->NumBits : 0, C ? C->RealFrame() : INDEX_NONE, S && S->bIrisRead, S && S->bTokensRead, S && S->Bytes == Expected.Bytes, RefValid, RefMismatch, NameMismatch, TokenMismatch, TokenNone)); return;
+		CompleteLocal(false, FString::Printf(TEXT("Client deadline expected=%d/%d actual marker=%d model=%d/%d bits=%d frame=%d iris=%d tokens=%d bytes=%d ref_valid=%u ref_mismatch=%u name_mismatch=%u token_mismatch=%u token_none=%u"), ExpectedGeneration, ExpectedCase, ObservedPawn ? ObservedPawn->CaseMarker : INDEX_NONE, S ? S->Generation : 0, S ? S->Case : INDEX_NONE, S ? S->NumBits : 0, C ? C->RealFrame() : INDEX_NONE, S && S->bIrisRead, S && S->bTokensRead, S && S->Bytes == Expected.Bytes, RefValid, RefMismatch, NameMismatch, TokenMismatch, TokenNone)); return;
 	}
-	if (Count > 1) { ClientComplete(false, TEXT("Duplicate current NP root")); return; }
+	if (Count > 1) { CompleteLocal(false, TEXT("Duplicate current NP root")); return; }
 	const bool bAbsent = ExpectedCase == 10 && Slot == 1;
 	if (bAbsent)
 	{
@@ -344,17 +362,33 @@ void AProject_JNPBlobLifecycleController::PlayerTick(float DeltaSeconds)
 	if (ExpectedCase == 6) EmptyBefore = EmptyCount();
 	PreviousRoot = ObservedPawn; PreviousComponent = ObservedPawn->Probe; LastAcceptedFrame = Frame; ReportedCase = ExpectedCase;
 	ServerObserved(ExpectedGeneration, ExpectedCase, ObservedRole, Hash, Frame, Bits, EmptyDelta, false);
+	if (ReportedCase == LastCase)
+	{
+		CompleteLocal(true, TEXT("All 13 client observations matched the expected state"));
+	}
 }
 void AProject_JNPBlobLifecycleController::ServerObserved_Implementation(int32 InGeneration, int32 InCase, uint8 ObservedRole, uint64 Hash, int32 Frame, int32 Bits, uint64 EmptyDelta, bool bAbsent)
 {
 	if (auto* Mode = GetWorld()->GetAuthGameMode<AProject_JNPBlobLifecycleGameMode>()) Mode->Accept(this, InGeneration, InCase, ObservedRole, Hash, Frame, Bits, EmptyDelta, bAbsent);
 }
-void AProject_JNPBlobLifecycleController::ClientComplete_Implementation(bool bSuccess, const FString& Reason)
+void AProject_JNPBlobLifecycleController::ClientFail_Implementation(const FString& Reason)
 {
-	if (!Enabled() || bTerminal || Reason.Len() > 1024) return;
-	bTerminal = true; ExpectedCase = INDEX_NONE; WriteResult(bSuccess, Reason, Rows);
+	CompleteLocal(false, Reason);
+}
+
+void AProject_JNPBlobLifecycleController::CompleteLocal(bool bSuccess, const FString& Reason)
+{
+	if (!Enabled() || bTerminal) return;
+	bTerminal = true; ExpectedCase = INDEX_NONE; WriteResult(bSuccess, Reason.Left(1024), Rows);
 	if (GEngine) GEngine->Exec(GetWorld(), TEXT("csvprofile STOP"));
-	ScheduleFixtureExit(bSuccess, 1.0);
+	if (bSuccess)
+	{
+		ScheduleFixtureExit(true, 1.0); // Allow the existing reliable observation to flush before leaving.
+	}
+	else
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 1);
+	}
 }
 
 AProject_JNPBlobLifecycleGameMode::AProject_JNPBlobLifecycleGameMode()
@@ -429,14 +463,29 @@ void AProject_JNPBlobLifecycleGameMode::StartCase(int32 Next)
 }
 void AProject_JNPBlobLifecycleGameMode::Tick(float DeltaSeconds)
 {
-	Super::Tick(DeltaSeconds); if (!bActive || bFinished) return;
+	Super::Tick(DeltaSeconds); if (!bActive) return;
 	const double Now = FPlatformTime::Seconds();
+	if (bFinished)
+	{
+		if (AwaitingClientExit.IsSet() && Now - CaseStarted > 12)
+		{
+			Complete(false, FString::Printf(TEXT("Fixture exit deadline: pending slot 0=%d, slot 1=%d"),
+				Clients[0] != nullptr, Clients[1] != nullptr));
+		}
+		return;
+	}
 	if (Now - Started > 150 || (Case >= 0 && Now - CaseStarted > 12)) { Finish(false, FString::Printf(TEXT("Bounded deadline generation=%d case=%d ack=%d/%d"), Generation, Case, Ack[0], Ack[1])); return; }
 	if (Clients.Num() != 2) return;
-	for (const AProject_JNPBlobLifecycleController* PC : Clients) if (!IsValid(PC) || !PC->GetNetConnection()) { Finish(false, TEXT("Socket connection retired")); return; }
+	for (int32 Slot = 0; Slot < Clients.Num(); ++Slot)
+	{
+		if (Case == LastCase && Ack[Slot]) continue; // A validated client can leave while its peer is finishing.
+		const auto* PC = Clients[Slot].Get();
+		if (!IsValid(PC) || !PC->GetNetConnection()) { Finish(false, TEXT("Socket connection retired")); return; }
+	}
 	if (!Root)
 	{
-		LostAtStart = LostPackets(GetWorld()); if (!CreateProbe()) { Finish(false, TEXT("NP root spawn failed")); return; }
+		LostAtStart = LostPackets(*Clients[0]->GetNetConnection()) + LostPackets(*Clients[1]->GetNetConnection());
+		if (!CreateProbe()) { Finish(false, TEXT("NP root spawn failed")); return; }
 	}
 	if (!Root->Probe->GetFailure().IsEmpty()) { Finish(false, Root->Probe->GetFailure()); return; }
 	if (!bGroupBound)
@@ -459,9 +508,8 @@ void AProject_JNPBlobLifecycleGameMode::Tick(float DeltaSeconds)
 	else
 	{
 		int32 RequestedLoss = 0; FParse::Value(FCommandLine::Get(), TEXT("PktLoss="), RequestedLoss);
-		const uint64 CurrentLost = LostPackets(GetWorld());
-		if (CurrentLost < LostAtStart) { Finish(false, TEXT("Connection lifetime loss counters regressed")); return; }
-		const uint64 Lost = CurrentLost - LostAtStart;
+		if (LostAtFinalObservation < LostAtStart) { Finish(false, TEXT("Connection lifetime loss counters regressed")); return; }
+		const uint64 Lost = LostAtFinalObservation - LostAtStart;
 		Finish(RequestedLoss == 0 || Lost > 0, FString::Printf(TEXT("All 13 cases exact AP/SP; observed connection-lifetime packet loss delta=%llu; specific lost baseline identity uninstrumented"), Lost));
 	}
 }
@@ -482,11 +530,23 @@ void AProject_JNPBlobLifecycleGameMode::Accept(AProject_JNPBlobLifecycleControll
 	Rows += FString::Printf(TEXT("%d,%d,%d,%u,%d,%llu,%d,%llu,%d,%d\n"), Generation, Case, Slot, ObservedRole, Bits, Hash, Frame, EmptyDelta, bAbsent, bExact);
 	if (!bExact) { Finish(false, TEXT("Actual client NP observation mismatch")); return; }
 	Ack[Slot] = true; if (!WantAbsent) LastFrames[Slot] = Frame;
+	if (Case == LastCase) LostAtFinalObservation += LostPackets(*PC->GetNetConnection());
 }
 void AProject_JNPBlobLifecycleGameMode::Logout(AController* Player)
 {
-	if (!bFinished && Clients.Contains(Cast<AProject_JNPBlobLifecycleController>(Player))) Finish(false, TEXT("Client disconnected before completion"));
+	const auto* Client = Cast<AProject_JNPBlobLifecycleController>(Player);
+	const int32 Slot = Client ? Clients.IndexOfByKey(Client) : INDEX_NONE;
+	if (Slot != INDEX_NONE)
+	{
+		Clients[Slot] = nullptr;
+		if (!bFinished && (Case != LastCase || !Ack[Slot])) Finish(false, TEXT("Client disconnected before completion"));
+	}
 	Super::Logout(Player);
+	if (AwaitingClientExit.IsSet() && !Clients[0] && !Clients[1])
+	{
+		const FString Reason = MoveTemp(AwaitingClientExit.GetValue());
+		Complete(true, Reason);
+	}
 }
 void AProject_JNPBlobLifecycleGameMode::ReleaseGroup()
 {
@@ -497,11 +557,29 @@ void AProject_JNPBlobLifecycleGameMode::ReleaseGroup()
 void AProject_JNPBlobLifecycleGameMode::Finish(bool bSuccess, const FString& Reason)
 {
 	if (bFinished) return; bFinished = true;
+	if (bSuccess)
+	{
+		if (!Clients[0] && !Clients[1])
+		{
+			Complete(true, Reason);
+			return;
+		}
+		AwaitingClientExit = Reason;
+		CaseStarted = FPlatformTime::Seconds();
+		return;
+	}
+
+	for (AProject_JNPBlobLifecycleController* PC : Clients) if (IsValid(PC)) PC->ClientFail(Reason);
+	Complete(false, Reason);
+}
+
+void AProject_JNPBlobLifecycleGameMode::Complete(bool bSuccess, const FString& Reason)
+{
+	AwaitingClientExit.Reset();
 	WriteResult(bSuccess, Reason, Rows);
 	if (GEngine) GEngine->Exec(GetWorld(), TEXT("csvprofile STOP"));
-	for (AProject_JNPBlobLifecycleController* PC : Clients) if (IsValid(PC)) PC->ClientComplete(bSuccess, Reason);
-	// Let reliable completion observations flush; normal world teardown exercises EndPlay/free.
-	ScheduleFixtureExit(bSuccess, 3.0); // Existing small-fixture reliable-RPC grace, extended beyond the client exit.
+	// The success path reaches here after both client sockets retire.
+	ScheduleFixtureExit(bSuccess, bSuccess ? 0.0 : 3.0);
 }
 void AProject_JNPBlobLifecycleGameMode::EndPlay(EEndPlayReason::Type Reason)
 {
