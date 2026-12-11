@@ -40,6 +40,24 @@ Project J는 개인 학습·기술 연구·포트폴리오를 위한 UE 5.9.0 �
 
 ## PR과 검증
 
+### 작업 브랜치에서 `main`과의 충돌 처리
+
+변경은 작업 브랜치에 커밋하고 `main`을 대상으로 PR을 연다. 현재 GitHub 규칙은 리뷰 승인 1건을 요구한다. GitHub는 PR에 실제 충돌이 있으면 충돌 경고를 표시하고 해결 전까지 병합 버튼을 비활성화한다. 사람과 AI 작업자는 같은 절차를 따른다. [GitHub의 PR 충돌 표시](https://docs.github.com/en/pull-requests/reference/merge-conflicts)
+
+GitHub Desktop을 쓰는 경우 **Current branch**에서 자신의 작업 브랜치를 선택한다. 클론의 루트에서 다음 명령을 실행한다. Git 2.34 이상과 Python이 필요하다. 포크에서는 Project J 원본을 가리키는 원격을 지정한다. 예를 들어 그 이름이 `upstream`이면 `--remote upstream`을 붙인다.
+
+```powershell
+python Scripts/Maintenance/Merge-Main.py
+```
+
+도구는 깨끗한 작업 브랜치에 최신 `main`을 병합한다. 충돌이 있으면 Git이 경로를 표시하고 병합을 멈춘다. 텍스트에는 충돌 표시가 남는다. `.uasset`, `.umap` 등 LFS 바이너리는 파일 단위로 충돌이 표시된다. 두 브랜치가 분기했다면 충돌이 없어도 결과를 검토할 때까지 병합 커밋을 보류한다. [Git 병합](https://git-scm.com/docs/git-merge)
+
+- `git status`로 충돌을 확인하고 **충돌 구간에서는 들어오는 `main` 변경을 유지**한다. 같은 파일의 나머지 작업은 살려 두고 해결한 파일만 `git add -- <경로>`로 올린다. 필요한 기능은 `main`의 구조 위에 다시 적용한다.
+- 바이너리, 이름 변경, 삭제와 수정의 충돌은 별도로 검토한다. `git show -s MERGE_HEAD`로 병합 대상을 확인한다. `main`에 해당 파일이 있으면 `git --literal-pathspecs restore --source=MERGE_HEAD --staged --worktree -- <경로>`로 해당 파일 전체를 채택할 수 있다. `main`에서 삭제됐으면 그 경로만 `git --literal-pathspecs rm -- <경로>`로 해결한다. 이동한 에셋은 기존·새 경로와 Blueprint·맵 참조를 함께 검토한다. [Git restore](https://git-scm.com/docs/git-restore) · [GitHub의 삭제 충돌 해결](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/resolving-a-merge-conflict-using-the-command-line)
+- `git diff --name-only --diff-filter=U`가 비어 있는지 확인한다. 병합 커밋을 만들기 전 `git diff --cached --check`와 `git diff --cached --stat MERGE_HEAD`로 남은 문제와 `main` 대비 변경 범위를 확인한다. 작업 브랜치의 API 호출, 데이터 스키마, 에셋 참조가 여전히 맞는지 점검한다.
+- 도구 도입 전에 만든 브랜치는 GitHub Desktop에서 최신 `main`을 작업 브랜치에 병합할 수 있다. 이미 병합을 시작했다면 `MERGE_HEAD`를 확인하고 남은 충돌을 처리한다. 커밋 전에 병합을 취소하려면 `git merge --abort`를 사용한다. [GitHub Desktop 브랜치 동기화](https://docs.github.com/en/desktop/working-with-your-remote-repository-on-github-or-github-enterprise/syncing-your-branch-in-github-desktop)
+- 병합을 검토한 뒤 작업 브랜치에 커밋·푸시해 PR을 갱신한다. `main`에는 PR을 통해 반영한다. PR 리뷰어는 겹친 부분에서 유지한 `main` 동작과 다시 적용한 변경을 확인한다.
+
 새 측정·진단·복구 자료는 [중앙 보관 규칙](Docs/Maintenance/Local_Archive_Policy.md)을 따른다. 대형 로컬 원자료는 Saved 중앙 보관소와 해시/위치 명세로 관리하고, PR에는 작은 공유 결과·조건·한계를 연결한다. 기존 복원 경로를 확인하며 동일 압축 사본을 반복 추가하지 않는다.
 
 PR에는 문제의 재현 조건, 변경 후 동작과 범위, 기존 구조를 유지하거나 바꾼 이유, 수행한 검증과 남은 항목을 적는다. 다른 날짜의 측정이나 이전 빌드를 현재 변경의 결과로 쓰지 않는다.

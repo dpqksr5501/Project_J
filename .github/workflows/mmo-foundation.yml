@@ -10,6 +10,8 @@ on:
       - 'Plugins/**'
       - 'Scripts/**'
       - 'Docs/**'
+      - 'CONTRIBUTING.md'
+      - '.gitattributes'
       - 'Project_J.uproject'
       - '.github/workflows/mmo-foundation.yml'
   push:
@@ -22,6 +24,8 @@ on:
       - 'Plugins/**'
       - 'Scripts/**'
       - 'Docs/**'
+      - 'CONTRIBUTING.md'
+      - '.gitattributes'
       - 'Project_J.uproject'
       - '.github/workflows/mmo-foundation.yml'
   workflow_dispatch:
@@ -45,6 +49,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Check for committed merge conflict markers
+        shell: pwsh
+        run: |
+          git grep -I -n -E '^(<{7,}|>{7,}|[|]{7,})([[:space:]]|$)' HEAD -- Source Config Plugins Scripts Infra Docs Content .github Project_J.uproject README.md CONTRIBUTING.md THIRD_PARTY_ASSETS.md .gitattributes
+          if ($LASTEXITCODE -ne 1) { exit 1 }
+          exit 0
       - name: Module and MMO contract validation
         run: python Scripts/Validation/Validate-MMOArchitecture.py
       - name: Existing tool regressions
