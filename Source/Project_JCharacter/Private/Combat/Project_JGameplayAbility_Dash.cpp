@@ -5,7 +5,6 @@
 #include "Animation/AnimMontage.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "Movement/Project_JMoverComponent.h"
-#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Project_JGameplayTags.h"
 #include "Project_JAbilitySystemComponent.h"
@@ -78,16 +77,21 @@ void UProject_JGameplayAbility_Dash::ActivateAbility(FGameplayAbilitySpecHandle 
 	Task->OnInterrupted.AddDynamic(this, &ThisClass::OnInterrupted);
 	Task->OnCancelled.AddDynamic(this, &ThisClass::OnInterrupted);
 	Mover->StartGameplayDashMontage(Montage, Direction, TravelEndPosition, [Task] { Task->ReadyForActivation(); });
+	if (!IsActive()) return;
+
 	auto* ASC = GetAbilitySystemComponentFromActorInfo();
-	if (IsActive() && ASC && ASC->GetCurrentMontage() == Montage)
+	if (!ASC || GetAvatarActorFromActorInfo() != Player ||
+		ASC->GetAnimatingAbility() != this || ASC->GetCurrentMontage() != Montage)
 	{
-		Player->PresentGameplayDodge(Direction, *Montage, TravelEndPosition, PlayRate);
+		EndAbility(Handle, ActorInfo, ActivationInfo, true, true);
+		return;
 	}
-	if (IsActive() && Player->HasAuthority())
+	if (Player->HasAuthority() && EvasionSeconds > 0.f)
 	{
 		if (auto* ProjectASC = Cast<UProject_JAbilitySystemComponent>(ASC))
 			ProjectASC->ProtectAvatarHealthLoss(Player, GetWorld()->GetTimeSeconds() + FMath::Clamp(EvasionSeconds, 0.f, .35f));
 	}
+	Player->PresentGameplayDodge(Direction, *Montage, TravelEndPosition, PlayRate);
 }
 
 void UProject_JGameplayAbility_Dash::OnCompleted()
