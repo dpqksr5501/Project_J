@@ -154,7 +154,15 @@
     },
     {
       "Name": "Fab",
-      "Enabled": false
+      "Enabled": true,
+      "Optional": true,
+      "TargetAllowList": ["Editor"]
+    },
+    {
+      "Name": "SemanticSearch",
+      "Enabled": true,
+      "Optional": true,
+      "TargetAllowList": ["Editor"]
     },
     {
       "Name": "ModelContextProtocol",

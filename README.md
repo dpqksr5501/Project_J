@@ -1,6 +1,6 @@
 # Project J
 
-**Unreal Engine 5.9 Preview 2 · C++ · 개인 개발 3인칭 액션 MMORPG 프로토타입**
+**Unreal Engine 5.9.0 · C++ · 개인 개발 3인칭 액션 MMORPG 프로토타입**
 
 Project J는 온라인 액션 게임의 이동·전투·네트워크 시스템을 C++로 개발하는 개인 프로젝트입니다. GAS를 이용한 서버 권위형 전투, Mover 이동, Motion Matching 기반 포즈 검색, Mass와 비동기 처리를 실제 캐릭터 플레이에 연결하고 있습니다.
 
@@ -78,7 +78,7 @@ Cloth 실험은 D3D12 1280×720 Epic, producer 200개·표시 파츠 2,000개·N
 
 ## 빌드와 실행
 
-Unreal Engine **5.9 Preview 2**, Win64 C++ 도구 체인과 Windows SDK, **Git LFS**가 필요합니다. [.vsconfig](.vsconfig)와 [Project_J.uproject](Project_J.uproject)에 도구·플러그인 구성이 있습니다. 프로젝트에서 사용하는 엔진 플러그인 수정은 [Mover](Plugins/Mover/PROJECT_J_PATCH.md)·[NetworkPrediction](Plugins/NetworkPrediction/PROJECT_J_PATCH.md)에 설명했습니다.
+Unreal Engine **5.9.0 정식판 (CL 61469031)**, Win64 C++ 도구 체인과 Windows SDK, **Git LFS**가 필요합니다. [.vsconfig](.vsconfig)와 [Project_J.uproject](Project_J.uproject)에 도구·플러그인 구성이 있습니다. 프로젝트가 우선 로드하는 [Mover](Plugins/Mover/PROJECT_J_PATCH.md)와 [NetworkPrediction](Plugins/NetworkPrediction/PROJECT_J_PATCH.md)의 소스 기반은 5.9 Preview 2 (CL 60738873)입니다. 엔진 설치본의 판본과 두 프로젝트 플러그인의 소스 기반을 함께 확인합니다.
 
 ### 5.9에서 사용할 수 있는 기능
 
@@ -93,9 +93,9 @@ Unreal Engine **5.9 Preview 2**, Win64 C++ 도구 체인과 Windows SDK, **Git L
 | PCG Biome Core · Smart Objects · Gameplay StateTree · Relative IK | 에디터에서 BiomeCore 에셋과 Smart Object·StateTree 오브젝트를 열고, 리타기터에 Proximity IK·Pelvis Volume·Limb Twist 연산을 추가하는 것을 확인했습니다. 실제 레벨·캐릭터에 사용하는 시점에 각 콘텐츠 경로를 검증합니다. [에디터 검사](Scripts/Validation/Verify-EditorToolsets.py) |
 | 렌더링 · 월드 | 5.9의 기본 Nanite 컬링 분류와 World Partition 내비게이션 타일 풀 수정이 적용됩니다. 점진적 NavMesh 빌드는 월드별로 시험할 수 있습니다. 필드 NPC 경로 준비 시간은 해당 월드에서 측정해야 합니다. |
 
-정식 5.9나 UE 6 후보 엔진에서는 먼저 Mover·NetworkPrediction과 프로젝트 패치를 비교한 뒤 Editor와 Game을 다시 빌드합니다. 블루프린트 컴파일, 위 도구 예제, MMO 샌드박스 PIE와 Windows Cook을 다시 실행합니다. 주민 표현을 바꾸기 전에는 기존 ABP·MassCharacters를 기준으로 2인 PIE의 발 움직임과 복귀, 같은 인원·배치의 프레임 시간 및 대상 렌더러를 확인합니다. [Epic 5.9 변경 내역](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes) · [Unreal MCP 사용법](https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor)
+엔진의 기반 버전을 바꿀 때는 먼저 Mover·NetworkPrediction의 원본 변경과 프로젝트 패치를 비교한 뒤 두 플러그인을 포함해 Editor와 Game을 다시 빌드합니다. 블루프린트 컴파일, 위 도구 예제, MMO 샌드박스 PIE와 Windows Cook을 다시 실행합니다. 주민 표현을 바꾸기 전에는 기존 ABP·MassCharacters를 기준으로 2인 PIE의 발 움직임과 복귀, 같은 인원·배치의 프레임 시간 및 대상 렌더러를 확인합니다. [Epic 5.9 변경 내역](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes) · [Unreal MCP 사용법](https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unreal-editor)
 
-캐릭터 제작 도구를 처음 켜면 엔진의 Python 환경이 추가 패키지를 설치합니다. 이 Win64 설치본에서 CUDA용 PyTorch 패키지 하나의 다운로드 크기는 약 2.51 GB입니다. Fab과 Lore도 에디터에서 로드되며, 이 저장소의 소스와 에셋 버전 관리는 Git과 Git LFS를 사용합니다.
+캐릭터 제작 도구를 처음 켜면 엔진의 Python 환경이 추가 패키지를 설치합니다. 이 Win64 설치본에서 CUDA용 PyTorch 패키지 하나의 다운로드 크기는 약 2.51 GB입니다. Fab과 Semantic Search는 호환 플러그인이 설치된 에디터에서 사용할 수 있습니다. Semantic Search의 검색 제공자 설정은 에디터 사용자별로 구성합니다. 이 저장소의 소스와 에셋 버전 관리는 Git과 Git LFS를 사용합니다.
 
 5.9 Preview 2에서 기본 에디터와 선택형 플러그인을 켠 에디터의 도구 검사를 모두 실행했습니다. 무기 외형 수명, 스킬 입력, 로코모션, 애니메이션 예산 및 Kimodo 입력 검증을 포함한 집중 자동화 22개가 통과했습니다.
 
