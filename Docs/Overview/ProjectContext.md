@@ -1,5 +1,7 @@
 # Project J 프로젝트 맥락
 
+**2026-12-11 · UE 5.9 정식판 공개 통합.** 공개 브랜치의 개발 엔진은 5.9.0 정식판 (CL 61469031)이다. 프로젝트가 로드하는 Mover·NetworkPrediction의 소스 기반은 5.9 Preview 2 (CL 60738873)다. 공개 후보에서 Editor 빌드와 D3D12 집중 자동화 65건을 확인했다. Spellblade 일반 전투 이동은 공용 전방 가드를 사용하고, 시작 마을에 시선 대상이 복제되는 주민을 배치했다. 제작용 광산·회피 VFX의 외부 에셋과 운영 배포 검증은 별도 범위다. [정식판 전환과 검증](../Review/Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-11-정식판-전환) · [공개 에셋 범위](../../THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋)
+
 **2026-12-07 · 온라인 전직·교차 감사 후속 보강.** Codex 교차 감사 변경분 점검에서 발견한 3건(상한 도달 시 `ActiveLoopingAudio` 에셋 리스 퇴출 보호 누락 및 회귀 테스트 추가, `UProject_JGameplayCue_BudgetedImpact`·`AProject_JGameplayCue_PersistentAura` Niagara 풀 재사용 시 `User.OpacityScale` 양방향 초기화)과 `Infra/scripts/test-local-native-backend.ps1`의 기본 Windows PowerShell 5.1/7 겸용 호환성(`Start-Process` ExitCode·HTTP·환경변수 헬퍼)을 수정했다. 수정 후 Direct UBT `Project_JEditor Win64 Development`(0오류/0경고), 로컬 PostgreSQL 16.16 + Nakama + UE 전용 서버 2대 `-VerifyDungeonAdvancement` 통합 검증(`ExitCode=0`), RHI 자동화 23/23 통과(`ExitCode=0`)를 확인했다. 운영 호스팅 연결·Cook/Shipping·대규모 부하는 별도 검증 범위다. [전투 연출·서버 판정](../Combat/Architecture/CombatVFXArchitecture.md)
 
 **2026-12-06 · 온라인 다차 전직.** PostgreSQL 스키마 017부터 캐릭터의 취득 이력을 공통 온라인 스냅샷에 포함한다. 전용 서버가 전직 조건을 확인하고, PostgreSQL이 행 잠금 아래 세션 epoch·프로필 revision과 요청 영수증을 검사해 한 번만 커밋한다. Unreal은 SQLite와 같은 정의 해석·가산·교체 규칙으로 접속 후 GAS 상태를 복원한다. PostgreSQL 16.16·Nakama 3.25.0에서 기존 행 마이그레이션, 이전 세션 차단, 동시 커밋, 채널 이동 및 서비스 재시작 후 재접속을 검증했다. 실제 UE 전용 서버 두 대의 던전 왕복에서 출발지 가산 전직 두 건, 던전 교체 전직 한 건, 복귀 시 전체 이력과 교체 전직만 활성화되는 것을 확인했다. 직접 UBT 빌드와 D3D12 자동화 49/49가 종료 코드 0이었다. 자동화 실패·경고는 0건이며 UBT에는 설치 엔진 Fab 의존성 경고 1건이 있었다. 운영 배포와 패키징·대규모 부하는 별도 검증 범위다. [전직 복원](../Architecture/Extensions/Extension_Foundation_2026-09-19.md#온라인-전직) · [배포·복구](../Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#온라인-전직-배포와-복구) · 로컬 통합 로그 `Saved/Validation/OnlineAdvancement_20261206/NativeDungeon.log` · D3D12 자동화 `Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json`
@@ -470,7 +472,7 @@ MMORPG의 운영 인증·영속 저장·실제 존 이전 등 구현/보류 경�
 
 ## 1. 프로젝트 성격과 현재 범위
 
-- Unreal Engine **5.9 Preview 2** 기반의 3인칭 액션 MMORPG 지향 프로젝트다.
+- Unreal Engine **5.9.0 정식판 (CL 61469031)** 기반의 3인칭 액션 MMORPG 지향 프로젝트다.
 - 핵심은 C++ 기반 캐릭터 이동, GAS, 데이터 기반 직업/장비/전투, 네트워크 권한, 그리고 Mover·데이터 기반 로코모션 애니메이션이다.
 - 현재 기본 맵은 `Lvl_ThirdPerson`, 기본 GameMode는 `BP_Project_JGameMode`다. 이 Blueprint는 `Project_JGameMode`를 상속하고, GameState/PlayerState는 C++ 클래스다. 실제 CDO의 Pawn은 `BP_GreatSword`, Controller는 `BP_ThirdPersonPlayerController`의 override다. Third Person 샘플 에셋이 남아 있지만 최종 게임 구조를 의미하지는 않는다.
 - 대검은 첫 번째 실제 직업 수직 슬라이스다. 기존 테스트 `BP_Player`는 `BP_Player_Master`로 승격했고 `BP_GreatSword`는 그 자식이다. 공통 컴포넌트·입력·Manny source는 부모, 직업·장비·몸체 프로필은 자식이 공급한다. 테스트용 로컬 능력·속성 기본값과 의상 연결 BP 호출을 정리했다. 생산 대검·현재 테스트 NPC는 공통 `ABP_Player_Master`를 사용하며, NPC는 플레이어 BP를 상속하지 않는다. [마스터 제작 계약](../Architecture/Runtime/Player_Character_Master.md)을 따른다. 구형 `ABP_Player`는 퇴역했다.

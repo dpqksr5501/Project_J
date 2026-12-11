@@ -1,6 +1,6 @@
 # 외부 에셋과 라이선스
 
-조사 기준: **2026-11-01** · [프로젝트 소개](README.md) · [정확한 검토 경로](Docs/Reference/Asset_Review_Paths_2026-11-01.md) · [에셋 기여 안내](CONTRIBUTING.md#에셋-출처와-제출-조건)
+초기 조사 **2026-11-01** · 공개 반영 범위 갱신 **2026-12-11** · [프로젝트 소개](README.md) · [정확한 검토 경로](Docs/Reference/Asset_Review_Paths_2026-11-01.md) · [에셋 기여 안내](CONTRIBUTING.md#에셋-출처와-제출-조건)
 
 Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 문서는 원 제작자·취득 출처·이용 조건과 실제 공개 상태를 구분해 기록한다. 현재는 수익화를 목적으로 하지 않는 학습·기술 연구·포트폴리오 프로젝트이며, 일부 콘텐츠는 향후 적절한 권리를 확보한 에셋으로 교체할 계획이다.
 
@@ -41,6 +41,19 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
+### 2026-12-11 공개 브랜치와 제작 에셋
+
+프로젝트 작성자는 Spellblade와 Winger를 학습·기술 검증용으로 사용하고, 이 실험용 에셋을 포함한 빌드를 유료 배포할 계획이 없다고 안내했다. 공개 Git/LFS에 편집 가능한 파일을 두는 권리와 무료 테스트 패키지를 배포하는 권리는 원 권리자 및 취득 조건별로 확인한다. 현재 공개 브랜치에서 접근 가능한 파일도 해당 권리 상태를 따로 기록한다.
+
+| 범위 | 공개 상태와 이용 조건 |
+| --- | --- |
+| Spellblade·Winger | 전환 직전의 공개 `main`과 공개 `5.9` 양쪽에 캐릭터 에셋이 있었다. 출처·권리 상태와 패키지 배포 검토는 아래 A01·A10 세부 기록을 따른다. |
+| 기존 공개 `5.9` 사냥·필드 보스·전투 이펙트 | Stickman, Armored Stone Golem, MountainDragon과 Free Magic Niagara의 파일은 공개 `5.9`에 이미 포함돼 있다. 각 팩의 공개 소스 배포 권리 상태는 위 항목과 배포 전 점검을 따른다. |
+| 검은맥 광산의 제작 원본과 연결된 맵 | 제작용 `Content/Scene_OldMine/`, `Content/minotaur1/`, `Content/Maps/BlackveinMine/`은 별도 제작 작업본에 있다. Old Mine과 Minotaur는 Fab의 Personal/Professional 라이선스 선택으로 취득하는 팩이다. 권리 조건을 충족하는 제작 환경에서 사용한다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) |
+| 회피·Zap 제작 에셋 | 공개 브랜치에는 회피 런타임과 제작 스크립트가 있다. 외부 텍스처를 넣은 `Content/Effects/ProjectJ/Combat/Dodge/` 및 `Content/Effects/ProjectJ/Combat/Zap/` 패키지는 별도 제작 작업본에 있다. 팩별 출처는 [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md)에 적었다. |
+
+[Fab 표준 라이선스 안내](https://www.fab.com/eula?lang=en)는 프로젝트에 통합한 콘텐츠의 배포와 제작 협업자에게 공유하는 범위를 설명한다. 무료로 취득한 팩도 원본을 독립적으로 재배포하는 조건은 별도다.
+
 ### Black Desert 콘텐츠의 출처와 사용 범위
 
 원 게임은 [Black Desert](https://www.kr.playblackdesert.com/)이며 관련 게임 콘텐츠의 권리는 Pearl Abyss에 있다. Project J는 Pearl Abyss가 제작·승인·후원한 공식 프로젝트가 아니다. 원본 모델·텍스처 제작과 프로젝트에서 수행한 리깅·IK·내보내기·리타기팅·런타임 통합을 구분한다.
@@ -61,7 +74,7 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 2026-11-11 확인. 넥슨은 레지나를 「눈물의 화원」(Garden of Tears)의 레이드 보스로 소개한다. Project J의 Winger는 제공받은 레지나 모델·텍스처·모션을 바탕으로 UE5 리깅·리타기팅과 날개 애니메이션을 제작한 로컬 시험 캐릭터다. [국내 공식 업데이트](https://heroes.nexon.com/guide/update_view?no=44), [글로벌 공식 레이드 소개](https://vindictus.nexon.net/news/2784/season-3-episode-1)
 
-넥슨의 국내 게임 IP 사용 가이드는 비영리 앱 등 디지털 콘텐츠를 만들려는 경우 고객센터에 개별 문의하도록 안내한다. Nexon America의 영상·스트리밍 안내에도 게임 에셋의 별도 배포를 허용하지 않는다는 내용이 있다. Project J에서 사용하는 원본·수정본의 공개 재배포에 대한 별도 허락은 확인되지 않았다. 2026-11-11 기준 Winger 에셋 경로는 공개 원격 브랜치 `codex/spellblade-combat-kit`에서 확인했다. 같은 시점의 `main`에는 Winger 에셋 경로가 없다. [넥슨 게임 IP 사용 가이드](https://m.nexon.com/terms/743), [Nexon America 영상·스트리밍 안내](https://playersupport.nexon.com/hc/en-us/articles/206109746-Statement-on-Permissible-Uses-of-VOD-and-Streaming)
+넥슨의 국내 게임 IP 사용 가이드는 비영리 앱 등 디지털 콘텐츠를 만들려는 경우 고객센터에 개별 문의하도록 안내한다. Nexon America의 영상·스트리밍 안내에도 게임 에셋의 별도 배포를 허용하지 않는다는 내용이 있다. Project J에서 사용하는 원본·수정본의 공개 재배포에 대한 별도 허락은 확인되지 않았다. 2026-11-11에는 공개 원격 브랜치 `codex/spellblade-combat-kit`에서 Winger 경로를 확인했다. 2026-12-11에는 공개 `main`과 `5.9` 양쪽에서 같은 캐릭터 디렉터리를 확인했다. [넥슨 게임 IP 사용 가이드](https://m.nexon.com/terms/743), [Nexon America 영상·스트리밍 안내](https://playersupport.nexon.com/hc/en-us/articles/206109746-Statement-on-Permissible-Uses-of-VOD-and-Streaming)
 
 ## 3. 환경 라이브러리
 

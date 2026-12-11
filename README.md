@@ -80,6 +80,12 @@ Cloth 실험은 D3D12 1280×720 Epic, producer 200개·표시 파츠 2,000개·N
 
 Unreal Engine **5.9.0 정식판 (CL 61469031)**, Win64 C++ 도구 체인과 Windows SDK, **Git LFS**가 필요합니다. [.vsconfig](.vsconfig)와 [Project_J.uproject](Project_J.uproject)에 도구·플러그인 구성이 있습니다. 프로젝트가 우선 로드하는 [Mover](Plugins/Mover/PROJECT_J_PATCH.md)와 [NetworkPrediction](Plugins/NetworkPrediction/PROJECT_J_PATCH.md)의 소스 기반은 5.9 Preview 2 (CL 60738873)입니다. 엔진 설치본의 판본과 두 프로젝트 플러그인의 소스 기반을 함께 확인합니다.
 
+### 5.8에서 5.9로 전환
+
+공개 개발 기준은 UE 5.9.0 정식판입니다. `Project_J.uproject`의 `EngineAssociation`은 `5.9`이며, 세부 빌드는 설치 엔진의 `Engine/Build/Build.version`에서 확인합니다. UE 5.8 작업본은 별도로 보존하고 해당 버전에서 엽니다. 5.9에서 저장한 프로젝트의 5.8 역호환은 지원 범위에 포함하지 않습니다. 5.8에서 제작된 외부 콘텐츠를 가져올 때는 5.9에서 의존 플러그인, 에셋 참조와 블루프린트 컴파일을 확인합니다. [Epic 엔진 업그레이드 안내](https://dev.epicgames.com/documentation/unreal-engine/updating-projects-to-newer-versions-of-unreal-engine)
+
+정식판 Editor 빌드와 D3D12 집중 자동화 65건을 공개 통합 후보에서 확인했습니다. 정식판과 프로젝트의 Preview 2 기반 이동·복제 플러그인의 적용 범위, Windows Cook 및 운영 서버의 검증 상태는 [5.9 전환 기록](Docs/Review/Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-11-정식판-전환)을 따릅니다.
+
 ### 5.9에서 사용할 수 있는 기능
 
 | 기능 | Project J에서 사용하는 방법 |
@@ -97,7 +103,7 @@ Unreal Engine **5.9.0 정식판 (CL 61469031)**, Win64 C++ 도구 체인과 Wind
 
 캐릭터 제작 도구를 처음 켜면 엔진의 Python 환경이 추가 패키지를 설치합니다. 이 Win64 설치본에서 CUDA용 PyTorch 패키지 하나의 다운로드 크기는 약 2.51 GB입니다. Fab과 Semantic Search는 호환 플러그인이 설치된 에디터에서 사용할 수 있습니다. Semantic Search의 검색 제공자 설정은 에디터 사용자별로 구성합니다. 이 저장소의 소스와 에셋 버전 관리는 Git과 Git LFS를 사용합니다.
 
-5.9 Preview 2에서 기본 에디터와 선택형 플러그인을 켠 에디터의 도구 검사를 모두 실행했습니다. 무기 외형 수명, 스킬 입력, 로코모션, 애니메이션 예산 및 Kimodo 입력 검증을 포함한 집중 자동화 22개가 통과했습니다.
+이전 5.9 Preview 2 제작 도구 검사에서는 기본 에디터와 선택형 플러그인 구성으로 무기 외형 수명, 스킬 입력, 로코모션, 애니메이션 예산과 Kimodo 입력을 포함한 집중 자동화 22개가 통과했습니다.
 
 플레이어 UAF는 별도의 Win64 Development 패키지에서 이동·정지·착지와 실제 스펠블레이드 Light01을 확인했습니다. 50·200명 밀집·분산의 한 비교에서 이동 Blend Stack 호출당 평균 CPU는 9.7~17.1% 줄었고 전체 병렬 비용은 배치에 따라 달랐습니다. 전용 서버의 스펠블레이드 실타격과 대검의 라이브 소켓 수명도 확인했습니다. [측정 조건과 남은 검증](Docs/Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)
 
@@ -119,7 +125,7 @@ $projectFile = (Resolve-Path './Project_J.uproject').Path
 
 Spellblade 캐릭터·의상·연관 무기의 원 게임은 **Black Desert**, 원 권리자는 **Pearl Abyss**, 추출·업로드 출처는 **P3DM `:Dim0s`**입니다. [원 게임](https://www.kr.playblackdesert.com/) · [취득 출처](https://p3dm.ru/files/characters/human/19623-dark-knight.html). Project J는 Pearl Abyss의 공식·승인·후원 프로젝트가 아니며, 원본 아트와 프로젝트의 리깅·통합 작업을 구분합니다. **이 캐릭터의 공개 Git/LFS 재배포 허락은 미확인입니다.**
 
-일부 외부 콘텐츠는 학습·기술 검증용 임시 리소스입니다. 향후 공모전 출품·게임 배포·상업적 활용을 추진할 때는 해당 용도의 권리를 검토하고, 필요한 콘텐츠를 자체 제작하거나 적절한 이용권을 확보한 에셋으로 교체할 계획입니다. 출처 표기·비상업적 목적·교체 계획이 현재 재배포 권한을 대신하지는 않습니다. [출처·권리 현황](THIRD_PARTY_ASSETS.md) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement).
+저장소는 학습·기술 검증용 개발 스냅샷입니다. 프로젝트 작성자는 실험용 외부 캐릭터를 포함한 빌드를 유료 배포할 계획이 없다고 안내합니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. 검은맥 광산 제작 에셋과 외부 소스 기반 회피 VFX는 별도 제작 작업본에서 관리합니다. [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement)
 
 ## 문서와 기여
 
