@@ -84,6 +84,9 @@ void UProject_JPlayerAnimInstance::BuildProjectAirFrame(FProject_JAnimThreadSafe
 
 void UProject_JPlayerAnimInstance::BeginProjectAir(bool bLoop)
 {
+#if WITH_EDITOR
+ bGroundSelectionDeferred = false;
+#endif
  const auto& Frame=GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData();
  const bool bSameEpisode=Frame.Air.bIsInAir && ActiveAirEpisode==Frame.PlayerLocomotionAir.Episode && AirSelectedAsset;
  const bool bKeepPlayback=bSameEpisode && (!bLoop || bAirLoop);
