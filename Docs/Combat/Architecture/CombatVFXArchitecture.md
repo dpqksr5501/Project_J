@@ -37,7 +37,7 @@ Melee transition queries, input buffering, and HUD readiness share the same node
 
 ### Regression coverage
 
-The final D3D12 run passed all 49 tests. `ColdAuraStartSound` uses the actual asset loader with a test audio service to check delayed starts and duplicate suppression. `PresentationRecovery` exercises pending and active loop lease retention (visual and audio) and removal after a failed load. `ComboBlendOutWindows`, `ComboInputSubscription`, and `NodeCooldownUIAndImpactCue` cover related input and cooldown behavior. Listening across multiple PIE clients and measuring presentation cost at crowd scale require separate runs. [D3D12 report](../../../Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json)
+The final D3D12 run passed all 49 tests. `ColdAuraStartSound` uses the actual asset loader with a test audio service to check delayed starts and duplicate suppression. `PresentationRecovery` exercises pending and active loop lease retention (visual and audio) and removal after a failed load. `ComboBlendOutWindows`, `ComboInputSubscription`, and `NodeCooldownUIAndImpactCue` cover related input and cooldown behavior. Listening across multiple PIE clients and measuring presentation cost at crowd scale require separate runs. D3D12 report `Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json`
 
 ## Authoring
 
