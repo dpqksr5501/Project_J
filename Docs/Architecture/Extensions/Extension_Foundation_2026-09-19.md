@@ -64,7 +64,7 @@ flowchart TD
 
 #### 온라인 전직 검증
 
-로컬 PostgreSQL 16.16·Nakama 3.25.0에서 기존 행의 017 마이그레이션, 동시 커밋, 요청 재전송, 이전 epoch 차단, 채널 변경과 DB 재시작 후 재접속이 통과했다. `-VerifyDungeonAdvancement`로 두 Unreal 전용 서버와 실제 클라이언트를 실행해 출발지 가산 전직 두 건, 던전 내 교체, 복귀 시 취득 3건과 활성 1건을 확인했다. D3D12의 `ProjectJ.MMO.Persistence.OnlineAdvancementProjection`은 이전 응답에 의한 되돌림 방지, 가방 revision과 독립적인 전직 반영, 교체 전직의 GAS 효과 회수를 검증했다. 운영 배포와 패키지·대규모 부하는 이 결과의 검증 범위 밖이다. [로컬 통합 실행기](../../../Infra/scripts/test-local-native-backend.ps1) · [PostgreSQL 실행 결과](../../../Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log) · [던전 왕복 로그](../../../Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log) · [D3D12 자동화](../../../Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json)
+로컬 PostgreSQL 16.16·Nakama 3.25.0에서 기존 행의 017 마이그레이션, 동시 커밋, 요청 재전송, 이전 epoch 차단, 채널 변경과 DB 재시작 후 재접속이 통과했다. `-VerifyDungeonAdvancement`로 두 Unreal 전용 서버와 실제 클라이언트를 실행해 출발지 가산 전직 두 건, 던전 내 교체, 복귀 시 취득 3건과 활성 1건을 확인했다. D3D12의 `ProjectJ.MMO.Persistence.OnlineAdvancementProjection`은 이전 응답에 의한 되돌림 방지, 가방 revision과 독립적인 전직 반영, 교체 전직의 GAS 효과 회수를 검증했다. 운영 배포와 패키지·대규모 부하는 이 결과의 검증 범위 밖이다. [로컬 통합 실행기](../../../Infra/scripts/test-local-native-backend.ps1) · PostgreSQL 실행 결과 `Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log` · 던전 왕복 로그 `Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log` · D3D12 자동화 `Saved/Validation/OnlineAdvancement_20261206/RHI-final/index.json`
 
 ### 공유 능력 수명
 

@@ -16,7 +16,7 @@ B01 산악룡의 출현 예약은 같은 월드와 채널이 공유하는 `Saved
 2. 로그인 목적지가 되는 채널과 던전 서버를 같은 코드 및 전직 레지스트리로 맞춘 뒤 전직 지급을 연다. 전직 취득을 시작한 뒤 이전 서버가 섞이면 해당 서버에서 동일 이력에 따른 GAS 부여를 보장할 수 없다. 실시간 프로토콜 19는 클라이언트 복제 호환성을 검사한다. 백엔드 스키마와 서버 콘텐츠 호환성은 배포에서 확인한다.
 3. 전직 응답이 유실되거나 목적지 투영이 실패하면 새 세션이 읽는 `profile_revision` 및 전직 ID 순서로 확정 여부를 확인한다. 롤백이 필요하면 이미 커밋된 이력과 영수증을 보존하고, 해당 이력을 같은 정책으로 해석하는 서버·정의 버전을 사용한다.
 
-격리된 PostgreSQL·Nakama에서 스키마 업그레이드, 재시작, 동시 요청, 세션·채널 교체를 확인했다. 두 UE 전용 서버의 던전 왕복에서는 가산 2건과 교체 1건이 실제 DB에 기록되었고 복귀 시 교체 전직만 활성화됐다. [백엔드 통합 로그](../../../Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log) · [UE 던전 투영 로그](../../../Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log)
+격리된 PostgreSQL·Nakama에서 스키마 업그레이드, 재시작, 동시 요청, 세션·채널 교체를 확인했다. 두 UE 전용 서버의 던전 왕복에서는 가산 2건과 교체 1건이 실제 DB에 기록되었고 복귀 시 교체 전직만 활성화됐다. 백엔드 통합 로그 `Saved/Validation/OnlineAdvancement_20261206/NativeBackend-final.log` · UE 던전 투영 로그 `Saved/Validation/OnlineAdvancement_20261206/DungeonProjection.log`
 
 ---
 
