@@ -8,7 +8,6 @@ class UProject_JCharacterAnimationBudgetSubsystem;
 class UProject_JAnimationUpdateCoordinatorComponent;
 class UAnimInstance;
 class UAnimMontage;
-struct FProjectJCrowdPoseSample;
 
 /** Temporary demands compose on the mesh, independently of their callers' lifetimes. */
 enum class EProject_JAnimationUpdateRequirement : uint8
@@ -42,8 +41,6 @@ public:
 	virtual void RefreshBoneTransforms(FActorComponentTickFunction* TickFunction = nullptr) override;
 	bool RequestedRemoteInterpolationThisFrame() const { return InterpolationFrame == GFrameCounter; }
 	bool HasRemoteQualityGrant();
-	/** Available only inside the owning primary RefreshBoneTransforms dispatch. */
-	TSharedPtr<FProjectJCrowdPoseSample> GetCrowdPoseForEvaluation() const { check(IsInGameThread()); return DispatchPose; }
 	bool HeldRemoteVisualPoseThisFrame() const { return RemoteHoldFrame == GFrameCounter; }
 	bool AdvancedMontageOnlyThisFrame() const { return RemoteClockFrame == GFrameCounter; }
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -122,7 +119,6 @@ private:
 	// The world policy publishes a per-frame grant. A skipped policy pass
 	// cannot leave an actor eligible after possession or a camera cut.
 	bool bRemoteVisualQuality = false;
-	TSharedPtr<FProjectJCrowdPoseSample> DispatchPose;
 	uint64 RemoteEvaluationGrant = MAX_uint64;
 	uint64 LastRemoteEvaluation = MAX_uint64;
 	uint64 InterpolationFrame = MAX_uint64;

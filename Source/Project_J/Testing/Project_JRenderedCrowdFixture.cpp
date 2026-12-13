@@ -1067,13 +1067,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		++OutfitReports;
 	}
 	const auto GPU = Outfits ? Outfits->GetMetrics() : FProjectJGPUOutfitMetrics{};
-	const auto* Bank = UProject_JPlayerGPUOutfitSubsystem::CrowdPoseMode() ? World->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>() : nullptr;
-	const auto SharedPose = Bank ? Bank->GetCrowdPoseStats() : FProjectJCrowdPoseStats{};
-	Rows+=FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.9f,%d,%d,%d,%.6f\n"),RemoteVisualRequests,EarlyVisualRequests,
+	Rows+=FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.9f,%d,%d,%d,%.6f\n"),RemoteVisualRequests,EarlyVisualRequests,
 		AirborneMontages,RemoteInterpolationRequests,RemotePoseHolds,GPUOutfitParts,Outfits ? Outfits->GetClipInstanceCount() : 0,RemoteClockTicks,
 		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
-		SharedPose.Candidates, SharedPose.Sampled, SharedPose.Reused, SharedPose.Full, SharedPose.Hits, SharedPose.Diverged,
-		SharedPose.Compared, SharedPose.MaxAnchorMM, SharedPose.MaxBoneMM, SharedPose.MaxAngleCD,
 		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
 	if (bNPCMetrics)
 	{

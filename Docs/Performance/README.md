@@ -1,12 +1,12 @@
 # 성능 설계·수집·결과
 
-**2026-12-13 · [최적화 통합 점검](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)**에서 채택·제거한 변경과 검증 한계를 먼저 확인한다. [동시 공격 대조](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)에서 서버 판정 구간의 본 평가와 에디터 게임 월드의 병렬 갱신을 유지했다. [후속 검증](Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L282)은 원격 이동 공백과 대검 1타의 실제 접점을 구분한다. 설치본 정원은 127명이다. 2연결·200캐릭터 결과로 200명 실접속을 판정할 수 없다.
+**2026-12-13 · [최적화 통합 점검](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)**과 [공격 슬롯 공유 제거 후 재검증](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#13-공격-슬롯-공유-제거)에서 현재 설정과 한계를 확인한다. [동시 공격 대조](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)에서 서버 판정 구간의 본 평가와 에디터 게임 월드의 병렬 갱신을 유지했다. [후속 검증](Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L282)은 원격 이동 공백과 대검 1타의 실제 접점을 구분한다. 설치본 정원은 127명이다. 2연결·200캐릭터 결과로 200명 실접속을 판정할 수 없다.
 
 2026-12-13 · [MMO 최적화 기술 검토와 실험 우선순위](Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md)에서 UE 5.9 공식 자료·설치 소스, 논문, 공개 구현과 게임사 사례를 비교했다. 5회 실행의 캡처 전후 차이와 서버·클라이언트 실험의 선택 기준을 담았다.
 
 2026-12-13 · [MMO 재설계 감사 대조 결과와 실행 계획](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md)에서 [감사 원문](Planning/ProjectJ_MMO_Redesign_Audit_2026-12-13.md)의 30개 과제를 현행 코드와 대조했다. 2소켓·200캐릭터 재측정, 판정용 포즈와 표시용 포즈의 구분, 단계별 검증 기준을 담았다.
 
-2026-12-13 · [공격 UAF 슬롯 공유와 GPU 장비 대조](Reports/ProjectJ_Crowd_Attack_Pose_2026-12-13.md)에 원본 클립 교체를 제외한 근거, 워커 간 포즈 공유 조건, 장비 캐시 조정과 200캐릭터 검증 결과를 정리했다.
+2026-12-13 · [철회한 공격 UAF 슬롯 공유와 GPU 장비 대조](Reports/ProjectJ_Crowd_Attack_Pose_2026-12-13.md)에 원본 클립 교체를 제외한 근거, 워커 간 포즈 공유 조건, 장비 캐시 조정과 200캐릭터 검증 결과를 정리했다.
 
 2026-12-13 · [GPU P1 구현과 200캐릭터 비교](Reports/ProjectJ_GPU_P1_2026-12-13.md)에 직접 재생 전용 경로, 장비와 몸체의 구분, 공간별 효과 일괄 처리, 회귀 시험과 기본 모드를 유지한 근거를 정리했다.
 

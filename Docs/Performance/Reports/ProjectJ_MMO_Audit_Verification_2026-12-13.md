@@ -6,13 +6,13 @@
 
 **최초 감사의 우선순위는 원격 공격 진입과 복귀 때 게임 스레드가 기다리는 작업을 찾는 것이었다.** 새 기준 실행에서 동시 공격 프레임 중앙값은 44.44ms였고, 비교 대상 16프레임 모두 30fps 예산을 초과했다. 이동 중 평균 12.91개였던 이동 애니메이션 평가 완료가 공격 중 136.38개로 늘었다. 원격 199명에게 서버 판정용 최신 본이 필요하다는 해석은 현재 관찰 결과와 맞지 않는다.
 
-**현행 판정은 [최적화 통합 점검](ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)을 우선한다.** 최초 감사와 [초기 구현](../Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L193), [장비 비교](#L175), [롤백](#L212), [서버·클라이언트 대조](#L323)는 각각 당시 코드와 측정 조건을 기록했다. 감사 원문의 지시와 제안은 구현 완료 목록이 아니다.
+**현행 판정은 [공격 슬롯 공유 제거](#13-공격-슬롯-공유-제거)와 [최적화 통합 점검](ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)을 우선한다.** 최초 감사와 [초기 구현](../Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L193), [장비 비교](#L175), [롤백](#L212), [서버·클라이언트 대조](#L323)는 각각 당시 코드와 측정 조건을 기록했다. 감사 원문의 지시와 제안은 구현 완료 목록이 아니다.
 
 **추가 조사** · [기술 선택 근거와 재집계](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md)를 반영해 4절 실행 순서를 조정했다. 캡처 요청 전에도 두 기본군은 각각 16행 중 13행, 15행 중 15행이 33.33ms를 초과했다. 종료 부근의 지연에는 캡처 영향이 섞일 수 있다. [서버 재검토](#6-서버와-연결별-비용-재검토)에서는 2연결·200캐릭터와 채널 적용 정원 127명의 차이, 송신량과 부하 단계가 달라진 시점을 확인했다. [단일 전장 설계](../Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md)에서 접속 슬롯 확대안, 서버 공격 구간 재집계, 전송 예산과 실제 교전 합격선을 보완했다.
 
 ## 1. 재현 조건과 판정
 
-**신규 실행 `MMOAuditBase01`** · 같은 PC의 NullRHI 전용 서버 1개와 클라이언트 2개. 서버에 사람 소유 아바타 2개와 AI 소유 아바타 198개가 있다. 화면 관찰자는 자율 프록시 1개와 시뮬레이션 프록시 199개를 봤다. Ryzen 7 9800X3D, RX 9070 XT, Adrenalin 26.11.2, D3D12 오프스크린 1280×720, 무음, 효과 품질 1, 관찰 클라이언트 FPS 제한·수직동기 꺼짐. [실행기](../../../Scripts/Validation/Measure-Network.ps1#L347)의 전원 표시 옵션으로 연결별 일반 군중 상한을 0으로 지정했다. 기본 AOI 정책과 독립 200접속의 성능은 별도 검증 대상이다.
+**신규 실행 `MMOAuditBase01`** · 같은 PC의 NullRHI 전용 서버 1개와 클라이언트 2개. 서버에 사람 소유 아바타 2개와 AI 소유 아바타 198개가 있다. 화면 관찰자는 자율 프록시 1개와 시뮬레이션 프록시 199개를 봤다. Ryzen 7 9800X3D, RX 9070 XT, Adrenalin 26.11.2, D3D12 오프스크린 1280×720, 무음, 효과 품질 1, 관찰 클라이언트 FPS 제한·수직동기 꺼짐. [실행기](../../../Scripts/Validation/Measure-Network.ps1#L343)의 전원 표시 옵션으로 연결별 일반 군중 상한을 0으로 지정했다. 기본 AOI 정책과 독립 200접속의 성능은 별도 검증 대상이다.
 
 | 클라이언트 구간 | 채택 표본 | 프레임 중앙값 / p95 (ms) | GT / GPU 중앙값 (ms) | 이동 평가 완료 / 궤적 호출 평균 | 33.33ms 초과 |
 |---|---:|---:|---:|---:|---:|
@@ -40,24 +40,24 @@
 | SharedSlotOnly09 | 2 / 0 | 17 | 39.15 / 76.25 | 16 | 17.16 / 7.41 | 0 | `a2d7fd1cff77` |
 | SharedSlotHybrid07 | 2 / 3 | 15 | 47.54 / 72.30 | 15 | 16.57 / 6.66 | 0 | `c12a74d8356d` |
 
-기본군 간 중앙값 차이 3.81ms가 이전 슬롯 공유 비교의 차이 1.47ms보다 크다. 기본군 GPU 중앙값도 6.21→11.92ms로 달랐다. 실행 간 변동의 원인과 분포를 정하기엔 표본이 적다. **슬롯 공유와 GPU 장비 모두 기본값 0 유지**를 권고한다.
+기본군 간 중앙값 차이 3.81ms가 이전 슬롯 공유 비교의 차이 1.47ms보다 크다. 기본군 GPU 중앙값도 6.21→11.92ms로 달랐다. 실행 간 변동의 원인과 분포를 정하기엔 표본이 적다. 당시 두 실험은 모두 기본값 0을 유지했다. 이후 공격 슬롯 공유는 제거했다.
 
 ## 2. 한 공격에서 누가 최신 본을 읽는가
 
 1. **입력과 권위** · [시험 입력](../../../Source/Project_J/Testing/Project_JNetworkLoadFixture.Rendered.inl#L275)이 지상 LMB를 누르고 놓는다. [근접 능력](../../../Source/Project_JCharacter/Private/Combat/Project_JGameplayAbility_Melee.cpp#L606)이 노드별 대상 집합을 초기화하고 예측 키와 공격 정의를 등록한다. 다섯 실행 각각 서버의 서로 다른 200개 아바타가 `State.Attacking` 1→0을 한 번씩 남겼다. 이 기록으로 타격·피해·사망·보상 각 200건을 입증할 수 없다.
 2. **전용 서버** · [플레이어의 기본 정책](../../../Source/Project_JCharacter/Private/Project_JPlayerCharacter.cpp#L307)은 보이지 않을 때 몽타주를 진행한다. [전투 검증기](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L360)는 유효한 사전 계산 궤적과 대응 메시를 확인하고 해당 공격의 소켓 접촉 노티파이가 없을 때만 시간 전용 요청을 허용한다. [샘플 수집](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L1411)은 이 경우 TickPose 뒤에 시각·물리 루트 기준을 기록한다. 나머지는 본 확정 뒤 실제 소켓 위치와 본 버전을 읽는다. 이번 200명 서버의 분기별 인원은 미계측이다.
 3. **소유 클라이언트** · [근접 노티파이](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNotifyState_MeleeHit.cpp#L21)는 권위 또는 자율 프록시에서만 접촉을 만든다. 사전 계산과 실시간 소켓의 경로가 다르다. 비전용 환경에서의 보호와 예측·과거 위치 검증은 유지해야 한다. 능력 종료 시 보호와 샘플 등록을 해제하고 메시 자체의 몽타주 요청은 블렌드 종료까지 독립적으로 남는다.
-4. **원격 프록시** · [몽타주 시작](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L212)이 일반 애니메이션 예산에서 이탈시킨다. [메시 자체 요청](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L493)은 보이는 부위를 구동하는 숨은 리더에 표시용 포즈를 요구한다. [월드 예산](../../../Source/Project_JCharacter/Private/System/Project_JCharacterAnimationBudgetSubsystem.cpp#L301)은 뷰·표적·파티·근접 12m 등을 보호하고, 적격 수가 문턱을 넘으면 다음 프레임에 허용한다. [실제 갱신](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L248)은 현재 프레임의 긴급 요청·루트 모션·동기화·노티파이·LOD·직전 평가를 다시 검사한다.
+4. **원격 프록시** · [몽타주 시작](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L212)이 일반 애니메이션 예산에서 이탈시킨다. [메시 자체 요청](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L481)은 보이는 부위를 구동하는 숨은 리더에 표시용 포즈를 요구한다. [월드 예산](../../../Source/Project_JCharacter/Private/System/Project_JCharacterAnimationBudgetSubsystem.cpp#L301)은 뷰·표적·파티·근접 12m 등을 보호하고, 적격 수가 문턱을 넘으면 다음 프레임에 허용한다. [실제 갱신](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L248)은 현재 프레임의 긴급 요청·루트 모션·동기화·노티파이·LOD·직전 평가를 다시 검사한다.
 
 ### 해석이 달라지는 관측값
 
 | 관측 | 현행 코드와 대조한 결과 | 계획에 미치는 영향 |
 |---|---|---|
-| 200명 전원이 GameplayPose를 요청한다는 과거 해석 | [관찰기](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L699)의 `source_gameplay_pose_demands`는 [IsCombatCritical](../../../Source/Project_JCharacter/Public/Animation/Project_JBudgetedSkeletalMeshComponent.h#L34)이다. 표시·시간 요청도 포함한다. 다섯 실행의 83개 비교 프레임 **모두** 이 열 200, `gameplay_pose_requests` 1, `remote_visual_pose_requests` 199, `timing_only_requests` 0이었다. | [실행기의 200 검사](../../../Scripts/Validation/Measure-Network.ps1#L1145)는 보호 상태 확인에만 사용한다. 역할별 요청과 실제 읽기를 별도로 검증한다. |
+| 200명 전원이 GameplayPose를 요청한다는 과거 해석 | [관찰기](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L699)의 `source_gameplay_pose_demands`는 [IsCombatCritical](../../../Source/Project_JCharacter/Public/Animation/Project_JBudgetedSkeletalMeshComponent.h#L33)이다. 표시·시간 요청도 포함한다. 다섯 실행의 83개 비교 프레임 **모두** 이 열 200, `gameplay_pose_requests` 1, `remote_visual_pose_requests` 199, `timing_only_requests` 0이었다. | [실행기의 200 검사](../../../Scripts/Validation/Measure-Network.ps1#L1140)는 보호 상태 확인에만 사용한다. 역할별 요청과 실제 읽기를 별도로 검증한다. |
 | 한 프레임 유지와 시계만 진행 | 새 실행 16프레임 × 200명에서 [평가 완료](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.Logic.cpp#L111) 2,182회, 포즈 유지 1,018회였다. 유지 중 시계만 진행 563회, 나머지 455회는 [그래프 갱신을 유지](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L342)했다. [궤적 호출](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp#L606)은 2,637회였다. | 83개 각 프레임에서 평가 완료 + 유지 = 200, 궤적 호출 + 시계만 진행 = 200이었다. 첫 동시 3프레임은 유지가 합계 149회여도 시계 전용 0, 궤적 600회였다. 궤적 GT 비용은 새 실행 평균 1.33ms다. 455회 전부를 제거 가능량으로 잡지 않는다. |
 | 보간 요청과 실제 평가 차이 | [효과 품질 1](../../../Config/DefaultScalability.ini#L155)은 인구 32·유지 모드 2다. 이번 83프레임에서 보간 요청은 0이다. 설치 엔진 `SkeletalMeshComponent.cpp` 2904~2922행은 본·곡선 캐시 불일치 시 평가할 수 있다. | [과거 54.9 대 9.8](ProjectJ_Combat_Dispatch_and_Region_Pressure_2026-12-13.md)의 원인별 비율은 미확정이다. 모드 0에서 캐시 무효화와 강제 평가를 따로 재현해야 한다. |
-| GPU 장비 모드 3의 비교 조건 | [모드 3](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L924)은 [품질 허용](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L221)과 [리더 틱 그룹 선택](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L522)에도 관여한다. Hybrid07의 이른 틱 그룹 표시 요청은 누적 2,117회, 다른 네 실행은 0이었다. | 장비 표시 비용만 비교하려면 같은 틱 그룹·품질 정책을 쓰는 CPU 대조군이 필요하다. 이 값은 설정된 그룹 기준이며 실제 워커 시작 시각은 추적이 필요하다. |
-| GPU 몸체와 슬롯 공유 | 리더 200개 모두 318본·`ABP_Player_Master_C`·`ABP_Spellblade_Body_C` 후처리를 쓴다. [몸체 진행 조건](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L646)은 후처리 인스턴스가 있으면 거부한다. Hybrid07 장비 클립 누적 651회, 몸체 진행 0회였다. Shadow10의 별도 슬롯 비교 651회는 불일치 0, Only09는 디코드 생략 619회였다. | [슬롯 비교](../../../Source/Project_JCharacter/Private/Animation/Project_JCrowdAttackPose.cpp#L291)의 일치 범위는 후처리 전이다. 기존 원본 클립의 기준점 최대 오차 937mm는 이전 실험 기록이다. 몸체 교체 근거로 쓰지 않는다. |
+| GPU 장비 모드 3의 비교 조건 | [모드 3](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L924)은 [품질 허용](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L221)과 [리더 틱 그룹 선택](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L510)에도 관여한다. Hybrid07의 이른 틱 그룹 표시 요청은 누적 2,117회, 다른 네 실행은 0이었다. | 장비 표시 비용만 비교하려면 같은 틱 그룹·품질 정책을 쓰는 CPU 대조군이 필요하다. 이 값은 설정된 그룹 기준이며 실제 워커 시작 시각은 추적이 필요하다. |
+| GPU 몸체와 슬롯 공유 | 리더 200개 모두 318본·`ABP_Player_Master_C`·`ABP_Spellblade_Body_C` 후처리를 쓴다. [몸체 진행 조건](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L646)은 후처리 인스턴스가 있으면 거부한다. Hybrid07 장비 클립 누적 651회, 몸체 진행 0회였다. Shadow10의 별도 슬롯 비교 651회는 불일치 0, Only09는 디코드 생략 619회였다. | [슬롯 비교](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Source/Project_JCharacter/Private/Animation/Project_JCrowdAttackPose.cpp#L291)의 일치 범위는 후처리 전이다. 기존 원본 클립의 기준점 최대 오차 937mm는 이전 실험 기록이다. 몸체 교체 근거로 쓰지 않는다. |
 | 천과 바운드 | [관찰기](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L898)에서 천 인스턴스 200, 컴포넌트 틱 활성·시뮬레이션 허용·비정지 조건을 모두 만족한 부위 1, 원격 대체 의상 199였다. 모듈 2,000개가 리더·부착 부모·고정 바운드 플래그를 쓰지 않았다. | 인스턴스 개수와 실제 Chaos 작업 횟수를 구분한다. [표시 조정기](../../../Source/Project_JCharacter/Private/Components/Project_JAnimationUpdateCoordinatorComponent.cpp#L182)는 리더 추종 메시와 독립 천을 제외한다. 해당 조정기 한 곳을 바꿔도 모든 부위에 적용되지 않는다. |
 
 ## 3. 30개 과제별 판정
@@ -67,8 +67,8 @@
 | ID | 현행 구현과 근거 | 다음 판정에 필요한 증거 |
 |---|---|---|
 | A1 · P1 | **중복 조회 수정**. [공통 조준 계산](../../../Source/Project_JCharacter/Private/Animation/Project_JCharacterAnimInstance.cpp#L273)과 [플레이어 갱신](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp#L547)이 같은 입력을 쓰고, 공중 전환도 같은 생애 상태에서 구한다. | [2차 클라이언트 구현과 GPU 장비 비교](ProjectJ_MMO_Audit_Verification_2026-12-13.md#L175) 참조. 설정 변경·재빙의·재실행 직후 출력 동등성과 독립 절감 시간은 추가 측정한다. |
-| A2 · P1 | **목표 미달**. GT 애니메이션 17.15ms. [프록시](../../../Source/Project_JCharacter/Private/Animation/Project_JCharacterAnimInstanceProxy.cpp#L81)는 게시·소비 버전을 분리한다. 슬롯 디코드 생략 후에도 개별 갱신·후처리가 남는다. | 실제 첫 대기자와 선행 작업을 연결한다. Update·Evaluate·Post·본 확정별 실행과 대기를 분리한다. |
-| A3 · P1 | **역할 분리 확인**. 몽타주 자체와 전투 검증기 요청은 독립적이다. [요청 해제](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L627)와 전용 서버·숨은 리더 시험이 있다. | 대상별 요청자·소켓 읽기·공격 창·종료 순서를 연결한다. 중단·배속·구간 이동에서도 필수 노티파이 차이 0건이 기준이다. |
+| A2 · P1 | **목표 미달**. GT 애니메이션 17.15ms. [프록시](../../../Source/Project_JCharacter/Private/Animation/Project_JCharacterAnimInstanceProxy.cpp#L80)는 게시·소비 버전을 분리한다. 슬롯 디코드 생략 후에도 개별 갱신·후처리가 남는다. | 실제 첫 대기자와 선행 작업을 연결한다. Update·Evaluate·Post·본 확정별 실행과 대기를 분리한다. |
+| A3 · P1 | **역할 분리 확인**. 몽타주 자체와 전투 검증기 요청은 독립적이다. [요청 해제](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L615)와 전용 서버·숨은 리더 시험이 있다. | 대상별 요청자·소켓 읽기·공격 창·종료 순서를 연결한다. 중단·배속·구간 이동에서도 필수 노티파이 차이 0건이 기준이다. |
 | A4 · P1 | **부분**. [궤적 준비](../../../Source/Project_JCharacter/Private/Animation/Project_JPreparedAnimTrajectory.cpp#L87)는 GT 블루프린트 갱신, 워프 몽타주 등에서 동기 경로를 보존한다. 유지 프레임에도 갱신이 남는다. | GT·워커·실제 그래프 소비를 나눈다. 이동 이력, 회전, 복귀 첫 포즈와 입력 반응을 대조한다. |
 | A5 · P1 | **부분**. [천 조정기](../../../Source/Project_JCharacter/Private/Components/Project_JAnimationUpdateCoordinatorComponent.Cloth.cpp#L286)는 완료 시점·일시정지·복귀 조건을 검사한다. 과거 로컬 대기 9~10ms는 이번 측정값이 아니다. | 로컬과 원격의 실제 작업·대기·완료를 분리하고 망토 관통, 손발 접점과 가림 오류를 확인한다. |
 | A6 · P1 | **설정 확인**. [프로토콜 22](../../../Source/Project_J/Project_J.h#L18)와 [차분 모드 2](../../../Config/DefaultEngine.ini#L353)가 맞다. [직렬화기](../../../Plugins/NetworkPrediction/Source/NetworkPrediction/Private/NetworkPredictionNetSerializers.cpp#L556)의 선언 기본값은 0이다. | 양끝의 유효 설정과 실제 인코딩 횟수, 유실·순서 역전·오너 교체 후 비트 복원 및 위치 오차를 검증한다. |
@@ -119,7 +119,7 @@
 
 | 순서와 대상 | 작업과 비교 방식 | 다음 단계로 넘어가는 조건 |
 |---|---|---|
-| **① 원인 분리** · A1~A4, A6, C1~C3, S4 | [공격 초반 표식과 선행 작업](#9-공격-시작-지연과-재생-중-수신을-분리한-재검토)을 서버와 클라이언트에서 대조한다. 슬롯·장비 0/0에서 공격 진입 전 서버 부하 단계·직전 이력을 맞춰 기준군을 반복한다. [캡처 전 첫 동시 3행·중간·종료 직후](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md#L29)를 나눠 본다. 별도 [RenderedClientTrace](../../../Scripts/Validation/Measure-Network.ps1#L326)에서 GT 직렬 실행·첫 대기자·마지막 선행 작업을 확인한다. 화면 요청만 끈 대조군을 마련하고 실제 월드·메시 델타와 거부 사유를 연결한다. | 요청→갱신→평가→완료→소비를 역할별로 설명한다. 단일 CanonicalMelee의 공격 정의·예측 키·노드 방문·공격 창·대상·시각은 따로 확인한다. 캡처와 종료의 영향이 분리되지 않으면 복귀 비용의 원인 판정을 보류한다. |
+| **① 원인 분리** · A1~A4, A6, C1~C3, S4 | [공격 초반 표식과 선행 작업](#9-공격-시작-지연과-재생-중-수신을-분리한-재검토)을 서버와 클라이언트에서 대조한다. 공격 슬롯 공유 없이 장비 모드 0에서 공격 진입 전 서버 부하 단계·직전 이력을 맞춰 기준군을 반복한다. [캡처 전 첫 동시 3행·중간·종료 직후](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md#L29)를 나눠 본다. 별도 [RenderedClientTrace](../../../Scripts/Validation/Measure-Network.ps1#L322)에서 GT 직렬 실행·첫 대기자·마지막 선행 작업을 확인한다. 화면 요청만 끈 대조군을 마련하고 실제 월드·메시 델타와 거부 사유를 연결한다. | 요청→갱신→평가→완료→소비를 역할별로 설명한다. 단일 CanonicalMelee의 공격 정의·예측 키·노드 방문·공격 창·대상·시각은 따로 확인한다. 캡처와 종료의 영향이 분리되지 않으면 복귀 비용의 원인 판정을 보류한다. |
 | **② 병목별 비교** · A1~A4, C1~C3 | 이미 공유하는 Mover 입력은 유지한다. 같은 수신 건수에서 그래프 갱신이 크면 [유지 모드 1·2](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md#L48)와 궤적 이력 소비를 비교한다. 대기가 크면 원인이 된 선행 작업부터 본다. 타격 구간의 병목을 확인할 때만 광역 선택·접촉 처리를 검토한다. | 판정·예측·노티파이·상태·쿨다운·취소 결과 차이 0건. 첫 복귀 프레임의 발·손·회전과 궤적 연속성 유지. 실패하면 해당 최적화를 제외한다. |
 | **③ 몸체·장비·천** · A5, G1, G2 선행 | [로컬 천 대기, 부위별 바운드와 렌더 제출](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md#L66)을 분리한다. 슬롯 복호화가 지연을 결정할 때만 1/0 출력 대조 후 2/0을 비교한다. GPU 몸체는 후처리 등 진행 조건을 만족하는 외형과 모드 3의 틱 그룹·품질이 같은 CPU 대조군이 있어야 재개한다. | 실제 몸체 진행과 CPU 평가 감소, 자원 회수, 실루엣·장비 접점·이전 변환, 후처리와 루트 모션 보존을 함께 검증한다. 기본값은 0/0으로 유지한다. |
 | **④ 표시·복제·월드** · V1~V4, A6, S4, W1~W2 | [일반 AOI와 전원 표시](../Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md#L85)를 분리한다. [실제 협상률·패킷 한도와 보호 대상 수](#6-서버와-연결별-비용-재검토)를 먼저 확인한다. [전원 공개 상태와 경고 예산](../Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L87)을 같은 길드·집중 공격·동시 취소로 시험한다. 효과·오디오·지연·손실·순서 역전을 한 변수씩 적용하고, 마지막에 MainWorld 왕복과 공격을 결합한다. | 필수 경고 누락과 타인 전용 정보 노출 0건. 실제 수신 공백, 청취, 교전 오차, 진입 지연, GC와 메모리 회복을 반복 확인한다. |
@@ -131,7 +131,7 @@
 ## 5. 실행 증거와 한계
 
 - 신규 실행은 [네트워크 실행기](../../../Scripts/Validation/Measure-Network.ps1)와 [집계기](../../../Scripts/Validation/Summarize-MoverCrowd.py)를 사용했다. 로컬 `Saved/Validation/GroupD_20260910/MMOAuditBase01`의 manifest·verification·프로세스 종료 기록과 `Client1/Rendered`의 frames·pose_routes·remote-receipts·phase5.png를 확인했다. 3개 프로세스 모두 정상 종료했고 총 2,609프레임을 기록했다. 기존 실행은 같은 상위 폴더에 있다.
-- 이번 실행에서 리더·마스터·후처리는 pose_routes로 확인했다. `AM_Greatsword_LMB1`과 `Sword_Atk_2Times_A_Seq1`은 [구성](../../../Config/DefaultGame.ini#L127)과 동일 지문의 SharedSlotOnly09 로그에서 확인했다. 신규 기본군은 슬롯 계측이 꺼져 개별 클립 이름을 다시 기록하지 않았다. 비교 에셋 5개는 캐릭터 BP·마스터 ABP·여성 런타임 ABP·장착 DA·표현 DA다.
+- 이번 실행에서 리더·마스터·후처리는 pose_routes로 확인했다. `AM_Greatsword_LMB1`과 `Sword_Atk_2Times_A_Seq1`은 [당시 구성](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Config/DefaultGame.ini#L127)과 동일 지문의 SharedSlotOnly09 로그에서 확인했다. 신규 기본군은 슬롯 계측이 꺼져 개별 클립 이름을 다시 기록하지 않았다. 비교 에셋 5개는 캐릭터 BP·마스터 ABP·여성 런타임 ABP·장착 DA·표현 DA다.
 - 신규 관찰 클라이언트에 보간 불일치 메시지 16회, 버퍼 지연 경고 1회, 활성 Iris 모듈 경고 1회가 있었다. NullRHI 서버에서 머티리얼 표현식 로드 경고도 확인했다. 프레임 지연이나 에셋 손상의 원인으로 확정하지 않았다.
 - 기존 에디터 바이너리로 D3D12 오프스크린·무음 자동화 **29/29 성공**. `Saved/Validation/GroupD_20260910/MMOAuditRead01/Automation/index.json`에서 지정한 전체 이름과 결과를 대조했다. 경고 동반 성공·실패·미실행 0건이다. [구조 검사](../../../Scripts/Validation/Validate-MMOArchitecture.py) 20개 영역·205개 기능, [집계기 단위 시험](../../../Scripts/Tests/test_mover_crowd_evidence.py) 15건, 분리 호스트 합성 23건과 영역 재생기 자체 시험이 통과했다.
 - 로컬 캐시의 PGlite 0.3.10으로 격리된 임시 DB에서 SQL 001~036을 적용해 [경계 검사](../../../Infra/scripts/check-region-boundary.mjs)와 [명령·재시작 검사](../../../Infra/scripts/check-mmo-commands.mjs)를 통과했다. 시험 종료 후 이번에 생성한 임시 DB와 패키지 사본만 정리했다. 실제 Nakama·네이티브 PostgreSQL 경합·다중 물리 호스트·Cook·배포는 이번 검증에서 실행하지 않았다.
@@ -139,7 +139,7 @@
 신규 측정 명령은 아래와 같다. 재실행할 때는 새 실행명과 사용하지 않는 포트를 지정한다.
 
 ```powershell
-pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBase01 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -Port 18131 -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -ConnectionBytesPerSecond 500000 -IrisPacketsPerFullSend 16 -RenderedLocalClothMax 10 -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0 -RenderedCrowdAttackPose 0
+pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBase01 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -Port 18131 -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -ConnectionBytesPerSecond 500000 -IrisPacketsPerFullSend 16 -RenderedLocalClothMax 10 -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0
 ```
 
 ## 6. 서버와 연결별 비용 재검토
@@ -166,8 +166,8 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBa
 | SharedSlotOnly09 | 866.11 | 867.24 | 756.39 | 433.53 | 479.2 | +2.526 |
 | SharedSlotHybrid07 | 867.50 | 865.26 | 765.75 | 433.32 | 480.1 | +2.465 |
 
-- **프로필 차이** · [전용 서버 설정](../../../Config/DedicatedServerEngine.ini#L11)의 드라이버 상한은 연결당 100,000 B/s다. 설치 엔진 `Engine/Source/Runtime/Engine/Private/Net/Experimental/Iris/DataStreamChannel.cpp` 48·309행의 일반 묶음 기본 한도는 3패킷이다. [시험의 전송률](../../../Scripts/Validation/Measure-Network.ps1#L254)과 [일반 묶음 상한](../../../Scripts/Validation/Measure-Network.ps1#L348)은 500,000 B/s와 16패킷으로 재정의했다. 관찰자의 점프 구간은 설정 파일 상한의 약 4.33배를 기록했다. 평상시 상한에서의 실제 수신 공백을 확인하기 전까지 설정을 유지한다.
-- **서버 상태 차이** · MMOAuditBase01은 점프 단계에 Red가 됐고 나머지는 공격 단계 도중에 진입했다. 모두 45단계에서 Yellow로 한 단계 회복했다. [전원 표시](../../../Scripts/Validation/Measure-Network.ps1#L347)에서 군중 상한 0은 그대로 유지된다. 다른 소비자가 실제로 처리한 양과 단계 전환이 프레임 차이에 미친 영향은 미확정이다. 다음 A/A 비교는 공격 시작 단계와 직전 부하 이력도 맞춰야 한다.
+- **프로필 차이** · [전용 서버 설정](../../../Config/DedicatedServerEngine.ini#L11)의 드라이버 상한은 연결당 100,000 B/s다. 설치 엔진 `Engine/Source/Runtime/Engine/Private/Net/Experimental/Iris/DataStreamChannel.cpp` 48·309행의 일반 묶음 기본 한도는 3패킷이다. [시험의 전송률](../../../Scripts/Validation/Measure-Network.ps1#L250)과 [일반 묶음 상한](../../../Scripts/Validation/Measure-Network.ps1#L344)은 500,000 B/s와 16패킷으로 재정의했다. 관찰자의 점프 구간은 설정 파일 상한의 약 4.33배를 기록했다. 평상시 상한에서의 실제 수신 공백을 확인하기 전까지 설정을 유지한다.
+- **서버 상태 차이** · MMOAuditBase01은 점프 단계에 Red가 됐고 나머지는 공격 단계 도중에 진입했다. 모두 45단계에서 Yellow로 한 단계 회복했다. [전원 표시](../../../Scripts/Validation/Measure-Network.ps1#L343)에서 군중 상한 0은 그대로 유지된다. 다른 소비자가 실제로 처리한 양과 단계 전환이 프레임 차이에 미친 영향은 미확정이다. 다음 A/A 비교는 공격 시작 단계와 직전 부하 이력도 맞춰야 한다.
 - **수신자 제한의 공백** · [피격 효과 선택](../../../Source/Project_J/Network/Project_JIpNetDriver.cpp#L84)은 [연결 수에서 보호 대상을 뺀 값이 상한을 초과할 때](../../../Source/Project_J/Network/Project_JIpNetDriver.h#L27)만 적용할 수 있다. 부하가 가장 높을 때도 선택 상한은 8이다. 2연결로는 이 분기를 시험할 수 없다. [합성 경계 시험](../../../Source/Project_J/Private/Tests/Project_JAAAServerInfraTests.cpp#L352)과 실제 전달을 구분한다.
 
 **재집계 근거** · `Saved/Validation/GroupD_20260910/<실행명>` 아래 [서버 단계와 구간 기록](../../../Source/Project_J/Testing/Project_JNetworkLoadFixture.Rendered.inl#L755)에 따라 `Server/network-phases.csv` 42·43·44의 `out_bytes / seconds`를 계산했다. [점프 시점 관찰](../../../Source/Project_J/Testing/Project_JNetworkLoadFixture.Rendered.inl#L247)은 `Server/iris-selected-phase4-start.json`과 `-end.json`의 연결·관찰자·실행 세대 일치, 단조 누적값, 완료 여부를 확인한 뒤 송신 바이트·패킷 증가량을 두 QPC 시각 차이로 나눴다. 다섯 실행 각각 관찰자의 포화 프레임 누적 증가분은 0이다. 송신 계수에는 시험 제어 등 모든 연결 트래픽이 포함된다. 도착률·이동 데이터만의 크기·공격 순간 최대치·200접속 대역폭은 산출할 수 없다. 부하 전환 시각은 같은 `Server.log`의 1→2 로그와 `RENDERED_PHASE stage=44`를 대조했다.
@@ -178,7 +178,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBa
 
 - **한 번의 갱신 안에서 입력 공유** · [플레이어 입력 읽기](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp#L547)에서 기본 명령, 이동 의도, 생애 상태를 각각 한 번 찾는다. 조준·이동 방향·점프 회차·낙하 전환에 같은 값을 쓴다. [그래프 입력 게시](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp#L726)는 기존 소유자와 이동 컴포넌트의 연결을 확인한다. 명령 포인터를 다음 갱신이나 워커에 넘기지 않는다. 아래 양쪽 실행에 모두 들어 있어 이 수정만의 절감 시간은 알 수 없다.
 - **원격 평가 분산 실험** · 직전 프레임의 평가 완료가 확인된 플레이어 중 절반까지 다음 평가를 미뤘다. 평가 수 편차는 줄었으나 프레임 시간이 늘어 기존 [원격 포즈 처리](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L248)로 복귀했다.
-- **GPU 장비 실험** · 리더 틱과 몸체는 유지하고 포즈 검사를 통과한 부위만 GPU 클립으로 표시했다. 이 분기를 제거하고 기존 모드 0~3을 유지했다. [비활성화 시 캐시 해제](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L1067)는 배치 생성 전에 검사가 끝난 경우에도 필요하다.
+- **GPU 장비 실험** · 리더 틱과 몸체는 유지하고 포즈 검사를 통과한 부위만 GPU 클립으로 표시했다. 이 분기를 제거하고 기존 모드 0~3을 유지했다. [비활성화 시 캐시 해제](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp#L1065)는 배치 생성 전에 검사가 끝난 경우에도 필요하다.
 
 ### 추적에서 확인한 병목
 
@@ -269,7 +269,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBa
 
 ### 어떤 작업이 늦게 끝났나
 
-앞 절의 같은 PC 조건에서 전용 서버 프로세스만 [CPU·프레임·작업 추적](../../../Scripts/Validation/Measure-Network.ps1#L326)을 켰다. `-RenderedServerTrace`는 `-RenderedCrowd -NoTrace`에 추가한다. 클라이언트 추적과 동시에 켤 수 없다. 진단 실행은 아래 속도 비교에서 뺐다.
+앞 절의 같은 PC 조건에서 전용 서버 프로세스만 [CPU·프레임·작업 추적](../../../Scripts/Validation/Measure-Network.ps1#L322)을 켰다. `-RenderedServerTrace`는 `-RenderedCrowd -NoTrace`에 추가한다. 클라이언트 추적과 동시에 켤 수 없다. 진단 실행은 아래 속도 비교에서 뺐다.
 
 - `TickTrace01`의 `AtGT.csv`에서 96.31038~96.45494초 프레임 중 `TG_EndPhysics`가 111.39ms였다. 같은 시간에 워커 4개에서 본체 애니메이션 평가 200개가 실행됐다. 물리 계산에 111ms가 들었다고 해석하면 최적화 대상을 잘못 고르게 된다.
 - `Anim.csv`의 동일 구간과 `TickReadyTrace04`의 94.695~94.81625초를 대조했다. 병렬 애니메이션 평가 200건의 워커 누적 시간은 466.56→384.86ms였다. 변수 연결 초기화는 200건·56.04ms에서 0건으로 줄었다. 반면 Control Rig 구성은 200건·147.60ms와 200건·143.85ms였다. 서로 포함되는 범위와 여러 스레드의 시간을 더해 벽시계 절감량으로 쓰지 않는다.
@@ -324,7 +324,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBa
 
 ### 적용 원리와 검증 범위
 
-- **서버** · [전투 판정 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L298)가 보유한 실제 노티파이의 첫 시작과 마지막 종료를 읽는다. [플레이어 본체 메시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L466)는 전용 서버의 타격 전 블렌드 일부와 마지막 타격 후에만 몽타주 시간을 진행하고 본 계산을 생략한다. 블렌드 종료 전 또는 접촉까지 다음 틱과 최소 0.25초의 여유가 없어지면 전체 평가로 돌아간다. 별도 포즈 요청, 타격 중, 여러 몽타주·섹션, 시간 변형, 소켓을 읽는 효과, 알 수 없는 몽타주 노티파이는 제외한다. 베이크 공격의 기존 경로, 피해 처리, 로컬 입력, 전원 공격 시점은 유지한다.
+- **서버** · [전투 판정 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L298)가 보유한 실제 노티파이의 첫 시작과 마지막 종료를 읽는다. [플레이어 본체 메시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L454)는 전용 서버의 타격 전 블렌드 일부와 마지막 타격 후에만 몽타주 시간을 진행하고 본 계산을 생략한다. 블렌드 종료 전 또는 접촉까지 다음 틱과 최소 0.25초의 여유가 없어지면 전체 평가로 돌아간다. 별도 포즈 요청, 타격 중, 여러 몽타주·섹션, 시간 변형, 소켓을 읽는 효과, 알 수 없는 몽타주 노티파이는 제외한다. 베이크 공격의 기존 경로, 피해 처리, 로컬 입력, 전원 공격 시점은 유지한다.
 - **실제 접점** · [회귀 시험](../../../Source/Project_JCharacter/Private/Tests/Project_JComponentOwnershipTests.cpp#L374)은 대검 장비 시험에 쓰인 스펠블레이드와 대검 1타를 이용한다. 대조 캐릭터에는 독립적인 전체 포즈 요청을 추가한다. 30Hz에서 타격 직전과 직후를 포함한 10개 표본의 오른손과 판정 끝점 위치 차이는 기록 정밀도에서 0cm였다. 대조군 오른손 이동은 293.92cm, 본 계산 생략은 18틱이었다. **기존 소켓 자체의 문제는 별도다.** `WeaponSocket_Greatsword_Combat`의 부모는 `ik_hand_gun`이다. 두 경로 모두 메시 공간에서 판정 끝점 이동이 0cm였다. 사전 계산도 같은 메시에서 34개 키의 이동이 0cm였다. 월드 이동과 별개이며 실제 피해 범위가 화면과 맞는다는 근거가 아니다. 공격 에셋·궤적·소켓은 변경하지 않았다.
 - **클라이언트 CPU** · UE 5.9 `LevelTick.cpp`의 에디터 게임 월드는 프레임 끝 컴포넌트 갱신 기본값 0으로 게임 스레드에서 직렬 처리한다. 값 1은 게임 스레드도 참여하는 병렬 처리다. 패키지 기본값은 이미 1이다. 에디터에서 얻은 이득을 패키지 추가 절감으로 환산하지 않는다.
 - **GPU** · `GPUSkinCache.cpp`에서 스키닝 캐시의 계산 큐만 비교한다. `r.SkinCache.Mode=1`을 유지한다. `r.SkinCache.AsyncCompute=1`일 때도 RDG의 비동기 계산 지원 여부에 따라 그래픽 큐를 쓸 수 있다. 콘솔값으로 실제 큐 실행이나 GPU 이관량을 단정하지 않는다.
@@ -336,7 +336,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName MMOAuditBa
 [비교 명령](../../../Scripts/Validation/Measure-Network.ps1#L44)은 아래와 같다. 실행 이름과 포트를 겹치지 않게 지정한다. `-ServerMeleeWindow 0`은 전투 전체 포즈 평가, `-RenderedParallelUpdates 0`은 관찰 클라이언트의 직렬 처리다. 두 인자를 생략하면 프로젝트 기본값을 쓴다. [기본 병렬화](../../../Config/DefaultEngine.ini#L343)를 끌 때는 `AllowAsyncRenderThreadUpdatesEditorGameWorld=0`을, 서버 설정을 되돌릴 때는 `ProjectJ.Animation.ServerMeleeWindow=0`을 사용한다.
 
 ```powershell
-pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName ArchRun10 -Port 18210 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -RenderedLocalClothMax 10 -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0 -RenderedCrowdAttackPose 0
+pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName ArchRun10 -Port 18210 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -RenderedLocalClothMax 10 -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0
 ```
 
 저장 경로는 `Saved/Validation/GroupD_20260910/<실행명>`이다. 3~8번은 동일 바이너리에서 비교했고, 9~10번은 병렬화를 설정 파일에 적용했다. 5→4번은 서버만 변경, 4→3·8번은 클라이언트만 추가 변경한 조건이다. 6·7번은 비동기 스키닝, 9번은 `r.InstanceCulling.OcclusionCull=1`로 이전 프레임 깊이 정보를 활용하는 가림 판정을 요청했다. 2번은 UE 불리언 출력이 `true`인데 검사기가 숫자를 기대해 실패했다. 검사 수정 후 재실행했고 해당 실행은 제외했다.
@@ -371,7 +371,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName ArchRun10 
 
 - **1차 유지** · 5번과 10번에서 공격 진입 131.86→32.53ms, 최장 131.86→60.12ms, 단계 p95 43.51→38.24ms다. 서버만 바꾼 4번에서도 최장은 47.15ms였다. 가장 긴 지연이 뒤로 옮겨 갔으므로 진입만 보고 30Hz를 달성했다고 판단할 수 없다.
 - **2차 유지** · 4번과 3·8번에서 활성 구간의 프레임 끝 갱신 중앙값이 5.71→0.87·0.96ms였다. 5번 대비 최종 활성 프레임 p95는 69.29→53.09ms였다. 서버에서 도착하는 갱신의 수와 시점도 달라진다. 모든 프레임이 33.33ms 안에 들어오지 못했다. GPU 메모리 최대치도 최종 실행에서 60MB 높았다.
-- **3차 원복** · 비동기 스키닝은 3·8번에 비해 6·7번 모두 활성 GPU 중앙값과 메모리 최대치가 높았다. GPU p95도 8.47·14.76ms로 엇갈렸다. 가림 판정은 활성 GPU 중앙값이 5.59ms였지만 p95는 12.70ms였다. 공격 단계 전체 GPU p95는 5.19ms로 8번과 같았다. 두 설정과 전용 시험 옵션은 제거했다. UE 기본 GPU 스키닝과 장비·슬롯 모드 0을 유지한다.
+- **3차 원복** · 비동기 스키닝은 3·8번에 비해 6·7번 모두 활성 GPU 중앙값과 메모리 최대치가 높았다. GPU p95도 8.47·14.76ms로 엇갈렸다. 가림 판정은 활성 GPU 중앙값이 5.59ms였지만 p95는 12.70ms였다. 공격 단계 전체 GPU p95는 5.19ms로 8번과 같았다. 두 설정과 전용 시험 옵션은 제거했다. UE 기본 GPU 스키닝과 장비 모드 0을 유지한다.
 - **네트워크 미달** · 모든 실행에서 공격 시작과 해제는 각각 200건이었다. 기본 한도 100,000B/s와 패킷 상한 3을 유지했다. 5번의 추가 디코드 변화 0회 인원은 41명, 10번은 0명이었다. 모든 실행에서 원격 199명 전원이 한 번 이상 250ms를 초과했다. 수신 경과와 실제 패킷 지연을 구분한다. 대검 외 모든 직업과 스킬, 경사·이동 기반, 패킷 손실·강제 탐색, 실제 피해 대조와 장시간 분리 호스트 시험은 별도 검증이 필요하다.
 - **검증** · 직접 UBT로 UE 5.9 Editor Development를 빌드했다. `ArchitectureA/PoseC.log`의 UE 자동화 40개와 분리 호스트 검증기의 합성 사례 33개가 통과했다. 설치본 소스에 기존 [엔진 패치](../../../Scripts/Maintenance/UE5.9-IrisServerConnections.patch)를 `git apply --check`로 대조했다. 설치 엔진을 수정하지 않았다. 128번째 실제 연결에는 확장된 소스 엔진 빌드가 필요하다.
 
@@ -384,10 +384,10 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName ArchRun10 
 | 점검 대상 | 처리와 근거 |
 |---|---|
 | 서버의 유휴 포즈 준비 | 10절의 다섯 쌍에서 공격 진입은 개선됐으나 화면·수신 결과가 일정하지 않았다. 메시별 대기 플래그, 월드별 준비 예산, 강제 갱신, 전용 콘솔 변수·실행 인자·시험을 제거했다. 과거 수치는 비교 이력으로 남긴다. |
-| 서버의 실제 공격 | [판정 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L298)가 생략 가능 여부를 결정한다. 플레이어 본체가 아니거나 시간·구간이 유효하지 않으면 허용하지 않는다. [메시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L466)는 요청자 전원의 조건을 확인한다. 별도 포즈 요청이 있으면 본 계산을 유지하고 알림 중 공격 종료·교체가 가능해 틱 뒤 요청을 다시 확인한다. |
+| 서버의 실제 공격 | [판정 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp#L298)가 생략 가능 여부를 결정한다. 플레이어 본체가 아니거나 시간·구간이 유효하지 않으면 허용하지 않는다. [메시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L454)는 요청자 전원의 조건을 확인한다. 별도 포즈 요청이 있으면 본 계산을 유지하고 알림 중 공격 종료·교체가 가능해 틱 뒤 요청을 다시 확인한다. |
 | 관찰과 판정 | [자동화](../../../Source/Project_JCharacter/Private/Tests/Project_JComponentOwnershipTests.cpp#L374)는 전체 평가 대조군과 몽타주 시각, 타격 직전부터 직후까지의 소켓 방향·끝점과 오른손을 비교한다. 긴 틱, 다른 메시, 공격 종료 후 권한과 정책 복귀도 검사한다. 대검 본체 시험은 최초 재생 이후 한 번이라도 본이 갱신됐는지 보던 조건을 타격 진입 틱의 갱신 검사로 좁혔다. |
 | 복제·관심 영역 | [접속 제한](../../../Source/Project_J/Network/Project_JIpNetDriver.h)에서 기존 Iris 저장 공간과 게임 정원을 구분한다. 밀집 시 선형 순회와 분산 시 공간 인덱스는 동일한 후보 판정으로 연결된다. 타격 효과의 선택 수신과 필수 전투 판정을 분리한다. 폐기한 전송 실험의 공개 헤더는 함수 선언만 남고 구현·호출·반영 등록이 없어 제거했다. |
-| 시각 자산·군중 | 공유 로드는 경로별로 묶고 해제는 소비자별로 유지한다. 마지막 소비자가 사라져도 이미 시작된 비동기 로드는 완료·만료까지 예산에 포함한다. 장비·공격 포즈 시험은 기존 비교를 재현하는 데 쓰며 기본값은 0이다. |
+| 시각 자산·군중 | 공유 로드는 경로별로 묶고 해제는 소비자별로 유지한다. 마지막 소비자가 사라져도 이미 시작된 비동기 로드는 완료·만료까지 예산에 포함한다. 장비 시험은 기본값 0을 유지한다. 공격 포즈 공유는 제거했다. [기존 시험](ProjectJ_Crowd_Attack_Pose_2026-12-13.md)은 당시 커밋에서 재현한다. |
 | 지역·온라인 | 현재 배포 단위는 SQL 036까지의 순차 적용, 같은 버전의 Nakama 모듈·서버·클라이언트·플러그인이다. [경계 이전과 복구](../../../Infra/deploy/agones/region-routing.md)에서는 예약·소유권 전환·실패 복구의 역할을 유지한다. 이전 마이그레이션은 신규 설치와 순차 갱신에서 필요하다. |
 | 측정 결함 | [서버 공격 표식](../../../Scripts/Validation/Summarize-MoverCrowd.py#L621)이 중간 프레임에서 빠지면 두 틱이 긴 간격 하나로 합쳐졌다. 표식이 연속되지 않거나 중복·손상·역순이면 집계를 중단한다. 원격 포즈를 검증할 때 캡처 제외 후 동시 재생·생략·몽타주 진행 표본 수도 결과에 남긴다. CSV 행 자체가 통째로 소실됐거나 양 끝 표식이 사라졌는지는 이 검사만으로 판별할 수 없다. |
 
@@ -422,3 +422,16 @@ node Scripts/Validation/Validate-DocLinks.mjs
 **제외와 남은 확인** · `ArchReview13`은 전원 동시 재생 4프레임 중 캡처와 직후 두 프레임을 제외하면 포즈 생략 증거가 없어 기각했다. 기준은 동일하게 유지했고 14의 유효 동시 재생 5프레임 중 4개에서 생략과 몽타주 진행을 확인했다. 11·12·14 모두 원격 199명이 각자 한 번 이상 250ms를 초과했다. 다음 확인 대상은 연결별 쓰기와 디코드 간격, 대검 1타의 화면과 실제 판정 범위다. 정원 확대와 GPU 이관은 이번 점검 범위에서 제외했다. 서버 NullRHI 로그의 머티리얼 표현식 누락 경고는 10과 12 모두 121건이었다. 12의 렌더링 관찰 클라이언트에서는 같은 경고가 없었다. 머티리얼 에셋 저장과 패키지 검증은 수행하지 않았다.
 
 [검증 절차](../Planning/ProjectJ_MMO_Validation_2026-12-12.md) · [후속 계획](../Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L282) · [플러그인 호환 조건](../../../Plugins/NetworkPrediction/PROJECT_J_PATCH.md)
+
+## 13. 공격 슬롯 공유 제거
+
+**결정** · [기존 비교](ProjectJ_Crowd_Attack_Pose_2026-12-13.md)에서 슬롯 공유를 켜면 중앙값은 40.63→39.15ms로 줄었지만 33.33ms 초과 비율은 15/18→16/17로 높아졌다. 공유가 꺼진 기본 설정에서도 메시 갱신과 애니메이션 프록시가 실험 설정을 조회했다. 기존 커밋으로 조건을 재현할 수 있어 현재 실행 경로에서는 실험을 제거했다.
+
+- **제거** · 월드별 포즈 캐시와 허용 목록, 메시별 평가 참조, 프록시의 캡처와 워커의 슬롯 재사용 분기, 실험 전용 비교 시험, 실행 인자와 CSV 열 10개를 제거했다. 장비 서브시스템은 공격 슬롯을 소유하지 않는다.
+- **유지** · [UAF 슬롯 계산](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_UAFSequenceSample.cpp)은 공유 실험 직전 구현과 일치한다. 캐릭터별 몽타주·시퀀서·후처리, 원격 한 프레임 유지와 시간 진행, GPU 장비 표시와 CPU 복귀는 별도 경로다. 서버의 [라이브 판정 구간](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L454)과 [에디터 게임 월드 병렬 갱신](../../../Config/DefaultEngine.ini#L343)은 계속 기본 적용한다. 장비 모드 기본값은 0이다.
+- **재현** · [현행 측정 도구](../../../Scripts/Validation/Measure-Network.ps1)에는 `-RenderedCrowdAttackPose`를 전달하지 않는다. [이전 커밋](https://github.com/dpqksr5501/Project_J/tree/db318426f59143c580914e5e5cd37ede7f7f4499)에서 만든 자료는 [집계기](../../../Scripts/Validation/Summarize-MoverCrowd.py#L490)에서 계속 검증한다. 기존 `SharedSlotOnly09`의 재사용 619회와 `SharedSlotShadow10`의 비교 651회를 재확인했다.
+- **검증** · UE 5.9 Win64 Development Editor 직접 빌드와 `ArchitectureA/RetirePoseA.log`의 자동화 39개가 통과했다. 타격 구간 대조 10개 표본에서 최대 위치 차이는 0.000000cm이고 18틱의 본 평가를 생략했다. 메시 공간에서 끝점이 정지하는 문제는 그대로다. 현행 CSV와 이전 실험 기록을 구분하는 시험을 포함해 관찰 자료 시험 19개가 통과했다.
+
+**정리 후 실전 장면 재실행** · 11절 명령에 실행명 `RetirePose15`, 포트 18215를 사용했다. 전용 서버와 클라이언트 2개, AI 198명으로 공격 진입·종료 각각 200건을 확인했다. 3,183행이 모두 107열이고 이전 형식과 비교해 실험 열 10개만 빠졌다. 캡처 제외 후 전원 동시 재생 11프레임 중 9개에서 원격 포즈 생략과 시간 진행을 관찰했다. 서버 본 평가 생략은 3,400회였다.
+
+서버 진입 33.19ms, 최장 68.23ms, 단계 p95 40.56ms, 활성 화면 p95 59.33ms, 프레임 끝 갱신 중앙값 1.15ms였다. 원격 199명 모두 추가 디코드가 있었으나 각자 한 번 이상 250ms가 넘었다. 개인별 최대 수신 경과 p95는 741.85ms였다. 단일 실행으로 삭제 자체의 성능 효과를 판단하지 않는다. 새 패키지·분리 호스트·200명 실접속은 이 결과에 포함하지 않는다.

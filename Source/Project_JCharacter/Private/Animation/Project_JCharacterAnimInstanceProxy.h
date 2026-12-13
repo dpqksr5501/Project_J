@@ -1,6 +1,5 @@
 #pragma once
 #include "Animation/AnimInstanceProxy.h"
-#include "Animation/Project_JCrowdAttackPose.h"
 #include "Animation/Project_JAttackRecoveryFrame.h"
 #include "Animation/Project_JAnimationSnapshot.h"
 #include "Animation/Project_JPreparedAnimTrajectory.h"
@@ -26,7 +25,6 @@ struct FProject_JCharacterAnimInstanceProxy : public FAnimInstanceProxy
  const FProject_JAttackRecoveryFrame& GetAttackRecoveryFrame() const { return AttackRecoveryFrame; }
  void SetEvaluatedAttackRecovery(const FProject_JAttackRecoveryOwnership& Ownership) { EvaluatedAttackRecovery = Ownership; }
  const FProject_JAttackRecoveryOwnership& GetEvaluatedAttackRecovery() const { check(IsInGameThread()); return EvaluatedAttackRecovery; }
- FProjectJCrowdPoseInput& GetCrowdPoseInput() { return CrowdPose; }
  /** Engine-published playback data shared with worker-side pose evaluation. */
  const TArray<FMontageEvaluationState>& GetPresentationMontages() const { return GetMontageEvaluationData(); }
  /** GT-only observation of the last completed traversal; scans nodes only on demand. */
@@ -40,7 +38,6 @@ protected:
  virtual void PostUpdate(UAnimInstance* Instance) const override;
  virtual void UpdateAnimationNode_WithRoot(const FAnimationUpdateContext& Context,FAnimNode_Base* Root,FName Layer) override;
 private:
- FProjectJCrowdPoseInput CrowdPose;
  friend class UProject_JCharacterAnimInstance;
  friend class FProjectJPlayerLocomotionSnapshotBoundaryTest;
  friend class FProjectJPlayerLocomotionMoverAimPublication;
