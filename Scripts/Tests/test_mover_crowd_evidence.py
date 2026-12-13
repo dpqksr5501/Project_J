@@ -14,7 +14,7 @@ summarize = crowd['summarize']
 
 class ObserverEvidence(unittest.TestCase):
     def test_public_motion_schedule_and_evidence(self):
-        probe = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['public_motion_probe']
+        probe = crowd['public_motion_probe']
         path = self.root / 'public-motion.csv'
         header = ('phase,tick,clock_s,encode_us,rows,body_bytes,ready,quantization_cm,held_cm,gap_ms,'
                   'airborne_mismatch,action_mismatch,attacking,active_montages\n')
@@ -76,7 +76,7 @@ class ObserverEvidence(unittest.TestCase):
                     crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
 
     def test_all_proxy_receipts_match_roster_and_distinguish_open_stalls(self):
-        read = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['remote_receipts']
+        read = crowd['remote_receipts']
         roster = self.root / 'roster.csv'
         path = self.root / 'receipts.csv'
         roster.write_text('actor_id,role,local\n200,2,1\n' + ''.join(f'{i},1,0\n' for i in range(1,200)))
@@ -89,7 +89,7 @@ class ObserverEvidence(unittest.TestCase):
         self.assertEqual(result['pre_receipt_samples'], 199)
         self.assertEqual(result['coalesced_serials'], 398)
         self.assertAlmostEqual(result['onset_spread_ms'], 150.)
-        cohort = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['validate_remote_cohort']
+        cohort = crowd['validate_remote_cohort']
         (self.root/'Client1/rendered-roster.csv').write_text(roster.read_text())
         (self.frames.parent/'remote-receipts.csv').write_text(path.read_text())
         witness = self.frames.parent/'motion-observer-phase4.csv'
@@ -255,7 +255,13 @@ class ObserverEvidence(unittest.TestCase):
         self.rows[17]['gpu_outfit_clips'] = 0
         self.assertEqual(self.report()['phases']['attack']['gpu_outfit']['instanced_frames'], 2)
 
-    def test_shared_pose_policy_and_observed_work_must_agree(self):
+    def test_current_capture_omits_retired_slot_fields(self):
+        self.assertNotIn('shared_attack', self.report()['phases']['attack'])
+        self.manifest['renderedCrowdAttackPose'] = 2
+        with self.assertRaisesRegex(ValueError, 'Missing shared pose counters'):
+            self.report()
+
+    def test_archived_shared_pose_policy_and_observed_work_must_agree(self):
         self.manifest['renderedCrowdAttackPose'] = 1
         for row in self.rows:
             row.update(pose_candidates=0, pose_samples=0, pose_reuses=0, pose_capacity_fallbacks=0,
@@ -303,7 +309,7 @@ class ObserverEvidence(unittest.TestCase):
             self.report()
 
     def test_client_csv_joins_one_contiguous_attack_window(self):
-        align = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['attack_cpu_scopes']
+        align = crowd['attack_cpu_scopes']
         path = self.root / 'cpu.csv'
         scope = 'Exclusive/GameThread/Animation'
         group = [dict(gt_ms=i, frame_delta_ms=10 + i) for i in range(1, 5)]

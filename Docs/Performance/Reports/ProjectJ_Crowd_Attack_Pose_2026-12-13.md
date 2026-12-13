@@ -2,7 +2,7 @@
 
 2026-12-13 · UE 5.9.0 · Windows Editor Development · [이전 GPU P1](ProjectJ_GPU_P1_2026-12-13.md) · [조사 및 적용 기준](../Planning/ProjectJ_GPU_Offload_Research_2026-12-13.md)
 
-**채택 판단** · `ProjectJ.AnimationBudget.CrowdAttackPose`와 `ProjectJ.Player.GPUOutfit`은 기본값 0을 유지한다. 최종 실행의 공유 단독 프레임 중앙값은 40.63 ms에서 39.15 ms로 낮아졌지만, 33.33 ms 초과가 15/18에서 16/17로 늘었다. GPU 장비 병행은 47.54 ms였다. 슬롯 중복 제거는 확인했지만 200캐릭터 30fps와 안정적인 성능 개선은 확인하지 못했다.
+**현행 상태** · [공격 슬롯 공유를 제거했다](ProjectJ_MMO_Audit_Verification_2026-12-13.md#13-공격-슬롯-공유-제거). GPU 장비는 기본값 0을 유지한다. 아래 구현·옵션·명령은 [실험 당시 커밋](https://github.com/dpqksr5501/Project_J/tree/db318426f59143c580914e5e5cd37ede7f7f4499)에서만 재현한다. 최종 실행의 공유 단독 프레임 중앙값은 40.63 ms에서 39.15 ms로 낮아졌지만, 33.33 ms 초과가 15/18에서 16/17로 늘었다. GPU 장비 병행은 47.54 ms였다. 슬롯 중복 제거는 확인했지만 200캐릭터 30fps와 안정적인 성능 개선은 확인하지 못했다.
 
 ## 왜 공유 위치를 바꿨나
 
@@ -15,11 +15,11 @@
 
 ## 구현과 소유권
 
-- [월드별 허용 목록](../../../Config/DefaultGame.ini)에서 리더 메시, 두 애니메이션 클래스, 몽타주와 시퀀스가 모두 일치해야 한다. 로드된 객체만 대조한다. [캐릭터 평가](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp)는 원격 표현 예산 승인을 받고 이전 프레임과 몽타주·LOD가 이어지며 실제 평가가 필요한 클라이언트 시뮬레이션 프록시에만 공유 기회를 준다. 원래 한 프레임 유지 또는 시계만 갱신하는 처리를 늘리지 않는다.
-- [월드 캐시와 워커 처리](../../../Source/Project_JCharacter/Private/Animation/Project_JCrowdAttackPose.cpp)에서 경로를 월드 프레임당 한 번만 해석한다. 프레임마다 허용 목록 항목, 메시, 몽타주, 정확한 시각과 시간 변화량, 루트 추출 여부, LOD를 묶는다. compact 본 배열과 그래프 링크를 확인한다. 서로 다른 위상을 반올림하지 않는다. 최대 64슬롯, 슬롯당 최대 512개 본으로 제한하며 초과분은 원래 그래프로 처리한다. 이 제한은 곡선·속성까지 포함한 고정 바이트 상한은 아니다.
-- [UAF 평가 지점](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_UAFSequenceSample.cpp)에서 비가산 단일 슬롯이 완전한 가중치를 갖고 원래 이동 자세의 가중치가 0이어야 한다. 기존 UAF 매핑과 디코드 검사를 통과해야 한다. 첫 작업이 소유한 본·곡선·속성 복사본을 게시한다. 다음 독립 평가가 동일해야 이후 작업에서 재사용한다. 쓰기 중이면 기다리지 않는다. 불일치가 확인되면 해당 항목의 이후 재사용을 금지한다. 이미 끝난 작업을 되돌리거나 모든 후속 캐릭터의 출력을 재계산하는 방식은 아니다.
+- [월드별 허용 목록](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Config/DefaultGame.ini)에서 리더 메시, 두 애니메이션 클래스, 몽타주와 시퀀스가 모두 일치해야 한다. 로드된 객체만 대조한다. [캐릭터 평가](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp)는 원격 표현 예산 승인을 받고 이전 프레임과 몽타주·LOD가 이어지며 실제 평가가 필요한 클라이언트 시뮬레이션 프록시에만 공유 기회를 준다. 원래 한 프레임 유지 또는 시계만 갱신하는 처리를 늘리지 않는다.
+- [월드 캐시와 워커 처리](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Source/Project_JCharacter/Private/Animation/Project_JCrowdAttackPose.cpp)에서 경로를 월드 프레임당 한 번만 해석한다. 프레임마다 허용 목록 항목, 메시, 몽타주, 정확한 시각과 시간 변화량, 루트 추출 여부, LOD를 묶는다. compact 본 배열과 그래프 링크를 확인한다. 서로 다른 위상을 반올림하지 않는다. 최대 64슬롯, 슬롯당 최대 512개 본으로 제한하며 초과분은 원래 그래프로 처리한다. 이 제한은 곡선·속성까지 포함한 고정 바이트 상한은 아니다.
+- [UAF 평가 지점](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Source/Project_JCharacter/Private/Animation/Project_JAnimNode_UAFSequenceSample.cpp)에서 비가산 단일 슬롯이 완전한 가중치를 갖고 원래 이동 자세의 가중치가 0이어야 한다. 기존 UAF 매핑과 디코드 검사를 통과해야 한다. 첫 작업이 소유한 본·곡선·속성 복사본을 게시한다. 다음 독립 평가가 동일해야 이후 작업에서 재사용한다. 쓰기 중이면 기다리지 않는다. 불일치가 확인되면 해당 항목의 이후 재사용을 금지한다. 이미 끝난 작업을 되돌리거나 모든 후속 캐릭터의 출력을 재계산하는 방식은 아니다.
 - 시퀀서 믹서, 캐릭터별 복귀 상태, 손·발 보정과 후처리는 계속 실행한다. 몽타주 시간, 노티파이, Mover와 루트 모션, 서버 판정과 GAS는 기존 소유자에게 남긴다. 실제 루트 모션 갱신을 요구한 프레임과 전체 그래프에서 루트 모션을 뽑는 경우는 제외한다. 스위치 전환과 월드 종료 시 캐시를 무효화한다. 애니메이션 프록시는 약한 참조를 보유하고 실제 처리 중인 워커만 임시로 항목을 유지한다.
-- [GPU 장비](../../../Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp)는 기존대로 최종 본과 각 부위의 영향 본을 대조한다. 비호환 의상, 별도 시뮬레이션과 후처리는 기존 표시를 유지한다. 새로 공유한 계산은 CPU 워커에서 수행한다. 전체 몸체 GPU 전환 수와 장비 클립 수는 분리한다.
+- [GPU 장비](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Source/Project_JCharacter/Private/Mass/Project_JPlayerGPUOutfitSubsystem.cpp)는 기존대로 최종 본과 각 부위의 영향 본을 대조한다. 비호환 의상, 별도 시뮬레이션과 후처리는 기존 표시를 유지한다. 새로 공유한 계산은 CPU 워커에서 수행한다. 전체 몸체 GPU 전환 수와 장비 클립 수는 분리한다.
 
 ## 최종 빌드 측정
 
@@ -86,7 +86,7 @@
 ## 재현과 판정
 
 - 설치 엔진의 direct UnrealBuildTool로 `Project_JEditor Win64 Development` 빌드가 성공했다. 최종 `Saved/Logs/ProjectJGPUP1_Shared07.log`에서 D3D12 오프스크린 14개 통과를 확인했다. `ProjectJ.Crowd.SharedAttackPose`는 실제 첫 시퀀스를 이용해 레이아웃, 본·곡선 차이, 속성을 포함한 복사, 독립 검증, 다른 시각·LOD·루트 구간, 거부 상태 유지와 프레임 교체를 검사한다. 복귀 동작, 숨은 리더의 몽타주 시간, 관찰 수명, 장비, 효과와 풀 수명도 검사했다. [집계기 단위 테스트](../../../Scripts/Tests/test_mover_crowd_evidence.py) 15개 통과.
-- [측정 스크립트](../../../Scripts/Validation/Measure-Network.ps1)의 `-RenderedCrowdAttackPose`는 `ProjectJ.AnimationBudget.CrowdAttackPose`에 대응한다. 0은 기본, 1은 전부 원래 계산을 하며 비교, 2는 독립 검증 후 재사용이다. `-RenderedGPUOutfit`은 별도 설정이다. 두 값을 따로 지정하고 실행마다 이름과 포트를 변경한다. 아래 명령은 유휴 상태에서 직접 실행할 때의 예다.
+- [측정 스크립트](https://github.com/dpqksr5501/Project_J/blob/db318426f59143c580914e5e5cd37ede7f7f4499/Scripts/Validation/Measure-Network.ps1)의 `-RenderedCrowdAttackPose`는 `ProjectJ.AnimationBudget.CrowdAttackPose`에 대응한다. 0은 기본, 1은 전부 원래 계산을 하며 비교, 2는 독립 검증 후 재사용이다. `-RenderedGPUOutfit`은 별도 설정이다. 두 값을 따로 지정하고 실행마다 이름과 포트를 변경한다. 아래 명령은 유휴 상태에서 직접 실행할 때의 예다.
 
 ```powershell
 pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName SharedSlotReplay01 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -Port 17985 -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -ConnectionBytesPerSecond 500000 -IrisPacketsPerFullSend 16 -RenderedLocalClothMax 10 -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0 -RenderedCrowdAttackPose 2

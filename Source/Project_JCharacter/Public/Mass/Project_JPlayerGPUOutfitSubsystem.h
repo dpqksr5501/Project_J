@@ -5,28 +5,6 @@
 #include "Project_JPlayerGPUOutfitSubsystem.generated.h"
 
 class UProject_JModularMeshComponent;
-class UProject_JBudgetedSkeletalMeshComponent;
-struct FProjectJCrowdPoseCache;
-struct FProjectJCrowdPoseSample;
-
-// Opt in the complete authoring tuple. Paths are compared to loaded objects
-// only. The attack catalog and the appearance still own loading and playback.
-USTRUCT()
-struct FProjectJCrowdAttackRule
-{
-	GENERATED_BODY()
-	UPROPERTY() FSoftObjectPath Leader;
-	UPROPERTY() FSoftObjectPath MasterClass;
-	UPROPERTY() FSoftObjectPath PostClass;
-	UPROPERTY() FSoftObjectPath Montage;
-	UPROPERTY() FSoftObjectPath Sequence;
-};
-
-struct FProjectJCrowdPoseStats
-{
-	int32 Candidates = 0, Sampled = 0, Reused = 0, Full = 0;
-	int32 Hits = 0, Diverged = 0, Compared = 0, MaxAnchorMM = 0, MaxBoneMM = 0, MaxAngleCD = 0;
-};
 struct FProjectJGPUOutfitState;
 
 struct FProjectJGPUOutfitMetrics
@@ -36,7 +14,7 @@ struct FProjectJGPUOutfitMetrics
 };
 
 /** Client-only renderer for compatible leader-pose parts. The original components retain all gameplay ownership. */
-UCLASS(Config=Game)
+UCLASS()
 class PROJECT_JCHARACTER_API UProject_JPlayerGPUOutfitSubsystem : public UWorldSubsystem
 {
 	GENERATED_BODY()
@@ -53,18 +31,10 @@ public:
 	void Dump() const;
 	/** Evaluated on the game thread. Never grants animation budget by itself. */
 	static bool CoordinatesRemotePoses();
-	static int32 CrowdPoseMode();
-	TSharedPtr<FProjectJCrowdPoseSample> PrepareCrowdPose(UProject_JBudgetedSkeletalMeshComponent& Source);
-	FProjectJCrowdPoseStats GetCrowdPoseStats() const;
 protected:
 	virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override;
 private:
 	void Update(UWorld* World, ELevelTick Tick, float DeltaSeconds);
-	friend class FProjectJCrowdAttackPoseTest;
-	void RetireCrowdPoses();
 	FDelegateHandle TickHandle;
-	UPROPERTY(Config)
-	TArray<FProjectJCrowdAttackRule> RemoteAttackPoses;
-	TSharedPtr<FProjectJCrowdPoseCache> PoseCache;
 	TSharedPtr<FProjectJGPUOutfitState> State;
 };

@@ -1375,95 +1375,78 @@ bool TryEvaluateUAFMontageSlot(FPoseLink& Link, FPoseContext& Output, TSharedPtr
 	}
 
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_UAF_SlotEvaluate);
-	// The shared value ends before the per-instance Sequencer mixer. No graph
-	// source, additive layer, audit, or partially blended slot may be skipped.
-	auto EvaluateSlot = [&]() -> bool
+	const auto& Reference = Cache->Reference.GetRef<UE::UAF::FReferencePose>();
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	TArray<FLODPoseStack, TInlineAllocator<4>> Poses;
+	Poses.SetNum(Samples.Num());
+	for (int32 Index = 0; Index < Samples.Num(); ++Index)
 	{
-		const auto& Reference = Cache->Reference.GetRef<UE::UAF::FReferencePose>();
-		const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
-		TArray<FLODPoseStack, TInlineAllocator<4>> Poses;
-		Poses.SetNum(Samples.Num());
-		for (int32 Index = 0; Index < Samples.Num(); ++Index)
+		FSlotPoseSample& Sample = Samples[Index];
+		Poses[Index].PrepareForLOD(Reference, Cache->LOD, true, false);
+		if (!DecodeSequenceBones(*Sample.Sequence, Sample.SequenceTime, Bones, Poses[Index], GetCookedDecodePlans(*Cache)))
 		{
-			FSlotPoseSample& Sample = Samples[Index];
-			Poses[Index].PrepareForLOD(Reference, Cache->LOD, true, false);
-			if (!DecodeSequenceBones(*Sample.Sequence, Sample.SequenceTime, Bones, Poses[Index], GetCookedDecodePlans(*Cache)))
-			{
-				return false;
-			}
+			return false;
 		}
+	}
 
-		// Evaluate the source only once. A late incompatible sample has already fallen
-		// back above, before touching any stateful source controls or writing attributes.
-		FPoseContext Base(Output);
-		const float BaseWeight = FMath::Clamp(Weights.SourceWeight, 0.f, 1.f);
-		const bool bIncludeBase = BaseWeight > ZERO_ANIMWEIGHT_THRESH;
-		if (bIncludeBase)
+	// Evaluate the source only once. A late incompatible sample has already fallen
+	// back above, before touching any stateful source controls or writing attributes.
+	FPoseContext Base(Output);
+	const float BaseWeight = FMath::Clamp(Weights.SourceWeight, 0.f, 1.f);
+	const bool bIncludeBase = BaseWeight > ZERO_ANIMWEIGHT_THRESH;
+	if (bIncludeBase)
+	{
+		Slot->Source.Evaluate(Base);
+	}
+	TArray<const FBlendedCurve*, TInlineAllocator<8>> Curves;
+	TArray<const UE::Anim::FStackAttributeContainer*, TInlineAllocator<8>> Attributes;
+	TArray<float, TInlineAllocator<8>> BlendWeights;
+	for (FSlotPoseSample& Sample : Samples)
+	{
+		Sample.Curve.InitFrom(Bones);
+		FAnimationPoseData SequenceChannels(Output.Pose, Sample.Curve, Sample.Attributes);
+		EvaluateSequenceChannels(*Sample.Sequence, Sample.SequenceTime, SequenceChannels);
+		FBlendedCurve MontageCurve;
+		MontageCurve.InitFrom(Bones);
+		Sample.Montage->EvaluateCurveData(MontageCurve, Sample.MontageTime);
+		Sample.Curve.Combine(MontageCurve);
+		Curves.Add(&Sample.Curve);
+		Attributes.Add(&Sample.Attributes);
+		BlendWeights.Add(Sample.Weight);
+	}
+	auto& Accumulated = Poses[0].LocalTransformsView;
+	BlendOverwriteWithScale(Accumulated, Accumulated, BlendWeights[0]);
+	for (int32 Index = 1; Index < Poses.Num(); ++Index)
+	{
+		BlendAddWithScale(Accumulated, Poses[Index].LocalTransformsView, BlendWeights[Index]);
+	}
+	if (bIncludeBase)
+	{
+		FLODPoseStack BasePose;
+		BasePose.PrepareForLOD(Reference, Cache->LOD, false, false);
+		for (int32 Index = 0; Index < Cache->CompactIndices.Num(); ++Index)
 		{
-			Slot->Source.Evaluate(Base);
+			BasePose.LocalTransformsView[Index] = Base.Pose[Cache->CompactIndices[Index]];
 		}
-		TArray<const FBlendedCurve*, TInlineAllocator<8>> Curves;
-		TArray<const UE::Anim::FStackAttributeContainer*, TInlineAllocator<8>> Attributes;
-		TArray<float, TInlineAllocator<8>> BlendWeights;
-		for (FSlotPoseSample& Sample : Samples)
-		{
-			Sample.Curve.InitFrom(Bones);
-			FAnimationPoseData SequenceChannels(Output.Pose, Sample.Curve, Sample.Attributes);
-			EvaluateSequenceChannels(*Sample.Sequence, Sample.SequenceTime, SequenceChannels);
-			FBlendedCurve MontageCurve;
-			MontageCurve.InitFrom(Bones);
-			Sample.Montage->EvaluateCurveData(MontageCurve, Sample.MontageTime);
-			Sample.Curve.Combine(MontageCurve);
-			Curves.Add(&Sample.Curve);
-			Attributes.Add(&Sample.Attributes);
-			BlendWeights.Add(Sample.Weight);
-		}
-		auto& Accumulated = Poses[0].LocalTransformsView;
-		BlendOverwriteWithScale(Accumulated, Accumulated, BlendWeights[0]);
-		for (int32 Index = 1; Index < Poses.Num(); ++Index)
-		{
-			BlendAddWithScale(Accumulated, Poses[Index].LocalTransformsView, BlendWeights[Index]);
-		}
-		if (bIncludeBase)
-		{
-			FLODPoseStack BasePose;
-			BasePose.PrepareForLOD(Reference, Cache->LOD, false, false);
-			for (int32 Index = 0; Index < Cache->CompactIndices.Num(); ++Index)
-			{
-				BasePose.LocalTransformsView[Index] = Base.Pose[Cache->CompactIndices[Index]];
-			}
-			BlendAddWithScale(Accumulated, BasePose.LocalTransformsView, BaseWeight);
-			Curves.Add(&Base.Curve);
-			Attributes.Add(&Base.CustomAttributes);
-			BlendWeights.Add(BaseWeight);
-		}
-		if (BlendWeights.Num() > 1)
-		{
-			NormalizeRotations(Accumulated);
-		}
-		::BlendCurves(Curves, BlendWeights, Output.Curve);
-		UE::Anim::Attributes::BlendAttributes(Attributes, BlendWeights, Output.CustomAttributes);
-		PublishPose(Poses[0], Cache->CompactIndices, Output.Pose);
+		BlendAddWithScale(Accumulated, BasePose.LocalTransformsView, BaseWeight);
+		Curves.Add(&Base.Curve);
+		Attributes.Add(&Base.CustomAttributes);
+		BlendWeights.Add(BaseWeight);
+	}
+	if (BlendWeights.Num() > 1)
+	{
+		NormalizeRotations(Accumulated);
+	}
+	::BlendCurves(Curves, BlendWeights, Output.Curve);
+	UE::Anim::Attributes::BlendAttributes(Attributes, BlendWeights, Output.CustomAttributes);
+	PublishPose(Poses[0], Cache->CompactIndices, Output.Pose);
 #if !UE_BUILD_SHIPPING
-		if (CVarProjectJUAFSlotAudit.GetValueOnAnyThread())
-		{
-			const FAnimationPoseData BaseData(Base);
-			AuditSlotPose(Proxy, Slot->SlotName, BaseData, Weights, *Samples[0].Montage, *Cache, Output);
-		}
+	if (CVarProjectJUAFSlotAudit.GetValueOnAnyThread())
+	{
+		const FAnimationPoseData BaseData(Base);
+		AuditSlotPose(Proxy, Slot->SlotName, BaseData, Weights, *Samples[0].Montage, *Cache, Output);
+	}
 #endif
-		return true;
-	};
-	auto& Shared = static_cast<FProject_JCharacterAnimInstanceProxy&>(Proxy).GetCrowdPoseInput();
-	const bool bPureSlot = Shared.HasTicket() && Samples.Num() == 1 && MontageStates.Num() == 1 &&
-		Samples[0].Weight == 1.f && Weights.SourceWeight == 0.f && Weights.SlotNodeWeight == 1.f &&
-		Weights.TotalNodeWeight == 1.f && MontageStates[0].bIsPlaying && MontageStates[0].bIsActive &&
-		!Proxy.GetInterpolationOverride().IsSet() && Output.Pose.GetBoneContainer().GetCurveFilter().IsEmpty()
-#if !UE_BUILD_SHIPPING
-		&& !CVarProjectJUAFSlotAudit.GetValueOnAnyThread() && !CVarProjectJUAFDecodeAudit.GetValueOnAnyThread()
-#endif
-		;
-	if (!(bPureSlot ? Shared.Evaluate(Link.LinkID, Output, Samples[0].MontageTime, EvaluateSlot) : EvaluateSlot()))
-		return false;
 	if (const auto* Mixer = IAnimGraphRuntime_SequencerMixerTargetConnector::Get())
 	{
 		Mixer->ApplySequencerMixedPose(Output, Slot->SlotName);

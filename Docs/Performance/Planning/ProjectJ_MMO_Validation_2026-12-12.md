@@ -19,7 +19,7 @@
 
 로컬 원본은 `Saved/Validation/WholeProjectAudit_20261013/MMOScale20261212_scale50/frames.csv`다. 상위 폴더 이름과 달리 12월 12일 실행이다. SHA-256은 `D015EE1C7E5DC5EA5444C95FBF8D2269682D04C75F51B6EEC0D79C1F77357CA3`이다. 원본을 복제하지 않고 같은 폴더의 manifest와 verification을 함께 확인한다.
 
-UE 5.9 Development Editor, 9800X3D, RX 9070 XT, 32GB, D3D12 오프스크린 1280×720, Dense·Near·Strafe, 로컬 플레이어 포함 50체다. [시험 코드](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L1201)가 같은 단계에서 전원에게 R 입력을 한 번 보낸다. [실행 스크립트](../../../Scripts/Validation/Measure-RenderedCrowd.ps1#L64)는 오디오를 끈다. 이 실행은 단일 직업의 독립 실행 장면이며 별도 전투 NPC와 혼합 FX 부하, 외부 접속자가 없다.
+UE 5.9 Development Editor, 9800X3D, RX 9070 XT, 32GB, D3D12 오프스크린 1280×720, Dense·Near·Strafe, 로컬 플레이어 포함 50체다. [시험 코드](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L1197)가 같은 단계에서 전원에게 R 입력을 한 번 보낸다. [실행 스크립트](../../../Scripts/Validation/Measure-RenderedCrowd.ps1#L64)는 오디오를 끈다. 이 실행은 단일 직업의 독립 실행 장면이며 별도 전투 NPC와 혼합 FX 부하, 외부 접속자가 없다.
 
 [기존 요약기](../../../Scripts/Validation/Summarize-MoverCrowd.py#L52)와 같이 각 단계의 첫 1초 및 화면 캡처 요청 프레임과 뒤 2프레임을 제외했다. 기존 요약은 공격 단계에서 전원 재생 구간만 남긴다. 여기서는 같은 단계의 재생 수 0과 50을 각각 재집계했다. 중간 수의 프레임은 없었다. 아래 시간 단위는 ms이며 모든 표본에서 `rendered_actors=50`이다.
 
@@ -35,7 +35,7 @@ UE 5.9 Development Editor, 9800X3D, RX 9070 XT, 32GB, D3D12 오프스크린 1280
 
 | 기록 | 현재 알 수 있는 사실 | 후속 계측 |
 |---|---|---|
-| `source_gameplay_pose_demands` 0 → 50 | [수집 코드](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L738)는 [IsCombatCritical](../../../Source/Project_JCharacter/Public/Animation/Project_JBudgetedSkeletalMeshComponent.h#L31)을 센다. 몽타주 타이밍 전용도 포함한다. [실제 원격 프록시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L283)는 분기가 다르다. | 타이밍 전용, 본 갱신 요구, 실제 그래프 평가, 본 확정, 게임 스레드 완료 대기를 분리하고 중복 사유를 보존한다. |
+| `source_gameplay_pose_demands` 0 → 50 | [수집 코드](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L738)는 [IsCombatCritical](../../../Source/Project_JCharacter/Public/Animation/Project_JBudgetedSkeletalMeshComponent.h#L30)을 센다. 몽타주 타이밍 전용도 포함한다. [실제 원격 프록시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp#L283)는 분기가 다르다. | 타이밍 전용, 본 갱신 요구, 실제 그래프 평가, 본 확정, 게임 스레드 완료 대기를 분리하고 중복 사유를 보존한다. |
 | 두 구간 모두 천 50, 틱 조건 50, 저비용 설정 49 | [천 카운터](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L824)는 천이 있는 인터랙터와 컴포넌트의 틱·정지 조건을 센다. 앞선 ‘49명도 매 프레임 시뮬레이션했다’는 해석은 철회한다. | 네이티브 작업 제출·완료 수, 물리 정점, 완료 대기, 경량 경로 선택·거부 이유와 재개 시각을 따로 센다. |
 | `skinned_cape_motion_actors=0` | [계측 분기](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp#L635)는 별도 실험을 켰을 때만 집계한다. 기본 실행의 0으로 경량 경로 사용 여부를 판정할 수 없다. | 설정값, 실제 메시 호환성, 프레임별 실행 상태를 묶는다. 미계측과 실제 0을 구별한다. |
 | 양쪽 모두 몸체 LOD0 50, 모듈 파츠 500, Nanite 파츠 350 | 구성 수가 같아도 가시 섹션·그림자·재질·스키닝과 픽셀 비용은 달라질 수 있다. | GPU 패스·드로 콜·메모리·해상도 변화와 실제 가시 인원을 기록한다. |

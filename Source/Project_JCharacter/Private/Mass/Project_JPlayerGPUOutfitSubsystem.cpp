@@ -954,7 +954,6 @@ void UProject_JPlayerGPUOutfitSubsystem::Initialize(FSubsystemCollectionBase& Co
 
 void UProject_JPlayerGPUOutfitSubsystem::Deinitialize()
 {
-	PoseCache.Reset();
 #if PROJECT_J_WITH_AMBIENT_MASS
 	FWorldDelegates::OnWorldPostActorTick.Remove(TickHandle);
 	if (State)
@@ -1057,7 +1056,6 @@ void UProject_JPlayerGPUOutfitSubsystem::Update(UWorld* World, ELevelTick Tick, 
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
 	if (World != GetWorld() || World->bIsTearingDown) return;
-	if (PoseCache) RetireCrowdPoses();
 	if (!State || Tick == LEVELTICK_TimeOnly) return;
 	const int32 Policy = ProjectJ::Outfit::Mode.GetValueOnGameThread();
 	const bool bEnabled = (Policy >= 1 && Policy <= 3) && World->GetNetMode() == NM_Client;

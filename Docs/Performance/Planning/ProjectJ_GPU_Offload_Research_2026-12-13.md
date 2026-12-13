@@ -1,6 +1,6 @@
 # Project J GPU 연산 이전 조사와 실험 순서
 
-[후속 GPU P1 구현 및 실측 결과](../Reports/ProjectJ_GPU_P1_2026-12-13.md)에서 직접 재생 전용 모드와 기존 외형의 후처리 제약을 확인할 수 있다. 아래 표는 구현 전 기록이다. [후속 대조](../Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L370)에서 비동기 스키닝과 인스턴스 가림 판정은 철회했다. 장비·공격 포즈 실험은 기본값 0을 유지한다.
+[후속 GPU P1 구현 및 실측 결과](../Reports/ProjectJ_GPU_P1_2026-12-13.md)에서 직접 재생 전용 모드와 기존 외형의 후처리 제약을 확인할 수 있다. 아래 표는 구현 전 기록이다. [후속 대조](../Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L370)에서 비동기 스키닝과 인스턴스 가림 판정은 철회했다. 공격 슬롯 공유 실험은 제거했다. 장비는 기본값 0을 유지한다.
 
 2026-12-13 · UE 5.9.0 CL 61469031 · Windows Editor / D3D12 · [기존 P1 결과](../Reports/ProjectJ_Crowd_Balance_2026-12-13.md) · [P1·P2 원안](ProjectJ_MMO_Architecture_Plan_2026-12-12.md)
 
@@ -121,7 +121,7 @@ for name in ("WaveBase10", "WaveClip09"):
 
 ### 3.3 CPU와 GPU의 경계
 
-- **CPU에 남기는 것**은 서버의 GAS·피해·자원·충돌·경로·보상·복구, 클라이언트의 Mover 예측, 로컬 입력, 필수 경고·소리의 시간, 게임플레이 노티파이다. 현재 [네트워크 시험](../../../Scripts/Validation/Measure-Network.ps1#L235)의 전용 서버는 `-NullRHI`를 사용한다. 클라이언트 GPU 가시성으로 서버 AOI나 적중 여부를 결정하지 않는다.
+- **CPU에 남기는 것**은 서버의 GAS·피해·자원·충돌·경로·보상·복구, 클라이언트의 Mover 예측, 로컬 입력, 필수 경고·소리의 시간, 게임플레이 노티파이다. 현재 [네트워크 시험](../../../Scripts/Validation/Measure-Network.ps1#L231)의 전용 서버는 `-NullRHI`를 사용한다. 클라이언트 GPU 가시성으로 서버 AOI나 적중 여부를 결정하지 않는다.
 - **GPU에 맡기기 좋은 것**은 별도의 CPU 결과 회수가 필요 없는 포즈 재생, 정점 변형, 인스턴스 가시성, 장식 입자와 궤적이다. [투사체 관리자](../../../Source/Project_JCharacter/Private/Combat/Project_JProjectileManagerSubsystem.cpp#L182)의 병렬 이동·이전 구간 충돌과 권위 콜백은 유지한다. 화면에서 누락될 수 있는 깊이 버퍼 충돌은 장식 잔해에만 사용한다.
 - **데이터 제출**은 안정적인 개체 식별자와 재사용 세대, 에셋·클립 인덱스, 기준 시각·위상·속도, 현재·이전 변환, 표시 등급의 변경분 중심으로 설계한다. 동일한 에셋과 본 매핑은 공유한다. 게임 스레드에서 필요한 값만 확정하고 작업자와 렌더 단계에는 수명이 보장된 스냅샷을 전달한다. 렌더 스레드가 UObject 수명이나 가변 장비 배열에 의존하지 않게 한다.
 - **전송량 예시**로 200명 × 150본 × 48바이트라면 현재 3×4 단정도 행렬만 매회 1.44MB다. 반대로 1인당 64바이트의 클립 제어 데이터만 바뀌면 12.8KB다. 이는 전송 전략의 계산 예시다. 실제 구현은 압축 변환·리더 공유·미변경 생략을 쓰므로 이전 변환, 파츠별 트랙, 정렬, 중복 갱신과 뱅크 상주량을 포함해 실측한다. [NVIDIA 전송 최적화 원리](https://developer.nvidia.com/blog/how-optimize-data-transfers-cuda-cc/)에서 작은 전송을 묶는 원칙만 참고한다.
@@ -176,7 +176,7 @@ for name in ("WaveBase10", "WaveClip09"):
 **현재 도구로 가능한 측정**
 
 - 네트워크 시험은 [기존 재현 명령](../Reports/ProjectJ_Crowd_Balance_2026-12-13.md)의 실행 이름을 매번 바꾸고 `-RenderedGPUOutfit 0`, `1`, `2`를 독립 비교한다. `-RenderedScreenBudget 0`과 나머지 조건을 고정한다. 단독 장면의 밀도·거리·NPC·효과 비교에는 [Measure-RenderedCrowd.ps1](../../../Scripts/Validation/Measure-RenderedCrowd.ps1)을 쓴다. 두 종류의 수치를 같은 모집단으로 합치지 않는다.
-- [기존 클라이언트 추적](../../../Scripts/Validation/Measure-Network.ps1#L309)은 `cpu,frame,bookmark,task` 채널이다. [Unreal Insights Timing 패널](https://dev.epicgames.com/documentation/unreal-engine/using-the-timing-panel-in-unreal-insights-for-unreal-engine)에서 게임 스레드의 선행 조건, 완료 대기와 렌더 제출 순서를 연결한다. 캡처 오버헤드가 있는 실행을 프레임 기준선으로 섞지 않는다.
+- [기존 클라이언트 추적](../../../Scripts/Validation/Measure-Network.ps1#L305)은 `cpu,frame,bookmark,task` 채널이다. [Unreal Insights Timing 패널](https://dev.epicgames.com/documentation/unreal-engine/using-the-timing-panel-in-unreal-insights-for-unreal-engine)에서 게임 스레드의 선행 조건, 완료 대기와 렌더 제출 순서를 연결한다. 캡처 오버헤드가 있는 실행을 프레임 기준선으로 섞지 않는다.
 - GPU 큐와 장벽은 별도의 [Radeon GPU Profiler](https://gpuopen.com/rgp/) 캡처에서 확인한다. [AMD UE 성능 측정 지침](https://gpuopen.com/learn/unreal-engine-performance-guide/)을 따라 동일 카메라와 부하에서 그래픽·컴퓨트·복사 큐의 실제 중첩, 대기와 메모리 전송을 대조한다. 현재 자료에 GPU 큐 캡처는 없다.
 - 첫 실험의 제안 조건은 50·100·150·200명, 낮음·중간 및 상위 품질, 720p와 목표 해상도, 동일 입장·공격·복귀다. 우선 같은 설정을 교차 순서로 5회 이상 반복하고, 후보를 좁힌 이후에는 공격 구간이 충분히 쌓이는 긴 반복 재생을 별도로 설계한다. 5회나 짧은 표본만으로 p99 안정성을 판정하지 않는다. 원본 표본·실행별 분포와 예열 여부를 보존한다.
 

@@ -355,18 +355,6 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 			return;
 		}
 		LastRemoteEvaluation = GFrameCounter;
-		// Re-check immediately after TickPose and synchronous notifies. The
-		// existing budget owns all successful holds and montage-only ticks.
-		if (bWarm && RemotePrimaryTick == GFrameCounter && PoseTickedThisFrame() && !bPauseAnims &&
-			!bNoSkeletonUpdate && UProject_JPlayerGPUOutfitSubsystem::CrowdPoseMode() != 0)
-		{
-			if (auto* Visuals = GetWorld()->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>())
-			{
-				TGuardValue<TSharedPtr<FProjectJCrowdPoseSample>> Scope(DispatchPose, Visuals->PrepareCrowdPose(*this));
-				Super::RefreshBoneTransforms(TickFunction);
-				return;
-			}
-		}
 		Super::RefreshBoneTransforms(TickFunction);
 		return;
 	}

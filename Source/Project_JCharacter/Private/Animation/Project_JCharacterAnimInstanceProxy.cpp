@@ -60,7 +60,6 @@ void FProject_JCharacterAnimInstanceProxy::PostUpdate(UAnimInstance* Instance) c
 }
 void FProject_JCharacterAnimInstanceProxy::Initialize(UAnimInstance* Instance)
 {
- CrowdPose.Reset();
  FAnimInstanceProxy::Initialize(Instance);
  PendingGameThreadData={}; ThreadSafeData={}; LatestPostSelection={};
  AttackRecoveryFrame={}; EvaluatedAttackRecovery={};
@@ -116,7 +115,6 @@ void FProject_JCharacterAnimInstanceProxy::PreUpdate(UAnimInstance* Instance,flo
 void FProject_JCharacterAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* Instance)
 {
  FAnimInstanceProxy::PreEvaluateAnimation(Instance);
- CrowdPose.Capture(Instance);
  EvaluatedAttackRecovery = {};
  PrepareResidentLook(Instance);
 }
