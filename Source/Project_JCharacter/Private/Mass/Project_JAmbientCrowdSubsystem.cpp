@@ -1,13 +1,25 @@
 #include "Mass/Project_JAmbientCrowdSubsystem.h"
 
 #if PROJECT_J_WITH_AMBIENT_MASS
+#include "AbilitySystemComponent.h"
+#include "AI/Project_JThreatComponent.h"
+#include "Components/Project_JCombatPresentationComponent.h"
+#include "Components/Project_JEquipmentRuntimeComponent.h"
+#include "Components/Project_JTargetScoringComponent.h"
+#include "Components/Project_JWeaponPresentationComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "Project_JAttributeSet.h"
+#include "Project_JGameplayTags.h"
 #if WITH_EDITOR
 #include "Mass/Project_JAmbientUAF.h"
 #include "Component/AnimNextComponent.h"
 #include "Containers/Ticker.h"
 #endif
 #include "Animation/AnimClassInterface.h"
+#include "Animation/AnimMontage.h"
+#include "Mass/Project_JGPUOutfitPose.h"
 #include "Animation/AnimSequenceTransformProviderData.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
@@ -29,6 +41,14 @@
 #include "MassProcessingContext.h"
 #include "MassRepresentationFragments.h"
 #include "Misc/App.h"
+#include "RenderTimer.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Animation/AnimSequence.h"
+#include "Combat/Project_JAttackDefinition.h"
+#include "Engine/Engine.h"
+#include "GameFramework/WorldSettings.h"
+#include "Misc/AutomationTest.h"
+#endif
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Project_JNPCCharacter.h"
@@ -49,15 +69,55 @@ namespace
 {
 TAutoConsoleVariable<int32> AmbientCrowdMode(TEXT("ProjectJ.NPC.AmbientCrowd"), 1,
 	TEXT("0: original NPC animation; 1: MassCharacters for opted-in residents; 2: editor UAFMass experiment."));
+TAutoConsoleVariable<int32> CombatCrowdMode(TEXT("ProjectJ.NPC.CombatCrowd"), 1,
+	TEXT("Allow the verified unarmed GPU ground loop between actions on distant replicated combat NPCs. Requires AmbientCrowd=1."));
+TAutoConsoleVariable<int32> MontageCrowdMode(TEXT("ProjectJ.NPC.CombatCrowdMontage"), 0,
+	TEXT("Opt in to instance evaluated remote NPC attack poses on Nanite clients. Keeps source animation and notifies live."));
+constexpr int32 LiveMontageBackend = 3;
+TAutoConsoleVariable<float> AmbientAdmissionTargetMs(TEXT("ProjectJ.NPC.AmbientAdmissionTargetMs"), 1000.f / 60.f,
+	TEXT("Prior CPU frame target for optional distant NPC transitions only. 0 keeps the fixed four admissions."));
+
+int32 AmbientAdmissionLimit(double PriorMs, double TargetMs)
+{
+	// Preserve forward progress and the original ceiling even during sustained overload.
+	if (TargetMs <= 0. || PriorMs <= TargetMs) return 4;
+	return PriorMs < 1.5 * TargetMs ? 2 : 1;
+}
 
 struct FAmbientProviderLoad
 {
 	TSharedPtr<FStreamableHandle> Handle;
 	int32 ResidentCount = 0;
+
+	// The streamable handle owns residency. A path lookup (including a pending
+	// load) is shared for this frame only. Never cache per-actor eligibility.
+	TWeakObjectPtr<UAnimSequenceTransformProviderData> FrameData;
+	uint64 ResolvedFrame = MAX_uint64;
+	bool bRequested = false;
+	void Request(const FSoftObjectPath& Path)
+	{
+		if (bRequested) return;
+		bRequested = true;
+		Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Path);
+	}
+	UAnimSequenceTransformProviderData* Resolve(const FSoftObjectPath& Path)
+	{
+		Request(Path);
+		if (ResolvedFrame != GFrameCounter)
+		{
+			FrameData = Cast<UAnimSequenceTransformProviderData>(Path.ResolveObject());
+			ResolvedFrame = GFrameCounter;
+		}
+		return FrameData.Get();
+	}
 };
 
 struct FAmbientResident
 {
+	TWeakObjectPtr<UAbilitySystemComponent> ObservedASC;
+	FDelegateHandle HealthChanged;
+	FDelegateHandle StateChanged;
+	uint64 InterruptedFrame = MAX_uint64;
 	TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Source;
 	TWeakObjectPtr<UAnimInstance> SourceAnim;
 	TWeakObjectPtr<UInstancedSkinnedMeshComponent> Batch;
@@ -72,6 +132,17 @@ struct FAmbientResident
 	FMassEntityHandle Entity;
 	FPrimitiveInstanceId Instance;
 	FTransform LastInstanceTransform;
+	bool bSyncPrevious = true;
+
+	bool PrepareTransformWrite(const FTransform& Current, const FTransform& BatchTransform)
+	{
+		// Always publish one stopped frame so velocity history no longer references the moving pose.
+		// A rebased batch needs both world transforms converted to its current local frame.
+		const bool bChanged = !Current.Equals(LastInstanceTransform, 0.) || !BatchTransform.Equals(FTransform::Identity, 0.);
+		const bool bWrite = bChanged || bSyncPrevious;
+		bSyncPrevious = bChanged;
+		return bWrite;
+	}
 	int32 Track = INDEX_NONE;
 	float LastSpeed = 0.f;
 	float LastPhaseError = 0.f;
@@ -83,6 +154,7 @@ struct FAmbientResident
 #endif
 	bool bMeshOverridden = false;
 	bool bRenderUnsupported = false;
+	bool bMontageRenderUnsupported = false;
 	int32 Backend = 0;
 };
 
@@ -113,16 +185,106 @@ float CycleLength(const UBlendSpace& Space, float Speed)
 	return Space.GetAnimationLengthFromSampleData(Samples);
 }
 
-bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh, const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh)
+// The provider duplicates a particular mesh and its two material instances
+// (Configure-AmbientCrowdProvider.py). A common skeleton alone proves neither.
+bool MatchesCombatCrowdAssets(const USkeletalMesh& Source, const UClass& AnimClass,
+	const UAnimSequenceTransformProviderData& Data)
+{
+	static const FSoftObjectPath Provider(TEXT("/Game/NPCs/Animation/ATP_NPC_Ambient.ATP_NPC_Ambient"));
+	static const FSoftObjectPath Visual(TEXT("/Game/NPCs/Crowd/SKM_NPC_Ambient.SKM_NPC_Ambient"));
+	static const FSoftObjectPath Original(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	static const FSoftObjectPath Ground(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/BS_Idle_Walk_Run.BS_Idle_Walk_Run"));
+	static const FSoftObjectPath Unarmed(TEXT("/Game/NPCs/Animation/ABP_NPC_Mover_Unarmed.ABP_NPC_Mover_Unarmed_C"));
+	const auto* Instance = Cast<USkeletalMesh>(Data.GetSkinnedAsset());
+	if (!Instance || FSoftObjectPath(&Data) != Provider || FSoftObjectPath(Instance) != Visual
+		|| FSoftObjectPath(&Source) != Original || FSoftObjectPath(&AnimClass) != Unarmed
+		|| Data.GetBlendSpaces().Num() != 1 || FSoftObjectPath(Data.GetBlendSpaces()[0].BlendSpace.Get()) != Ground
+		|| Source.GetMaterials().IsEmpty() || Source.GetMaterials().Num() != Instance->GetMaterials().Num())
+		return false;
+	for (int32 Index = 0; Index < Source.GetMaterials().Num(); ++Index)
+	{
+		const auto* OriginalMI = Source.GetMaterials()[Index].MaterialInterface.Get();
+		const auto* VisualMI = Instance->GetMaterials()[Index].MaterialInterface.Get();
+		if (!OriginalMI || !VisualMI) return false;
+		const FString Name = TEXT("MI_Crowd_") + OriginalMI->GetName();
+		if (VisualMI->GetPathName() != TEXT("/Game/NPCs/Crowd/") + Name + TEXT(".") + Name) return false;
+	}
+	return true;
+}
+
+const FGameplayTagContainer& CrowdPoseInterruptTags()
+{
+	static const FGameplayTagContainer Tags = []()
+	{
+		const auto& T = FProject_JGameplayTags::Get();
+		FGameplayTagContainer Result;
+		for (const FGameplayTag& Tag : {T.State_Attacking, T.State_HitReacting, T.State_Dead, T.State_Dodging,
+			T.State_CombatTransition, T.State_CombatMode, T.State_Mounted, T.State_Movement_InAir, T.State_Movement_Landing})
+			Result.AddTag(Tag);
+		return Result;
+	}();
+	return Tags;
+}
+
+bool CanRepresentCombatProxy(ENetMode NetMode, ENetRole Role, bool bInstancedMesh, bool bReplicated,
+	bool bProtected, bool bEquipped, bool bActiveAction)
+{
+	return NetMode == NM_Client && Role == ROLE_SimulatedProxy && bInstancedMesh && bReplicated
+		&& !bProtected && !bEquipped && !bActiveAction;
+}
+
+// The current provider writes speed with direction zero. Never turn a strafe
+// or backpedal into a forward run, even when a proxy changes course mid-track.
+bool IsCrowdGroundVelocity(const FVector& Velocity, const FVector& Forward)
+{
+	return !Velocity.ContainsNaN() && (Velocity.SizeSquared2D() < 1.
+		|| FVector::DotProduct(Velocity.GetSafeNormal2D(), Forward.GetSafeNormal2D()) >= .9999);
+}
+
+const FGameplayTagContainer& MontageInterruptTags()
+{
+	static const FGameplayTagContainer Tags = []()
+	{
+		auto Result = CrowdPoseInterruptTags();
+		const auto& T = FProject_JGameplayTags::Get();
+		Result.RemoveTag(T.State_Attacking);
+		Result.RemoveTag(T.State_CombatMode);
+		return Result;
+	}();
+	return Tags;
+}
+
+bool IsSupportedCrowdMontage(const UAnimMontage* Montage, const USkeletalMesh* Source, FGameplayTag Attack)
+{
+	// Both the replicated action and its actual local playback must be present.
+	// The final pose includes slot blending, root motion extraction and IK.
+	return Attack.IsValid() && Montage && Source && Source->GetSkeleton()
+		&& Montage->GetSkeleton() == Source->GetSkeleton();
+}
+
+bool CanUploadMontage(const UProject_JBudgetedSkeletalMeshComponent& Mesh, const UAnimInstance& Anim, FGameplayTag Attack)
+{
+	return Mesh.CanInstanceMontageRendering()
+		&& !Mesh.IsRunningParallelEvaluation() && Mesh.GetCurrentBoneTransformFrame() == uint32(GFrameCounter)
+		&& Mesh.ActiveMorphTargets.IsEmpty() && !Mesh.GetRefPoseOverride() && !Mesh.GetMeshDeformerInstance()
+		&& Anim.MontageInstances.Num() == 1
+		&& IsSupportedCrowdMontage(Anim.GetCurrentActiveMontage(), Mesh.GetSkeletalMeshAsset(), Attack);
+}
+
+bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh,
+	const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh, const FAmbientResident& Resident,
+	const UProject_JCombatPresentationComponent* Combat, bool bMontage)
 {
 	const UAnimInstance* Anim = Mesh.GetAnimInstance();
 	const auto* SourceMesh = Mesh.GetSkeletalMeshAsset();
 	const auto* ClassMesh = NPC.GetClass()->GetDefaultObject<AProject_JNPCCharacter>()->GetMesh();
 	const auto* InstanceMesh = Data.GetSkinnedAsset();
-	if (!Anim || NPC.IsHidden() || NPC.IsPlayerControlled() || NPC.BrainDefinition || NPC.HasCombatActions() || NPC.IsDead_Implementation()
-		|| Mesh.IsCombatCritical() || !Mesh.IsVisible() || !Mesh.ShouldRender() || Mesh.LeaderPoseComponent.IsValid() || !Mesh.IsRegistered()
+	if (!Anim || NPC.IsHidden() || NPC.IsPlayerControlled() || NPC.IsLocallyViewed() || NPC.HasCombatActions() || NPC.IsDead_Implementation()
+		|| (bMontage ? (!Combat || !CanUploadMontage(Mesh, *Anim, Combat->GetActiveAttackTag()))
+			: (Mesh.IsCombatCritical() || Mesh.HasAnimationUpdateRequirement()))
+		|| !Mesh.IsVisible() || !Mesh.ShouldRender() || Mesh.LeaderPoseComponent.IsValid() || !Mesh.IsRegistered()
 		|| Mesh.GetAttachParent() != NPC.GetRootComponent() || Mesh.IsUsingAbsoluteLocation() || Mesh.IsUsingAbsoluteRotation()
-		|| Anim->IsA<UProject_JPlayerAnimInstance>() || Anim->IsAnyMontagePlaying() || Mesh.IsSimulatingPhysics()
+		|| Anim->IsA<UProject_JPlayerAnimInstance>() || (!bMontage && Anim->IsAnyMontagePlaying()) || Mesh.IsSimulatingPhysics()
 		|| Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything
 		|| !SourceMesh || !ClassMesh || !InstanceMesh || InstanceMesh->GetPhysicsAsset() || SourceMesh != ClassMesh->GetSkeletalMeshAsset()
 		|| SourceMesh->GetSkeleton() != InstanceMesh->GetSkeleton() || Data.GetBoundsQuality() != EAnimSequenceBoundsQuality::Conservative
@@ -130,6 +292,31 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 	{
 		return false;
 	}
+	if (Combat)
+	{
+		const auto* ASC = NPC.GetAbilitySystemComponent();
+		if (!CombatCrowdMode.GetValueOnGameThread() || !Combat->IsRegistered() || Combat->IsBeingDestroyed()
+			|| !ASC || ASC->GetAvatarActor() != &NPC || (Resident.Backend && Resident.ObservedASC.Get() != ASC)
+			|| Mesh.GetOverlayMaterial() || !Mesh.GetCustomPrimitiveData().Data.IsEmpty()
+			|| Mesh.bPauseAnims || (!bMontage && !Anim->MontageInstances.IsEmpty()) || Mesh.GlobalAnimRateScale != 1.f || NPC.CustomTimeDilation != 1.f
+			|| !NPC.GetRootComponent() || NPC.GetRootComponent()->GetAttachParent()
+			|| (NPC.BrainDefinition && NPC.BrainDefinition->bIsGiantBoss)
+			|| (!bMontage && !IsCrowdGroundVelocity(NPC.GetVelocity(), NPC.GetActorForwardVector())))
+			return false;
+		const auto* Equipment = NPC.FindComponentByClass<UProject_JEquipmentRuntimeComponent>();
+		const auto* Weapon = NPC.FindComponentByClass<UProject_JWeaponPresentationComponent>();
+		if (!CanRepresentCombatProxy(NPC.GetNetMode(), NPC.GetLocalRole(), bInstancedMesh,
+			NPC.GetIsReplicated() && Combat->GetIsReplicated(), Mesh.bRenderCustomDepth,
+			(Equipment && !Equipment->GetPublicEquipment().Items.IsEmpty()) || (Weapon && Weapon->GetSpawnedWeapon()),
+			bMontage ? ASC->HasAnyMatchingGameplayTags(MontageInterruptTags())
+				: (Combat->GetActiveAttackTag().IsValid() || ASC->HasAnyMatchingGameplayTags(CrowdPoseInterruptTags()))))
+			return false;
+		// Asset paths and paired slot names are checked only at handoff. Active
+		// instances separately validate the source anim, mesh and material overrides.
+		if (!Resident.Backend && !MatchesCombatCrowdAssets(*SourceMesh, *Anim->GetClass(), Data)) return false;
+	}
+	else if (!NPC.bEnableAmbientCrowdPresentation || NPC.BrainDefinition || Resident.HealthChanged.IsValid())
+		return false;
 	if (bInstancedMesh)
 	{
 		if (!Mesh.bEnableAnimation || !Mesh.GetRequestedTickEnabled()
@@ -138,7 +325,11 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 		if (InstanceMesh->GetNumMaterials() != MaterialCount) return false;
 		for (int32 Index = 0; Index < MaterialCount; ++Index)
 		{
-			if (ClassMesh->GetMaterial(Index) != Mesh.GetMaterial(Index)) return false;
+			const auto* Material = Mesh.GetMaterial(Index);
+			if (ClassMesh->GetMaterial(Index) != Material) return false;
+			if (Combat && (!SourceMesh->GetMaterials().IsValidIndex(Index)
+				|| SourceMesh->GetMaterials()[Index].MaterialInterface.Get() != Material
+				|| Mesh.GetOverlayMaterial(true, Index))) return false;
 		}
 	}
 	for (const USceneComponent* Child : Mesh.GetAttachChildren())
@@ -149,8 +340,35 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 
 }
 
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAmbientSubmissionTest, "ProjectJ.Crowd.AmbientSubmission",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJAmbientSubmissionTest::RunTest(const FString&)
+{
+	FAmbientResident Resident;
+	const FTransform Stationary = FTransform::Identity;
+	Resident.LastInstanceTransform = Stationary;
+	TestTrue(TEXT("Initialize history"), Resident.PrepareTransformWrite(Stationary, Stationary));
+	TestFalse(TEXT("Skip static dirty writes"), Resident.PrepareTransformWrite(Stationary, Stationary));
+	const FTransform Moved(FVector(.0001, 0., 0.));
+	TestTrue(TEXT("Preserve small movement"), Resident.PrepareTransformWrite(Moved, Stationary));
+	Resident.LastInstanceTransform = Moved;
+	TestTrue(TEXT("Clear motion after stop"), Resident.PrepareTransformWrite(Moved, Stationary));
+	TestFalse(TEXT("Settled instance"), Resident.PrepareTransformWrite(Moved, Stationary));
+	TestTrue(TEXT("Rebased batch"), Resident.PrepareTransformWrite(Moved, Moved));
+	TestTrue(TEXT("Return to identity"), Resident.PrepareTransformWrite(Moved, Stationary));
+	TestEqual(TEXT("No pressure"), AmbientAdmissionLimit(16., 16.), 4);
+	TestEqual(TEXT("Over target"), AmbientAdmissionLimit(17., 16.), 2);
+	TestEqual(TEXT("Preserve progress"), AmbientAdmissionLimit(45., 16.), 1);
+	TestEqual(TEXT("Fixed cap"), AmbientAdmissionLimit(45., 0.), 4);
+	return true;
+}
+#endif
+
 struct FProjectJAmbientCrowdState
 {
+	// One GT scratch array per world. No per-actor pose buffers or clip copies.
+	TArray<FMatrix44f> MontageMatrices;
 	TMap<TWeakObjectPtr<AProject_JNPCCharacter>, FAmbientResident> Residents;
 	TMap<FSoftObjectPath, FAmbientProviderLoad> Providers;
 	TSharedPtr<FMassEntityManager> Entities;
@@ -189,6 +407,14 @@ void RestoreUAFSource(FAmbientResident& Resident, USkeletalMeshComponent& Mesh, 
 void RestoreActor(FProjectJAmbientCrowdState& State, FAmbientResident& Resident, bool bSeedPose)
 {
 	if (!Resident.Backend) return;
+	if (auto* ASC = Resident.ObservedASC.Get())
+	{
+		ASC->GetGameplayAttributeValueChangeDelegate(UProject_JAttributeSet::GetHealthAttribute()).Remove(Resident.HealthChanged);
+		ASC->RegisterGenericGameplayTagEvent().Remove(Resident.StateChanged);
+	}
+	Resident.HealthChanged.Reset();
+	Resident.StateChanged.Reset();
+	Resident.ObservedASC.Reset();
 	auto* Batch = Resident.Batch.Get();
 	auto* Provider = Batch ? Cast<UAnimSequenceTransformProviderDataInstance>(Batch->GetTransformProvider()) : nullptr;
 #if WITH_EDITOR
@@ -197,6 +423,12 @@ void RestoreActor(FProjectJAmbientCrowdState& State, FAmbientResident& Resident,
 	if (auto* Mesh = Resident.Source.Get(); Resident.bMeshOverridden && IsValid(Mesh))
 	{
 		const bool bRestorePose = bSeedPose && Mesh->IsRegistered() && Mesh->GetAnimInstance() == Resident.SourceAnim.Get();
+		if (Resident.Backend == LiveMontageBackend)
+		{
+			// Animation never stopped. Seeding or ticking here would double dispatch.
+			Mesh->SetInstancedMontageRendering(false);
+		}
+		else
 #if WITH_EDITOR
 		if (Resident.Backend == 2)
 		{
@@ -237,7 +469,17 @@ void RestoreActor(FProjectJAmbientCrowdState& State, FAmbientResident& Resident,
 #endif
 	if (Batch) Batch->RemoveInstance(Resident.Instance);
 	if (Provider) Provider->DeallocateTrack(Resident.Track);
-	State.Entities->DestroyEntity(Resident.Entity);
+	if (Resident.Backend == LiveMontageBackend)
+	{
+		if (auto* Runtime = Batch ? Cast<UAnimRuntimeTransformProviderData>(Batch->GetTransformProvider()) : nullptr)
+		{
+			// DeallocateTrack clears the GT slot. Flush any unsubmitted pool
+			// allocation before dropping it, including an interrupted first frame.
+			Runtime->SubmitChanges();
+			Runtime->DeallocateTrack(Resident.Track);
+		}
+	}
+	else State.Entities->DestroyEntity(Resident.Entity);
 	Resident.Instance = {};
 	Resident.Source.Reset();
 	Resident.SourceAnim.Reset();
@@ -248,6 +490,27 @@ void RestoreActor(FProjectJAmbientCrowdState& State, FAmbientResident& Resident,
 	Resident.Swaps += Resident.bMeshOverridden;
 	Resident.bMeshOverridden = false;
 	Resident.Backend = 0;
+}
+
+// Only admitted combat proxies subscribe. The source is weak and InterruptInstance
+// verifies ownership, so a retired lease cannot remove a different actor's track.
+void ObserveCombat(UProject_JAmbientCrowdSubsystem& Crowd, FAmbientResident& Resident, UAbilitySystemComponent& ASC)
+{
+	Resident.ObservedASC = &ASC;
+	const auto Interrupt = [Owner = &Crowd, Source = Resident.Source]()
+	{
+		if (auto* Mesh = Source.Get()) Owner->InterruptInstance(*Mesh);
+	};
+	Resident.HealthChanged = ASC.GetGameplayAttributeValueChangeDelegate(UProject_JAttributeSet::GetHealthAttribute())
+		.AddWeakLambda(&Crowd, [Interrupt](const FOnAttributeChangeData& Change)
+		{
+			if (Change.NewValue < Change.OldValue) Interrupt();
+		});
+	Resident.StateChanged = ASC.RegisterGenericGameplayTagEvent().AddWeakLambda(&Crowd,
+		[Interrupt, bMontage = Resident.Backend == LiveMontageBackend](const FGameplayTag Tag, int32 Count)
+		{
+			if (Count > 0 && Tag.MatchesAny(bMontage ? MontageInterruptTags() : CrowdPoseInterruptTags())) Interrupt();
+		});
 }
 
 void EnsureEntityManager(FProjectJAmbientCrowdState& State, UObject& Owner)
@@ -263,6 +526,127 @@ void EnsureEntityManager(FProjectJAmbientCrowdState& State, UObject& Owner)
 	PRAGMA_ENABLE_DEPRECATION_WARNINGS
 #endif
 	State.Entities->Initialize(Params);
+}
+
+UInstancedSkinnedMeshComponent* CreateCrowdBatch(UWorld& World, UAnimSequenceTransformProviderData& Data, bool bMontage)
+{
+	FActorSpawnParameters Spawn;
+	Spawn.ObjectFlags |= RF_Transient;
+	auto* Host = World.SpawnActor<AActor>(Spawn);
+	if (!Host) return nullptr;
+	auto* Batch = NewObject<UInstancedSkinnedMeshComponent>(Host);
+	Host->SetRootComponent(Batch);
+	Batch->SetSkinnedAssetAndUpdate(Data.GetSkinnedAsset());
+	Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Batch->SetCanEverAffectNavigation(false);
+	Batch->SetVisibleInRayTracing(false);
+	Batch->SetHasPerInstancePrevTransforms(true);
+	if (bMontage)
+		Batch->SetTransformProvider(UAnimRuntimeTransformProviderData::CreateAnimRuntimeTransformProviderData(Batch));
+	else
+		Batch->SetTransformProvider(UAnimSequenceTransformProviderDataInstance::CreateAnimSequenceTransformProviderDataInstance(&Data, Batch));
+	if (!Batch->GetTransformProvider()) { Host->Destroy(); return nullptr; }
+	Batch->RegisterComponent();
+	return Batch;
+}
+
+bool MatchesCrowdBindPose(const USkinnedAsset& Source, const USkinnedAsset& Visual)
+{
+	const auto& A = Source.GetRefBasesInvMatrix();
+	const auto& B = Visual.GetRefBasesInvMatrix();
+	if (A.IsEmpty() || A.Num() != B.Num() || A.Num() > Source.GetRefSkeleton().GetNum()
+		|| B.Num() > Visual.GetRefSkeleton().GetNum()) return false;
+	for (int32 Index = 0; Index < A.Num(); ++Index)
+		if (!A[Index].Equals(B[Index]) || Source.GetRefSkeleton().GetBoneName(Index) != Visual.GetRefSkeleton().GetBoneName(Index))
+			return false;
+	return true;
+}
+
+bool CoversCrowdBones(TConstArrayView<FBoneIndexType> Required, TConstArrayView<FBoneIndexType> Visual)
+{
+	// Both LOD lists are sorted in skeleton order. Never publish missing bones
+	// as their reference pose when a remote source drops to a lower LOD.
+	if (Visual.IsEmpty() || Visual.Num() > Required.Num()) return false;
+	int32 Cursor = 0;
+	for (const auto Bone : Visual)
+	{
+		while (Cursor < Required.Num() && Required[Cursor] < Bone) ++Cursor;
+		if (Cursor == Required.Num() || Required[Cursor++] != Bone) return false;
+	}
+	return true;
+}
+
+bool ReadCrowdMontagePose(const USkeletalMeshComponent& Mesh, const USkinnedAsset& Visual, TArray<FMatrix44f>& Scratch)
+{
+	const auto* Source = Mesh.GetSkeletalMeshAsset();
+	const auto* Render = Source ? Source->GetResourceForRendering() : nullptr;
+	const auto* VisualRender = Visual.GetResourceForRendering();
+	const int32 LOD = Mesh.GetPredictedLODLevel();
+	if (!Render || !Render->LODRenderData.IsValidIndex(LOD) || !VisualRender || VisualRender->LODRenderData.IsEmpty()
+		|| Mesh.GetComponentSpaceTransforms().Num() < Visual.GetRefBasesInvMatrix().Num()) return false;
+	const auto& VisualBones = VisualRender->LODRenderData[0].ActiveBoneIndices;
+	if (!CoversCrowdBones(Render->LODRenderData[LOD].RequiredBones, VisualBones)) return false;
+	const auto& Valid = Mesh.GetValidMeshPoseTransforms();
+	if (!Valid.IsEmpty())
+		for (auto Bone : VisualBones)
+			if (Bone >= Valid.Num() || !Valid[Bone]) return false;
+	Mesh.GetCurrentRefToLocalMatrices(Scratch, LOD, &VisualBones);
+	return Scratch.Num() == Visual.GetRefBasesInvMatrix().Num()
+		&& !Scratch.ContainsByPredicate([](const FMatrix44f& M) { return M.ContainsNaN(); });
+}
+
+using ProjectJ::Crowd::WriteCrowdMontagePose;
+
+bool UpdateMontageInstance(UProject_JAmbientCrowdSubsystem& Crowd, FAmbientResident& Resident,
+	AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh,
+	UInstancedSkinnedMeshComponent& Batch, TConstArrayView<FMatrix44f> Matrices)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CrowdMontageUpload);
+	auto* Provider = Cast<UAnimRuntimeTransformProviderData>(Batch.GetTransformProvider());
+	if (!Provider || !Batch.ShouldNaniteSkin()) return false;
+	const bool bNew = Resident.Backend == 0;
+	const FTransform Current = Mesh.GetComponentTransform();
+	if (Current.ContainsNaN()) return false;
+	if (bNew)
+	{
+		const int32 Track = Provider->AllocateTrack();
+		if (Track == INDEX_NONE) return false;
+		const auto Instance = Batch.AddInstance(Current, Track, true);
+		if (!Instance.IsValid()) { Provider->DeallocateTrack(Track); return false; }
+		Resident.Backend = LiveMontageBackend;
+		Resident.Batch = &Batch;
+		Resident.Track = Track;
+		Resident.Instance = Instance;
+		Resident.Source = &Mesh;
+		Resident.SourceAnim = Mesh.GetAnimInstance();
+		Resident.LastInstanceTransform = Current;
+		Resident.bSyncPrevious = true;
+		Resident.WaitingSince = NPC.GetWorld()->GetTimeSeconds();
+		ObserveCombat(Crowd, Resident, *NPC.GetAbilitySystemComponent());
+	}
+	const bool bReset = bNew || Mesh.GetPreviousBoneTransformRevisionNumber() + 1 != Mesh.GetBoneTransformRevisionNumber();
+	if (!Batch.GetTransformProvider()->IsEnabled() || !WriteCrowdMontagePose(*Provider, Resident.Track, Matrices, bReset)) return false;
+	if (Resident.PrepareTransformWrite(Current, Batch.GetComponentTransform()))
+	{
+		if (!Batch.SetInstanceTransforms(Resident.Instance, Current, bReset ? Current : Resident.LastInstanceTransform, true))
+			return false;
+		Resident.LastInstanceTransform = Current;
+	}
+	if (Batch.GetSceneProxy())
+	{
+		if (!Resident.bMeshOverridden)
+		{
+			Mesh.SetInstancedMontageRendering(true);
+			Resident.bMeshOverridden = true;
+			++Resident.Swaps;
+		}
+	}
+	else if (Resident.bMeshOverridden || NPC.GetWorld()->GetTimeSeconds() - Resident.WaitingSince > 1.)
+	{
+		Resident.bMontageRenderUnsupported = true;
+		return false;
+	}
+	return true;
 }
 
 FAutoConsoleCommandWithWorldAndArgs AmbientCrowdDump(TEXT("ProjectJ.NPC.AmbientCrowd.Dump"),
@@ -353,6 +737,197 @@ FAutoConsoleCommandWithWorldAndArgs AmbientCrowdCapture(TEXT("ProjectJ.NPC.Ambie
 }
 #endif
 
+#if PROJECT_J_WITH_AMBIENT_MASS && WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCombatCrowdEligibilityTest, "ProjectJ.Crowd.CombatProxyEligibility",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJCombatCrowdEligibilityTest::RunTest(const FString&)
+{
+	const auto Eligible = [](ENetMode Mode, ENetRole Role, bool bGPU = true, bool bReplicated = true,
+		bool bProtected = false, bool bGear = false, bool bAction = false)
+	{
+		return CanRepresentCombatProxy(Mode, Role, bGPU, bReplicated, bProtected, bGear, bAction);
+	};
+	TestTrue(TEXT("Remote combat capability between actions"), Eligible(NM_Client, ROLE_SimulatedProxy));
+	TestFalse(TEXT("Authority"), Eligible(NM_ListenServer, ROLE_Authority));
+	TestFalse(TEXT("Player"), Eligible(NM_Client, ROLE_AutonomousProxy));
+	TestFalse(TEXT("Experimental UAF"), Eligible(NM_Client, ROLE_SimulatedProxy, false));
+	TestFalse(TEXT("Unreplicated"), Eligible(NM_Client, ROLE_SimulatedProxy, true, false));
+	TestFalse(TEXT("Protected"), Eligible(NM_Client, ROLE_SimulatedProxy, true, true, true));
+	TestFalse(TEXT("Equipment"), Eligible(NM_Client, ROLE_SimulatedProxy, true, true, false, true));
+	TestFalse(TEXT("Attack cannot use the ground loop"), Eligible(NM_Client, ROLE_SimulatedProxy, true, true, false, false, true));
+	TestTrue(TEXT("Idle"), IsCrowdGroundVelocity(FVector::ZeroVector, FVector::ForwardVector));
+	TestTrue(TEXT("Run"), IsCrowdGroundVelocity(FVector(450, 0, 0), FVector::ForwardVector));
+	TestFalse(TEXT("Backpedal"), IsCrowdGroundVelocity(FVector(-120, 0, 0), FVector::ForwardVector));
+	TestFalse(TEXT("Strafe"), IsCrowdGroundVelocity(FVector(0, 200, 0), FVector::ForwardVector));
+
+	auto* Class = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
+	if (!TestNotNull(TEXT("Authored NPC class"), Class)) return false;
+	auto* Defaults = Class->GetDefaultObject<AProject_JNPCCharacter>();
+	auto* Data = Defaults->AmbientCrowdProvider.LoadSynchronous();
+	auto* Mesh = Defaults->GetMesh();
+	if (!TestNotNull(TEXT("Authored GPU provider"), Data) || !TestNotNull(TEXT("NPC mesh"), Mesh)
+		|| !TestNotNull(TEXT("NPC source"), Mesh->GetSkeletalMeshAsset())
+		|| !TestNotNull(TEXT("Unarmed graph"), Mesh->GetAnimClass())) return false;
+	TestTrue(TEXT("Authored mesh, materials, ABP and ground loop match"),
+		MatchesCombatCrowdAssets(*Mesh->GetSkeletalMeshAsset(), *Mesh->GetAnimClass(), *Data));
+	TestFalse(TEXT("Same mesh with an unsupported anim graph"),
+		MatchesCombatCrowdAssets(*Mesh->GetSkeletalMeshAsset(), *UAnimInstance::StaticClass(), *Data));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCombatMontageProviderTest, "ProjectJ.Crowd.CombatMontageProvider",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJCombatMontageProviderTest::RunTest(const FString&)
+{
+	const FBoneIndexType Complete[] = {0, 1, 3, 4, 7};
+	const FBoneIndexType Skin[] = {0, 3, 7};
+	const FBoneIndexType Reduced[] = {0, 1, 4, 7};
+	TestTrue(TEXT("A complete LOD covers every rendered bone"), CoversCrowdBones(Complete, Skin));
+	TestFalse(TEXT("Reject missing animated joint"), CoversCrowdBones(Reduced, Skin));
+	TestFalse(TEXT("Reject unloaded skin"), CoversCrowdBones(Complete, {}));
+	const auto& Tags = FProject_JGameplayTags::Get();
+	TestTrue(TEXT("Live pose preserves hit reaction priority"), MontageInterruptTags().HasTagExact(Tags.State_HitReacting));
+	TestFalse(TEXT("Montage can keep attack state"), MontageInterruptTags().HasTagExact(Tags.State_Attacking));
+	TestTrue(TEXT("Ground replacement still vetoed during attacks"), CrowdPoseInterruptTags().HasTagExact(Tags.State_Attacking));
+	auto* Attack = LoadObject<UProject_JAttackDefinition>(nullptr,
+		TEXT("/Game/DataAssetSets/AttackDefinition/NPC/DA_Attack_NPC_PrototypeCleave.DA_Attack_NPC_PrototypeCleave"));
+	if (!TestNotNull(TEXT("Authored cleave"), Attack) || !TestNotNull(TEXT("Authored montage"), Attack->Montage.Get())) return false;
+	const auto* Montage = Attack->Montage.Get();
+	if (!TestTrue(TEXT("Cleave slot exists"), !Montage->SlotAnimTracks.IsEmpty())
+		|| !TestTrue(TEXT("Cleave contains an animation"), !Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.IsEmpty())) return false;
+	const auto* Clip = Cast<UAnimSequence>(Montage->SlotAnimTracks[0].AnimTrack.AnimSegments[0].GetAnimReference().Get());
+	if (!TestNotNull(TEXT("Cleave sequence"), Clip)) return false;
+	auto* Class = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
+	if (!TestNotNull(TEXT("Authored NPC"), Class)) return false;
+	auto* NPC = Class->GetDefaultObject<AProject_JNPCCharacter>();
+	auto* Data = NPC->AmbientCrowdProvider.LoadSynchronous();
+	auto* Original = NPC->GetMesh()->GetSkeletalMeshAsset();
+	auto* Visual = Data ? Data->GetSkinnedAsset() : nullptr;
+	if (!TestNotNull(TEXT("Source"), Original) || !TestNotNull(TEXT("Visual"), Visual)
+		|| !TestTrue(TEXT("Identical joint names, order and inverse bind pose"), MatchesCrowdBindPose(*Original, *Visual)))
+		return false;
+	TestTrue(TEXT("Cleave uses NPC skeleton"), Clip->GetSkeleton() == Original->GetSkeleton());
+	TestTrue(TEXT("Replicated cleave and playback agree"), IsSupportedCrowdMontage(Montage, Original, Attack->AttackTag));
+	TestFalse(TEXT("Action ended before blend out"), IsSupportedCrowdMontage(Montage, Original, {}));
+	TestFalse(TEXT("Gameplay tag alone does not imply a pose"), IsSupportedCrowdMontage(nullptr, Original, Attack->AttackTag));
+
+	// Exercise the UE runtime provider directly, even with NullRHI. No GPU
+	// sequence or clip bake is needed to upload an already evaluated pose.
+	auto* Batch = NewObject<UInstancedSkinnedMeshComponent>();
+	Batch->SetSkinnedAssetAndUpdate(Visual);
+	auto* Runtime = UAnimRuntimeTransformProviderData::CreateAnimRuntimeTransformProviderData(Batch);
+	if (!TestNotNull(TEXT("Runtime provider created"), Runtime)) return false;
+	Batch->SetTransformProvider(Runtime);
+	TArray<FMatrix44f> Matrices;
+	Matrices.Init(FMatrix44f::Identity, Visual->GetRefBasesInvMatrix().Num());
+	FProjectJAmbientCrowdState State;
+	for (int32 Pass = 0; Pass < 3; ++Pass)
+	{
+		FAmbientResident Resident;
+		Resident.Backend = LiveMontageBackend;
+		Resident.Batch = Batch;
+		const int32 Track = Resident.Track = Runtime->AllocateTrack();
+		Resident.Instance = Batch->AddInstance(FTransform::Identity, Track, true);
+		TestTrue(TEXT("Track has an instance"), Resident.Instance.IsValid());
+		TestTrue(TEXT("First pose initializes both history buffers"), WriteCrowdMontagePose(*Runtime, Track, Matrices, true));
+		if (Pass > 0)
+		{
+			Runtime->SubmitChanges();
+			Matrices[0].M[3][0] += 1.f;
+			TestTrue(TEXT("Moving pose reuses the track"), WriteCrowdMontagePose(*Runtime, Track, Matrices, false));
+		}
+		RestoreActor(State, Resident, false);
+		RestoreActor(State, Resident, false);
+		TestEqual(TEXT("No stale instance after interrupted upload"), Batch->GetInstanceCount(), 0);
+		TestFalse(TEXT("Released track cannot accept a late pose"), WriteCrowdMontagePose(*Runtime, Track, Matrices, false));
+		Runtime->SubmitChanges();
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCombatCrowdInterruptTest, "ProjectJ.Crowd.CombatProxyRestore",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJCombatCrowdInterruptTest::RunTest(const FString&)
+{
+	auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	World->InitializeActorsForPlay(FURL());
+	World->GetWorldSettings()->NotifyBeginPlay();
+	World->GetWorldSettings()->NotifyMatchStarted();
+	auto* NPC = World->SpawnActor<AProject_JNPCCharacter>();
+	auto* Mesh = CastChecked<UProject_JBudgetedSkeletalMeshComponent>(NPC->GetMesh());
+	auto* ASC = NPC->GetAbilitySystemComponent();
+	auto* Crowd = World->GetSubsystem<UProject_JAmbientCrowdSubsystem>();
+	// NullRHI does not install a rendering subsystem. Exercise real GAS and
+	// Mass teardown without requiring a renderer or creating a fake GPU batch.
+	const bool bInstalled = Crowd != nullptr;
+	if (!Crowd) Crowd = NewObject<UProject_JAmbientCrowdSubsystem>(World);
+	Crowd->State = MakeShared<FProjectJAmbientCrowdState>();
+	auto& State = *Crowd->State;
+	EnsureEntityManager(State, *Crowd);
+	const UScriptStruct* Types[] = { FMassCharacterInstancedAnimationFragment::StaticStruct() };
+	State.Archetype = State.Entities->CreateArchetype(Types);
+	auto& Resident = State.Residents.Add(NPC);
+	auto Admit = [&]()
+	{
+		Resident.Entity = State.Entities->CreateEntity(State.Archetype);
+		Resident.Backend = 1;
+		Resident.Source = Mesh;
+		Resident.bMeshOverridden = true;
+		Mesh->SetAmbientRepresentationActive(true);
+		ObserveCombat(*Crowd, Resident, *ASC);
+		return Resident.Entity;
+	};
+	ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetMaxHealthAttribute(), 100.f);
+	ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), 100.f);
+	const auto First = Admit();
+	ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), 90.f);
+	TestFalse(TEXT("Damage releases the Mass entity synchronously"), State.Entities->IsEntityValid(First));
+	TestFalse(TEXT("Retire both listeners"), Resident.HealthChanged.IsValid() || Resident.StateChanged.IsValid());
+	TestEqual(TEXT("No immediate reacquisition"), Resident.InterruptedFrame, uint64(GFrameCounter));
+	const auto Second = Admit();
+	const auto Hit = FProject_JGameplayTags::Get().State_HitReacting;
+	ASC->AddLooseGameplayTag(Hit);
+	TestFalse(TEXT("Hit reaction interrupts a later lease"), State.Entities->IsEntityValid(Second));
+	ASC->RemoveLooseGameplayTag(Hit);
+	if (bInstalled)
+	{
+		const auto Third = Admit();
+		Mesh->SetCombatCritical(true);
+		TestFalse(TEXT("Direct combat restores source before next tick"), State.Entities->IsEntityValid(Third));
+		Mesh->SetCombatCritical(false);
+		const auto Fourth = Admit();
+		Mesh->RequestAnimationUpdate(NPC, EProject_JAnimationUpdateRequirement::GameplayPose);
+		TestFalse(TEXT("Gameplay pose request interrupts"), State.Entities->IsEntityValid(Fourth));
+		Mesh->ReleaseAnimationUpdate(NPC);
+	}
+	Crowd->InterruptInstance(*Mesh);
+	TestEqual(TEXT("Repeated interruption leaves actor active"), Crowd->GetBackend(*NPC), 0);
+	const bool bTick = Mesh->IsComponentTickEnabled();
+	Resident.Backend = LiveMontageBackend;
+	Resident.Source = Mesh;
+	Resident.bMeshOverridden = true;
+	Mesh->SetInstancedMontageRendering(true);
+	ObserveCombat(*Crowd, Resident, *ASC);
+	TestEqual(TEXT("Rendering handoff keeps the source animation clock"), Mesh->IsComponentTickEnabled(), bTick);
+	const auto AttackState = FProject_JGameplayTags::Get().State_Attacking;
+	ASC->AddLooseGameplayTag(AttackState);
+	TestEqual(TEXT("Late replicated attack state keeps live pose"), Crowd->GetBackend(*NPC), LiveMontageBackend);
+	ASC->AddLooseGameplayTag(Hit);
+	TestEqual(TEXT("Hit returns a live montage immediately"), Crowd->GetBackend(*NPC), 0);
+	TestEqual(TEXT("Render-only return does not modify tick ownership"), Mesh->IsComponentTickEnabled(), bTick);
+	ASC->RemoveLooseGameplayTag(Hit);
+	ASC->RemoveLooseGameplayTag(AttackState);
+	State.Residents.Remove(NPC);
+	Crowd->State.Reset();
+	World->BeginTearingDown();
+	World->EndPlay(EEndPlayReason::Quit);
+	World->DestroyWorld(false);
+	GEngine->DestroyWorldContext(World);
+	return true;
+}
+#endif
+
 bool UProject_JAmbientCrowdSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
@@ -384,10 +959,13 @@ void UProject_JAmbientCrowdSubsystem::Deinitialize()
 		for (auto& Pair : State->Residents) RestoreActor(*State, Pair.Value, false);
 		State.Reset();
 	}
-	for (const auto& Pair : Batches)
-		if (IsValid(Pair.Value))
-			if (auto* Host = Pair.Value->GetOwner(); IsValid(Host) && !Host->IsActorBeingDestroyed()) Host->Destroy();
-	Batches.Reset();
+	for (auto* Map : {&Batches, &MontageBatches})
+	{
+		for (const auto& Pair : *Map)
+			if (IsValid(Pair.Value))
+				if (auto* Host = Pair.Value->GetOwner(); IsValid(Host) && !Host->IsActorBeingDestroyed()) Host->Destroy();
+		Map->Reset();
+	}
 #endif
 	Super::Deinitialize();
 }
@@ -396,16 +974,31 @@ void UProject_JAmbientCrowdSubsystem::RegisterNPC(AProject_JNPCCharacter& NPC)
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
 	if (GetWorld()->GetNetMode() == NM_DedicatedServer || NPC.GetWorld() != GetWorld()
-		|| !NPC.bEnableAmbientCrowdPresentation || NPC.AmbientCrowdProvider.IsNull()) return;
+		|| (!NPC.bEnableAmbientCrowdPresentation && GetWorld()->GetNetMode() != NM_Client)
+		|| NPC.AmbientCrowdProvider.IsNull()) return;
 	if (!State) State = MakeShared<FProjectJAmbientCrowdState>();
 	if (State->Residents.Contains(&NPC)) return;
 	auto& Resident = State->Residents.Add(&NPC);
 	Resident.ProviderPath = NPC.AmbientCrowdProvider.ToSoftObjectPath();
 	auto& Load = State->Providers.FindOrAdd(Resident.ProviderPath);
-	if (++Load.ResidentCount == 1)
-	{
-		Load.Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(Resident.ProviderPath);
-	}
+	++Load.ResidentCount;
+	// Keep authored resident preloading. A client waiting for a replicated
+	// combat component should not pull GPU assets for ordinary companions.
+	if (NPC.bEnableAmbientCrowdPresentation) Load.Request(Resident.ProviderPath);
+#endif
+}
+
+void UProject_JAmbientCrowdSubsystem::InterruptInstance(UProject_JBudgetedSkeletalMeshComponent& Mesh)
+{
+#if PROJECT_J_WITH_AMBIENT_MASS
+	check(IsInGameThread());
+	auto* NPC = Cast<AProject_JNPCCharacter>(Mesh.GetOwner());
+	auto* Resident = NPC && State ? State->Residents.Find(NPC) : nullptr;
+	if (!Resident || (Resident->Backend != 1 && Resident->Backend != LiveMontageBackend) || Resident->Source.Get() != &Mesh) return;
+	// A montage callback may already be inside the animation graph. Do not
+	// re-enter evaluation or skip the event by re-admitting during this frame.
+	Resident->InterruptedFrame = GFrameCounter;
+	RestoreActor(*State, *Resident, false);
 #endif
 }
 
@@ -429,10 +1022,11 @@ void UProject_JAmbientCrowdSubsystem::ReleaseProvider(const FSoftObjectPath& Pat
 	if (--Load.ResidentCount != 0) return;
 	if (auto* Data = Cast<UAnimSequenceTransformProviderData>(Path.ResolveObject()))
 	{
-		TObjectPtr<UInstancedSkinnedMeshComponent> Batch;
-		if (Batches.RemoveAndCopyValue(Data, Batch) && IsValid(Batch))
+		for (auto* Map : {&Batches, &MontageBatches})
 		{
-			if (auto* Host = Batch->GetOwner(); IsValid(Host) && !Host->IsActorBeingDestroyed()) Host->Destroy();
+			TObjectPtr<UInstancedSkinnedMeshComponent> Batch;
+			if (Map->RemoveAndCopyValue(Data, Batch) && IsValid(Batch))
+				if (auto* Host = Batch->GetOwner(); IsValid(Host) && !Host->IsActorBeingDestroyed()) Host->Destroy();
 		}
 	}
 	State->Providers.Remove(Path);
@@ -444,6 +1038,7 @@ int32 UProject_JAmbientCrowdSubsystem::GetInstanceCount() const
 #if PROJECT_J_WITH_AMBIENT_MASS
 	int32 Count = 0;
 	for (const auto& Pair : Batches) if (IsValid(Pair.Value)) Count += Pair.Value->GetInstanceCount();
+	for (const auto& Pair : MontageBatches) if (IsValid(Pair.Value)) Count += Pair.Value->GetInstanceCount();
 	return Count;
 #else
 	return 0;
@@ -502,15 +1097,27 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 #endif
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_AmbientMassCharacters);
 	TArray<FVector, TInlineAllocator<2>> Views;
-	for (auto It = World->GetPlayerControllerIterator(); It; ++It)
-		if (const auto* Controller = It->Get(); Controller && Controller->IsLocalController() && Controller->GetPawn())
+	TArray<FVector, TInlineAllocator<2>> LocalPawns;
+	TArray<const AActor*, TInlineAllocator<4>> ProtectedActors;
+	for (auto ViewIt = World->GetPlayerControllerIterator(); ViewIt; ++ViewIt)
+		if (const auto* Controller = ViewIt->Get(); Controller && Controller->IsLocalController() && Controller->GetViewTarget())
 		{
 			FVector Location;
 			FRotator Rotation;
 			Controller->GetPlayerViewPoint(Location, Rotation);
 			Views.Add(Location);
+			ProtectedActors.Add(Controller->GetViewTarget());
+			if (const APawn* Pawn = Controller->GetPawn())
+			{
+				LocalPawns.Add(Pawn->GetActorLocation());
+				if (const auto* Scoring = Pawn->FindComponentByClass<UProject_JTargetScoringComponent>())
+					ProtectedActors.Add(Scoring->GetLastScoredTarget());
+			}
 		}
 	const bool bEnabled = bRequested && !Views.IsEmpty();
+	const bool bAllowMontage = Mode == 1 && MontageCrowdMode.GetValueOnGameThread() != 0;
+	const int32 AdmissionLimit = AmbientAdmissionLimit(
+		FPlatformTime::ToMilliseconds(FMath::Max(GGameThreadTime, GRenderThreadTime)), AmbientAdmissionTargetMs.GetValueOnGameThread());
 	int32 Admitted = 0;
 	for (auto It = State->Residents.CreateIterator(); It; ++It)
 	{
@@ -525,13 +1132,24 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		}
 		auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(NPC->GetMesh());
 		const bool bAlternate = Resident.Backend != 0;
-		const double Threshold = bAlternate ? 1500. : 2200.;
-		const bool bRemote = bEnabled && !Views.ContainsByPredicate([&](const FVector& View)
-			{ return FVector::DistSquared(View, NPC->GetActorLocation()) < FMath::Square(Threshold); });
-		auto* Data = bRemote && Mesh ? Cast<UAnimSequenceTransformProviderData>(Resident.ProviderPath.ResolveObject()) : nullptr;
-		if (!Data || !CanUseInstance(*NPC, *Mesh, *Data, Mode == 1) ||
-			(bAlternate && (Resident.Backend != Mode || Resident.Source.Get() != Mesh || Resident.SourceAnim.Get() != Mesh->GetAnimInstance() ||
-				(Mode == 1 && (!Resident.Batch.IsValid() || !Resident.Batch->ShouldNaniteSkin()))
+		// Never gate restoration or updates for existing instances.
+		if (!bAlternate && (!bEnabled || Admitted >= AdmissionLimit || Resident.InterruptedFrame == GFrameCounter)) continue;
+		const auto* Combat = NPC->FindComponentByClass<UProject_JCombatPresentationComponent>();
+		const double Threshold = Combat ? (bAlternate ? 2800. : 3500.) : (bAlternate ? 1500. : 2200.);
+		const auto IsNear = [&](const FVector& View)
+		{
+			return FVector::DistSquared(View, NPC->GetActorLocation()) < FMath::Square(Threshold);
+		};
+		const bool bRemote = bEnabled && (Combat ? Mode == 1 && CombatCrowdMode.GetValueOnGameThread() != 0 : NPC->bEnableAmbientCrowdPresentation)
+			&& !ProtectedActors.Contains(NPC) && NPC->AmbientCrowdProvider.ToSoftObjectPath() == Resident.ProviderPath
+			&& !Views.ContainsByPredicate(IsNear) && (!Combat || !LocalPawns.ContainsByPredicate(IsNear));
+		auto* Data = bRemote && Mesh ? State->Providers.FindChecked(Resident.ProviderPath).Resolve(Resident.ProviderPath) : nullptr;
+		const bool bMontage = bAllowMontage && Data && Combat && Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->IsAnyMontagePlaying();
+		const int32 RequestedBackend = bMontage ? LiveMontageBackend : Mode;
+		if (!Data || !CanUseInstance(*NPC, *Mesh, *Data, Mode == 1, Resident, Combat, bMontage) ||
+			(bAlternate && (Resident.Backend != RequestedBackend || Resident.Source.Get() != Mesh || Resident.SourceAnim.Get() != Mesh->GetAnimInstance() ||
+				(Mode == 1 && (!Resident.Batch.IsValid() || !Resident.Batch->ShouldNaniteSkin() ||
+					Resident.Batch->GetSkinnedAsset() != Data->GetSkinnedAsset() || !Data->IsEnabled()))
 #if WITH_EDITOR
 				|| (Mode == 2 && !Resident.UAF.IsValid())
 #endif
@@ -540,16 +1158,41 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 			RestoreActor(*State, Resident, true);
 			continue;
 		}
+		if (bMontage)
+		{
+			const auto* Visual = Data->GetSkinnedAsset();
+			if (Resident.bMontageRenderUnsupported || !Visual || !Data->IsEnabled() || Visual->IsCompiling()
+				|| Mesh->GetSkeletalMeshAsset()->IsCompiling()
+				|| (!bAlternate && !MatchesCrowdBindPose(*Mesh->GetSkeletalMeshAsset(), *Visual))
+				|| !ReadCrowdMontagePose(*Mesh, *Visual, State->MontageMatrices))
+			{
+				RestoreActor(*State, Resident, false);
+				continue;
+			}
+			auto& Batch = MontageBatches.FindOrAdd(Data);
+			if (!IsValid(Batch)) Batch = CreateCrowdBatch(*World, *Data, true);
+			if (!Batch || (bAlternate && Resident.Batch.Get() != Batch.Get())
+				|| !UpdateMontageInstance(*this, Resident, *NPC, *Mesh, *Batch, State->MontageMatrices))
+			{
+				RestoreActor(*State, Resident, false);
+				continue;
+			}
+			if (!bAlternate) ++Admitted;
+			continue;
+		}
 		if (!bAlternate)
 		{
-			if (Admitted >= 4 || !Mesh->bEnableAnimation) continue;
+			if (!Mesh->bEnableAnimation) continue;
 #if WITH_EDITOR
 			if (Mode == 2 && Resident.bUAFUnsupported) continue;
 #endif
 			if (Mode == 1 && Resident.bRenderUnsupported) continue;
 			const auto* Space = Data->GetBlendSpaces()[0].BlendSpace.Get();
 			auto* Player = FindGroundPlayer(*Mesh, Space);
-			if (!Player || Player->GetCachedBlendWeight() < .98f) continue;
+			if (!Player || Player->GetCachedBlendWeight() < (Combat ? 1.f - UE_SMALL_NUMBER : .98f)) continue;
+			if (Combat && (!FMath::IsNearlyZero(Player->GetPosition().Y) || !FMath::IsNearlyEqual(Player->GetPlayRate(), 1.f)
+				|| !FMath::IsFinite(Player->GetCachedBlendWeight()) || Mesh->HasAnimationUpdateRequirement()
+				|| Player->GetPosition().ContainsNaN() || !FMath::IsFinite(Player->GetAccumulatedTime()))) continue;
 			const float Speed = Player->GetPosition().X;
 			const float Cycle = CycleLength(*Space, Speed);
 			if (Cycle <= UE_SMALL_NUMBER) continue;
@@ -587,23 +1230,8 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 			}
 #endif
 			auto& Batch = Batches.FindOrAdd(Data);
-			if (!Batch)
-			{
-				FActorSpawnParameters Spawn;
-				Spawn.ObjectFlags |= RF_Transient;
-				auto* Host = World->SpawnActor<AActor>(Spawn);
-				if (!Host) continue;
-				Batch = NewObject<UInstancedSkinnedMeshComponent>(Host);
-				Host->SetRootComponent(Batch);
-				Batch->SetSkinnedAssetAndUpdate(Data->GetSkinnedAsset());
-				Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				Batch->SetCanEverAffectNavigation(false);
-				Batch->SetVisibleInRayTracing(false);
-				Batch->SetHasPerInstancePrevTransforms(true);
-				Batch->SetTransformProvider(UAnimSequenceTransformProviderDataInstance::CreateAnimSequenceTransformProviderDataInstance(Data, Batch));
-				Batch->RegisterComponent();
-			}
-			if (!Batch->ShouldNaniteSkin()) continue;
+			if (!IsValid(Batch)) Batch = CreateCrowdBatch(*World, *Data, false);
+			if (!Batch || !Batch->ShouldNaniteSkin()) continue;
 			auto* Provider = Cast<UAnimSequenceTransformProviderDataInstance>(Batch->GetTransformProvider());
 			if (!Provider || !Data->IsEnabled() || Provider->IsCompiling()) continue;
 			const int32 Track = Provider->AllocateTrack();
@@ -634,7 +1262,9 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 			Resident.Entity = State->Entities->CreateEntity(State->Archetype);
 			Resident.Instance = Instance;
 			Resident.LastInstanceTransform = Mesh->GetComponentTransform();
+			Resident.bSyncPrevious = true;
 			Resident.Track = Track;
+			if (Combat) ObserveCombat(*this, Resident, *NPC->GetAbilitySystemComponent());
 			Resident.LastSpeed = Speed;
 			Resident.WaitingSince = World->GetTimeSeconds();
 			++Admitted;
@@ -675,6 +1305,18 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		Input.BlendSpaceLayers[0].LayerIndex = 0;
 		Input.BlendSpaceLayers[0].Data.BlendPosition.X = NPC->GetVelocity().Size2D();
 	}
+	// One pose upload submission per visual mesh, including stationary instances.
+	// Do not feed live poses into the Mass locomotion processor a second time.
+	for (const auto& Pair : MontageBatches)
+	{
+		auto* Batch = Pair.Value.Get();
+		if (!IsValid(Batch)) continue;
+		if (auto* Runtime = Cast<UAnimRuntimeTransformProviderData>(Batch->GetTransformProvider()))
+		{
+			Runtime->SubmitChanges();
+			if (Batch->GetInstanceCount() > 0) Batch->MarkTransformProviderDirty();
+		}
+	}
 #if WITH_EDITOR
 	if (State->ActiveUAF) State->UAF.Run(*State->Entities, DeltaSeconds);
 #endif
@@ -684,19 +1326,35 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 	for (auto& Pair : State->Residents)
 	{
 		auto& Resident = Pair.Value;
-		if (!Resident.Instance.IsValid()) continue;
+		if (!Resident.Instance.IsValid() || Resident.Backend == LiveMontageBackend) continue;
 		auto* Batch = Resident.Batch.Get();
 		auto* Source = Resident.Source.Get();
 		if (!Batch || !Source) { RestoreActor(*State, Resident, false); continue; }
 		const auto& Layers = State->Entities->GetFragmentDataChecked<FMassRepresentationAnimationBlendSpaceLayersFragment>(Resident.Entity);
 		const float Speed = Layers.BlendSpaceLayers[0].Data.BlendPosition.X;
 		const FTransform Current = Source->GetComponentTransform();
-		Batch->SetInstanceTransforms(Resident.Instance, Current, Resident.LastInstanceTransform, true);
-		Resident.LastInstanceTransform = Current;
+		if (Resident.PrepareTransformWrite(Current, Batch->GetComponentTransform()))
+		{
+			if (!Batch->SetInstanceTransforms(Resident.Instance, Current, Resident.LastInstanceTransform, true))
+			{
+				RestoreActor(*State, Resident, true);
+				continue;
+			}
+			Resident.LastInstanceTransform = Current;
+		}
+		auto* Provider = Cast<UAnimSequenceTransformProviderDataInstance>(Batch->GetTransformProvider());
+		if (!Provider || !Provider->IsEnabled() || Provider->IsCompiling() || !FMath::IsFinite(Speed))
+		{
+			RestoreActor(*State, Resident, true);
+			continue;
+		}
 		if (FMath::Abs(Resident.LastSpeed - Speed) >= 1.f)
 		{
-			auto* Provider = CastChecked<UAnimSequenceTransformProviderDataInstance>(Batch->GetTransformProvider());
-			Provider->SetBlendSpacePosition(Resident.Track, 0, FVector2f(Speed, 0.f));
+			if (!Provider->SetBlendSpacePosition(Resident.Track, 0, FVector2f(Speed, 0.f)))
+			{
+				RestoreActor(*State, Resident, true);
+				continue;
+			}
 			Resident.LastSpeed = Speed;
 		}
 	}

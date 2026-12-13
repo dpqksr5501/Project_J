@@ -10,6 +10,7 @@
 #include "Economy/Project_JEconomySubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Game/Project_JGameMode.h"
+#include "Network/Project_JRegionBoundarySubsystem.h"
 #include "Game/Project_JPlayerState.h"
 #include "Game/Project_JQuestComponent.h"
 #include "Gameplay/Project_JLootSubsystem.h"
@@ -140,17 +141,47 @@ bool AProject_JWorldEncounter::ClaimDailyOccurrence(int64 Slot)
     LastDailyOccurrence = Slot;
     return true;
 }
-bool AProject_JWorldEncounter::HasActivationDemand(bool& bKnown) const
+bool AProject_JWorldEncounter::CanRelinquishRegionOrigin() const
 {
+    if (Phase != EProject_JEncounterPhase::Dormant || bStopping || IsActorBeingDestroyed() ||
+        PreparationToken || NPC.IsValid() || bBoundaryOnlySpawn || PendingBossRewards || bBossSettlementInFlight ||
+        bDailyBoss || bUseSchedule || bManagedDungeonSpawn || bTriggerDungeonClearOnDefeat ||
+        BossLootTable || bUseInitialNavigation || bEnableBossCameraZoomOut || SpawnRevision != UnusedBoundaryRevision)
+        return false;
+    if (!SpawnRevision) return NextSpawnServerTime == 0.;
+    return GetWorld() && GetWorld()->GetTimeSeconds() >= NextSpawnServerTime;
+}
+
+bool AProject_JWorldEncounter::HasBoundaryObserver(double Radius) const
+{
+    // Speculative admission is limited to ordinary authored field combat.
+    // Never claim a boss window, dungeon objective, navigation or loot policy.
+    if (bManagedDungeonSpawn || bTriggerDungeonClearOnDefeat || bDailyBoss || BossLootTable ||
+        bEnableBossCameraZoomOut || bUseSchedule || bUseInitialNavigation || CombatDefinition.IsNull()) return false;
+    const auto* Boundary = GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>();
+    return Boundary && Boundary->HasFieldInterest(GetActorLocation(), Radius);
+}
+
+bool AProject_JWorldEncounter::HasActivationDemand(bool& bKnown, bool* bBoundaryOnly) const
+{
+    if (bBoundaryOnly) *bBoundaryOnly = false;
     bKnown = false;
     if (bStopping || IsActorBeingDestroyed() || !HasAuthority() || !GetWorld() || GetWorld()->bIsTearingDown) return false;
     if (bManagedDungeonSpawn) { bKnown = true; return bManagedSpawnEnabled; }
+    if (const auto* Mode = GetWorld()->GetAuthGameMode<AProject_JGameMode>(); Mode && !Mode->OwnsEncounterLocation(GetActorLocation()))
+    {
+        bKnown = true;
+        return false;
+    }
     if (!IsScheduleOpen(FDateTime::UtcNow())) { bKnown = true; return false; }
     if (bDailyBoss) { bKnown = true; return true; }
     auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>();
     bool bFound = false;
     bKnown = Registry && Registry->TryQueryNearbyPlayer(GetActorLocation(), ActivationRadius, bFound);
-    return bKnown && bFound;
+    if (!bKnown || bFound) return bKnown && bFound;
+    const bool bRemote = HasBoundaryObserver(ActivationRadius);
+    if (bBoundaryOnly) *bBoundaryOnly = bRemote;
+    return bRemote;
 }
 void AProject_JWorldEncounter::UpdateEncounter()
 {
@@ -190,12 +221,27 @@ void AProject_JWorldEncounter::UpdateEncounter()
         if (!bStopping && !IsActorBeingDestroyed() && HasAuthority() && GetWorld() && !GetWorld()->bIsTearingDown
             && Phase == EProject_JEncounterPhase::Active && SpawnRevision == Revision && NPC.Get() == CurrentNPC.Get()
             && bDefeated) { EnterCooldown(true); }
-        else if (auto* Mob = bManagedDungeonSpawn ? nullptr : Cast<AProject_JHuntMonster>(GetActiveNPC()))
+        if (bStopping || IsActorBeingDestroyed() || !HasAuthority() || GetWorld() != World || World->bIsTearingDown ||
+            Phase != EProject_JEncounterPhase::Active || SpawnRevision != Revision ||
+            NPC.Get() != CurrentNPC.Get() || bDefeated || !IsValid(CurrentNPC.Get())) return;
+        if (bBoundaryOnlySpawn)
+        {
+            // A fresh local observer promotes the exact prepared NPC. Never
+            // simulate a player, grant threat or emit defeat on loss of demand.
+            bool bKnown = false;
+            bool bRemoteOnly = false;
+            const bool bDemand = HasActivationDemand(bKnown, &bRemoteOnly);
+            if (!bKnown) return;
+            if (!bDemand) { EnterCooldown(false); return; }
+            bBoundaryOnlySpawn = bRemoteOnly;
+        }
+        if (auto* Mob = bManagedDungeonSpawn ? nullptr : Cast<AProject_JHuntMonster>(GetActiveNPC()))
         {
             bool bObserved = false;
             auto* Registry = World->GetSubsystem<UProject_JWorldEventRegistry>();
             if (Registry && Registry->TryQueryNearbyPlayer(GetActorLocation(), ActivationRadius * 1.4, bObserved)
-                && !Mob->UpdateHuntingArea(*this, bObserved || (bDailyBoss && DailyOccurrence(FDateTime::UtcNow()) == LastDailyOccurrence)) && GetActiveNPC() == Mob)
+                && !Mob->UpdateHuntingArea(*this, bObserved || bBoundaryOnlySpawn || HasBoundaryObserver(ActivationRadius * 1.4)
+                    || (bDailyBoss && DailyOccurrence(FDateTime::UtcNow()) == LastDailyOccurrence)) && GetActiveNPC() == Mob)
                 EnterCooldown(false);
         }
         return;
@@ -321,7 +367,8 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
     // The registry detached the ready reservation before this callback. If
     // spawn callbacks invalidate demand, retire this candidate rather than
     // leave Preparing without a reservation or publish an unqualified NPC.
-    const bool bDemand = HasActivationDemand(bDemandKnown);
+    bool bBoundaryOnly = false;
+    const bool bDemand = HasActivationDemand(bDemandKnown, &bBoundaryOnly);
     if (!IsPreparing() || NPC != CandidateNPC) { RetireCandidate(Spawned, CandidateNPC); return; }
     if (!bDemand) { RetireCandidate(Spawned, CandidateNPC); return; }
     if (bNavigate || bCombat)
@@ -334,7 +381,7 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
         { RetireCandidate(Spawned, CandidateNPC); return; }
         // The helper may spawn/possess/register and query extensible life/ASC providers.
         // Requalify the existing shared demand/schedule contract after those callbacks.
-        const bool bStillDemand = HasActivationDemand(bDemandKnown);
+        const bool bStillDemand = HasActivationDemand(bDemandKnown, &bBoundaryOnly);
         if (!IsPreparing() || NPC != CandidateNPC || !IsValid(Spawned) || Spawned->IsActorBeingDestroyed() || !bStillDemand)
         { RetireCandidate(Spawned, CandidateNPC); return; }
     }
@@ -354,8 +401,11 @@ void AProject_JWorldEncounter::CompletePreparation(uint64 Token)
     }
     if (bDailyBoss && !ClaimDailyOccurrence(DailyOccurrence(FDateTime::UtcNow())))
     { RetireCandidate(Spawned, CandidateNPC); return; }
+    bBoundaryOnlySpawn = bBoundaryOnly;
     Phase = EProject_JEncounterPhase::Active;
     ++SpawnRevision;
+    if (auto* Boundary = GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>())
+        Boundary->SetFieldActive(*this, true);
     PreparationToken = 0; // Registry releases the completed load after this bounded application.
     ForceNetUpdate();
     OnRep_Phase();
@@ -368,14 +418,30 @@ void AProject_JWorldEncounter::EnterCooldown(bool bDefeated)
     const TStrongObjectPtr<ThisClass> KeepSelf(this);
     const TStrongObjectPtr<AProject_JNPCCharacter> OldNPC(NPC.Get());
     const bool bWasActive = Phase == EProject_JEncounterPhase::Active;
+    if (bWasActive)
+        if (auto* Boundary = GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>())
+            Boundary->SetFieldActive(*this, false);
+    const bool bUnusedPreparation = bWasActive && bBoundaryOnlySpawn && !bDefeated;
+    // A withdrawn neighbor observation must not permanently pin an otherwise
+    // untouched origin. Any real spawn or participation breaks this chain.
+    if (bUnusedPreparation && SpawnRevision > 0 && UnusedBoundaryRevision == SpawnRevision - 1 &&
+        IsValid(OldNPC.Get()) && !OldNPC->IsActorBeingDestroyed())
+    {
+        const auto* Threat = OldNPC->GetThreatComponent();
+        if (IsValid(Threat) && !Threat->HasEncounterParticipation()) UnusedBoundaryRevision = SpawnRevision;
+    }
     if (ArenaStreaming && bWasActive) ArenaStreaming->DisableStreamingSource();
     const FName ResolvedId = EncounterId;
     const int32 ResolvedRevision = SpawnRevision;
     const uint64 OldPreparation = PreparationToken;
     // Detach this spawn before actor/ability destruction can run arbitrary callbacks.
     NPC.Reset(); PreparationToken = 0;
+    bBoundaryOnlySpawn = false;
     Phase = EProject_JEncounterPhase::Cooldown;
-    NextSpawnServerTime = GetWorld()->GetTimeSeconds() + (bDefeated ? FMath::Max(1.f, RespawnSeconds) : 10.f);
+    // A cancelled arrival must not impose the failed-spawn retry delay on a
+    // legitimate local player who reaches the field on the next update.
+    NextSpawnServerTime = GetWorld()->GetTimeSeconds() +
+        (bDefeated ? FMath::Max(1.f, RespawnSeconds) : (bUnusedPreparation ? 0.f : 10.f));
     if (auto* Registry = GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>()) Registry->ReleasePreparation(OldPreparation, this);
     if (bTriggerDungeonClearOnDefeat)
     {
@@ -603,7 +669,7 @@ void AProject_JWorldEncounter::CaptureBossQuestCredits(FName Event, const TArray
     const auto* Mode = World->GetAuthGameMode<AProject_JGameMode>();
     if (!Mode) return;
     const TSet<FGuid> Eligible(Contributors);
-    const FString EarnedAt = LexToString(FDateTime::UtcNow().ToUnixTimestamp());
+    const FString EarnedAt = ProjectJ::OnlineQuests::CaptureEarnedAt();
     int32 RejectedProgress = 0;
     for (auto It = World->GetPlayerControllerIterator(); It; ++It)
     {
@@ -725,6 +791,8 @@ void AProject_JWorldEncounter::ClearLocalBossCameraState()
 void AProject_JWorldEncounter::EndPlay(EEndPlayReason::Type Reason)
 {
     bStopping = true;
+    if (auto* Boundary = GetWorld() ? GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>() : nullptr)
+        Boundary->SetFieldActive(*this, false);
     PendingBossRewards.Reset();
     if (bTriggerDungeonClearOnDefeat && HasAuthority())
     {

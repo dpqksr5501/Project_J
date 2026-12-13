@@ -234,7 +234,9 @@ void AProject_JNetworkLoadController::ObserveParty()
     const bool HasOwnWeapon = State->GetEquipmentManagerComponent()->GetEquippedItemInstance(EProject_JEquipmentSlot::Weapon, OwnWeapon);
     const bool OwnLinked = OwnPawn && OwnPawn->GetPlayerState() == State && State->GetPawn() == OwnPawn && OwnASC &&
         OwnASC->GetOwnerActor() == State && OwnASC->GetAvatarActor() == OwnPawn;
-    const int32 ExpectedForeignStates = Near || (AudienceLifetimeAfterReplacement(CurrentStage) && LocalSlot == 0 && CurrentStage != 27) ? 1 : 0;
+    const bool bLivePartyPeer = !PartyUsesGridReference() && Expected > 1 && CurrentStage != 27;
+    const bool bPeerVisible = Near || bLivePartyPeer;
+    const int32 ExpectedForeignStates = bPeerVisible || (AudienceLifetimeAfterReplacement(CurrentStage) && LocalSlot == 0 && CurrentStage != 27) ? 1 : 0;
     for (TActorIterator<AProject_JPlayerState> It(GetWorld()); It; ++It)
         if (*It != State && !It->IsActorBeingDestroyed())
         {
@@ -270,13 +272,13 @@ void AProject_JNetworkLoadController::ObserveParty()
     if (ForeignRows != 0 || (PlayerStateAudienceEnabled() && ForeignPrivate != 0)
         || State->GetPlayerId() == FixtureListenObserverPlayerId || ObserverStates > 1) bPartyViolation = true;
     const int32 Presented = PartyUI->GetPresentedPartyMemberCount();
-    const bool bLivePartyPeer = !PartyUsesGridReference() && Expected > 1 && CurrentStage < 27;
-    bool Ready = !bPartyViolation && Members.Num() == Expected && Presented == Expected && RemotePawns == (Near || bLivePartyPeer ? 1 : 0);
-    if (PlayerStateAudienceEnabled()) Ready &= ForeignStates == ExpectedForeignStates && Linked && (!Near || FMath::IsNearlyEqual(RemoteHealth, LocalSlot == 0 ? 60.f : 80.f));
+    bool Ready = !bPartyViolation && Members.Num() == Expected && Presented == Expected && RemotePawns == int32(bPeerVisible);
+    if (PlayerStateAudienceEnabled()) Ready &= OwnLinked && ForeignStates == ExpectedForeignStates && Linked &&
+        (!bPeerVisible || FMath::IsNearlyEqual(RemoteHealth, LocalSlot == 0 ? (CurrentStage < 23 ? 40.f : 60.f) : 80.f));
     if (PlayerStateAudienceLifetimeEnabled())
     {
         const bool OwnEquipped = AudienceLifetimeAfterReplacement(CurrentStage) && LocalSlot == 1;
-        const int32 ExpectedPublic = Near && AudienceLifetimeAfterReplacement(CurrentStage) && LocalSlot == 0 ? 1 : 0;
+        const int32 ExpectedPublic = bPeerVisible && AudienceLifetimeAfterReplacement(CurrentStage) && LocalSlot == 0 ? 1 : 0;
         Ready &= OwnLinked && RetiredCleared && RetiredPawns == (CurrentStage == 30 || (PlayerStateAudienceOwnerViewEnabled() && CurrentStage == 29 && LocalSlot == 1) ? 1 : 0) &&
             OwnBag == 0 && OwnPrivate == int32(OwnEquipped) && OwnPublic == 0 && RemotePublic == ExpectedPublic &&
             HasOwnWeapon == OwnEquipped && (!OwnEquipped || OwnWeapon.InstanceId.IsValid());
@@ -565,6 +567,7 @@ void AProject_JNetworkLoadGameMode::RecordPartyAuthority()
                 const bool Found = Filter && Filter->QueryBinding(State, Binding);
                 const FString Reason = UProject_JPlayerStateAudienceFilter::DescribeFallback(Binding.FallbackReasons);
                 bool Passed = Found && Binding.bAssigned && (WantsFallback ? !Binding.bSpatial && Reason == TEXT("RetiredSource") : Binding.bSpatial && Binding.FallbackReasons == 0) &&
+                    Binding.bCrowd == (!WantsFallback && !PartyUsesGridReference()) &&
                     Stats.ObservedPawnCreations >= (AudienceLifetimeAfterReplacement(Stage) ? 3u : 2u) && Stats.ConsumedPawnCreations == 2 && Stats.PendingWitnesses == 0 &&
                     ObserverBindingValid && (!ObserverCount || Binding.ObjectIndex != ObserverBinding.ObjectIndex) &&
                     Stats.FallbackBindings == ExpectedFallbacks + ObserverFallback && Stats.SpatialBindings == uint32(Required) - ExpectedFallbacks + ObserverSpatial;

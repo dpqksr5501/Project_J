@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/Pawn.h"
 #include "AI/Project_JThreatComponent.h"
+#include "Components/Project_JTargetScoringComponent.h"
 #include "Project_JBaseCharacter.h"
 #include "Project_JNPCCharacter.h"
 #include "Project_JSocialStateInterface.h"
@@ -20,6 +21,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
 #include "IAnimationBudgetAllocator.h"
+#include "Misc/MemStack.h"
 #include "UObject/UObjectIterator.h"
 #include "ProfilingDebugging/CountersTrace.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -32,8 +34,16 @@ TAutoConsoleVariable<int32> CVarCharacterABA(TEXT("ProjectJ.AnimationBudget.Enab
 	TEXT("Use ABA for eligible non-local, non-combat Character meshes. Requires a.Budget.Enabled=1. 0 restores normal mesh ticking."));
 TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
+// Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
+TAutoConsoleVariable<int32> CVarRemotePosePopulation(TEXT("ProjectJ.AnimationBudget.RemotePosePopulation"), 0,
+	TEXT("Minimum simultaneous eligible visual-only remote montages for alternating pose updates. 0 disables it."), ECVF_Scalability);
+TAutoConsoleVariable<int32> CVarRemoteScreenBudget(TEXT("ProjectJ.AnimationBudget.RemoteScreenBudget"), 0,
+	TEXT("Allow projected visual-only pose grants during sustained frame pressure and distance-based visual montage quality."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarVisibleFollowerFreshness(TEXT("ProjectJ.AnimationBudget.VisibleFollowerFreshness"), 1,
-	TEXT("Age hidden player pose sources with a recently rendered modular or retargeted body within their existing distance tier."));
+	TEXT("Prioritize overdue hidden pose sources of recently rendered bodies, weighted by distance."));
+TAutoConsoleVariable<int32> CVarVisibleFollowerAdmissions(TEXT("ProjectJ.AnimationBudget.VisibleFollowerAdmissions"), 8,
+	TEXT("Max overdue hidden pose sources of visible players to route through regular ABA per frame (0-16). 0 retains offscreen-only admission."),
+	ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarFullRemoteCloths(TEXT("ProjectJ.ClothBudget.MaxFullRemoteParts"),4,
 	TEXT("Maximum nearby remote cloth components granted authored simulation quality. Local players do not consume this cosmetic quota."),
 	ECVF_Scalability);
@@ -59,6 +69,7 @@ TRACE_DECLARE_INT_COUNTER(CharacterABAProtected, TEXT("ProjectJ/CharacterABA/Com
 TRACE_DECLARE_INT_COUNTER(AnimationObserverViews, TEXT("ProjectJ/Animation/LocalObserverViews"));
 TRACE_DECLARE_INT_COUNTER(NearPosePriorities, TEXT("ProjectJ/Animation/NearPosePriorities"));
 TRACE_DECLARE_INT_COUNTER(VisibleFollowerSources, TEXT("ProjectJ/Animation/VisibleFollowerSources"));
+TRACE_DECLARE_INT_COUNTER(VisibleFollowerAdmitted, TEXT("ProjectJ/Animation/VisibleFollowerAdmitted"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionReserved, TEXT("ProjectJ/ClothExecution/ReservedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionProtected, TEXT("ProjectJ/ClothExecution/ProtectedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionDebt, TEXT("ProjectJ/ClothExecution/DebtVertices"));
@@ -94,7 +105,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::UnregisterMesh(UProject_JBudge
 	if (Mesh && IsValid(Mesh->GetOwner()))
 		if (auto* Coordinator=Mesh->GetOwner()->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())
 			Coordinator->ReleaseClothExecution();
-	if (Mesh) { Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
+	if (Mesh) { Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
 	Meshes.RemoveAllSwap([Mesh](const auto& Entry) { return !Entry.IsValid() || Entry.Get() == Mesh; });
 }
 int32 UProject_JCharacterAnimationBudgetSubsystem::GetManagedCount() const
@@ -106,6 +117,12 @@ int32 UProject_JCharacterAnimationBudgetSubsystem::GetManagedCount() const
 void UProject_JCharacterAnimationBudgetSubsystem::OnPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 	if(World!=GetWorld()) return;
+	ProjectJ::Animation::FCombatPressure Pressure{RemotePressureDebt, bRemotePressure};
+	Pressure.Observe(TickType == LEVELTICK_All && CVarRemoteScreenBudget.GetValueOnGameThread() != 0 &&
+		CVarRemotePosePopulation.GetValueOnGameThread() > 0 && IsEnabledForWorld() && World->GetNetMode() == NM_Client
+		? float(FApp::GetDeltaTime()) : 0.f);
+	RemotePressureDebt = Pressure.Debt;
+	bRemotePressure = Pressure.bActive;
 	const TGuardValue<bool> ObserveGuard(bObserveNativeClothFrame,TickType==LEVELTICK_All &&
 		FMath::IsFinite(DeltaSeconds) && DeltaSeconds>0 && UProject_JModularMeshComponent::IsClothExecutionObservationEnabled());
 	Refresh();
@@ -115,6 +132,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::RefreshMontageViews()
 	if (MontageViewsFrame == GFrameCounter) return;
 	MontageViewsFrame = GFrameCounter;
 	MontageViews.Reset();
+	CameraScales.Reset();
 	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		const auto* Controller = It->Get();
@@ -125,10 +143,13 @@ void UProject_JCharacterAnimationBudgetSubsystem::RefreshMontageViews()
 		if (!Viewport || GEngine->IsStereoscopic3D(Viewport) || !Local->GetProjectionData(Viewport, Projection))
 		{
 			MontageViews.Reset();
+			CameraScales.Reset();
 			return;
 		}
 		FConvexVolume& Frustum = MontageViews.AddDefaulted_GetRef();
-		GetViewFrustumBounds(Frustum, Projection.ComputeViewProjectionMatrix(), true);
+		const FMatrix VP = Projection.ComputeViewProjectionMatrix();
+		GetViewFrustumBounds(Frustum, VP, true);
+		CameraScales.Add({VP, Projection.IsPerspectiveProjection() ? FMath::Abs(Projection.ProjectionMatrix.M[1][1]) : 0.});
 	}
 }
 
@@ -153,13 +174,30 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const bool bTickWhenNotRendered = Project_J::Anim::GetBudgetTickWhenNotRendered();
 	const bool bUseNearPriority = Allocator && CVarNearPosePriority.GetValueOnGameThread() != 0;
 	const bool bUseFollowerFreshness = Allocator && bTickWhenNotRendered && CVarVisibleFollowerFreshness.GetValueOnGameThread() != 0;
+	struct FVisibleSource
+	{
+		TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Mesh;
+		float Score;
+		uint32 Id;
+		bool operator<(const FVisibleSource& Other) const
+		{
+			return Score == Other.Score ? Id > Other.Id : Score < Other.Score;
+		}
+	};
+	const int32 AdmissionLimit = bUseFollowerFreshness ?
+		FMath::Clamp(CVarVisibleFollowerAdmissions.GetValueOnGameThread(), 0, 16) : 0;
+	TArray<FVisibleSource, TInlineAllocator<16>> Overdue;
 	struct FPriorityView
 	{
 		const APawn* Pawn;
 		const AActor* Focus;
 		FName Party;
+		const AActor* Target;
 	};
 	TArray<FPriorityView, TInlineAllocator<2>> PriorityViews;
+	const int32 RemoteThreshold = CVarRemotePosePopulation.GetValueOnGameThread();
+	const bool bRemotePolicy = bEnabled && RemoteThreshold > 0 && Meshes.Num() >= RemoteThreshold &&
+		GetWorld() && GetWorld()->GetNetMode() == NM_Client;
 	// Reuse this world's existing GT pass even when ABA is disabled: MM and
 	// visual cadence also consume observation. No Actor reads run on workers.
 	TArray<FVector, TInlineAllocator<2>> Views;
@@ -174,18 +212,27 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (!Location.ContainsNaN())
 			{
 				Views.Add(Location);
-				if (bUseNearPriority)
+				if (bUseNearPriority || bRemotePolicy)
 				{
-					PriorityViews.Add({Controller->GetPawn(), Controller->GetViewTarget(),
-						GetPartyId(Controller->GetPlayerState<APlayerState>())});
+					const APawn* ViewerPawn = Controller->GetPawn();
+					const auto* Scoring = ViewerPawn ? ViewerPawn->FindComponentByClass<UProject_JTargetScoringComponent>() : nullptr;
+					PriorityViews.Add({ViewerPawn, Controller->GetViewTarget(),
+						GetPartyId(Controller->GetPlayerState<APlayerState>()), Scoring ? Scoring->GetLastScoredTarget() : nullptr});
 				}
 			}
 		}
 	}
 	TRACE_COUNTER_SET(AnimationObserverViews, Views.Num());
+	const bool bScreenPolicy = bRemotePolicy && CVarRemoteScreenBudget.GetValueOnGameThread() != 0;
+	if (bScreenPolicy && bRemotePressure) RefreshMontageViews();
 	int32 Managed = 0, Protected = 0, Prioritized = 0, FreshnessCandidates = 0;
-	struct FClothCandidate { UProject_JBudgetedSkeletalMeshComponent* Mesh; double Score; int32 Parts; uint32 Id; };
-	TArray<FClothCandidate,TInlineAllocator<16>> ClothCandidates;
+	// Refresh owns the entire selection pass. The coordinator only receives
+	// value grants, so no candidate or temporary pointer survives this scope.
+	FMemMark Scratch(FMemStack::Get());
+	TArray<TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent>, TMemStackAllocator<>> RemotePoses;
+	const int32 FullClothLimit = FMath::Clamp(CVarFullRemoteCloths.GetValueOnGameThread(), 0, 32);
+	struct FClothCandidate { TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Mesh; double Score; int32 Parts; uint32 Id; };
+	TArray<FClothCandidate, TMemStackAllocator<>> ClothCandidates;
 	struct FExecutionCandidate
 	{
 		TWeakObjectPtr<UProject_JAnimationUpdateCoordinatorComponent> Coordinator;
@@ -195,7 +242,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		uint32 Id=0;
 		bool bProtected=true, bPriority=false;
 	};
-	TArray<FExecutionCandidate,TInlineAllocator<16>> ExecutionCandidates;
+	TArray<FExecutionCandidate, TMemStackAllocator<>> ExecutionCandidates;
 	const int64 ExecutionCap=UProject_JAnimationUpdateCoordinatorComponent::GetClothExecutionVertexCap();
 	const bool bParkOptional=UProject_JAnimationUpdateCoordinatorComponent::IsOptionalClothParkingEnabled();
 	const bool bBudgetRemoteVariants=UProject_JAnimationUpdateCoordinatorComponent::IsRemoteVariantClothBudgetEnabled();
@@ -212,6 +259,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		Mesh->ObservedFullClothQuality.Reset();
 		Mesh->ObservedDistanceTier.Reset();
 		double NearestSquared = TNumericLimits<double>::Max();
+		bool bValidScreenRange = false;
 		if (!Views.IsEmpty() && IsValid(Mesh->GetOwner()))
 		{
 			const FVector Position = Mesh->GetOwner()->GetActorLocation();
@@ -223,17 +271,18 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			}
 			const auto* Native = Cast<UProject_JCharacterAnimInstance>(Mesh->GetAnimInstance());
 			const auto Settings = Native ? Native->GetEffectiveAnimationBudgetSettings() : FProject_JAnimationBudgetSettings();
-			Mesh->ObservedDistanceTier = !bHasFiniteDistance ? 0.f : ProjectJ::Animation::ResolveAnimationDistanceTier(NearestSquared, Settings);
+			bool bValidSettings = false;
+			Mesh->ObservedDistanceTier = ProjectJ::Animation::ResolveAnimationDistanceTier(
+				bHasFiniteDistance ? NearestSquared : -1., Settings, &bValidSettings);
+			bValidScreenRange = bScreenPolicy && bRemotePressure && bValidSettings;
 			if(Coordinator && Coordinator->IsVisualBudgetEnabled() && Mesh->bAllowProjectBudget && Coordinator->GetManagedClothCount()>0)
 			{
-				const bool bValidSettings=FMath::IsFinite(Settings.NearDistance) && FMath::IsFinite(Settings.MidDistance) &&
-					FMath::IsFinite(Settings.FarDistance) && Settings.NearDistance>0 && Settings.MidDistance>Settings.NearDistance && Settings.FarDistance>Settings.MidDistance;
 				const bool bLocal=ProjectJ::Animation::IsLocalPlayerAvatar(Cast<APawn>(Mesh->GetOwner()));
 				if(bLocal || !bHasFiniteDistance || !bValidSettings) Mesh->ObservedFullClothQuality=true;
 				else
 				{
 					Mesh->ObservedFullClothQuality=false;
-					if(Mesh->ObservedDistanceTier.GetValue()==0.f)
+					if (FullClothLimit > 0 && Mesh->ObservedDistanceTier.GetValue() == 0.f)
 						ClothCandidates.Add({Mesh,NearestSquared*(bPreviouslyFull?.81:1.),Coordinator->GetManagedClothCount(),Mesh->GetUniqueID()});
 				}
 			}
@@ -251,6 +300,36 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		}
 		Mesh->RefreshAnimationUpdateRequirements();
 		Mesh->RefreshMontageUpdateRequirement();
+		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
+		Mesh->RemoteEvaluationGrant = MAX_uint64;
+		Mesh->bRemoteVisualQuality = false;
+		if (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand() && Mesh->ObservedDistanceTier.IsSet()
+			&& !PriorityViews.IsEmpty())
+		{
+			const auto* Proxy = Cast<APawn>(Mesh->GetOwner());
+			const auto Party = Proxy ? GetPartyId(Proxy->GetPlayerState()) : NAME_None;
+			// A pulled-back camera can be far from the fight. Protect the
+			// physical player neighbourhood as well as every local viewport.
+			if (Proxy && !PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
+			{
+				return !IsValid(View.Pawn) || View.Focus == Proxy || View.Target == Proxy || (!Party.IsNone() && Party == View.Party)
+					|| FVector::DistSquared(View.Pawn->GetActorLocation(), Proxy->GetActorLocation()) <= FMath::Square(1200.);
+			}))
+			{
+				bool bEligible = Mesh->ObservedDistanceTier.GetValue() >= 1.f;
+				if (!bEligible && bValidScreenRange && CameraScales.Num() == Views.Num()
+					&& PriorityViews.Num() == Views.Num() && !CameraScales.IsEmpty())
+				{
+					const double Height = Proxy->GetSimpleCollisionHalfHeight() * 2.;
+					bEligible = !CameraScales.ContainsByPredicate([&](const FCameraScale& Camera)
+					{
+						const double Depth = Camera.ViewProjection.TransformPosition(Proxy->GetActorLocation()).W;
+						return !ProjectJ::Animation::SmallInView(Depth, Height, Camera.VerticalScale, bGranted);
+					});
+				}
+				if (bEligible) RemotePoses.Add(Mesh);
+			}
+		}
 		Protected += Mesh->IsCombatCritical();
 		if (!bEnabled || !Mesh->CanUseBudget()) { Mesh->LeaveBudget(); continue; }
 		if (!Allocator) { continue; }
@@ -261,7 +340,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			const float Tier = Mesh->GetAnimationDistanceTier();
 			Mesh->bBudgetTickWhenNotRendered = bTickWhenNotRendered;
 			float Significance = 1.0f / (1.0f + Tier);
-			if (!PriorityViews.IsEmpty() && Mesh->ObservedDistanceTier.IsSet() && Tier == 0.f &&
+			if (bUseNearPriority && !PriorityViews.IsEmpty() && Mesh->ObservedDistanceTier.IsSet() && Tier == 0.f &&
 				NearestSquared < TNumericLimits<double>::Max())
 			{
 				const auto* Owner = Cast<APawn>(Mesh->GetOwner());
@@ -297,14 +376,23 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				if (Character && PlayerAnim && Character->GetMesh() == Mesh &&
 					Mesh->GetAttachmentRootActor() == Character && PlayerAnim->WasOwnerVisualRecentlyRendered(.25f))
 				{
-					constexpr uint64 MaxPoseAge = 512;
-					const uint64 LastPose = PlayerAnim->GetLastLocomotionEvaluationFrame();
-					const uint64 Age = LastPose <= GFrameCounter
-						? FMath::Min(GFrameCounter - LastPose, MaxPoseAge) : MaxPoseAge;
-					// Near gains one significance point per eight frames. Cap the
-					// other tiers' boost below the smallest gap between tiers (1/3 - 1/4).
-					constexpr float MaxOtherTierBoost = 1.f / 16.f;
-					Significance += float(Age) * (Tier == 0.f ? .125f : MaxOtherTierBoost / float(MaxPoseAge));
+					const float AgeBoost = ProjectJ::Animation::VisibleLeaderAgeBoost(
+						Tier, GFrameCounter, PlayerAnim->GetLastLocomotionEvaluationFrame());
+					Significance += AgeBoost;
+					// The actor-rendered predicate keeps these sources eligible
+					// without the "tick even if not rendered" override. Select
+					// only overdue sources, never promote an offscreen actor.
+					if (AdmissionLimit && AgeBoost >= 1.f && Mesh->GetShouldUseActorRenderedFlag() &&
+						Character->WasRecentlyRendered())
+					{
+						const FVisibleSource Candidate{Mesh, Significance, Mesh->GetUniqueID()};
+						if (Overdue.Num() < AdmissionLimit) Overdue.HeapPush(Candidate);
+						else if (Overdue.HeapTop() < Candidate)
+						{
+							Overdue.HeapPopDiscard(EAllowShrinking::No);
+							Overdue.HeapPush(Candidate);
+						}
+					}
 					++FreshnessCandidates;
 				}
 			}
@@ -312,15 +400,44 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			++Managed;
 		}
 	}
+	if (bRemotePolicy && RemotePoses.Num() >= RemoteThreshold)
+	{
+		for (const auto& Entry : RemotePoses)
+			if (auto* Source = Entry.Get())
+			{
+				Source->RemoteEvaluationGrant = GFrameCounter + 1;
+				Source->bRemoteVisualQuality = bScreenPolicy;
+			}
+	}
+	// Default significance above restores last frame's candidates. Regular
+	// ABA retains throttling and prerequisite ownership; no forced ticks.
+	int32 Admitted = 0;
+	for (const FVisibleSource& Source : Overdue)
+	{
+		if (auto* Selected = Source.Mesh.Get(); Selected && Selected->IsManagedByBudget())
+		{
+			Selected->bBudgetTickWhenNotRendered = false;
+			Allocator->SetComponentSignificance(Selected, Source.Score, false, false, false, false);
+			++Admitted;
+		}
+	}
+	TRACE_COUNTER_SET(VisibleFollowerAdmitted, Admitted);
 	TRACE_COUNTER_SET(NearPosePriorities, Prioritized);
 	TRACE_COUNTER_SET(VisibleFollowerSources, FreshnessCandidates);
 	// Reuse the existing observer pass and source registry. A protected montage
 	// still retains its gameplay pose; it does not reserve unlimited cosmetic cloth.
 	ClothCandidates.Sort([](const FClothCandidate& A,const FClothCandidate& B)
 	{ return A.Score==B.Score?A.Id<B.Id:A.Score<B.Score; });
-	int32 Remaining=FMath::Clamp(CVarFullRemoteCloths.GetValueOnGameThread(),0,32);
-	for(const auto& Candidate:ClothCandidates) if(Candidate.Parts<=Remaining)
-	{ Candidate.Mesh->ObservedFullClothQuality=true;Remaining-=Candidate.Parts; }
+	int32 Remaining = FullClothLimit;
+	for (const auto& Candidate : ClothCandidates)
+	{
+		if (Remaining == 0) break;
+		if (auto* Mesh = Candidate.Mesh.Get(); Mesh && Candidate.Parts <= Remaining)
+		{
+			Mesh->ObservedFullClothQuality = true;
+			Remaining -= Candidate.Parts;
+		}
+	}
 	// Existing world registry/camera pass owns both desired work and actual
 	// admission. Do not reuse a fading-out slot before its native drain closes.
 	int64 ReservedCost=0, ProtectedCost=0; int32 UnknownParts=0;
@@ -339,9 +456,14 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		UnknownParts+=Candidate.Demand.Unknown;
 		Candidate.Score*=Candidate.Demand.bPreviouslyDesired?.81:1.;
 	}
-	ExecutionCandidates.Sort([](const FExecutionCandidate& A,const FExecutionCandidate& B)
-	{ return A.Score==B.Score?A.Id<B.Id:A.Score<B.Score; });
 	int64 DesiredRemaining=FMath::Max(int64(0),ExecutionCap-FMath::Min(ExecutionCap,ProtectedCost));
+	// Without discretionary capacity, every grant is independently decided
+	// by protection/priority. Still publish grants and drain previous leases.
+	if (!bParkOptional && DesiredRemaining > 0)
+	{
+		ExecutionCandidates.Sort([](const FExecutionCandidate& A,const FExecutionCandidate& B)
+		{ return A.Score==B.Score?A.Id<B.Id:A.Score<B.Score; });
+	}
 	int64 ResumeRemaining=FMath::Max(int64(0),ExecutionCap-FMath::Min(ExecutionCap,ReservedCost));
 	for(auto& Candidate:ExecutionCandidates)
 	{

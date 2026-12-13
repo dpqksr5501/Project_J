@@ -5,12 +5,17 @@ function InitModule(ctx, logger, nk, initializer) {
     initializer.registerRpc("j_profile_acquire_session", rpcAcquireSession);
     initializer.registerRpc("j_profile_save", rpcSaveProfile);
     initializer.registerRpc("j_auction_buyout", rpcAuctionBuyout);
+    initializer.registerRpc("j_world_commerce", rpcWorldCommerce);
     initializer.registerRpc("j_reward_boss", rpcBossReward);
     initializer.registerRpc("j_mail_inbox", rpcMailInbox);
     initializer.registerRpc("j_mail_claim", rpcClaimMail);
     initializer.registerRpc("j_world_login_ticket", rpcWorldLoginTicket);
     initializer.registerRpc("j_world_redeem_login", rpcWorldRedeemLogin);
     initializer.registerRpc("j_world_channel_heartbeat", rpcWorldChannelHeartbeat);
+    initializer.registerRpc("j_world_region_transfer", rpcWorldRegionTransfer);
+    initializer.registerRpc("j_world_region_approach", rpcWorldRegionApproach);
+    initializer.registerRpc("j_world_region_boundary", rpcWorldRegionBoundary);
+    initializer.registerRpc("j_world_region_engagement", rpcWorldRegionEngagement);
     initializer.registerRpc("j_world_channel_list", rpcWorldChannelList);
     initializer.registerRpc("j_world_inventory", rpcWorldInventory);
     initializer.registerRpc("j_world_bag_edit", rpcWorldBagEdit);
@@ -22,6 +27,12 @@ function InitModule(ctx, logger, nk, initializer) {
     initializer.registerRpc("j_world_hunt", rpcWorldHunt);
     initializer.registerRpc("j_world_quest_history", rpcWorldQuestHistory);
     initializer.registerRpc("j_world_set_chat_block", rpcWorldSetChatBlock);
+    initializer.registerRpc("j_world_chat_send", rpcWorldChatSend);
+    initializer.registerRpc("j_world_chat_receive", rpcWorldChatReceive);
+    // Nakama 3.25 resolves handlers from direct InitModule statements.
+    // Enforce opt-in at the authenticated RPC boundary below.
+    initializer.registerRpc("j_world_party", rpcWorldParty);
+    initializer.registerRpc("j_world_market_page", rpcWorldMarketPage);
     initializer.registerRpc("j_dungeon_clear", rpcDungeonClear);
     initializer.registerRpc("j_dungeon_allocate", rpcDungeonAllocate);
     initializer.registerRpc("j_dungeon_status", rpcDungeonStatus);
@@ -109,6 +120,76 @@ function rpcSaveProfile(ctx, logger, nk, payload) {
     return runCommand(nk, "SELECT pj_save_profile($1::uuid, $2::jsonb)::text AS result", [key, JSON.stringify(intent)]);
 }
 
+function rpcWorldParty(ctx, logger, nk, payload) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (!ctx.env || ctx.env.PROJECT_J_PARTY_API !== "1") return JSON.stringify({status:"DISABLED"});
+    var action = r.action;
+    if (["snapshot", "create", "invite", "accept", "leave", "kick", "transfer"].indexOf(action) < 0)
+        throw Error("Invalid party action");
+    var intent = { action: action, worker: readId(r.worker), character_id: readId(r.character_id),
+        session_epoch: readRevision(r.session_epoch) };
+    if (action !== "snapshot" && action !== "create") {
+        intent.group_id = readId(r.group_id);
+        intent.expected_revision = readRevision(r.expected_revision);
+    }
+    if (action === "invite" || action === "kick" || action === "transfer")
+        intent.target = readId(r.target);
+    if (action === "accept") intent.invite_id = readId(r.invite_id);
+    return runCommand(nk, r.party_version === 1 ? "SELECT pj_party_command_v1($1::uuid,$2::jsonb)::text AS result"
+        : "SELECT pj_party_command($1::uuid,$2::jsonb)::text AS result",
+        [action === "snapshot" ? null : readId(r.idempotency_key), JSON.stringify(intent)]);
+}
+
+function rpcWorldChatSend(ctx, logger, nk, payload) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (["world","whisper","guild","guild_member","party"].indexOf(r.kind) < 0 || typeof r.message !== "string" ||
+        !r.message.length || r.message.length > 512 || r.message.indexOf("\u0000") >= 0) throw Error("Invalid chat");
+    if (r.kind === "party") {
+        if (r.party_version !== 1 || !ctx.env || ctx.env.PROJECT_J_PARTY_API !== "1") throw Error("Invalid chat");
+        return runCommand(nk, "SELECT pj_party_chat_send($1::uuid,$2::uuid,$3::bigint,$4::uuid,$5::bigint,$6::text)::text AS result",
+            [readId(r.worker),readId(r.character_id),readRevision(r.session_epoch),readId(r.target),
+                readRevision(r.expected_revision),r.message]);
+    }
+    return runCommand(nk, "SELECT pj_chat_send($1::uuid,$2::uuid,$3::bigint,$4::text,$5::uuid,$6::text)::text AS result",
+        [readId(r.worker),readId(r.character_id),readRevision(r.session_epoch),r.kind,
+            r.kind === "world" ? null : readId(r.target),r.message]);
+}
+
+function rpcWorldChatReceive(ctx, logger, nk, payload) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (r.party_version === 1 && ctx.env && ctx.env.PROJECT_J_PARTY_API === "1")
+        return runCommand(nk, "SELECT pj_chat_receive($1::uuid,TRUE)::text AS result", [readId(r.worker)]);
+    return runCommand(nk, "SELECT pj_chat_receive($1::uuid)::text AS result", [readId(r.worker)]);
+}
+
+function rpcWorldMarketPage(ctx, logger, nk, payload) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (["auction","bank","bag"].indexOf(r.kind) < 0 || typeof r.search !== "string" || r.search.length > 64)
+        throw Error("Invalid market request");
+    return runCommand(nk, "SELECT pj_market_page($1::uuid,$2::bigint,$3::text,$4::text,$5::bigint,$6::uuid)::text AS result",
+        [readId(r.character_id),readRevision(r.session_epoch),r.kind,r.search,
+            r.after_price === "0" ? "0" : readRevision(r.after_price), r.after_id ? readId(r.after_id) : null]);
+}
+
+function rpcWorldCommerce(ctx, logger, nk, payload) {
+    var req = readServerRequest(ctx, nk, payload);
+    var intent = { character_id: readId(req.character_id), session_epoch: readRevision(req.session_epoch), kind: req.kind };
+    if (req.kind === "list") {
+        intent.item = readId(req.item);
+        intent.price = readRevision(req.price);
+        intent.expected_inventory_revision = readRevision(req.expected_inventory_revision);
+        if (!Number.isInteger(req.duration) || req.duration < 60 || req.duration > 172800) throw Error("Invalid auction duration");
+        intent.duration = req.duration;
+    } else if (req.kind === "withdraw") {
+        intent.guild = readId(req.guild);
+        intent.expected_revision = readRevision(req.expected_revision);
+        if (!Number.isInteger(req.slot) || req.slot < 0 || req.slot >= 256) throw Error("Invalid bank slot");
+        intent.slot = req.slot;
+    } else throw Error("Unknown commerce operation");
+    return runCommand(nk, "SELECT pj_online_commerce($1::uuid, $2::jsonb)::text AS result",
+        [readId(req.idempotency_key), JSON.stringify(intent)]);
+}
+
 function rpcAuctionBuyout(ctx, logger, nk, payload) {
     var req = readServerRequest(ctx, nk, payload);
     var intent = {
@@ -143,6 +224,16 @@ function rpcDungeonAllocate(ctx, logger, nk, payload) {
         session_epoch: readRevision(req.session_epoch),
         members: members
     };
+    if (req.party_version != null) {
+        if (req.party_version !== 1 || !ctx.env || ctx.env.PROJECT_J_PARTY_API !== "1")
+            return JSON.stringify({status:"DISABLED"});
+        intent.worker = readId(req.worker);
+        if (req.group_id != null) {
+            intent.group_id = readId(req.group_id);
+            intent.expected_revision = readRevision(req.expected_revision);
+        }
+        return runCommand(nk, "SELECT pj_party_dungeon_allocate($1::uuid,$2::jsonb)::text AS result", [instanceId, JSON.stringify(intent)]);
+    }
     return runCommand(nk, "SELECT pj_dungeon_allocate($1::uuid, $2::jsonb)::text AS result", [instanceId, JSON.stringify(intent)]);
 }
 
@@ -216,6 +307,8 @@ function rpcWorldPlayerRoute(ctx, logger, nk, payload) {
 function rpcWorldRedeemLogin(ctx, logger, nk, payload) {
     var req = readServerRequest(ctx, nk, payload);
     var intent = { ticket: readId(req.ticket), zone: readWorldZone(req.zone), channel: readWorldChannel(req.channel), worker: readId(req.worker) };
+    if (req.region_version === 1) intent.region_version = 1;
+    if (req.population_seq != null) intent.population_seq = readRevision(req.population_seq);
     if (req.return_character != null) intent.return_character = readId(req.return_character);
     if (req.dungeon_instance != null) intent.dungeon_instance = readId(req.dungeon_instance);
     if (req.return_nonce != null) {
@@ -224,7 +317,7 @@ function rpcWorldRedeemLogin(ctx, logger, nk, payload) {
         intent.return_expires = req.return_expires;
         if (req.return_instance != null) intent.return_instance = readId(req.return_instance);
     }
-    var result = runCommand(nk, "SELECT pj_redeem_world_login_with_social($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+    var result = runCommand(nk, "SELECT pj_redeem_region_login($1::jsonb)::text AS result", [JSON.stringify(intent)]);
     var reason = JSON.parse(result).reason;
     if (reason) logger.warn("World login rejected: %s", reason);
     return result;
@@ -239,7 +332,123 @@ function rpcWorldChannelHeartbeat(ctx, logger, nk, payload) {
     var intent = { zone: readWorldZone(req.zone), channel: readWorldChannel(req.channel), worker: readId(req.worker),
         endpoint: req.endpoint, population: req.population, capacity: req.capacity, draining: req.draining,
         is_dungeon: req.is_dungeon === true };
-    return runCommand(nk, "SELECT pj_world_channel_heartbeat($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+    if (req.population_seq != null) intent.population_seq = readRevision(req.population_seq);
+    if (req.region_version === 1) intent.region_version = 1;
+    if (req.live_cut_version != null || req.live_cut_id != null || req.live_cut_ack != null ||
+        req.released_recoveries != null || req.probe_id != null || req.occupied_version != null ||
+        req.departures != null || req.layout_generation != null) {
+        if (req.live_cut_version !== 1 || intent.region_version !== 1 || !intent.population_seq || intent.is_dungeon)
+            throw Error("Invalid live region heartbeat");
+        intent.live_cut_version = 1;
+        if (req.live_cut_id != null || req.live_cut_ack != null) {
+            if (req.live_cut_ack !== "READY" && req.live_cut_ack !== "REJECT") throw Error("Invalid region acknowledgement");
+            intent.live_cut_id = readId(req.live_cut_id);
+            intent.live_cut_ack = req.live_cut_ack;
+        }
+        if (req.released_recoveries != null) {
+            if (intent.live_cut_ack !== "READY" || !Number.isInteger(req.released_recoveries) ||
+                req.released_recoveries < 1 || req.released_recoveries > 64) throw Error("Invalid recovery acknowledgement");
+            intent.released_recoveries = req.released_recoveries;
+        }
+        if (req.occupied_version != null || req.departures != null || req.layout_generation != null) {
+            if (req.occupied_version !== 1) throw Error("Invalid occupied region version");
+            intent.occupied_version = 1;
+            intent.layout_generation = req.layout_generation === "0" ? "0" : readRevision(req.layout_generation);
+            if (req.departures != null) {
+                if (intent.live_cut_ack !== "READY" || !intent.released_recoveries || !Array.isArray(req.departures) ||
+                    req.departures.length < 1 || req.departures.length > Math.min(16, intent.released_recoveries))
+                    throw Error("Invalid occupied region release");
+                intent.departures = req.departures.map(function (actor) {
+                    var p = actor && actor.position;
+                    if (!p || ![p.x,p.y,p.z].every(function(v) { return Number.isFinite(v) && Math.abs(v) <= 2147483648; }) ||
+                        !Number.isFinite(p.yaw) || Math.abs(p.yaw) > 180) throw Error("Invalid occupied region position");
+                    return {id:readId(actor.id),epoch:readRevision(actor.epoch),position:{x:p.x,y:p.y,z:p.z,yaw:p.yaw}};
+                });
+            }
+        }
+        if (req.probe_id != null) {
+            if (intent.live_cut_id || typeof req.probe_clear !== "boolean" || !Number.isInteger(req.probe_p95_us)
+                || req.probe_p95_us < 1 || req.probe_p95_us > 60000000) throw Error("Invalid region pressure sample");
+            intent.probe_id = readId(req.probe_id);
+            intent.probe_samples = readRevision(req.probe_samples);
+            intent.probe_p95_us = req.probe_p95_us;
+            intent.probe_clear = req.probe_clear;
+        }
+    }
+    return runCommand(nk, "SELECT pj_region_heartbeat($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+}
+
+function rpcWorldRegionBoundary(ctx, logger, nk, payload) {
+    return submitRegionFrame(ctx, nk, payload, false);
+}
+
+function rpcWorldRegionEngagement(ctx, logger, nk, payload) {
+    return submitRegionFrame(ctx, nk, payload, true);
+}
+
+function submitRegionFrame(ctx, nk, payload, engagement) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (!ctx.env || ctx.env.PROJECT_J_REGION_BOUNDARY !== "1") return JSON.stringify({status:"DISABLED"});
+    if (engagement && ctx.env.PROJECT_J_REGION_ENGAGEMENT !== "1") return JSON.stringify({status:"DISABLED"});
+    if (!Array.isArray(r.actors) || r.actors.length > 96 || typeof r.complete !== "boolean")
+        throw Error("Invalid region frame");
+    var intent = {zone:readWorldZone(r.zone),channel:readWorldChannel(r.channel),worker:readId(r.worker),
+        seq:readRevision(r.seq),generation:r.generation === "0" ? "0" : readRevision(r.generation),
+        complete:r.complete,actors:[]};
+    r.actors.forEach(function (p) {
+        if (!p || !Number.isInteger(p.flags) || p.flags < 0 || p.flags > 3 ||
+            ![p.x,p.y,p.z].every(function(v) { return Number.isFinite(v) && Math.abs(v) <= 1000000000; }))
+            throw Error("Invalid region sample");
+        var sample = {x:p.x,y:p.y,z:p.z,flags:p.flags};
+        if ((p.flags & 1) === 0) {
+            sample.id = readId(p.id);
+            sample.epoch = readRevision(p.epoch);
+        }
+        intent.actors.push(sample);
+    });
+    if (engagement) {
+        if (typeof r.pvp !== "boolean") throw Error("Invalid engagement policy");
+        intent.pvp = r.pvp;
+        return runCommand(nk, "SELECT pj_region_engagement($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+    }
+    return runCommand(nk, r.combat_version === 1
+        ? "SELECT pj_region_boundary_combat($1::jsonb)::text AS result"
+        : "SELECT pj_region_boundary($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+}
+
+function rpcWorldRegionApproach(ctx, logger, nk, payload) {
+    var r = readServerRequest(ctx, nk, payload);
+    if (!ctx.env || ctx.env.PROJECT_J_REGION_APPROACH !== "1") return JSON.stringify({status:"DISABLED"});
+    if ((r.axis !== "x" && r.axis !== "y") || (r.direction !== 1 && r.direction !== -1) ||
+        !r.position || ![r.position.x, r.position.y, r.position.z].every(function(v) {
+            return Number.isFinite(v) && Math.abs(v) <= 1000000000;
+        })) throw Error("Invalid region approach");
+    var intent = {zone:readWorldZone(r.zone), channel:readWorldChannel(r.channel), worker:readId(r.worker),
+        character_id:readId(r.character_id), session_epoch:readRevision(r.session_epoch),
+        generation:r.generation === "0" ? "0" : readRevision(r.generation), axis:r.axis, direction:r.direction,
+        position:{x:r.position.x,y:r.position.y,z:r.position.z,yaw:0}};
+    return runCommand(nk, "SELECT pj_region_approach($1::jsonb)::text AS result", [JSON.stringify(intent)]);
+}
+
+function rpcWorldRegionTransfer(ctx, logger, nk, payload) {
+    var req = readServerRequest(ctx, nk, payload);
+    var intent = { character_id: readId(req.character_id), session_epoch: readRevision(req.session_epoch),
+        zone: readWorldZone(req.zone), channel: readWorldChannel(req.channel), worker: readId(req.worker), action: req.action };
+    if (req.action === "cancel") {
+        intent.transfer_id = readId(req.transfer_id);
+    } else if (req.action === "prepare" || req.action === "checkpoint") {
+        if (req.action === "checkpoint") intent.checkpoint_seq = readRevision(req.checkpoint_seq);
+        var p = req.position;
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z) || !Number.isFinite(p.yaw)
+            || Math.abs(p.x) > 2147483648 || Math.abs(p.y) > 2147483648 || Math.abs(p.z) > 2147483648 || Math.abs(p.yaw) > 180)
+            throw Error("Invalid region position");
+        intent.position = {x:p.x, y:p.y, z:p.z, yaw:p.yaw};
+    } else throw Error("Unknown region operation");
+    var coordinated = req.action === "prepare" && ctx.env && ctx.env.PROJECT_J_REGION_BOUNDARY === "1";
+    return runCommand(nk, coordinated
+        ? "SELECT pj_region_transfer_coordinated($1::uuid,$2::jsonb)::text AS result"
+        : "SELECT pj_region_transfer($1::uuid,$2::jsonb)::text AS result",
+        [readId(req.idempotency_key), JSON.stringify(intent)]);
 }
 
 function rpcWorldChannelList(ctx, logger, nk, payload) {

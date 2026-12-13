@@ -7,9 +7,14 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 #include "IPAddress.h"
 #include "Misc/ScopeExit.h"
 #include "Network/Project_JCrowdDensityNetObjectFilter.h"
+#include "Network/Project_JIpNetDriver.h"
+#include "Testing/Project_JPublicMotionProbe.h"
+#include <limits>
+#include "Project_JAbilitySystemComponent.h"
 #include "Optimization/Project_JServerLoadGovernorSubsystem.h"
 #include "Security/Project_JServerIntegritySubsystem.h"
 #include "SocketSubsystem.h"
@@ -109,6 +114,7 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Sustained 22ms escalates to Yellow"), Gov->GetCurrentTier(), EProject_JServerLoadTier::Yellow);
 	TestEqual(TEXT("Yellow scales crowd cap 60 -> 42"), Gov->GetEffectiveCrowdCap(60), 42);
+	TestEqual(TEXT("Yellow allows sixteen nearby hit observers"), Gov->GetCombatFeedbackMaxNearbyRecipients(), 16);
 	TestTrue(TEXT("Yellow throttles non-critical cosmetics"), Gov->ShouldThrottleNonCriticalCosmetics());
 
 	// 3) Sustained 29ms load escalates Yellow -> Red.
@@ -119,6 +125,7 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Sustained 29ms escalates to Red"), Gov->GetCurrentTier(), EProject_JServerLoadTier::Red);
 	TestEqual(TEXT("Red scales crowd cap 60 -> 27"), Gov->GetEffectiveCrowdCap(60), 27);
+	TestEqual(TEXT("Red allows eight nearby hit observers"), Gov->GetCombatFeedbackMaxNearbyRecipients(), 8);
 	TestEqual(TEXT("Pressure does not raise a deliberately smaller base cap"), Gov->GetEffectiveCrowdCap(4), 4);
 	TestEqual(TEXT("Red scales NPC decision cadence 2.5x"), Gov->GetNpcDecisionCadenceScale(), 2.5f);
 
@@ -130,6 +137,7 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Sustained 10ms recovers back to Green"), Gov->GetCurrentTier(), EProject_JServerLoadTier::Green);
 	TestEqual(TEXT("Green restores full crowd cap 60"), Gov->GetEffectiveCrowdCap(60), 60);
+	TestEqual(TEXT("Green allows thirty-two nearby hit observers"), Gov->GetCombatFeedbackMaxNearbyRecipients(), 32);
 
 	// 5) 500-player boss crowd culling stress test with exemptions & hysteresis.
 	TArray<FProject_JCrowdDensityCandidate> Crowd;
@@ -186,6 +194,277 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 		FVector::ZeroVector, Boundary, BoundaryPrev, 1, 1.35f, BoundaryOut, BoundaryCulled);
 	TestTrue(TEXT("Hysteresis retention prevents boundary flicker"), BoundaryOut.Contains(10u) && !BoundaryOut.Contains(11u));
 
+	// A distant attacker inside AOI wins the final contested slot even when
+	// retention favors a bystander. Neither rank nor history extends AOI.
+	Boundary.Add({12u, FVector(9000,0,0), 10000.0 * 10000.0, 1.f, false, true});
+	Boundary.Add({13u, FVector(901,0,0), 900.0 * 900.0, 4.f, false, true});
+	FProject_JCrowdDensitySelectionCounts ThreatCounts;
+	FProject_JCrowdDensityBudgetSolver::EvaluateForViewer(
+		FVector::ZeroVector, Boundary, BoundaryPrev, 1, 1.35f, BoundaryOut, BoundaryCulled, &ThreatCounts);
+	TestTrue(TEXT("Direct attacker takes one capped slot"), BoundaryOut.Num() == 1 && BoundaryOut.Contains(12u));
+	TestTrue(TEXT("Distance and cap both enforced"), ThreatCounts.OutsideDistance == 1 && ThreatCounts.OverCap == 2);
+	Boundary[2].bDirectThreat = false;
+	FProject_JCrowdDensityBudgetSolver::EvaluateForViewer(
+		FVector::ZeroVector, Boundary, BoundaryOut, 1, 1.35f, BoundaryPrev, BoundaryCulled);
+	TestTrue(TEXT("Expired threat loses priority immediately"), BoundaryPrev.Num() == 1 && BoundaryPrev.Contains(11u));
+
+	// Compare the actual spatial gather with an exhaustive gather. CDOs are
+	// read-only identity tokens, not replicated actors or synthetic connections.
+	auto* Filter = NewObject<UProject_JCrowdDensityNetObjectFilter>();
+	auto* Viewer = GetMutableDefault<APawn>();
+	const FName Party(TEXT("Party")), Guild(TEXT("Guild"));
+	for (uint32 Id = 1; Id <= 500; ++Id)
+	{
+		auto& Entry = Filter->FrameActors.AddDefaulted_GetRef();
+		Entry.Actor = Id == 1 ? static_cast<AActor*>(Viewer) : GetMutableDefault<AActor>();
+		Entry.ObjectIndex = Id;
+		Entry.Location = FVector((int32(Id % 37) - 18) * 7000.0, (int32(Id % 13) - 6) * 4000.0, 0.0);
+		Entry.bIsBoss = Id == 2;
+		if (Id == 3 || Id == 4) Entry.PartyId = Party;
+		if (Id == 4 || Id == 5) Entry.GuildId = Guild;
+		Entry.CombatWeight = Id % 3 == 0 ? 4.0f : 1.0f;
+	}
+	Filter->FrameActors[5].Location = FVector(-12000, 0, 0);
+	Filter->FrameActors[6].Location = FVector(12000, 0, 0);
+	Filter->FrameActors[7].Location = FVector(0, 0, 12001);
+	for (const double X : {0.0, -24000.01, 24000.0, 200000.0})
+	{
+		const FVector View(X, 0, 0);
+		Filter->BuildCandidateIndex(0);
+		Filter->GatherCandidates(View, Viewer, nullptr, Party, Guild);
+		const auto Reference = Filter->ScratchCandidates;
+		Filter->BuildCandidateIndex(12000);
+		Filter->GatherCandidates(View, Viewer, nullptr, Party, Guild);
+		TestTrue(TEXT("Sparse gather skips distant cells"), Filter->ScratchCandidates.Num() < Reference.Num());
+		const auto Sparse = Filter->ScratchCandidates;
+		for (const int32 Cap : {0, 3, 27})
+		{
+			TSet<uint32> Indexed, Linear;
+			FProject_JCrowdDensitySelectionCounts A, B;
+			int32 CulledA = 0, CulledB = 0;
+			FProject_JCrowdDensityBudgetSolver::EvaluateForViewer(View, Reference, AllowedGreen, Cap, 1.35f, Linear, CulledA, &A);
+			FProject_JCrowdDensityBudgetSolver::EvaluateForViewer(View, Sparse, AllowedGreen, Cap, 1.35f, Indexed, CulledB, &B);
+			bool bIdentical = Indexed.Num() == Linear.Num();
+			for (uint32 Id : Linear) bIdentical &= Indexed.Contains(Id);
+			TestTrue(TEXT("Selected identities match exhaustive gather"), bIdentical);
+			TestTrue(TEXT("Overlapping exemptions counted once"), A.Exempt == 5 && B.Exempt == A.Exempt);
+			TestEqual(TEXT("Top-K losses identical"), B.OverCap, A.OverCap);
+			TestEqual(TEXT("Culling includes unvisited cells"), CulledB + Reference.Num() - Sparse.Num(), CulledA);
+			Filter->ActiveEffectiveCap = Cap;
+			FProject_JCrowdDensitySelectionCounts Live;
+			const int32 Visited = Filter->SelectCandidates(View, Viewer, nullptr, Party, Guild, AllowedGreen, 1.35f, Live, false);
+			TestTrue(TEXT("Live sparse selection does not materialize candidates"),
+				Visited == Sparse.Num() && Filter->ScratchCandidates.IsEmpty() && Live.Exempt == B.Exempt &&
+				Live.OverCap == B.OverCap && Live.OutsideDistance == B.OutsideDistance);
+			bool bLiveMatches = Filter->ScratchAllowed.Num() == Indexed.Num();
+			for (uint32 Id : Indexed) bLiveMatches &= Filter->ScratchAllowed.Contains(Id);
+			TestTrue(TEXT("Streaming and reference audiences match"), bLiveMatches);
+		}
+	}
+	for (auto& Entry : Filter->FrameActors) Entry.Location = FVector::ZeroVector;
+	Filter->BuildCandidateIndex(12000);
+	Filter->GatherCandidates(FVector::ZeroVector, Viewer, nullptr, Party, Guild);
+	TestEqual(TEXT("Packed-cell direct scan has no omissions or duplicates"), Filter->ScratchCandidates.Num(), 500);
+
+	// Inverse audience for a single emitter. Connection 1 is out of AOI, 2 is
+	// retired, 3 is protected, 6 is distant. Equal distances break by ID.
+	Filter->PreviousAllowedByConnection.SetNum(7);
+	for (uint32 Id = 6; Id > 0; --Id)
+	{
+		Filter->Viewers.Add({{}, FVector(Id == 6 ? 13000.0 : 100.0, 0, 0), Id});
+		if (Id != 1) Filter->PreviousAllowedByConnection[Id].Add(101);
+	}
+	UProject_JCrowdDensityNetObjectFilter::FImpactRanking Ranked;
+	Filter->RankImpactViewers(101, FVector::ZeroVector, 12000.0, Ranked);
+	TestEqual(TEXT("AOI and radius jointly bound the optional audience"), Ranked.Num(), 4);
+	FProjectJImpactRecipients Recipients = {3, 6};
+	using EDecision = UProject_JCrowdDensityNetObjectFilter::EImpactDecision;
+	Filter->AppendImpactViewers(Ranked, 1, Recipients, [](const auto& Item) { return Item.Id != 2 ? EDecision::Admit : EDecision::Stale; });
+	TestTrue(TEXT("Protected owners survive outside radius and do not consume a slot. Retired connection skipped."),
+		Recipients.Num() == 3 && Recipients[0] == 3 && Recipients[1] == 6 && Recipients[2] == 4);
+	Filter->FeedbackFrame = 42;
+	Filter->RemoveConnection(4);
+	TestTrue(TEXT("Disconnect invalidates cached audience"), Filter->FeedbackFrame == MAX_uint64 &&
+		!Filter->PreviousAllowedByConnection[4].Contains(101));
+	const auto* ImpactRPC = UProject_JAbilitySystemComponent::StaticClass()->FindFunctionByName(
+		TEXT("NetMulticast_InvokeGameplayCueExecuted_WithParams"));
+	TestTrue(TEXT("GAS wire contract still supports scoped impact selection"), ImpactRPC &&
+		ImpactRPC->GetOuterUClass() == UAbilitySystemComponent::StaticClass() &&
+		ImpactRPC->HasAnyFunctionFlags(FUNC_NetMulticast) &&
+		!ImpactRPC->HasAnyFunctionFlags(FUNC_NetReliable | FUNC_HasOutParms));
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCrowdAudienceTransitionTest, "ProjectJ.Server.CrowdAudienceGovernorTransitions200", AAAServerTestFlags)
+bool FProjectJCrowdAudienceTransitionTest::RunTest(const FString&)
+{
+	// Synthetic identities exercise production policy, not network throughput or rendered visibility.
+	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
+	GI->AddToRoot();
+	GI->Init();
+	ON_SCOPE_EXIT { GI->Shutdown(); GI->RemoveFromRoot(); };
+	auto* Governor = GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>();
+	if (!TestNotNull(TEXT("Governor"), Governor)) return false;
+	AddExpectedMessage(TEXT("ServerLoadGovernor escalated"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);
+
+	using FFilter = UProject_JCrowdDensityNetObjectFilter;
+	auto* Filter = NewObject<FFilter>();
+	auto* Owner = GetMutableDefault<APawn>();
+	const FName Party(TEXT("TransitionParty")), Guild(TEXT("TransitionGuild"));
+	Filter->PreviousAllowedByConnection.SetNum(201);
+	for (uint32 Id = 200; Id > 0; --Id)
+	{
+		auto& Item = Filter->FrameActors.AddDefaulted_GetRef();
+		Item.ObjectIndex = Id;
+		Item.Actor = Id == 1 ? static_cast<AActor*>(Owner) : GetMutableDefault<AActor>();
+		Item.Location = FVector(1000.0, 0.0, 0.0);
+		Item.bIsBoss = Id == 2;
+		if (Id == 3 || Id == 5) Item.PartyId = Party;
+		if (Id == 4 || Id == 5) Item.GuildId = Guild;
+		if (Id == 200) Item.CombatWeight = 4.0f;
+		Filter->Viewers.Add({{}, FVector(100.0, 0.0, 0.0), Id});
+		Filter->PreviousAllowedByConnection[Id].Add(200);
+	}
+	Filter->BuildCandidateIndex(12000);
+	Filter->GatherCandidates(FVector::ZeroVector, Owner, nullptr, Party, Guild);
+	TestTrue(TEXT("Packed encounter does not allocate bucket entries"), Filter->Cells.IsEmpty());
+	TestEqual(TEXT("One owner and 199 remote candidates"), Filter->ScratchCandidates.Num(), 200);
+	FFilter::FImpactRanking Ranking;
+	Filter->RankImpactViewers(200, FVector::ZeroVector, 12000.0, Ranking);
+	TestEqual(TEXT("All 200 synthetic observers initially eligible"), Ranking.Num(), 200);
+	double Now = 100.0;
+	TSet<uint32> Previous;
+	using ETier = EProject_JServerLoadTier;
+	const auto CheckStage = [&](double TickMs, int32 Samples, ETier Tier, int32 Cap, int32 Optional)
+	{
+		for (int32 I = 0; I < Samples; ++I)
+		{
+			Governor->RecordTickSample(TickMs, 200, Now);
+			Now += 1.0 / 30.0;
+		}
+		TestEqual(TEXT("Observed tier after sustained samples"), Governor->GetCurrentTier(), Tier);
+		const int32 Effective = Governor->GetEffectiveCrowdCap(60);
+		const int32 Limit = Governor->GetCombatFeedbackMaxNearbyRecipients();
+		TestEqual(TEXT("Live cap"), Effective, Cap);
+		TestEqual(TEXT("Live optional audience"), Limit, Optional);
+		TestEqual(TEXT("A cap of four is below the scaling floor in every tier"), Governor->GetEffectiveCrowdCap(4), 4);
+		TestFalse(TEXT("Eight connections never exercise directed sends"), FProjectJImpactDispatch::NeedsSelection(8, 0, Limit));
+		TestTrue(TEXT("Large population exercises directed sends"), FProjectJImpactDispatch::NeedsSelection(200, 5, Limit));
+		TSet<uint32> Allowed;
+		int32 Culled = 0;
+		FProject_JCrowdDensitySelectionCounts Counts;
+		FProject_JCrowdDensityBudgetSolver::EvaluateForViewer(FVector::ZeroVector, Filter->ScratchCandidates, Previous,
+			Effective, 1.35f, Allowed, Culled, &Counts);
+		TestEqual(TEXT("Overlapping party and guild cost one exemption"), Counts.Exempt, 5);
+		TestEqual(TEXT("Exemptions do not consume the cap"), Allowed.Num(), Cap + 5);
+		TestEqual(TEXT("No unclassified losses"), Counts.OverCap, 195 - Cap);
+		bool bExpected = Allowed.Contains(200);
+		for (uint32 Id = 1; Id < 200; ++Id) bExpected &= Allowed.Contains(Id) == (Id < uint32(Cap + 5));
+		TestTrue(TEXT("All protected IDs, active combatant, then stable distance ties"), bExpected);
+		Filter->ActiveEffectiveCap = Effective;
+		FProject_JCrowdDensitySelectionCounts Live;
+		const int32 Visited = Filter->SelectCandidates(FVector::ZeroVector, Owner, nullptr, Party, Guild,
+			Previous, 1.35f, Live, true);
+		bool bMatch = Filter->ScratchAllowed.Num() == Allowed.Num();
+		for (uint32 Id : Allowed) bMatch &= Filter->ScratchAllowed.Contains(Id);
+		TestTrue(TEXT("Live packed selection preserves identities, tracing and counts"), bMatch &&
+			Visited == 200 && Filter->ScratchCandidates.Num() == Visited &&
+			Live.OverCap == Counts.OverCap && Live.Exempt == Counts.Exempt);
+		Previous = MoveTemp(Allowed);
+
+		FProjectJImpactRecipients Recipients = {1, 2, 3, 4, 5};
+		using EDecision = UProject_JCrowdDensityNetObjectFilter::EImpactDecision;
+		Filter->AppendImpactViewers(Ranking, Limit, Recipients, [](const auto& Viewer) { return Viewer.Id != 6 ? EDecision::Admit : EDecision::Stale; });
+		TestEqual(TEXT("Expired observer backfilled without charging parties"), Recipients.Num(), 5 + Optional);
+		bool bOrdered = true;
+		for (int32 I = 0; I < Recipients.Num(); ++I) bOrdered &= Recipients[I] == uint32(I < 5 ? I + 1 : I + 2);
+		TestTrue(TEXT("Identity order matches a full distance sort"), bOrdered);
+	};
+	CheckStage(8, 32, ETier::Green, 60, 32);
+	CheckStage(22, 160, ETier::Yellow, 42, 16);
+	CheckStage(29, 160, ETier::Red, 27, 8);
+	CheckStage(19, 420, ETier::Yellow, 42, 16);
+	CheckStage(10, 420, ETier::Green, 60, 32);
+	TestEqual(TEXT("One shared order, no full sort or repeated extraction"), Ranking.Prefix.Num(), 38);
+	TestEqual(TEXT("200-viewer population still has 162 untouched heap entries"), Ranking.Pending.Num(), 162);
+
+	using EDecision = UProject_JCrowdDensityNetObjectFilter::EImpactDecision;
+	Filter->AddConnection(256);
+	auto& Budget = Filter->ImpactBudgets[256];
+	TestFalse(TEXT("Saturated connection skips only optional hits"), Budget.TryReserve(42, 4, false, 0, 100000));
+	TestFalse(TEXT("Configured speed bounds optional work"), Budget.TryReserve(42, 4, true, 15000, 20000));
+	TestFalse(TEXT("Faster test connection respects the byte threshold"), Budget.TryReserve(42, 4, true, 75000, 500000));
+	for (int32 I = 0; I < 4; ++I)
+		TestTrue(TEXT("Shared frame allocation available"), Budget.TryReserve(42, 4, true, 74999, 100000));
+	TestFalse(TEXT("Fifth emitter cannot spend the same allocation"), Budget.TryReserve(42, 4, true, 0, 100000));
+	TestTrue(TEXT("A new frame restores capacity"), Budget.TryReserve(43, 1, true, 0, 100000));
+	TestTrue(TEXT("Disabled budget preserves old behavior"), Budget.TryReserve(43, 0, false, 100000, 100000));
+	Filter->RemoveConnection(256);
+	Filter->AddConnection(256);
+	TestTrue(TEXT("A reused ID has a fresh budget"), Filter->ImpactBudgets[256].TryReserve(43, 1, true, 0, 100000));
+	FProjectJImpactRecipients ProtectedOnly = { 1, 2 };
+	int32 Considered = 0;
+	Filter->AppendImpactViewers(Ranking, 8, ProtectedOnly, [&](const auto& Viewer)
+	{
+		++Considered;
+		return Viewer.Id <= 2 ? EDecision::Admit : EDecision::Skip;
+	});
+	TestTrue(TEXT("Back pressure does not spill to distant viewers or spend protected seats"),
+		Considered == 8 && ProtectedOnly.Num() == 2 && Filter->LatestStats.ImpactOptionalSkipped == 8);
+
+	Filter->GatherCandidates(FVector(200000.0, 0.0, 0.0), Owner, nullptr, Party, Guild);
+	TestEqual(TEXT("Detached camera keeps owner, party, guild and boss"), Filter->ScratchCandidates.Num(), 5);
+	Filter->GatherCandidates(FVector(200000.0, 0.0, 0.0), Owner, nullptr, NAME_None, NAME_None);
+	TestEqual(TEXT("Party and guild leave cannot reuse a previous exception"), Filter->ScratchCandidates.Num(), 2);
+	Filter->RankImpactViewers(200, FVector(200000.0, 0.0, 0.0), 12000.0, Ranking);
+	TestEqual(TEXT("Teleport clears both cached prefix and remaining queue"), Ranking.Num(), 0);
+
+	const FProjectJImpactRecipients Targets = {2, 4, 8};
+	TArray<uint32> Calls;
+	const auto Partial = FProjectJImpactDispatch::Send(Targets, [&](uint32 Id) { Calls.Add(Id); return Id != 4; });
+	TestTrue(TEXT("Mid-send failure preserves later recipients and forbids replay"),
+		Partial.Handled == 2 && Partial.Rejected == 1 && Calls.Num() == 3 && Calls.Last() == 8);
+	const auto First = FProjectJImpactDispatch::Send(Targets, [](uint32) { return false; });
+	TestTrue(TEXT("Only first failure allows a safe multicast fallback"), First.Handled == 0 && First.Rejected == 1);
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPublicMotionRowTest, "ProjectJ.Server.PublicMotionRow", AAAServerTestFlags)
+bool FProjectJPublicMotionRowTest::RunTest(const FString&)
+{
+	FProjectJPublicMotionRow Row;
+	TestFalse(TEXT("Unpublished slot"), Row.Matches(0, 0));
+	TestTrue(TEXT("Signed limits and a public action"), Row.Encode(256, 65535, FVector(-32768., 32767., -1.75), -90., 3, 513, 128, 9));
+	TestTrue(TEXT("Cell quantization"), Row.PositionCm() == FVector(-32768., 32767., -2.));
+	TestTrue(TEXT("Byte yaw wraps"), FMath::IsNearlyEqual(Row.YawDegrees(), 270.));
+	TestTrue(TEXT("Independent fields"), Row.MotionFlags() == 3 && Row.ActionId() == 513 && Row.ActionProgress() == 128 && Row.PublicStatus() == 9);
+	TestTrue(TEXT("Reject reused slot"), Row.Matches(256, 65535) && !Row.Matches(256, 1) && !Row.Matches(255, 65535));
+	for (const double Invalid : { -32768.1, 32767.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() })
+		TestFalse(TEXT("Require explicit rebase"), Row.Encode(1, 1, FVector(1., Invalid, 0.), 0., 0, 0, 0, 0));
+	TestFalse(TEXT("No overflow slot"), Row.Encode(257, 1, FVector::ZeroVector, 0., 0, 0, 0, 0));
+	TestFalse(TEXT("No empty generation"), Row.Encode(1, 0, FVector::ZeroVector, 0., 0, 0, 0, 0));
+	TestFalse(TEXT("No invalid yaw"), Row.Encode(1, 1, FVector::ZeroVector, std::numeric_limits<double>::quiet_NaN(), 0, 0, 0, 0));
+	TestFalse(TEXT("No progress without action"), Row.Encode(1, 1, FVector::ZeroVector, 0., 0, 0, 1, 0));
+	TestTrue(TEXT("Failure preserves previous row"), Row.Matches(256, 65535) && Row.ActionId() == 513);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJIrisConnectionLimitsTest, "ProjectJ.Server.IrisConnectionLimits", AAAServerTestFlags)
+bool FProjectJIrisConnectionLimitsTest::RunTest(const FString&)
+{
+	for (const int32 Seats : { 1, 126, 127, 128, 129, 199, 200, 201, 224, 255, 256, 257 })
+	{
+		const auto Stock = FProjectJConnectionLimits::ForIris(128, Seats);
+		TestEqual(TEXT("Reserved ID never admitted"), Stock.Players, FMath::Min(127, Seats));
+		TestTrue(TEXT("Stock sockets fit the actual ID range"), Stock.Sockets <= 127 && Stock.Sockets >= Stock.Players);
+		const auto Expanded = FProjectJConnectionLimits::ForIris(288, Seats);
+		TestEqual(TEXT("Expansion never overrides player policy"), Expanded.Players, FMath::Min(256, Seats));
+		TestEqual(TEXT("Transient sockets do not become player seats"), Expanded.Sockets, Expanded.Players + 31);
+	}
+	TestEqual(TEXT("256 slots support 255 seats"), FProjectJConnectionLimits::ForIris(256, 256).Players, 255);
+	TestEqual(TEXT("No IDs fail closed"), FProjectJConnectionLimits::ForIris(0, 256).Sockets, 0);
+	TestEqual(TEXT("Only reserved ID fails closed"), FProjectJConnectionLimits::ForIris(1, 256).Players, 0);
 	return !HasAnyErrors();
 }
 
@@ -259,6 +538,10 @@ bool FProjectJPrometheusMetricsAndDrainTest::RunTest(const FString&)
 		&& PromText.Contains(TEXT("projectj_server_tick_interval_seconds_sum 1.234000000\n"))
 		&& PromText.Contains(TEXT("projectj_server_tick_interval_seconds_count 2\n")));
 	TestTrue(TEXT("/metrics contains CCU=42"), PromText.Contains(TEXT("projectj_server_active_ccu 42")));
+	TestTrue(TEXT("/metrics separates candidate work and optional selections from actual connection bytes"),
+		PromText.Contains(TEXT("projectj_iris_crowd_visited_pairs ")) &&
+		PromText.Contains(TEXT("projectj_iris_impact_selected_recipients_total ")) &&
+		PromText.Contains(TEXT("projectj_connection_out_bytes_per_second{quantile=\"0.95\"} ")));
 	TestTrue(TEXT("/metrics contains outbox dead letters"), PromText.Contains(TEXT("projectj_outbox_dead_letters")));
 	TestTrue(TEXT("/metrics exports empty age and capacity-rejection series"),
 		PromText.Contains(TEXT("projectj_outbox_oldest_active_age_seconds 0.000\n"))

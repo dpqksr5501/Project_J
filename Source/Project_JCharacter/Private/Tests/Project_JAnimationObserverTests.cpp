@@ -20,6 +20,62 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAnimationObserverRuntime, "ProjectJ.An
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJAnimationObserverRuntime::RunTest(const FString&)
 {
+    ProjectJ::Animation::FCombatPressure Pressure;
+    Pressure.Observe(.080f);
+    TestFalse(TEXT("One hitch cannot downgrade a crowd"), Pressure.bActive);
+    for (int32 I = 0; I < 5; ++I) Pressure.Observe(.045f);
+    TestTrue(TEXT("Sustained frame cost admits small bodies"), Pressure.bActive);
+    Pressure.Observe(.032f);
+    TestTrue(TEXT("Dead band avoids toggling"), Pressure.bActive);
+    for (int32 I = 0; I < 30; ++I) Pressure.Observe(.016f);
+    TestFalse(TEXT("Recovered frame cost restores quality"), Pressure.bActive);
+    TestTrue(TEXT("Small remote proxy"), ProjectJ::Animation::SmallInView(2000., 180., 2., false));
+    TestFalse(TEXT("Zoom protects readable detail"), ProjectJ::Animation::SmallInView(2000., 180., 4., false));
+    TestFalse(TEXT("Missing perspective projection"), ProjectJ::Animation::SmallInView(2000., 180., 0., false));
+    TestFalse(TEXT("Near body stays protected"), ProjectJ::Animation::SmallInView(1350., 160., 1., false));
+    TestTrue(TEXT("Keep an admitted proxy in the hysteresis band"), ProjectJ::Animation::SmallInView(1800., 180., 3., true));
+    ProjectJ::Animation::FQualityObservation Remote;
+    Remote.bVisualMontage = Remote.bHasOwner = Remote.bRecentlyRendered = Remote.bHasSignificance = true;
+    Remote.Significance = 2.f;
+    auto FarAttack = ProjectJ::Animation::ResolveSourceQuality(Remote, {});
+    TestTrue(TEXT("Remote action keeps grips and retargeting"), FarAttack.bEnableHandIK && FarAttack.bEnableRetargetIK && FarAttack.bEnableFollowerRetarget);
+    TestTrue(TEXT("Even a far visual montage retains foot IK and the full body chain"), FarAttack.bEnableFootIK && FarAttack.RetargetLODThreshold == -1);
+    Remote.bGameplayPose = true;
+    TestTrue(TEXT("Gameplay always wins"), ProjectJ::Animation::ResolveSourceQuality(Remote, {}).bEnableFootIK);
+    int32 FirstFrame = 0, Periodic = 0, MaxInFrame = 0;
+    float Discovery[200];
+    for (int32 Index = 0; Index < 200; ++Index)
+    {
+        Discovery[Index] = -1.f;
+        FirstFrame += ProjectJ::Animation::AdvanceMeshDiscovery(Discovery[Index], 0.f, Index);
+    }
+    for (int32 Frame = 0; Frame < 32; ++Frame)
+    {
+        int32 Due = 0;
+        for (int32 Index = 0; Index < 200; ++Index)
+            Due += ProjectJ::Animation::AdvanceMeshDiscovery(Discovery[Index], 1.f / 64.f, Index);
+        Periodic += Due;
+        MaxInFrame = FMath::Max(MaxInFrame, Due);
+    }
+    TestEqual(TEXT("Every newly bound actor discovers components immediately"), FirstFrame, 200);
+    TestEqual(TEXT("Rescans preserve a half-second period"), Periodic, 200);
+    TestTrue(TEXT("A simultaneous cohort does not scan together again"), MaxInFrame <= 12);
+    using ProjectJ::Animation::VisibleLeaderAgeBoost;
+    TestEqual(TEXT("A new evaluation releases accumulated priority"), VisibleLeaderAgeBoost(1.f, 100, 100), 0.f);
+    TestTrue(TEXT("Near regular ABA eligibility starts at eight missed frames"),
+        VisibleLeaderAgeBoost(0.f, 100, 93) < 1.f && VisibleLeaderAgeBoost(0.f, 100, 92) >= 1.f);
+    TestTrue(TEXT("Mid does not compete for early near recovery"),
+        VisibleLeaderAgeBoost(1.f, 100, 92) < 1.f && VisibleLeaderAgeBoost(1.f, 100, 84) >= 1.f);
+    for (int32 Tier = 1; Tier <= 3; ++Tier)
+    {
+        const float Base = 1.f / (1.f + Tier);
+        TestTrue(TEXT("Near wins for equal pose ages"),
+            Base + VisibleLeaderAgeBoost(Tier, 100, 36) < 1.f + VisibleLeaderAgeBoost(0.f, 100, 36));
+        TestTrue(TEXT("A visible overdue leader can compete even among continuously visible near bodies"),
+            Base + VisibleLeaderAgeBoost(Tier, 100, 36) > 1.f + VisibleLeaderAgeBoost(0.f, 100, 96));
+    }
+    TestEqual(TEXT("Uninitialized age has bounded priority"), VisibleLeaderAgeBoost(1.f, 100, MAX_uint64),
+        VisibleLeaderAgeBoost(1.f, 1024, 0));
     ProjectJ::Animation::FSecondaryMotionObservation Secondary;
     Secondary.bAssetOptIn = true; Secondary.DistanceTier = 2.f;
     TestFalse(TEXT("Opted-in observed remote Far accessory simulation can yield"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));

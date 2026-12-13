@@ -59,6 +59,9 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
         const TWeakObjectPtr<UChooserTable> Chooser(Owned.PlayerLocomotionAir.Chooser);
         Proxy.QueueGameThreadData(MoveTemp(Owned));
         TestTrue(TEXT("Owning publication transfers the existing sample buffer"),Proxy.PendingGameThreadData.Movement.Trajectory.Samples.GetData()==Samples);
+        FTransformTrajectory Recycled;
+        Proxy.ReuseTrajectoryStorage(Recycled);
+        TestEqual(TEXT("A queued revision cannot be reclaimed"), Recycled.Samples.Max(), 0);
         TestEqual(TEXT("The producer no longer owns the moved samples"),Owned.Movement.Trajectory.Samples.Num(),0);
         TestEqual(TEXT("Pending publication preserves the current traversal"),Proxy.GetThreadSafeData().Movement.GroundSpeed,0.f);
         CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
@@ -75,6 +78,12 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
         Proxy.ConsumeQueuedGameThreadData();
         CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
         TestFalse(TEXT("Replacing the consumed chooser does not pin a retired asset"),Chooser.IsValid());
+        Proxy.ReuseTrajectoryStorage(Recycled);
+        TestTrue(TEXT("Only the retired sample buffer returns to the producer"), Recycled.Samples.GetData() == Samples);
+        TestTrue(TEXT("No old samples cross the ownership boundary"), Recycled.Samples.IsEmpty());
+        Recycled.Samples.SetNum(31);
+        TestTrue(TEXT("Steady state does not allocate another 31 samples"), Recycled.Samples.GetData() == Samples);
+        TestTrue(TEXT("Reusing storage does not mutate the reader"), Proxy.GetThreadSafeData().Movement.Trajectory.Samples.IsEmpty());
         Proxy.Initialize(Anim.Get());
     }
     FProject_JAnimThreadSafeData Data;

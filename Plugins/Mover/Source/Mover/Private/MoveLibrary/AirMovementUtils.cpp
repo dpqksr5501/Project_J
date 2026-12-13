@@ -13,11 +13,15 @@ FProposedMove UAirMovementUtils::ComputeControlledFreeMove(const FFreeMoveParams
 {
 	FProposedMove OutMove;
 
-	const FPlane MovementPlane(FVector::ZeroVector, FVector::UpVector);
-
 	OutMove.DirectionIntent = UMovementUtils::ComputeDirectionIntent(InParams.MoveInput, InParams.MoveInputType, InParams.MaxSpeed);
 	OutMove.bHasDirIntent = !OutMove.DirectionIntent.IsNearlyZero();
+	OutMove.LinearVelocity = ComputeControlledFreeVelocity(InParams);
+	OutMove.AngularVelocityDegrees = UMovementUtils::ComputeAngularVelocityDegrees(InParams.PriorOrientation, InParams.OrientationIntent, InParams.DeltaSeconds, InParams.TurningRate);
+	return OutMove;
+}
 
+FVector UAirMovementUtils::ComputeControlledFreeVelocity(const FFreeMoveParams& InParams)
+{
 	FComputeVelocityParams ComputeVelocityParams;
 	ComputeVelocityParams.DeltaSeconds = InParams.DeltaSeconds;
 	ComputeVelocityParams.InitialVelocity = InParams.PriorVelocity;
@@ -31,10 +35,7 @@ FProposedMove UAirMovementUtils::ComputeControlledFreeMove(const FFreeMoveParams
 	ComputeVelocityParams.bUseAccelerationForVelocityMove = InParams.bUseAccelerationForVelocityMove;
 	ComputeVelocityParams.Friction = InParams.Friction;
 	
-	OutMove.LinearVelocity = UMovementUtils::ComputeVelocity(ComputeVelocityParams);
-	OutMove.AngularVelocityDegrees = UMovementUtils::ComputeAngularVelocityDegrees(InParams.PriorOrientation, InParams.OrientationIntent, InParams.DeltaSeconds, InParams.TurningRate);
-
-	return OutMove;
+	return UMovementUtils::ComputeVelocity(ComputeVelocityParams);
 }
 
 bool UAirMovementUtils::IsValidLandingSpot(const FMovingComponentSet& MovingComps, const FVector& Location, const FHitResult& Hit, const FFloorCheckSettings& FloorCheckSettings, FFloorCheckResult& OutFloorResult)

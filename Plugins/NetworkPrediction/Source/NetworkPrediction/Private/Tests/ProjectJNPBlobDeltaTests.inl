@@ -16,18 +16,19 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJNPBlobWordCodecTest,
 bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
 {
     using namespace ProjectJNPBlobDelta;
-    const uint32 Lengths[] = {1U,7U,8U,31U,32U,33U,1023U,1024U,4095U,4096U,4097U,16383U,16384U};
+    const uint32 Lengths[] = {1U,7U,8U,31U,32U,33U,1023U,1024U,1025U,1055U,4095U,4096U,4097U,16383U,16384U};
     uint32 Prev[MaxWords], Current[MaxWords], Result[MaxWords];
     uint32 Encoded[(MaxBlobBits + MaxWords + 31U) / 32U];
     for (const uint32 Bits : Lengths)
     {
         const uint32 Words = (Bits + 31U) / 32U;
-        for (uint32 Pattern = 0U; Pattern < 4U; ++Pattern)
+        for (uint32 Pattern = 0U; Pattern < 5U; ++Pattern)
         {
             for (uint32 I = 0U; I < Words; ++I)
             {
                 Prev[I] = 0x9E3779B9U * (I + 1U);
                 Current[I] = Prev[I] ^ (Pattern == 0U ? 0U : Pattern == 1U ? (I == 0U ? 1U : 0U) : Pattern == 2U ? (I == Words - 1U ? ~0U : 0U) : (0xA17C39D5U * (I + 11U)));
+                if (Pattern == 4U && I != 0U && I != 31U && I != 32U && I != Words - 1U) Current[I] = Prev[I];
             }
             const uint32 PreviousFirst = Prev[0];
             const uint32 PreviousLast = Prev[Words - 1U];
@@ -39,6 +40,17 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
             Writer.CommitWrites();
             TestEqual(TEXT("Exact encoded-bit plan"), Writer.GetPosBits(), Plan.EncodedBits);
             FNetBitStreamReader Reader;
+            // A matching encoder/decoder bug must not silently reorder the old wire payload.
+            Reader.InitBits(Encoded, Writer.GetPosBits());
+            for (uint32 I = 0; I < Words; ++I)
+                TestEqual(TEXT("Wire mask in native order"), Reader.ReadBits(1U), (Plan.ChangedWordMask[I / 32U] >> (I % 32U)) & 1U);
+            for (uint32 I = 0; I < Words; ++I)
+            {
+                const uint32 Width = SignificantBitsInWord(Bits, I);
+                const uint32 Delta = (Current[I] ^ Prev[I]) & SignificantMask(Width);
+                if (Delta) TestEqual(TEXT("Wire XOR payload in native order"), Reader.ReadBits(Width), Delta);
+            }
+            TestEqual(TEXT("Wire body fully consumed"), Reader.GetBitsLeft(), 0U);
             Reader.InitBits(Encoded, Writer.GetPosBits());
             TestTrue(TEXT("Word codec read"), Read(Reader, Prev, Bits, Result));
             for (uint32 I = 0U; I < Words; ++I)
@@ -58,6 +70,85 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
                     break;
                 }
             }
+        }
+    }
+    // Reference each bit independently. Cover insertion, deletion, partial
+    // final words (including dirty padding) and the maximum legal body.
+    uint32 Aligned[MaxWords];
+    for (uint32 I = 0; I < MaxWords; ++I) Prev[I] = 0xA317CD27U * (I + 1U);
+    for (const uint32 OldBits : Lengths) for (const uint32 Bits : Lengths)
+    {
+        const uint32 Count = (Bits + 31U) / 32U;
+        const uint32 Pivot = Count / 2U;
+        FMemory::Memzero(Current, Count * sizeof(uint32));
+        for (uint32 I = 0; I < Bits; ++I)
+        {
+            const int32 From = int32(I) + (I / 32U < Pivot ? 0 : int32(OldBits) - int32(Bits));
+            if (From >= 0 && From < int32(OldBits) && ((Prev[From / 32] >> (From % 32)) & 1U))
+                Current[I / 32U] |= 1U << (I % 32U);
+        }
+        uint32 Split = 0;
+        FPlan Plan;
+        if (!PlanResize(Current, Bits, Prev, OldBits, Split, Plan) ||
+            Plan.EncodedBits != Count + SplitWidth(Bits) ||
+            !AlignBaseline(Prev, OldBits, Bits, Split, Result) ||
+            AlignBaseline(Prev, OldBits, Bits, Count + 1, Result))
+        {
+            AddError(TEXT("Bad resized baseline or split cost"));
+            return false;
+        }
+        Result[Count-1] &= SignificantMask(SignificantBitsInWord(Bits, Count-1));
+        if (FMemory::Memcmp(Current, Result, Count * sizeof(uint32)) != 0)
+        {
+            AddError(TEXT("Resized baseline differs from bitwise reference"));
+            return false;
+        }
+        // Compare against every possible split using the previous two-pass
+        // algorithm, including ties, partial words and changes across masks.
+        for (uint32 I = 0; I < Count; I += 7U) Current[I] ^= 0xD431A337U;
+        Current[Count - 1U] ^= 1U;
+        uint32 BestSplit = 0;
+        FPlan BestPlan{};
+        BestPlan.EncodedBits = MAX_uint32;
+        for (uint32 Candidate = 0; Candidate <= Count; ++Candidate)
+        {
+            FPlan Reference;
+            if (!AlignBaseline(Prev, OldBits, Bits, Candidate, Aligned) ||
+                !BuildPlan(Current, Aligned, Bits, Reference)) return false;
+            Reference.EncodedBits += SplitWidth(Bits);
+            if (Reference.EncodedBits < BestPlan.EncodedBits) { BestPlan = Reference; BestSplit = Candidate; }
+        }
+        if (!PlanResize(Current, Bits, Prev, OldBits, Split, Plan) || Split != BestSplit ||
+            BestPlan.EncodedBits != Plan.EncodedBits ||
+            FMemory::Memcmp(BestPlan.ChangedWordMask, Plan.ChangedWordMask, sizeof(Plan.ChangedWordMask)))
+        {
+            AddError(TEXT("Resized plan differs from exhaustive reference"));
+            return false;
+        }
+        FNetBitStreamWriter Writer;
+        Writer.InitBytes(Encoded, sizeof(Encoded));
+        if (!Write(Writer, Current, Prev, Bits, Plan, OldBits, Split)) return false;
+        Writer.CommitWrites();
+        FNetBitStreamReader Reader;
+        if (!AlignBaseline(Prev, OldBits, Bits, Split, Aligned)) return false;
+        // Decode with the former wire layout, then with the fused receiver.
+        for (int32 Pass = 0; Pass < 2; ++Pass)
+        {
+            Reader.InitBits(Encoded, Writer.GetPosBits());
+            const bool bRead = Pass ? Read(Reader, Prev, Bits, Result, OldBits, Split) : Read(Reader, Aligned, Bits, Result);
+            if (!bRead || Reader.GetBitsLeft()) return false;
+            for (uint32 I = 0; I < Count; ++I)
+                if (Result[I] != (Current[I] & SignificantMask(SignificantBitsInWord(Bits, I))))
+                {
+                    AddError(TEXT("Resized XOR mismatch or noncanonical tail"));
+                    return false;
+                }
+        }
+        Reader.InitBits(Encoded, Writer.GetPosBits() - 1U);
+        if (Read(Reader, Prev, Bits, Result, OldBits, Split))
+        {
+            AddError(TEXT("Truncated resized body unexpectedly decoded"));
+            return false;
         }
     }
     FPlan Invalid;
@@ -112,7 +203,7 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
         TestTrue(TEXT("Actual serializer reconstructed every quantized payload bit"), bExact);
     };
     uint32 Packet[2048];
-    for (int32 Mode = 0; Mode <= 1; ++Mode)
+    for (int32 Mode = 0; Mode <= 2; ++Mode)
     {
         EncodeMode->SetWithCurrentPriority(Mode);
         const uint32 Lengths[] = {0U,1U,31U,32U,33U,1023U,4095U,4096U};
@@ -177,9 +268,13 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
                         const uint32 WrittenLength = ReadPackedUint32(&FrameReader);
                         const bool bSparseMode = FrameReader.ReadBool();
                         TestEqual(TEXT("Framed length matches the source blob"), WrittenLength, Current.NumDataBits);
-                        ProjectJNPBlobDelta::FPlan Plan;
-                        const bool bExpectedSparse = Mode != 0 && WrittenLength == Current.NumDataBits && Current.NumDataBits == Prev.NumDataBits &&
-                            ProjectJNPBlobDelta::BuildPlan(Current.DataBitsStorage.GetData(), Prev.DataBitsStorage.GetData(), WrittenLength, Plan) && Plan.EncodedBits < WrittenLength;
+                        ProjectJNPBlobDelta::FPlan Plan{};
+                        uint32 Split = 0;
+                        const bool bPlanned = Current.NumDataBits == Prev.NumDataBits ?
+                            ProjectJNPBlobDelta::BuildPlan(Current.DataBitsStorage.GetData(), Prev.DataBitsStorage.GetData(), WrittenLength, Plan) :
+                            (Mode == 2 && ProjectJNPBlobDelta::PlanResize(Current.DataBitsStorage.GetData(), WrittenLength,
+                                Prev.DataBitsStorage.GetData(), Prev.NumDataBits, Split, Plan));
+                        const bool bExpectedSparse = Mode != 0 && WrittenLength == Current.NumDataBits && bPlanned && Plan.EncodedBits < WrittenLength;
                         TestEqual(TEXT("Encoder chooses delta exactly when strictly smaller"), bSparseMode, bExpectedSparse);
                         if (bSparseMode && bExpectedSparse) TestEqual(TEXT("Sparse body uses the exact planned bits"), FrameReader.GetBitsLeft(), Plan.EncodedBits);
                     }
@@ -207,7 +302,7 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
                 Target.DataBitsStorage.GetData()[0] ^= 1U;
                 TestEqual(TEXT("Same-value clone owns independent inline storage"), Prev.DataBitsStorage.GetData()[0], Before);
             }
-            // Current state size changes cannot use sparse baseline memory.
+            // Size changes must never read padding or write into the previous allocation.
             SetState(Current, Bits == 4096U ? 4095U : Bits + 1U, 52);
             RoundTrip(Current);
             SetState(Current, 0U, 53);

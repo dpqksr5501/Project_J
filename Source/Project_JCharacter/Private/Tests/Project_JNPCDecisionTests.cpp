@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "System/Project_JNPCDecisionSubsystem.h"
+#include "AI/Project_JThreatComponent.h"
 #include "Components/Project_JTargetScoringComponent.h"
 #include "Components/Project_JEquipmentManagerComponent.h"
 #include "Optimization/Project_JNPCDecisionExperiment.h"
@@ -249,6 +250,32 @@ bool FNPCSpatialImportanceTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Outside margin demotes to mid"), NPC->GetDecisionTierForDistance(2800, EProject_JNPCUpdateBudgetTier::Near) == EProject_JNPCUpdateBudgetTier::Mid);
 	TestTrue(TEXT("Mid does not oscillate back inside demotion margin"), NPC->GetDecisionTierForDistance(2600, EProject_JNPCUpdateBudgetTier::Mid) == EProject_JNPCUpdateBudgetTier::Mid);
 	TestTrue(TEXT("Promotion uses the base boundary"), NPC->GetDecisionTierForDistance(2400, EProject_JNPCUpdateBudgetTier::Mid) == EProject_JNPCUpdateBudgetTier::Near);
+	using ETier = EProject_JNPCUpdateBudgetTier;
+	const auto Cadence = [&](ETier DistanceTier, float Scale)
+	{
+		return Fixture.Scheduler->ResolveDecisionInterval(*NPC, *Components[0], DistanceTier, Scale);
+	};
+	TestEqual(TEXT("Red keeps near decision cadence"), Cadence(ETier::Near, 2.5f), 0.05);
+	TestEqual(TEXT("Yellow leaves mid unchanged"), Cadence(ETier::Mid, 1.5f), Cadence(ETier::Mid, 1.f));
+	TestEqual(TEXT("Yellow stretches idle far interval"), Cadence(ETier::Far, 1.5f), Cadence(ETier::Far, 1.f) * 1.5);
+	TestEqual(TEXT("Red respects hidden interval ceiling"), Cadence(ETier::Hidden, 2.5f), 2.0);
+	Components[0]->bUseUrgentNPCDecisionInterval = true;
+	TestEqual(TEXT("Urgent work is never stretched"), Cadence(ETier::Hidden, 2.5f), 1.0);
+	Components[0]->bUseUrgentNPCDecisionInterval = false;
+	NPC->BrainDefinition = NewObject<UProject_JNPCBrainDefinition>(NPC);
+	NPC->BrainDefinition->bIsGiantBoss = true;
+	TestEqual(TEXT("Boss keeps authored interval"), Cadence(ETier::Hidden, 2.5f), 1.0);
+	NPC->BrainDefinition = nullptr;
+	NPC->GetThreatComponent()->AddDamageThreat(Observer, FGuid::NewGuid(), 10.);
+	TestEqual(TEXT("Aggro protects distant work"), Cadence(ETier::Hidden, 2.5f), 1.0);
+	NPC->GetThreatComponent()->RemoveFromActiveAggro(Observer);
+	TestEqual(TEXT("Green restores authored interval"), Cadence(ETier::Hidden, 1.f), 1.0);
+	using FScheduler = UProject_JNPCDecisionSubsystem;
+	TestTrue(TEXT("A cheap dispatch can drain in one tick"), FScheduler::CanDrainResult(31, 0.4, 0.05));
+	TestFalse(TEXT("A fresh backlog leaves time to collect"), FScheduler::CanDrainResult(16, 0.6, 0.05));
+	TestTrue(TEXT("Older results use remaining budget"), FScheduler::CanDrainResult(16, 0.6, 0.3));
+	TestFalse(TEXT("Old results still respect count"), FScheduler::CanDrainResult(32, 0.4, 0.45));
+	TestFalse(TEXT("Old results still respect time"), FScheduler::CanDrainResult(16, 1., 0.45));
 	// The same authored NPC is consumed by the scheduler and BeginPlay policy.
 	// Exercise the actual setter boundary, not a duplicate numeric predicate.
 	NPC->NPCNetCullDistance = 123.5f;

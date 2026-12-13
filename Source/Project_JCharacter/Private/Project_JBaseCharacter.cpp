@@ -662,7 +662,8 @@ void AProject_JBaseCharacter::UnbindIrisCombatPrioritizer()
 
 void AProject_JBaseCharacter::SyncIrisCombatPrioritizer(bool bForceMoverTier)
 {
-	UProject_JNetObjectPrioritizer_Combat::SyncActorIrisPrioritizer(this, AppliedIrisPrioritizerName, bForceMoverTier);
+	if (!UProject_JNetObjectPrioritizer_Combat::SyncActorIrisPrioritizer(this, AppliedIrisPrioritizerName, bForceMoverTier))
+		AppliedIrisPrioritizerName = NAME_None;
 }
 
 #if UE_WITH_IRIS

@@ -982,6 +982,11 @@ void UProject_JPlayerUIComponent::OnQuestsChanged()
 		Screen->RefreshQuests();
 }
 
+void UProject_JPlayerUIComponent::RestoreStatusEffects(const UProject_JPlayerHUDWidget* ExpectedScreen)
+{
+	if (!bEnding && Screen.Get() == ExpectedScreen) OnStatusEffectsChanged();
+}
+
 void UProject_JPlayerUIComponent::OnStatusEffectsChanged()
 {
 	if (Screen && StatusEffects) Screen->PresentStatusEffects(StatusEffects->States);

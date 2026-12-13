@@ -1,0 +1,403 @@
+"""Role-specific validation of saved observer evidence without starting Unreal."""
+import csv
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+
+crowd = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))
+summarize = crowd['summarize']
+
+
+class ObserverEvidence(unittest.TestCase):
+    def test_public_motion_schedule_and_evidence(self):
+        probe = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['public_motion_probe']
+        path = self.root / 'public-motion.csv'
+        header = ('phase,tick,clock_s,encode_us,rows,body_bytes,ready,quantization_cm,held_cm,gap_ms,'
+                  'airborne_mismatch,action_mismatch,attacking,active_montages\n')
+        rows = [f'{i//6+1},{i},{1+i/30},50,47,752,{min(24,(i+1)*12)+min(175,(i+1)*35)},0.7,30,167,0,0,0,0\n'
+                for i in range(36)]
+        data = header + ''.join(rows)
+        path.write_text(data)
+        self.assertAlmostEqual(probe(path)['5']['simulated_body_Bps'], 22560.)
+        for bad in (data.replace('752', '751', 1), data.replace('0.7,30', 'nan,30', 1),
+                    data.replace('752,199', '752,198', 1), data.replace(rows[4], ''), data[:-len(rows[-1])]):
+            path.write_text(bad)
+            with self.assertRaises(ValueError):
+                probe(path)
+
+    def test_frame_receipt_and_server_join(self):
+        lib = crowd
+        frames = [dict(receipt_clock_s=str(t), receipt_peak_ms='260', receipt_count='2', montages='3',
+                       receipt_over250='1', receipt_changes=str(t-1)) for t in (1, 2)]
+        actors = [dict(attack_samples='2', attack_changes=str(i), attack_max_age_ms='260') for i in (0, 1)]
+        series = lib['receipt_frames'](frames, actors)
+        log = self.root / 'server.csv'
+        log.write_text('EVENTS,FrameTime,Iris/AvgPendingObjectCount,Iris/AvgReplicatedRootObjectCount,Iris/AvgDeltaCompressedObjectCount,ProjectJNPBlobDelta/DeltaAttemptCount\n'
+                       'ProjectJAttackTick=0.1,10,600,1,1,123\nProjectJAttackTick=1.1,10,60,12,10,16\n'
+                       'ProjectJAttackTick=1.2,10,40,14,8,\nProjectJAttackTick=2.7,10,600,1,1,456\n')
+        (self.root / 'iris-csv-validation.json').write_text(json.dumps(
+            dict(capture=str(log), passed=True, sha256=hashlib.sha256(log.read_bytes()).hexdigest())))
+        joined = lib['iris_attack_window'](self.root, series)
+        self.assertEqual(joined['Iris/AvgPendingObjectCount']['p50'], 50)
+        self.assertAlmostEqual(joined['server_marker_gaps_ms']['p50'], 100.)
+        phase = joined['server_phase_marker_gaps_ms']
+        self.assertEqual(phase['samples'], 3)
+        self.assertEqual(phase['peak_start_index'], 2)
+        self.assertAlmostEqual(phase['maximum'], 1500.)
+        self.assertAlmostEqual(phase['first_intervals'][0], 1000.)
+        self.assertEqual(joined['observer_gaps_ms']['p50'], 1000.)
+        self.assertEqual(joined['np_attempt_totals'], {'DeltaAttemptCount': 16})
+        frames[1]['receipt_changes'] = '2'
+        with self.assertRaisesRegex(ValueError, 'mismatch'):
+            lib['receipt_frames'](frames, actors)
+        frames[1]['receipt_count'] = '1'
+        with self.assertRaisesRegex(ValueError, 'Invalid combat frame'):
+            lib['receipt_frames'](frames, actors)
+        log.write_text('truncated')
+        with self.assertRaisesRegex(ValueError, 'identity'):
+            lib['iris_attack_window'](self.root, series)
+
+    def test_server_attack_marker_corruption_cannot_create_a_stall(self):
+        log = self.root / 'server.csv'
+        meta = self.root / 'iris-csv-validation.json'
+        for event in ('', 'ProjectJAttackTick=1.2bad', 'ProjectJAttackTick=1.1',
+                      'ProjectJAttackTick=1.2##11;ProjectJAttackTick=bad'):
+            with self.subTest(event=event):
+                log.write_text('EVENTS,FrameTime,Iris/AvgPendingObjectCount,Iris/AvgReplicatedRootObjectCount,Iris/AvgDeltaCompressedObjectCount\n'
+                               'ProjectJAttackTick=1.1##10,10,60,12,10\n'
+                               f'{event},10,40,14,8\nProjectJAttackTick=1.3##12,10,60,12,10\n')
+                meta.write_text(json.dumps(dict(capture=str(log), passed=True,
+                                                sha256=hashlib.sha256(log.read_bytes()).hexdigest())))
+                with self.assertRaisesRegex(ValueError, 'server'):
+                    crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
+
+    def test_all_proxy_receipts_match_roster_and_distinguish_open_stalls(self):
+        read = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['remote_receipts']
+        roster = self.root / 'roster.csv'
+        path = self.root / 'receipts.csv'
+        roster.write_text('actor_id,role,local\n200,2,1\n' + ''.join(f'{i},1,0\n' for i in range(1,200)))
+        title = 'actor_id,role,stable,total,observed,distinct,coalesced,max_age_ms,max_gap_ms,over250,ended_stale,first_montage_s\n'
+        rows = [f'{i},1,1,11,10,4,2,125,196,0,0,0.3\n' for i in range(1,200)]
+        rows[-1] = '199,1,1,11,10,4,2,300,310,2,1,0.45\n'
+        path.write_text(title + ''.join(rows))
+        result = read(path, roster)
+        self.assertEqual(result['actors_stale_at_end'], 1)
+        self.assertEqual(result['pre_receipt_samples'], 199)
+        self.assertEqual(result['coalesced_serials'], 398)
+        self.assertAlmostEqual(result['onset_spread_ms'], 150.)
+        cohort = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['validate_remote_cohort']
+        (self.root/'Client1/rendered-roster.csv').write_text(roster.read_text())
+        (self.frames.parent/'remote-receipts.csv').write_text(path.read_text())
+        witness = self.frames.parent/'motion-observer-phase4.csv'
+        witness.write_text('phase,actor_id,role,identity_stable,samples,invalid_samples\n'
+                           + ''.join(f'4,{i},1,1,11,0\n' for i in range(1,200)))
+        self.assertEqual(cohort(self.root), result)
+        with self.assertRaisesRegex(ValueError, 'combatReceipts'):
+            cohort(self.root, max_remote_age_ms=250)
+        (self.root/'manifest.json').write_text('{"combatReceipts":true}')
+        with self.assertRaisesRegex(ValueError, 'Missing combat'):
+            cohort(self.root)
+        extended = title.strip() + ',attack_samples,attack_changes,onset_age_ms,attack_max_age_ms\n'
+        extended += ''.join(r.strip() + ',10,4,30,270\n' for r in rows)
+        path.write_text(extended)
+        result = read(path, roster)
+        self.assertEqual(result['attack_actors_over_250ms'], 199)
+        self.assertEqual(result['attack_onset_over_250ms'], 0)
+        self.assertEqual(result['attack_actors_over_250ms_plus_60hz_frame'], 199)
+        self.assertEqual(result['attack_actors_over_250ms_plus_30hz_frame'], 0)
+        path.write_text(extended.replace(',10,4,30,270', ',10,4,250,250', 1)
+                        .replace(',10,4,30,270', ',10,4,251,300', 1)
+                        .replace(',10,4,30,270', ',10,4,40,301', 1))
+        result = read(path, roster)
+        self.assertEqual(result['attack_actors_over_250ms'], 198)
+        self.assertEqual(result['attack_onset_over_250ms'], 1)
+        self.assertEqual(result['attack_actors_over_250ms_plus_30hz_frame'], 2)
+        self.assertEqual(result['attack_actors_over_300ms'], 1)
+        self.assertNotIn('remote_age_check', result)
+        single = read(path, roster, max_remote_age_ms=300)['remote_age_check']
+        self.assertEqual(single, dict(limit_ms=300, jump_peak_ms=300, jump_actors_over_limit=0,
+                                     attack_peak_ms=301, attack_actors_over_limit=1, passed=False))
+        self.assertTrue(read(path, roster, max_remote_age_ms=301)['remote_age_check']['passed'])
+        (self.frames.parent/'remote-receipts.csv').write_text(extended)
+        self.frames.write_text('phase,montages\n' + '5,200\n' * 10)
+        self.assertEqual(cohort(self.root)['attack_samples']['p50'], 10)
+        self.assertEqual(cohort(self.root, max_remote_age_ms=250)['remote_age_check'],
+                         dict(limit_ms=250, jump_peak_ms=300, jump_actors_over_limit=1,
+                              attack_peak_ms=270, attack_actors_over_limit=199, passed=False))
+        self.frames.write_text('phase,montages\n' + '5,200\n' * 11)
+        with self.assertRaisesRegex(ValueError, 'Combat receipts disagree'):
+            cohort(self.root)
+        self.frames.write_text('phase,montages\n' + '5,200\n' * 10)
+        for bad in (',10,10,30,270', ',10,4,30,20', ',10,4,nan,270', ',10,4,30,inf'):
+            path.write_text(extended.replace(',10,4,30,270', bad, 1))
+            with self.assertRaisesRegex(ValueError, 'combat receipt'):
+                read(path, roster)
+        path.write_text(title + ''.join(rows))
+        witness.write_text(witness.read_text().replace(',11,0', ',10,0', 1))
+        with self.assertRaisesRegex(ValueError, 'disagrees'):
+            cohort(self.root)
+        for bad in (rows[0], rows[-1].replace('300', 'nan'), rows[-1].replace('199,1,1,', '199,1,0,'),
+                    rows[-1].replace('10,4,', '10,1,'), rows[-1].replace('300', '210')):
+            path.write_text(title + ''.join(rows[:-1]) + bad)
+            with self.assertRaises(ValueError):
+                read(path, roster)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.frames = self.root / 'Client1/Rendered/frames.csv'
+        self.frames.parent.mkdir(parents=True)
+        self.manifest = dict(renderedCrowd=True, clientCount=2, renderedPopulation=200,
+                             renderedFullRoster=True, renderedGroundCombat=True)
+        self.verification = dict(passed=True, serverNetworkMode='DedicatedServer', serverModeVerified=True,
+                                 runtimeBinaryUnchanged=True, renderedValidation=dict(
+                                     passed=True, actors=200, connections=2, frames=25,
+                                     sourceUnchanged=True, assetsUnchanged=True))
+        self.rows = []
+        for phase in range(2, 7):
+            for frame in range(5):
+                active = phase == 5 and frame in (0, 1)
+                self.rows.append(dict(
+                    phase=phase, phase_game_s=frame * .5, elapsed_s=phase * 4 + frame * .5, actors=200, prediction30=0,
+                    network_observer=1, autonomous_actors=1, simulated_actors=199, authority_actors=0,
+                    local_actors=1, trajectory_metrics_enabled=1, trajectory_gt_calls_interval=200,
+                    trajectory_gt_ms_interval=3, trajectory_local_ms_interval=.1, capture_requested=0,
+                    montages=200 if active else (57 if phase == 5 and frame == 2 else 0),
+                    rendered_actors=200, frame_delta_ms=40 if active else 10, gt_ms=32, gpu_ms=8,
+                    render_ms=9, rhi_ms=5, attack_inputs=0, gameplay_pose_requests=1,
+                    timing_only_requests=0, remote_visual_pose_requests=199 if active else 0,
+                    early_visual_pose_requests=0, non_grounded_attack_montages=0,
+                    locomotion_evaluated=200, remote_cloth_variants=199, cloth_qualified_native_frame_parts=0,
+                    skinned_cape_motion_actors=0, cloth_execution_parked_parts=0))
+
+    def report(self, **options):
+        for name, record in (('manifest', self.manifest), ('verification', self.verification)):
+            (self.root / (name + '.json')).write_text(json.dumps(record), encoding='utf-8')
+        with self.frames.open('w', newline='', encoding='utf-8') as stream:
+            writer = csv.DictWriter(stream, fieldnames=self.rows[0])
+            writer.writeheader()
+            writer.writerows(self.rows)
+        return summarize(self.root, **options)
+
+    def test_screen_budget_requires_effective_observer_evidence(self):
+        check = crowd['screen_policy']
+        self.assertIsNone(check(self.root, self.manifest))
+        self.manifest.update(renderedScreenBudgetRequested=True, renderedClientCSV=True)
+        with self.assertRaisesRegex(ValueError, 'policy request'):
+            check(self.root, self.manifest)
+        self.manifest.update(renderedScreenBudgetRequested=1)
+        log = self.root/'Client1.log'
+        applied = '[2026.12.13-01.01.01:001][  0]ProjectJ.AnimationBudget.RemoteScreenBudget = "1"  LastSetBy: Console'
+        for bad in ('LogInit: Command Line: '+applied, applied.replace('Console', 'Scalability'),
+                    applied+'\n'+applied.replace('"1"', '"0"')):
+            log.write_text(bad, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'policy evidence'):
+                check(self.root, self.manifest)
+        log.write_text(applied, encoding='utf-8')
+        self.assertEqual(check(self.root, self.manifest), 1)
+        self.manifest.update(renderedScreenBudgetRequested=0)
+        log.write_text(applied.replace('"1"', '"0"'), encoding='utf-8')
+        self.assertEqual(check(self.root, self.manifest), 0)
+
+    def test_montage_clock_requires_measured_remote_ownership(self):
+        self.manifest.update(renderedMontageClock=True, renderedHoldPose=True, renderedRemotePosePopulation=32)
+        for row in self.rows:
+            row.update(remote_montage_ticks=0, remote_pose_holds=0)
+        with self.assertRaisesRegex(ValueError, 'capture-safe remote clock'):
+            self.report()
+        self.rows[16].update(remote_montage_ticks=1, remote_pose_holds=1, locomotion_evaluated=199)
+        self.report()
+        self.rows[16]['remote_montage_ticks'] = 2
+        with self.assertRaisesRegex(ValueError, 'remote clock ownership'):
+            self.report()
+        self.rows[16]['remote_montage_ticks'] = 1
+        self.manifest['renderedMontageClock'] = False
+        with self.assertRaisesRegex(ValueError, 'remote clock ownership'):
+            self.report()
+
+    def test_profile_cannot_claim_an_explicit_clock_at_higher_quality(self):
+        self.manifest.update(poseFromProfile=True, renderedEffectsQuality=1, renderedMontageClock=True,
+                             renderedHoldPose=True, renderedRemotePosePopulation=32)
+        for row in self.rows:
+            row.update(remote_montage_ticks=0, remote_pose_holds=0)
+        self.rows[16].update(remote_montage_ticks=1, remote_pose_holds=1, locomotion_evaluated=199)
+        self.report()
+        self.manifest.update(renderedEffectsQuality=3)
+        with self.assertRaisesRegex(ValueError, 'Invalid effects profile'):
+            self.report()
+
+    def test_outfits_require_compatible_ownership_during_uncaptured_attacks(self):
+        self.manifest['renderedGPUOutfit'] = 2
+        for r in self.rows:
+            r.update(gpu_outfit_parts=42, gpu_outfit_clips=0)
+        # A pose uploaded outside the simultaneous interval does not prove playback.
+        self.rows[17]['gpu_outfit_clips'] = 14
+        with self.assertRaisesRegex(ValueError, 'capture-safe GPU'):
+            self.report()
+        self.rows[16]['gpu_outfit_clips'] = 42
+        self.assertEqual(self.report()['phases']['attack']['gpu_outfit']['direct_clip_frames'], 1)
+        self.rows[16]['capture_requested'] = 1
+        with self.assertRaisesRegex(ValueError, 'capture-safe GPU'):
+            self.report()
+        self.rows[16]['capture_requested'] = 0
+        self.rows[16]['gpu_outfit_clips'] = 43
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            self.report()
+        self.manifest['renderedGPUOutfit'] = 1
+        self.rows[16]['gpu_outfit_clips'] = 0
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            self.report()
+        self.rows[17]['gpu_outfit_clips'] = 0
+        self.assertEqual(self.report()['phases']['attack']['gpu_outfit']['instanced_frames'], 2)
+
+    def test_shared_pose_policy_and_observed_work_must_agree(self):
+        self.manifest['renderedCrowdAttackPose'] = 1
+        for row in self.rows:
+            row.update(pose_candidates=0, pose_samples=0, pose_reuses=0, pose_capacity_fallbacks=0,
+                       pose_hits=0, pose_diverged=0, pose_compared=0, pose_peak_anchor_mm=0,
+                       pose_peak_bone_mm=0, pose_peak_angle_cd=0)
+        with self.assertRaisesRegex(ValueError, 'capture-safe shared'):
+            self.report()
+        attack = self.rows[16]
+        attack.update(pose_candidates=3, pose_samples=1, pose_reuses=2, pose_compared=2, pose_peak_anchor_mm=10)
+        shadow = self.report()['phases']['attack']['shared_attack']
+        self.assertEqual(shadow['peaks']['pose_peak_anchor_mm'], 10)
+        self.manifest['renderedCrowdAttackPose'] = 2
+        with self.assertRaisesRegex(ValueError, 'Inconsistent shared'):
+            self.report()
+        attack.update(pose_compared=1, pose_peak_anchor_mm=0, pose_hits=1)
+        self.assertEqual(self.report()['phases']['attack']['shared_attack']['totals']['pose_hits'], 1)
+        attack['pose_diverged'] = 1
+        with self.assertRaisesRegex(ValueError, 'Inconsistent shared'):
+            self.report()
+        attack.update(pose_diverged=0, pose_samples=65, pose_candidates=70)
+        with self.assertRaisesRegex(ValueError, 'Inconsistent shared'):
+            self.report()
+
+    def test_body_evidence_is_independent_of_gear_tracks(self):
+        self.manifest['renderedGPUOutfit'] = 3
+        for row in self.rows:
+            row.update(gpu_outfit_parts=42, gpu_outfit_clips=0)
+        with self.assertRaisesRegex(ValueError, 'Incomplete GPU'):
+            self.report()
+        for row in self.rows:
+            row.update(gpu_skipped_packs=0, gpu_held_inputs=0, gpu_direct_sources=0, gpu_full_sources=0,
+                       gpu_driven_sources=0, gpu_pose_samples=0, gpu_shared_samples=0)
+        attack = self.rows[16]
+        attack.update(gpu_outfit_clips=2, gpu_direct_sources=1, gpu_shared_samples=3)
+        report = self.report()['phases']['attack']['gpu_outfit']
+        self.assertEqual(report['body_driven_frames'], 0)
+        self.assertEqual(report['simultaneous_totals']['gpu_shared_samples'], 3)
+        attack['gpu_driven_sources'] = 1
+        with self.assertRaisesRegex(ValueError, 'body handoffs'):
+            self.report()
+        attack['gpu_full_sources'] = 1
+        self.assertEqual(self.report()['phases']['attack']['gpu_outfit']['body_driven_frames'], 1)
+        attack['gpu_direct_sources'] = 3
+        with self.assertRaisesRegex(ValueError, 'body handoffs'):
+            self.report()
+
+    def test_client_csv_joins_one_contiguous_attack_window(self):
+        align = runpy.run_path(str(Path(__file__).parents[1] / 'Validation/Summarize-MoverCrowd.py'))['attack_cpu_scopes']
+        path = self.root / 'cpu.csv'
+        scope = 'Exclusive/GameThread/Animation'
+        group = [dict(gt_ms=i, frame_delta_ms=10 + i) for i in range(1, 5)]
+        head = f'EVENTS,GameThreadTime,FrameTime,{scope}\n'
+        block = ''.join(f',{i},{10 + i},{i * 2}\n' for i in range(1, 5))
+        def read(data):
+            path.write_text('EVENTS,GameThreadTime,FrameTime\n' + data + head + '[Metadata],foo\n')
+            return align(path, group, [group[1], group[3]])
+        self.assertEqual(read(block)[scope]['p50'], 6)
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            read(block * 2)
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            read(block.replace(',3,13,', ',3,20,'))
+
+    def test_failed_observer_has_separate_read_only_diagnosis(self):
+        self.verification['passed'] = False
+        self.rows[16]['non_grounded_attack_montages'] = 1
+        log = self.root / 'Client1.log'
+        log.write_text('[7]LogNiagara: Compiling System NiagaraSystem /Game/FX.FX took 0.024501 sec (time since issued).\n'
+                       '[7]LogTemp: Display: PROJECT_J_FIRST_AIRBORNE_ATTACK actor=0 role=2 phase_s=0.500000 '
+                       'mode=Falling frame=777 sim_ms=9000.00 z=195.00 vz=-1.00\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            self.report()
+        report = self.report(diagnose_observer=True)
+        self.assertTrue(report['diagnostic_only'])
+        self.assertFalse(report['original_passed'])
+        self.assertNotIn('phases', report)
+        self.assertEqual(report['first_airborne']['role'], 2)
+        self.assertEqual(report['niagara_compile_log'][0]['since_issued_ms'], 24.501)
+        self.rows[15]['non_grounded_attack_montages'] = 1
+        with self.assertRaisesRegex(ValueError, 'disagrees'):
+            self.report(diagnose_observer=True)
+        self.verification['renderedValidation']['sourceUnchanged'] = False
+        with self.assertRaisesRegex(ValueError, '2-socket'):
+            self.report(diagnose_observer=True)
+
+    def test_diagnostics_preserve_unknown_legacy_airborne_count(self):
+        for row in self.rows:
+            del row['non_grounded_attack_montages']
+        (self.root / 'Client1.log').write_text('', encoding='utf-8')
+        self.assertIsNone(self.report(diagnose_observer=True)['airborne_frames'])
+
+    def test_short_ground_window(self):
+        attack = self.report()['phases']['attack']
+        self.assertEqual(attack['frame_ms']['samples'], 2)
+        self.assertEqual(attack['frame_ms']['p50'], 40)
+        self.assertEqual(attack['observed_counts']['remote_visual_pose_requests']['p50'], 199)
+        self.assertEqual(attack['observed_counts']['early_visual_pose_requests']['p50'], 0)
+        self.assertNotIn('attack_inputs', attack['observed_counts'])
+        self.assertEqual(attack['active_including_onset']['partial_overlap_frames'], 1)
+        self.assertEqual(attack['full_phase']['samples'], 5)
+        self.assertNotIn('any_remote', attack['full_phase'])
+
+    def test_client_phase_includes_onset_partial_and_recovery_without_capture(self):
+        for row in self.rows:
+            row['receipt_count'] = max(0, row['montages'] - 1)
+        last = [row for row in self.rows if row['phase'] == 5][-1]
+        last.update(capture_requested=1, frame_delta_ms=500)
+        phase = self.report()['phases']['attack']['full_phase']
+        self.assertEqual(phase['samples'], 4)
+        self.assertEqual(phase['frame_ms']['p95'], 40)
+        self.assertEqual(phase['any_remote']['samples'], 3)
+        self.assertEqual(phase['any_remote']['gt_ms']['p95'], 32)
+        self.assertEqual(phase['any_remote']['gpu_ms']['p95'], 8)
+
+    def test_airborne_on_partial_overlap_is_still_a_ground_failure(self):
+        self.rows[17]['non_grounded_attack_montages'] = 1
+        with self.assertRaisesRegex(ValueError, 'Non-grounded attack'):
+            self.report()
+        self.manifest['renderedGroundCombat'] = False
+        self.assertEqual(self.report()['phases']['attack']['frame_ms']['samples'], 2)
+
+    def test_invalid_roles_clock_and_missing_overlap(self):
+        for key, value in (('authority_actors', 1), ('simulated_actors', 198), ('frame_delta_ms', 'nan'),
+                           ('trajectory_metrics_enabled', 0), ('elapsed_s', 0)):
+            with self.subTest(key=key):
+                old = self.rows[15][key]
+                self.rows[15][key] = value
+                with self.assertRaises(ValueError):
+                    self.report()
+                self.rows[15][key] = old
+        self.rows[15]['capture_requested'] = 1
+        with self.assertRaises(ValueError):
+            self.report()
+
+    def test_server_and_provenance_fail_closed(self):
+        for section, key in ((self.verification, 'passed'), (self.verification, 'serverModeVerified'),
+                             (self.verification['renderedValidation'], 'assetsUnchanged'),
+                             (self.verification['renderedValidation'], 'sourceUnchanged')):
+            section[key] = False
+            with self.assertRaises(ValueError):
+                self.report()
+            section[key] = True
+
+
+if __name__ == '__main__':
+    unittest.main()

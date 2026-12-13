@@ -886,10 +886,12 @@ void UProject_JGameplayAbility_Melee::OnMeleeHitReceived(FGameplayEventData Payl
 {
 	if (!IsActive() || bEndingAttack || !HasActiveWeapon()) { return; }
 	AActor* HitActor = const_cast<AActor*>(Payload.Target.Get());
-	if (HitActor && !HitActorsThisSwing.Contains(HitActor))
+	if (HitActor)
 	{
-		HitActorsThisSwing.Add(HitActor);
-		
+		bool bAlreadyHit = false;
+		HitActorsThisSwing.Add(HitActor, &bAlreadyHit);
+		if (bAlreadyHit) { return; }
+
 		AActor* AvatarActor = GetAvatarActorFromActorInfo();
 		if (AvatarActor && AvatarActor->HasAuthority())
 		{

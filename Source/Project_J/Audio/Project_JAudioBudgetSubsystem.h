@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Audio/Project_JCombatAudioBridge.h"
 #include "Subsystems/GameInstanceSubsystem.h"
+#include "UObject/ObjectKey.h"
 #include "Project_JAudioBudgetSubsystem.generated.h"
 
 class USoundBase;
@@ -93,22 +94,27 @@ public:
 	void ResetAllVoices();
 
 private:
+	friend class FProjectJAudioGroupPressureTest;
+	using FVoiceKey = TObjectKey<UAudioComponent>;
+	using FPlaybackGroup = TArray<FVoiceKey, TInlineAllocator<12>>;
 	struct FTrackedVoice
 	{
 		TWeakObjectPtr<UWorld> World;
 		EProject_JAudioGroup Group;
 	};
 	FProject_JAudioAdmissionResult EvaluateRuntimeAdmission(UWorld* World, const FVector& Location, EProject_JAudioGroup Group);
-	void TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component);
+	bool TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component);
 	FProject_JAudioAdmissionResult GetAdmission(EProject_JAudioGroup Group, double DistanceToListenerCm) const;
 	void OnPlaybackFinished(UAudioComponent* Component);
-	void RetirePlayback(TWeakObjectPtr<UAudioComponent> Component, bool bStop);
-	void PrunePlayback();
+	void RetirePlayback(FVoiceKey Component, bool bStop);
+	int32 PrunePlayback(const FPlaybackGroup* OnlyGroup = nullptr);
+	int32 PruneForAdmission(EProject_JAudioGroup Group);
 	void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
 	FDelegateHandle WorldCleanupHandle;
 	TMap<EProject_JAudioGroup, int32> ActiveCounts;
-	TMap<EProject_JAudioGroup, int32> PlaybackCounts;
-	TMap<TWeakObjectPtr<UAudioComponent>, FTrackedVoice> ActivePlayback;
+	// Exact membership replaces duplicated counts. Keys do not retain completed audio.
+	TMap<EProject_JAudioGroup, FPlaybackGroup> PlaybackByGroup;
+	TMap<FVoiceKey, FTrackedVoice> ActivePlayback;
 	uint64 CachedListenerFrame = MAX_uint64;
 	TWeakObjectPtr<UWorld> CachedListenerWorld;
 	TArray<FVector, TInlineAllocator<2>> CachedListenerPositions;

@@ -11,6 +11,35 @@
 #include "Misc/ScopeExit.h"
 #include "Components/Project_JCommandBudgetComponent.h"
 
+void UProject_JAbilitySystemComponent::ExecuteImpactCue(UAbilitySystemComponent& Source, AActor* Target,
+	FGameplayTag Tag, const FGameplayCueParameters& Params)
+{
+	auto* ASC = Cast<UProject_JAbilitySystemComponent>(&Source);
+	if (!ASC || ASC->GetNetMode() != NM_DedicatedServer)
+	{
+		Source.ExecuteGameplayCue(Tag, Params);
+		return;
+	}
+	check(IsInGameThread());
+	const TStrongObjectPtr<UProject_JAbilitySystemComponent> KeepAlive(ASC);
+	const FImpactDispatch Dispatch{Tag, Params, Target};
+	TGuardValue<const FImpactDispatch*> Scope(ASC->PendingImpact, &Dispatch);
+	ASC->ExecuteGameplayCue(Tag, Params);
+}
+
+void UProject_JAbilitySystemComponent::Call_InvokeGameplayCueExecuted_WithParams(FGameplayTag Tag,
+	FPredictionKey Key, FGameplayCueParameters Params)
+{
+	// Deferred, merged and unrelated cues use GAS's normal audience. Do not
+	// serialize the target or retain a cue association across a send context.
+	const bool bMatches = PendingImpact && PendingImpact->Tag == Tag && PendingImpact->Params == Params &&
+		Params.Instigator.Get() == GetAvatarActor();
+	TGuardValue<TWeakObjectPtr<AActor>> Forward(ForwardedImpactTarget,
+		bMatches ? PendingImpact->Target : TWeakObjectPtr<AActor>());
+	TGuardValue<const FImpactDispatch*> Clear(PendingImpact, nullptr);
+	Super::Call_InvokeGameplayCueExecuted_WithParams(Tag, Key, MoveTemp(Params));
+}
+
 void UProject_JAbilitySystemComponent::NotifyAbilityEnded(FGameplayAbilitySpecHandle Handle, UGameplayAbility* Ability, bool bWasCancelled)
 {
 	check(IsInGameThread());

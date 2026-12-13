@@ -97,12 +97,14 @@ bool IsClothExecutionProtected(const APawn* Pawn)
 	return false;
 }
 
-float ResolveAnimationDistanceTier(double DistanceSquared, const FProject_JAnimationBudgetSettings& S)
+float ResolveAnimationDistanceTier(double DistanceSquared, const FProject_JAnimationBudgetSettings& S, bool* bValidRange)
 {
-	// Malformed configuration preserves quality instead of silently reducing visual quality.
-	if (!FMath::IsFinite(DistanceSquared) || DistanceSquared < 0 ||
-		!FMath::IsFinite(S.NearDistance) || !FMath::IsFinite(S.MidDistance) || !FMath::IsFinite(S.FarDistance) ||
-		S.NearDistance <= 0 || S.MidDistance <= S.NearDistance || S.FarDistance <= S.MidDistance) return 0.f;
+	// The same validity decision applies to pose, cloth and perspective budgets.
+	const bool bValid = FMath::IsFinite(DistanceSquared) && DistanceSquared >= 0 &&
+		FMath::IsFinite(S.NearDistance) && FMath::IsFinite(S.MidDistance) && FMath::IsFinite(S.FarDistance) &&
+		S.NearDistance > 0 && S.MidDistance > S.NearDistance && S.FarDistance > S.MidDistance;
+	if (bValidRange) *bValidRange = bValid;
+	if (!bValid) return 0.f;
 	if (DistanceSquared < FMath::Square(double(S.NearDistance))) return 0.f;
 	if (DistanceSquared < FMath::Square(double(S.MidDistance))) return 1.f;
 	if (DistanceSquared < FMath::Square(double(S.FarDistance))) return 2.f;
@@ -131,7 +133,9 @@ FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation&
 		P.RetargetIKLODThreshold = 1; P.RetargetLODThreshold = -1;
 		return P;
 	}
-	P.bEnableHandIK = P.bEnableRetargetIK = false;
+	// The remote grant is a visual LOD decision, never permission to
+	// drop authored hand contacts, the follower, or the retarget chain.
+	P.bEnableHandIK = P.bEnableRetargetIK = I.bVisualMontage;
 	if (I.Significance <= 1.f)
 	{
 		P.Tier = EProject_JAnimBudgetTier::Mid;
@@ -139,8 +143,8 @@ FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation&
 		return P;
 	}
 	P.Tier = EProject_JAnimBudgetTier::Far;
-	P.bEnableFootIK = false;
-	P.RetargetLODThreshold = 2;
+	P.bEnableFootIK = I.bVisualMontage;
+	P.RetargetLODThreshold = I.bVisualMontage ? -1 : 2;
 	return P;
 }
 bool ResolveSecondaryMotionQuality(const FSecondaryMotionObservation& I)

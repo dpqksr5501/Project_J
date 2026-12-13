@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName,
-    [ValidateRange(1,200)][int]$Clients = 200,
+    [ValidateRange(1,256)][int]$Clients = 200,
     [switch]$LegacyReplication,
     [switch]$MeasureCombat,
     [switch]$BossCombat,
@@ -34,9 +34,10 @@
     [ValidateRange(0,1000000)][int]$ClothVertexCap,
     [ValidateSet(0,10,15,20,30)][int]$CloakHz=0,
     [switch]$VerifyRemoteCloak,
-    [ValidateRange(1,200)][int]$CloseBatchSize = 200,
+    [switch]$VerifyRemoteClothInactive,
+    [ValidateRange(1,256)][int]$CloseBatchSize = 200,
     [ValidateRange(0,65535)][int]$ServerMetricsPort = 0,
-    [ValidateRange(1,199)][int]$VerifyCrowdCap,
+    [ValidateRange(1,255)][int]$VerifyCrowdCap,
     [ValidateRange(1,1000)][double]$MaxBurstTickIntervalP95Ms,
     [ValidateRange(1025,65535)][int]$Port = 17976,
     [string]$UnrealEditor = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
@@ -68,6 +69,10 @@ if ($RenderedClient -and (!$BossCombat -or $Clients -lt 2 -or $OwnerOnlyPeers)) 
 $clothExperiment = $PSBoundParameters.ContainsKey('ClothVertexCap')
 if ($VerifyRemoteCloak -and (!$RenderedClient -or $CloakHz -or $RenderedClothProbe -or $clothExperiment)) {
     throw 'VerifyRemoteCloak requires a separate rendered client for the native cloth baseline.'
+}
+if ($VerifyRemoteClothInactive -and (!$RenderedClient -or $VerifyRemoteCloak -or $CloakHz -or $RenderedClothProbe -or
+    $clothExperiment -or $RenderedEffectsQuality -eq 4 -or $Greatsword)) {
+    throw 'VerifyRemoteClothInactive requires the ordinary rendered Spellblade cohort, quality 0-3 and no cloth overrides.'
 }
 if ($CloakHz -and (!$RenderedClient -or $RenderedClothProbe -or $clothExperiment)) { throw 'CloakHz requires a separate rendered client with ordinary cloth quality.' }
 if ($clothExperiment -and !$RenderedClient) { throw 'ClothVertexCap requires RenderedClient.' }
@@ -140,6 +145,9 @@ function Start-CohortRole([string]$Role, [int]$Count, [string[]]$RoleArgs, [bool
 }
 
 $serverArgs = @($map, '-server', '-DisablePython', "-port=$Port")
+if (!$LegacyReplication -and $Clients -gt 127) {
+    $serverArgs += "-ini:Engine:[/Script/Project_J.Project_JIpNetDriver]:IrisServerConnectionSlots=288,[/Script/Project_J.Project_JIpNetDriver]:MaxBattlePlayers=$Clients"
+}
 if ($UsePerfThreads) { $serverArgs += '-useperfthreads' }
 if ($ServerMetricsPort) { $serverArgs += "-ProjectJMetricsPort=$ServerMetricsPort" }
 if ($MeasureCombat) { $serverArgs += @("-ProjectJCohortCombatMetrics=$report", "-ProjectJCohortCloseBatchSize=$CloseBatchSize") }
@@ -325,6 +333,17 @@ $strikes = if ($result) { [int]$result.Matches[0].Groups[3].Value } else { 0 }
 $serverVerified = $result -and $result.Matches[0].Groups[1].Value -eq '1'
 $irisObserved = [bool](Select-String -LiteralPath "$report/Server.log" -Pattern 'LogIris: Display: Iris ReplicationSystem\[\d+\].* is created' -Quiet)
 $replicationVerified = $irisObserved -eq !$LegacyReplication
+$burstRates = @(Select-String -LiteralPath "$report/Server.log" -Pattern "COHORT_BURST_RATES connections=$Clients windows=(\d+) longest_ms=(\d+\.\d+) p95_peak_Bps=(\d+) max_peak_Bps=(\d+)\s*$")
+$parents = @(Select-String -LiteralPath "$report/Server.log" -Pattern "COHORT_PARENTS unique=$Clients highest=(\d+) slots=(\d+)\s*$")
+if (!$LegacyReplication -and $Clients -gt 127) {
+    $limits = @(Select-String -LiteralPath "$report/Server.log" -Pattern 'COHORT_LIMITS slots=(\d+) players=(\d+) sockets=(\d+)\s*$')
+    $replicationVerified = $replicationVerified -and $limits.Count -eq 1 -and
+        [int]$limits[0].Matches[0].Groups[1].Value -eq 288 -and
+        [int]$limits[0].Matches[0].Groups[2].Value -eq $Clients -and
+        [int]$limits[0].Matches[0].Groups[3].Value -eq ($Clients + 31) -and $parents.Count -eq 1 -and
+        [int]$parents[0].Matches[0].Groups[2].Value -eq 288 -and
+        [int]$parents[0].Matches[0].Groups[1].Value -ge $Clients -and [int]$parents[0].Matches[0].Groups[1].Value -lt 288
+}
 $generators = @(foreach ($entry in $generatorCounts.GetEnumerator()) {
     $clientLog = "$report/$($entry.Key).log"
     $readyPattern = if ($EncounterMap) { 'COHORT_STANDALONE_CLIENT_FINISHED passed=1' } else {
@@ -495,7 +514,8 @@ if ($RenderedClient) {
     $rendered = [ordered]@{ processExit = $processes.RenderedClient.ExitCode; verified = $false }
     $framePath = "$report/Rendered/frames.csv"
     if ((Test-Path -LiteralPath $framePath) -and (Test-Path -LiteralPath "$report/RenderedClient.log")) {
-        $frames = @(Import-Csv -LiteralPath $framePath | Where-Object capture_adjacent -eq '0')
+        $coverage = @(Import-Csv -LiteralPath $framePath)
+        $frames = @($coverage | Where-Object capture_adjacent -eq '0')
         $rendered.phases = [ordered]@{}
         foreach ($phase in @('Before', 'Strike')) {
             $phaseFrames = @($frames | Where-Object { ([double]$_.seconds_from_strike -lt 0) -eq ($phase -eq 'Before') })
@@ -509,6 +529,9 @@ if ($RenderedClient) {
                 onScreenPlayers = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.on_screen_players })
                 clothUnsuspended = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.cloth_unsuspended })
                 clothSuspended = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.cloth_suspended })
+                ownerClothActive = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.owner_cloth_active })
+                remoteClothInactive = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.remote_cloth_inactive })
+                remoteSkinnedCapeMotion = Measure-Distribution @($phaseFrames | ForEach-Object { [int]$_.remote_skinned_cape_motion })
             }
         }
         $rendered.verified = $rendered.processExit -eq 0 -and $rendered.phases.Count -eq 2 -and
@@ -535,6 +558,18 @@ if ($RenderedClient) {
             $pattern = "COHORT_REMOTE_CLOAK verified=1 owner_original=1 remote_proxy=$($Clients - 1) native_cadence=1"
             $rendered.remoteCloakVerified = [bool](Select-String -LiteralPath "$report/RenderedClient.log" -Pattern $pattern -Quiet)
             $rendered.verified = $rendered.verified -and $rendered.remoteCloakVerified
+        }
+        if ($VerifyRemoteClothInactive) {
+            # Observe normal readiness and include capture-adjacent rows for correctness.
+            # These are periodic coverage readings, not per-tick simulation counts.
+            $strikeRows = @($coverage | Where-Object { [double]$_.seconds_from_strike -ge 0 })
+            # Stationary pawns have no drag. Motion is reported separately from inactive cloth.
+            $misses = @($strikeRows | Where-Object {
+                [int]$_.owner_cloth_active -ne 1 -or [int]$_.remote_cloth_inactive -ne ($Clients-1)
+            })
+            $rendered.clothParkingMissingRows = $misses.Count
+            $rendered.remoteClothInactiveVerified = $strikeRows.Count -gt 0 -and $misses.Count -eq 0
+            $rendered.verified = $rendered.verified -and $rendered.remoteClothInactiveVerified
         }
         if ($GroundWarningProbe) {
             $markerLog = Get-Content -Raw -LiteralPath "$report/RenderedClient.log"
@@ -565,6 +600,13 @@ if ($RenderedClient) {
     observedCrowdMetrics = $crowdSample
     maxBurstTickIntervalP95Ms = if ($MaxBurstTickIntervalP95Ms) { $MaxBurstTickIntervalP95Ms } else { $null }
     replication = $(if ($irisObserved) { 'Iris' } else { 'Generic' }); replicationVerified = $replicationVerified
+    highestParentId = if ($parents.Count -eq 1) { [int]$parents[0].Matches[0].Groups[1].Value }
+    irisSlots = if ($parents.Count -eq 1) { [int]$parents[0].Matches[0].Groups[2].Value }
+    connectionBurstRates = if ($burstRates.Count -eq 1) {
+        $rate = $burstRates[0].Matches[0].Groups
+        [ordered]@{ windows = [int]$rate[1].Value; longestMs = [double]$rate[2].Value
+            p95PeakBytesPerSecond = [long]$rate[3].Value; maxPeakBytesPerSecond = [long]$rate[4].Value }
+    }
     requested = $Clients; peakGameConnections = $peak; confirmedStrikes = $strikes; expectedStrikes = $expected
     serverExit = $server.ExitCode; generatorExit = [int]$generatorExit; generators = $generators; combat = $combat
     dungeonArena = [bool]$DungeonCombat; fieldArena = [bool]$FieldArena; stableBossLayout = [bool]$StableBossLayout; renderedClient = $rendered

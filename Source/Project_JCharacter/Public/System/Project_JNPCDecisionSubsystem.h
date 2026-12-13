@@ -2,13 +2,16 @@
 
 #include "CoreMinimal.h"
 #include "Containers/Deque.h"
+#include "UObject/StrongObjectPtr.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "System/Project_JTargetScoringSubsystem.h"
 #include "Optimization/Project_JNPCUpdateBudget.h"
+#include "Optimization/Project_JNPCObserverSnapshot.h"
 #include "Optimization/Project_JTargetSpatialSnapshot.h"
 #include "Project_JNPCDecisionSubsystem.generated.h"
 
 class AProject_JPlayerCharacter;
+class AProject_JNPCCharacter;
 class UProject_JTargetScoringComponent;
 class UProject_JNPCActionComponent;
 struct FProjectJNPCDecisionAgent;
@@ -29,6 +32,8 @@ struct FProjectJNPCDecisionStats
 	int32 LastTickAgentVisits = 0;
 	int32 LastTickCandidateVisits = 0;
 	int32 LastTickResults = 0;
+	int32 LastTickReadyRemaining = 0, LastTickScaledIntervals = 0;
+	double MaxReadyWaitMilliseconds = 0.0;
 	int32 LastTickTargetPositionReads = 0;
 	int32 LastTickSnapshotBuilds = 0;
 	int32 LastTickSpatialCells = 0;
@@ -64,7 +69,9 @@ public:
 	static constexpr int32 MaxQueriesPerDispatch = 32;
 	static constexpr int32 MaxOutstandingDecisions = 64;
 	static constexpr int32 MaxAgentVisitsPerTick = 128;
-	static constexpr int32 MaxResultsPerTick = 16;
+	// A light completion pass can drain one whole dispatch. Keep collection
+	// headroom after the first half unless a result is approaching expiry.
+	static constexpr int32 MaxResultsPerTick = MaxQueriesPerDispatch;
 	static constexpr int32 MaxObservers = 512;
 	static constexpr double GameThreadBudgetMilliseconds = 1.0;
 	static constexpr double MaxResultAgeSeconds = 0.5;
@@ -110,6 +117,7 @@ private:
 	friend class AProject_JPlayerCharacter;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FProjectJNPCRegistryChurnTest;
+	friend class FNPCSpatialImportanceTest;
 #endif
 	struct FTarget
 	{
@@ -136,10 +144,22 @@ private:
 	TWeakObjectPtr<UProject_JNPCActionComponent> ActionCursor;
 	void OnWorldTearDown(UWorld* World);
 	bool IsActiveServer() const;
-	bool IsEligibleTarget(AActor* Target, int32 AgentTeam) const;
-	bool CaptureObserverPositions(TArray<FVector>& Positions);
+	bool IsEligibleTarget(const TStrongObjectPtr<AActor>& PinnedTarget, int32 AgentTeam) const;
+	double ResolveDecisionInterval(const AProject_JNPCCharacter& NPC, const UProject_JTargetScoringComponent& Component,
+		EProject_JNPCUpdateBudgetTier Tier, float CadenceScale);
+	static bool CanDrainResult(int32 Processed, double ElapsedMs, double AgeSeconds);
+	bool CaptureObserverPositions();
+	FProjectJNPCObserverSnapshot ObserverPositions;
+	TSet<TWeakObjectPtr<AActor>> SeenObservers;
+	TArray<int32> CandidateIndices;
+	struct FDecisionBinding
+	{
+		TSharedPtr<FProjectJNPCDecisionAgent> Agent;
+		uint64 ContextRevision;
+		uint64 RegistrationRevision;
+	};
 	void QueueResults(const FProjectJTargetScoringBatchCompletion& Completion,
-		const TArray<TSharedPtr<FProjectJNPCDecisionAgent>>& BatchAgents, const TArray<uint64>& Revisions, double CapturedAt);
+		TConstArrayView<FDecisionBinding> Bindings, double CapturedAt);
 	TArray<TSharedPtr<FProjectJNPCDecisionAgent>> Agents;
 	/** Dense storage lookup; non-owning links preserve execution order independently of swaps. */
 	TMap<TWeakObjectPtr<const UProject_JTargetScoringComponent>, int32> AgentIndices;
@@ -171,6 +191,7 @@ private:
 		FProjectJTargetScoringCompletion Completion;
 		/** Oldest batch input, including GT collection before Core admission. */
 		double CapturedAt = 0.0;
+		double ReadyAt = 0.0;
 	};
 	// One bounded GT FIFO. Keep the popped value alive across consumer callbacks;
 	// only the existing agent lease is shared, not each ready delivery record.

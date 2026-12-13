@@ -34,7 +34,8 @@ enum class EProject_JSocialOperationFailure : uint8
 	GroupFull,
 	RevisionExhausted,
 	StaleSession,
-	HistoryCapacity
+	HistoryCapacity,
+	OnlineAuthority
 };
 
 USTRUCT(BlueprintType)
@@ -110,9 +111,13 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "MMO|Social")
 	bool RestoreMembership(AProject_JPlayerState* Player, FName PartyId, FName GuildId);
 
+	/** Only the currently bound session qualifies. Re-resolve after any external call. */
+	AProject_JPlayerState* ResolveOnlineMember(const FGuid& CharacterId) const;
+
 	/** Trusted backend projection, including explicit leader, revision and deletion tombstone. */
 	bool RestoreGroupSnapshot(EProject_JSocialGroupKind Kind, const FProject_JSocialGroupSnapshot& Snapshot);
 	bool GetGroupSnapshot(EProject_JSocialGroupKind Kind, FName GroupId, FProject_JSocialGroupSnapshot& OutSnapshot) const;
+	bool UsesOnlineParties() const;
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Social")
 	FName GetPartyIdForCharacter(const FGuid& CharacterId) const;
@@ -123,9 +128,17 @@ public:
 private:
 	friend class AProject_JPlayerState;
 	friend class FProjectJSocialGroupNameTest;
+	friend class FProjectJOnlinePartyProjectionTest;
+	friend class UProject_JMMOClientBridgeComponent;
+	bool ApplyOnlineParty(const FGuid& Actor, const FProject_JSocialGroupSnapshot* Snapshot);
+	void DetachOnlineParty(const FGuid& Actor);
+	// A departed character's null/new-group view invalidates the previous
+	// group revision even if a different member's older HTTP read arrives later.
+	TMap<FName, int64> RevokedPartyRevisions;
+	TMap<FGuid, int64> ConfirmedPartyRevisions;
+	mutable bool bOnlinePartyAuthority = false;
 	void PublishPartyMemberSummary(AProject_JPlayerState* Source);
 	void ReconcilePartyRoster(FName PartyId);
-	AProject_JPlayerState* ResolveOnlineMember(const FGuid& CharacterId) const;
 	bool bEnding = false;
 	using FRuntimeGroup = FProject_JSocialGroupSnapshot;
 	FProject_JPartyMemberSummary BuildPartyMemberSummary(const FRuntimeGroup& Group, int32 Order) const;

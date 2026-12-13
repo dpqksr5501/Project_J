@@ -22,9 +22,13 @@ private:
 	UFUNCTION() void ObserveConnection(bool bDispatched);
 	UFUNCTION() void ObserveQueuePosition(int32 Position);
 	UFUNCTION() void ObserveMailbox(const TArray<FProject_JInboxEntry>& Entries, FGuid Next, bool bSuccess);
+	UFUNCTION() void ObserveMarket(FGuid Request, const TArray<FProject_JMarketEntry>& Entries, bool bMore, bool bSuccess);
 	UFUNCTION() void ObserveAction(FName Action, bool bSuccess, FName Reason);
 	UFUNCTION() void ObserveChatFixture(FGuid SenderId, EProject_JChatChannel Channel, const FString& Message);
 	UFUNCTION(Server, Reliable) void ServerReportOnlineChatFixture(FName Event);
+	UFUNCTION(Server, Reliable) void ServerProbeRegionBoundary();
+	UFUNCTION(Client, Reliable) void ClientFinishRegionBoundary();
+	bool bBoundaryProbed = false;
 	void VerifyInventory();
 	bool VerifyQuestReward();
 	void OpenMailbox();

@@ -1,8 +1,10 @@
 #include "Misc/AutomationTest.h"
 #include "GameFramework/Character.h"
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/ScopedCVar.h"
 #include "Tests/Project_JInternalTestReceiver.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
+#include "Animation/Project_JAnimNotifyState_MeleeHit.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -340,22 +342,112 @@ bool FProjectJDedicatedGreatswordPoseDemandTest::RunTest(const FString&)
 	const auto PolicyBefore = Mesh->VisibilityBasedAnimTickOption;
 	TestEqual(TEXT("The fixture uses dedicated-server animation policy"), Player->GetNetMode(), NM_DedicatedServer);
 	TestFalse(TEXT("The production Greatsword LMB1 uses live sockets"), Attack->MeleeTrajectory.bEnabled);
+	const auto* Window = Attack->Montage->Notifies.FindByPredicate([](const FAnimNotifyEvent& Event)
+	{
+		return Cast<UProject_JAnimNotifyState_MeleeHit>(Event.NotifyStateClass.Get()) != nullptr;
+	});
+	if (!TestNotNull(TEXT("Live window"), Window)) return false;
 	Hit->BeginAttackNode(Attack->AttackTag, Attack);
 	TestEqual(TEXT("The real attack demands skeletal pose and socket refresh on the server"),
 		Mesh->VisibilityBasedAnimTickOption, EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
 	TestTrue(TEXT("The server can play the actual LMB1 montage"), Anim->Montage_Play(Attack->Montage, Attack->PlayRate) > 0.f);
-	const uint32 Before = Mesh->GetBoneTransformRevisionNumber();
 	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>(
-		[this, Scope, Mesh, Anim, Hit, Attack, PolicyBefore, Before, Ticks = 0]() mutable
+		[this, Scope, Mesh, Anim, Hit, Attack, PolicyBefore, TriggerTime = Window->GetTriggerTime(), Ticks = 0]() mutable
 		{
+			const uint32 Before = Mesh->GetBoneTransformRevisionNumber();
 			// Skeletal components admit one pose update per engine frame.
 			Scope->World->Tick(LEVELTICK_All, 1.f / 30.f);
-			if (++Ticks < 5) { return false; }
+			// Check live bones at contact, independently of the length of the anticipation.
+			++Ticks;
+			if (Ticks < 60 && Anim->Montage_GetPosition(Attack->Montage) < TriggerTime) return false;
+			TestTrue(TEXT("Reached live window"), Anim->Montage_GetPosition(Attack->Montage) >= TriggerTime);
 			TestTrue(TEXT("The server advances the LMB1 montage"), Anim->Montage_GetPosition(Attack->Montage) > 0.f);
 			TestTrue(TEXT("The live attack refreshes gameplay bones"), Mesh->GetBoneTransformRevisionNumber() != Before);
 			Anim->Montage_Stop(0.f, Attack->Montage);
 			Hit->EndAttack();
 			TestEqual(TEXT("Animation policy is restored after the attack"), Mesh->VisibilityBasedAnimTickOption, PolicyBefore);
+			return true;
+		}));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJServerWindowTest, "ProjectJ.Combat.DedicatedLiveSocketWindows", ComponentFlags)
+bool FProjectJServerWindowTest::RunTest(const FString&)
+{
+	const auto Scope = MakeShared<FComponentOwnershipWorld>(EWorldType::PIE, EWorldType::Game);
+	Scope->World->SetPlayInEditorInitialNetMode(NM_DedicatedServer);
+	auto* Class = LoadClass<AProject_JPlayerCharacter>(nullptr,
+		TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"));
+	auto* Attack = LoadObject<UProject_JAttackDefinition>(nullptr,
+		TEXT("/Game/DataAssetSets/AttackDefinition/GreatSword/DA_Attack_Greatsword_LMB1.DA_Attack_Greatsword_LMB1"));
+	if (!Class || !Attack || !Attack->Montage) return false;
+	FName Socket;
+	float Start=0.f, End=0.f;
+	for (const auto& Event : Attack->Montage->Notifies)
+	{
+		if (const auto* Hit = Cast<UProject_JAnimNotifyState_MeleeHit>(Event.NotifyStateClass.Get()))
+		{
+			Socket = Hit->GetTraceSocketName();
+			Start = Event.GetTriggerTime();
+			End = Event.GetEndTriggerTime();
+		}
+	}
+	auto* Player = Scope->World->SpawnActor<AProject_JPlayerCharacter>(Class);
+	auto* Reference = Scope->World->SpawnActor<AProject_JPlayerCharacter>(Class, FVector(2000,0,0), FRotator::ZeroRotator);
+	if (!Player || !Reference || Socket.IsNone()) return false;
+	Scope->BeginPlay();
+	auto* A = CastChecked<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
+	auto* B = CastChecked<UProject_JBudgetedSkeletalMeshComponent>(Reference->GetMesh());
+	if (!A->DoesSocketExist(Socket) || !B->DoesSocketExist(Socket)) return false;
+	const auto Policy = A->VisibilityBasedAnimTickOption;
+	B->RequestAnimationUpdate(Reference, EProject_JAnimationUpdateRequirement::GameplayPose);
+	for (auto* P : {Player,Reference})
+	{
+		P->GetCombatHitValidationComponent()->BeginAttackNode(Attack->AttackTag, Attack);
+		if (P->GetMesh()->GetAnimInstance()->Montage_Play(Attack->Montage, Attack->PlayRate) <= 0.f) return false;
+	}
+	const auto* Hit = Player->GetCombatHitValidationComponent();
+	TestFalse(TEXT("Long tick crossing contact requires pose"), Hit->CanAdvanceWithoutMeleeBones(*A, Attack->Montage->GetPlayLength()));
+	TestFalse(TEXT("Another mesh cannot share this attack's permission"), Hit->CanAdvanceWithoutMeleeBones(*B, 1.f / 30.f));
+	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>(
+		[this,Scope,A,B,Player,Reference,Socket,Start,End,Attack,Policy,Ticks=0,Saved=0,Compared=0,MaxError=0.,Travel=0.,Previous=FVector::ZeroVector,HandTravel=0.,Hand=FVector::ZeroVector]() mutable
+		{
+			const FScopedCVar<int32> Window(TEXT("ProjectJ.Animation.ServerMeleeWindow"),1);
+			const uint32 Before=A->GetBoneTransformRevisionNumber(), Control=B->GetBoneTransformRevisionNumber();
+			Scope->World->Tick(LEVELTICK_All,1.f/30.f);
+			const float Time=A->GetAnimInstance()->Montage_GetPosition(Attack->Montage);
+			TestEqual(TEXT("Server playback stays aligned"),Time,B->GetAnimInstance()->Montage_GetPosition(Attack->Montage));
+			const bool bHeld=Before==A->GetBoneTransformRevisionNumber();
+			Saved += bHeld && Control!=B->GetBoneTransformRevisionNumber();
+			if (Time >= Start-Attack->PlayRate/30.f && Time <= End+Attack->PlayRate/30.f)
+			{
+				TestFalse(TEXT("Never hold either endpoint"), bHeld);
+				const FVector Tip=Attack->HitSpec.GetSweepTipOffset();
+				const FTransform Actual = A->GetSocketTransform(Socket, RTS_Component);
+				const FTransform Expected = B->GetSocketTransform(Socket, RTS_Component);
+				TestTrue(TEXT("Live socket orientation matches full evaluation"), Actual.GetRotation().AngularDistance(Expected.GetRotation()) < .0001);
+				const FVector X = Actual.TransformPosition(Tip);
+				const FVector Y = Expected.TransformPosition(Tip);
+				MaxError=FMath::Max(MaxError,FVector::Distance(X,Y));
+				const auto ControlHand=B->GetSocketTransform(TEXT("hand_r"),RTS_Component);
+				const auto ActualHand=A->GetSocketTransform(TEXT("hand_r"),RTS_Component);
+				MaxError=FMath::Max(MaxError,FVector::Distance(ControlHand.GetLocation(),ActualHand.GetLocation()));
+				if (Compared++)
+				{
+					Travel+=FVector::Distance(Previous,Y);
+					HandTravel+=FVector::Distance(Hand,ControlHand.GetLocation());
+				}
+				Hand=ControlHand.GetLocation();
+				Previous=Y;
+			}
+			if (++Ticks < 55 && A->GetAnimInstance()->IsAnyMontagePlaying()) return false;
+			AddInfo(FString::Printf(TEXT("Live window evaluated=%d saved=%d travel=%.4f maxError=%.6f"),Compared,Saved,Travel,MaxError));
+			AddInfo(FString::Printf(TEXT("Trace parent=%s hand travel=%.4f"),*B->GetSocketBoneName(Socket).ToString(),HandTravel));
+			TestTrue(TEXT("Live motion preserved and unused poses skipped"), Compared>=3 && HandTravel>1. && MaxError<.01 && Saved>0);
+			B->ReleaseAnimationUpdate(Reference);
+			for (auto* P : {Player,Reference}) P->GetCombatHitValidationComponent()->EndAttack();
+			TestEqual(TEXT("Window releases pose policy"), A->VisibilityBasedAnimTickOption, Policy);
+			TestFalse(TEXT("Ended attack cannot skip another pose"), Player->GetCombatHitValidationComponent()->CanAdvanceWithoutMeleeBones(*A, 1.f / 30.f));
 			return true;
 		}));
 	return true;

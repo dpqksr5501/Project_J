@@ -4,6 +4,7 @@
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
 #include "PhysicsEngine/PhysicsSettings.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 FCollisionQueryParams Project_J::Combat::MakeMeleeSweepParams(const AActor* IgnoredOwner)
 {
@@ -20,6 +21,7 @@ void Project_J::Combat::SweepMeleeSphere(UWorld& World, const FCollisionQueryPar
  const FVector& End, float Radius, TArray<FHitResult>& OutHits)
 {
  check(IsInGameThread());
+ TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_MeleeSweep);
  OutHits.Reset();
  FCollisionObjectQueryParams ObjectParams(ECC_Pawn);
  ObjectParams.AddObjectTypesToQuery(UProject_JMultiPartHitComponent::PartObjectChannel);

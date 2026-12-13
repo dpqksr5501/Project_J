@@ -9,6 +9,7 @@ void UProject_JGuildAndSocialExtensionsSubsystem::Deinitialize()
 	Friends.Reset();
 	BlockedLists.Reset();
 	LastChatSendTimes.Reset();
+	ChatHistory.Reset();
 	PresenceMap.Reset();
 	Super::Deinitialize();
 }
@@ -204,7 +205,21 @@ bool UProject_JGuildAndSocialExtensionsSubsystem::AdmitChatMessage(
 	{
 		return false;
 	}
-	const double MinInterval = (Channel == EProject_JChatChannel::World) ? 10.0 : 1.0;
+	constexpr double WorldCooldown = 10.0;
+	// Map travel can reset world time. Never compare stamps from two time domains.
+	if (!ChatHistory.IsEmpty() && NowSeconds < ChatHistory.Last().Time)
+	{
+		ChatHistory.Reset();
+		LastChatSendTimes.Reset();
+	}
+	while (!ChatHistory.IsEmpty() && NowSeconds - ChatHistory.First().Time >= WorldCooldown)
+	{
+		const FChatStamp& Stamp = ChatHistory.First();
+		if (const double* Last = LastChatSendTimes.Find(Stamp.Key); Last && *Last == Stamp.Time)
+			LastChatSendTimes.Remove(Stamp.Key);
+		ChatHistory.PopFirst();
+	}
+	const double MinInterval = Channel == EProject_JChatChannel::World ? WorldCooldown : 1.0;
 	const TPair<FGuid, EProject_JChatChannel> Key(SenderCharId, Channel);
 	if (const double* LastTime = LastChatSendTimes.Find(Key))
 	{
@@ -214,6 +229,7 @@ bool UProject_JGuildAndSocialExtensionsSubsystem::AdmitChatMessage(
 		}
 	}
 	LastChatSendTimes.Add(Key, NowSeconds);
+	ChatHistory.EmplaceLast(FChatStamp{Key, NowSeconds});
 	return true;
 }
 

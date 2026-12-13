@@ -262,14 +262,14 @@ void UProject_JMassRepresentationSubsystem::Tick(float DeltaSeconds)
 	ON_SCOPE_EXIT { Stats.LastStepMilliseconds = (FPlatformTime::Seconds() - Start) * 1000; };
 	Stats.LastEligibilityChecks = Stats.LastEligible = 0;
 	Stats.LastEligibilityMilliseconds = Stats.LastWorkerJoinMilliseconds = Stats.OldestTransitionWaitMilliseconds = 0;
-	TArray<FVector> Observers;
+	ViewObservers.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
-	if (bTestObservers) { Observers = TestObservers; }
+	if (bTestObservers) { for (const auto& Point : TestObservers) ViewObservers.Add(Point); }
 	else
 #endif
 	{
 		for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-		{ FVector Location; FRotator Rotation; if (auto* PC = It->Get()) { PC->GetPlayerViewPoint(Location, Rotation); Observers.Add(Location); } }
+		{ FVector Location; FRotator Rotation; if (auto* PC = It->Get()) { PC->GetPlayerViewPoint(Location, Rotation); if (!Location.ContainsNaN()) ViewObservers.Add(Location); } }
 	}
 	const int32 Count = Entries.Num();
 	int32 MovingCount = 0;
@@ -287,17 +287,18 @@ void UProject_JMassRepresentationSubsystem::Tick(float DeltaSeconds)
 		const FVector NPCLocation = NPC->GetActorLocation();
 		constexpr double PromoteDistanceSq = PromoteDistance * PromoteDistance;
 		constexpr double DemoteDistanceSq = DemoteDistance * DemoteDistance;
-		double DistanceSq = Observers.IsEmpty() ? 0.0 : TNumericLimits<double>::Max();
-		for (const auto& P : Observers)
+		// An invalid path or missing observer keeps this NPC on the actor path.
+		const double DistanceSq = F.bRouteValid && ViewObservers.Num()
+			? ViewObservers.DistanceForLOD(NPCLocation, PromoteDistanceSq) : 0.;
+		bool bEligible = false;
+		if (DistanceSq >= PromoteDistanceSq && F.bRouteValid)
 		{
-			DistanceSq = FMath::Min(DistanceSq, FVector::DistSquared(P, NPCLocation));
-			if (DistanceSq < PromoteDistanceSq) { break; }
+			const double EligibilityStarted = FPlatformTime::Seconds();
+			bEligible = CanDemote(*E);
+			Stats.LastEligibilityMilliseconds += (FPlatformTime::Seconds() - EligibilityStarted) * 1000;
+			++Stats.LastEligibilityChecks;
+			Stats.LastEligible += bEligible;
 		}
-		const double EligibilityStarted = FPlatformTime::Seconds();
-		const bool bCheckEligibility = DistanceSq >= PromoteDistanceSq && F.bRouteValid;
-		const bool bEligible = bCheckEligibility && CanDemote(*E);
-		Stats.LastEligibilityMilliseconds += (FPlatformTime::Seconds() - EligibilityStarted) * 1000;
-		Stats.LastEligibilityChecks += bCheckEligibility; Stats.LastEligible += bEligible;
 		const bool bWantCharacter = DistanceSq < PromoteDistanceSq || !F.bRouteValid || !bEligible;
 		const bool bWantMass = !E->bMass && DistanceSq > DemoteDistanceSq && !bWantCharacter;
 		if (E->bMass && bWantCharacter) { F.bRouteValid = false; } // Freeze while waiting for a transition slot.

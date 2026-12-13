@@ -1,5 +1,6 @@
 #include "Testing/Project_JNetworkLoadFixture.h"
 #include "Algo/Count.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Network/Project_JPlayerStateAudienceFilter.h"
 #include "Network/Project_JCrowdDensityNetObjectFilter.h"
 #include "Network/Project_JOwnedPawnScopeComponent.h"
@@ -493,10 +494,19 @@ void EnsureAnimationFloor(UWorld* World)
 	Floor->Tags.Add(TEXT("ProjectJAnimationFixtureFloor"));
 	auto* Box = NewObject<UBoxComponent>(Floor);
 	Floor->SetRootComponent(Box); Floor->AddInstanceComponent(Box);
+	// Each process constructs its own transient Entry floor. A movable box
+	// turns it into a Mover base, but that object cannot be resolved by the
+	// other process. Base-local Z would then be read as world Z on correction.
+	const bool bWasMovable = Box->Mobility == EComponentMobility::Movable;
+	Box->SetMobility(EComponentMobility::Static);
+	Box->SetRelativeLocation(FVector(0, 0, -100));
 	Box->SetBoxExtent(FVector(50000, 50000, 100));
 	Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	Box->SetCollisionObjectType(ECC_WorldStatic); Box->SetCollisionResponseToAllChannels(ECR_Block);
-	Box->RegisterComponent(); Floor->SetActorLocation(FVector(0, 0, -100));
+	Box->RegisterComponent();
+	UE_LOG(LogProjectJDNetwork, Display, TEXT("ENTRY_FLOOR default_movable=%d static=%d top_cm=%.3f"),
+		bWasMovable, Box->Mobility == EComponentMobility::Static,
+		Box->GetComponentLocation().Z + Box->GetScaledBoxExtent().Z);
 }
 FProject_JReplicatedAnimEventState ReadAnimationEvents(AProject_JPlayerCharacter* Player)
 {
@@ -1930,7 +1940,10 @@ void AProject_JNetworkLoadGameMode::StartStage(int32 NewStage)
 			// Keep each observer within its 80 m probe cluster while the authored
 			// pawns remain within their 150 m scope during the animation checks.
 			// The later party stages still exercise the saved far-pawn cull radius.
-			const double TargetX = PartyRosterEnabled() ? 5000.0 + Cluster * 10000.0 : Cluster * 20000.0;
+			// The animation preflight asserts a full remote roster even when the
+			// production PlayerState audience filter follows the pawn.
+			const double TargetX = (PartyRosterEnabled() || bUseEntryLanes)
+				? 5000.0 + Cluster * 10000.0 : Cluster * 20000.0;
 			const FVector Target(TargetX, LaneY, Pawn->GetActorLocation().Z);
             if(auto* Player=Cast<AProject_JPlayerCharacter>(Pawn))
             {

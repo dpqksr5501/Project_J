@@ -346,7 +346,8 @@ public:
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Player Locomotion|State Machine (Experimental)", meta=(AllowPrivateAccess="true"))
  FName PlayerStateName = NAME_None;
 protected:
-	void PublishPlayerLocomotionSourceFrame(const FProject_JAnimThreadSafeData& Data);
+	void PublishPlayerLocomotionSourceFrame(const FProject_JAnimThreadSafeData& Data,
+		const FVector& Move, const FRotator& AimRotation, uint8 InputDirection);
 private:
  uint64 LastLocomotionEvaluationFrame = MAX_uint64;
 #if !UE_BUILD_SHIPPING

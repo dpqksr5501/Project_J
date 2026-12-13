@@ -60,6 +60,7 @@ void FProject_JCharacterAnimInstanceProxy::PostUpdate(UAnimInstance* Instance) c
 }
 void FProject_JCharacterAnimInstanceProxy::Initialize(UAnimInstance* Instance)
 {
+ CrowdPose.Reset();
  FAnimInstanceProxy::Initialize(Instance);
  PendingGameThreadData={}; ThreadSafeData={}; LatestPostSelection={};
  AttackRecoveryFrame={}; EvaluatedAttackRecovery={};
@@ -77,9 +78,21 @@ void FProject_JCharacterAnimInstanceProxy::AddReferencedObjects(UAnimInstance* I
  Collector.AddPropertyReferencesWithStructARO(FProject_JAnimThreadSafeData::StaticStruct(),&PendingGameThreadData,Instance);
  Collector.AddPropertyReferencesWithStructARO(FProject_JAnimThreadSafeData::StaticStruct(),&ThreadSafeData,Instance);
 }
+void FProject_JCharacterAnimInstanceProxy::ReuseTrajectoryStorage(FTransformTrajectory& Destination)
+{
+ check(IsInGameThread());
+ // NativeUpdate can run more than once before the next graph consumption.
+ // A pending revision still belongs to the reader, even on the game thread.
+ if (PublishedSnapshotRevision != ConsumedSnapshotRevision || Destination.Samples.Max() != 0) return;
+ auto& Spare = PendingGameThreadData.Movement.Trajectory.Samples;
+ if (Spare.IsEmpty()) Destination.Samples = MoveTemp(Spare);
+}
 void FProject_JCharacterAnimInstanceProxy::ConsumeQueuedGameThreadData()
 {
  if(ConsumedSnapshotRevision==PublishedSnapshotRevision) return;
+ // The old graph traversal has ended at this publication boundary. Keep only
+ // its value-only sample capacity, never any UObject fields or past positions.
+ auto Spare = MoveTemp(ThreadSafeData.Movement.Trajectory.Samples);
  ThreadSafeData=MoveTemp(PendingGameThreadData);
  PreparedTrajectory=MoveTemp(PendingPreparedTrajectory);
  PendingPreparedTrajectory.Reset();
@@ -87,6 +100,11 @@ void FProject_JCharacterAnimInstanceProxy::ConsumeQueuedGameThreadData()
  // Moving arrays does not clear scalar UObject references in the source.
  // Retire them too: the pending slot must not pin an already consumed asset.
  PendingGameThreadData={};
+ if (Spare.Max() <= 64)
+ {
+  Spare.Reset();
+  PendingGameThreadData.Movement.Trajectory.Samples = MoveTemp(Spare);
+ }
  ConsumedSnapshotRevision=PublishedSnapshotRevision;
 }
 void FProject_JCharacterAnimInstanceProxy::PreUpdate(UAnimInstance* Instance,float DeltaSeconds)
@@ -98,6 +116,7 @@ void FProject_JCharacterAnimInstanceProxy::PreUpdate(UAnimInstance* Instance,flo
 void FProject_JCharacterAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* Instance)
 {
  FAnimInstanceProxy::PreEvaluateAnimation(Instance);
+ CrowdPose.Capture(Instance);
  EvaluatedAttackRecovery = {};
  PrepareResidentLook(Instance);
 }

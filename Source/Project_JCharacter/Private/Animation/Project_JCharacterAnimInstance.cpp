@@ -32,6 +32,7 @@ void UProject_JCharacterAnimInstance::NativeUninitializeAnimation()
 }
 void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
+ TRACE_CPUPROFILER_EVENT_SCOPE(Project_J_AnimNativeUpdate);
  Super::NativeUpdateAnimation(DeltaSeconds);
  if (NeedsOwnerReferenceRefresh()) CacheOwnerReferences();
  if (IsPrimaryMeshAnimInstance()) ApplyOptimizationPolicy(BuildOptimizationPolicy());
@@ -46,16 +47,17 @@ void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
   // Common Mover owners include NPCs; the player-specific combat/aim helper
   // below is not a physical-state producer. Keep UObject/input queries on GT.
   const auto* Mover=OwningCharacter->GetMover();
+  const FCharacterDefaultInputs* Input=nullptr;
   if (IsValid(OwningCharacter.Get()) && !OwningCharacter->IsActorBeingDestroyed() && OwningCharacter->HasActorBegunPlay() &&
       IsValid(Mover) && !Mover->IsBeingDestroyed() && Mover->IsRegistered() && Mover->HasBeenInitialized() && Mover->HasBegunPlay() &&
       Mover->GetOwner()==OwningCharacter.Get() && Mover->GetWorld()==OwningCharacter->GetWorld())
   {
    Data.Air.bIsInAir=Mover->IsAirborne();
    Data.Air.bIsFalling=Mover->IsFalling();
-   const auto* Input=Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>();
+   Input=Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>();
    Data.Input.bHasMoveInput=Input && !Input->GetMoveInput_WorldSpace().IsNearlyZero();
   }
-  FillPlayerThreadSafeData(Data);
+  if (OwningPlayerCharacter) FillPlayerThreadSafeData(Data, Input ? Input->ControlRotation : OwningCharacter->GetBaseAimRotation());
   FillMountThreadSafeData(Data);
   FillMontageThreadSafeData(Data);
  }
@@ -109,8 +111,9 @@ void UProject_JCharacterAnimInstance::NativePostEvaluateAnimation()
 	}
 	float LeftContact = 0.0f;
 	float RightContact = 0.0f;
-	const bool bHasLeftContact = GetCurveValue(TEXT("contact_l"), LeftContact);
-	const bool bHasRightContact = GetCurveValue(TEXT("contact_r"), RightContact);
+	static const FName LeftContactName(TEXT("contact_l")), RightContactName(TEXT("contact_r"));
+	const bool bHasLeftContact = GetCurveValue(LeftContactName, LeftContact);
+	const bool bHasRightContact = GetCurveValue(RightContactName, RightContact);
 	bHasStateControllerFootContactCurves = bHasLeftContact && bHasRightContact;
 	if (bHasStateControllerFootContactCurves)
 	{
@@ -267,12 +270,9 @@ float UProject_JCharacterAnimInstance::GetThreadSafeMountedTransitionBlendTime()
 {
 	return GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData().Mount.TransitionBlendTime;
 }
-bool UProject_JCharacterAnimInstance::FillPlayerThreadSafeData(FProject_JAnimThreadSafeData& Data) const
+void UProject_JCharacterAnimInstance::FillPlayerThreadSafeData(FProject_JAnimThreadSafeData& Data, const FRotator& AimRotation) const
 {
-	if (!OwningPlayerCharacter)
-	{
-		return false;
-	}
+	check(OwningPlayerCharacter);
 
 	Data.Combat.bIsCombatMode = OwningPlayerCharacter->IsCombatModeActive();
 	Data.Combat.bIsAttacking = OwningPlayerCharacter->IsAttacking();
@@ -286,16 +286,11 @@ bool UProject_JCharacterAnimInstance::FillPlayerThreadSafeData(FProject_JAnimThr
 		Data.Combat.PresentationMode = WeaponAnimProfile->CombatPresentationMode;
 	}
 
-	// Combat layers and the master consume the same completed movement command.
-	const auto* Mover = OwningPlayerCharacter->GetMover();
-	const auto* Input = Mover ? Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>() : nullptr;
-	const FRotator AimRotation = Input ? Input->ControlRotation : OwningCharacter->GetBaseAimRotation();
 	const FRotator ActorRotation = OwningCharacter->GetActorRotation();
 	Data.Aim.AimYaw = FMath::Clamp(FMath::FindDeltaAngleDegrees(ActorRotation.Yaw, AimRotation.Yaw), -MaxAimYaw, MaxAimYaw);
 	Data.Aim.AimPitch = FMath::Clamp(FRotator::NormalizeAxis(AimRotation.Pitch), -MaxAimPitch, MaxAimPitch);
 	const auto* CombatProfile=OwningPlayerCharacter->GetCombatAnimProfile();
 	Data.Aim.AimOffsetAlpha=Data.Combat.bIsCombatMode ? (CombatProfile?CombatProfile->CombatAimAlpha:CombatAimAlpha) : 0.f;
-	return true;
 }
 void UProject_JCharacterAnimInstance::FillMountThreadSafeData(FProject_JAnimThreadSafeData& Data) const
 {

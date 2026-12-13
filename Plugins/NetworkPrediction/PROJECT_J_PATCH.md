@@ -27,11 +27,13 @@ The menu does not write or reload player input config. Before this patch, Engine
 
 Run `ProjectJ.NetworkPrediction.DevMenuNumericInput` for the controller input path. In an interactive development editor, open `np2.DevMenu`, use `1`, then `0` twice with one held repeat, and resume a digit-mapped gameplay action. Compare the generated `Input.ini` hash before and after closing the editor. Repeat in a second local PIE world to check world isolation and cleanup.
 
-## Lossless Iris blob delta (protocol8)
+## Iris 무손실 차분과 실시간 프로토콜 22
 
-`NetworkPredictionNetSerializers.cpp` and the private `ProjectJNPBlobWordDelta.inl` add bounded lossless XOR-word delta transport for the existing quantized FReplicationProxy blob. Identical-length payloads up to the existing16384-bit cap use a raw changed-word mask only when strictly smaller; all other changed payloads use full raw bits. Current object/name/net-token exports retain the existing full export utility and side effects, and Iris alone owns ACK baselines. The NP model serializer, precision, cadence, interpolation buffers, and raw snapshot layout are unchanged. Empty/free paths reset the existing ByteCapacity metadata together with freed storage.
+프로젝트의 [실시간 호환 버전](../../Source/Project_J/Project_J.h)은 22다. 길이가 달라진 본문의 차분을 해석하려면 서버·클라이언트와 두 플러그인을 함께 빌드해야 한다. 프로토콜 21 이하와 섞지 않는다. 직렬화기 자체의 버전 1과 프로젝트 호환 버전은 별도다.
 
-`np.ProjectJ.ReplicationBlobDelta` defaults to0 and controls encoding only; decoding always supports both new modes. Serializer Version1 and project realtime/compatible protocol8 reject protocol7 peers/replays. Encoder0 is a runtime rollback within protocol8; it is not an old-wire compatibility mode. The new nonempty delta-full framing adds one selector bit. Reverting the code requires coherent rebuilt peers.
+플러그인에서 `np.ProjectJ.ReplicationBlobDelta`를 등록할 때 초기값은 0이다. [프로젝트 설정](../../Config/DefaultEngine.ini)에서 2를 지정하고 Mover 연결 컴포넌트에만 기준 상태를 켠다. 0은 전체 본문, 1은 같은 길이만, 2는 길이가 다른 본문도 차분 후보로 삼는다. 16,384비트 이내에서 분할 위치와 마스크를 포함한 결과가 원문보다 작을 때만 차분을 전송한다. 참조와 이름 내보내기는 기존 계약을 유지한다. 남은 쓰기 공간이 부족하면 Iris가 재시도한다.
+
+인코더를 0으로 바꿔도 이전 버전과 호환되지 않는다. 기준 상태를 해제하려면 대상 클래스의 설정까지 원복하고 재시작한다. [호환성·전송량과 복구](../../Docs/Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md)와 [현재 검증 범위](../../Docs/Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)를 함께 확인한다.
 
 `ProjectJNPBlobDelta` is a default-disabled CSV category. Quantize blob bits are per-model quantization work. Successful serializer-attempt bits can still be rolled back/retried by Iris and are not sent/acked bytes; current inline export bits exclude outer pending token exports. These counters must remain distinct from actual connection traffic and strict movement-quality results.
 

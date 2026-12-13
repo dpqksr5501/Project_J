@@ -1,5 +1,6 @@
 #include "Combat/Project_JProjectileManagerSubsystem.h"
 #include "AbilitySystemComponent.h"
+#include "Project_JAbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
 #include "Async/ParallelFor.h"
 #include "Combat/Project_JCombatQueryTypes.h"
@@ -9,6 +10,13 @@
 #include "GameplayEffect.h"
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/CountersTrace.h"
+
+TRACE_DECLARE_INT_COUNTER(ProjectJProjectileLaunched, TEXT("ProjectJ/Projectile/Launched"));
+TRACE_DECLARE_INT_COUNTER(ProjectJProjectileCombatLaunched, TEXT("ProjectJ/Projectile/CombatLaunched"));
+TRACE_DECLARE_INT_COUNTER(ProjectJProjectileAsyncQueued, TEXT("ProjectJ/Projectile/AsyncQueued"));
+TRACE_DECLARE_INT_COUNTER(ProjectJProjectileAsyncFallback, TEXT("ProjectJ/Projectile/AsyncFallback"));
+TRACE_DECLARE_INT_COUNTER(ProjectJProjectileRechecks, TEXT("ProjectJ/Projectile/PassThroughRechecks"));
 
 namespace
 {
@@ -71,7 +79,8 @@ uint64 UProject_JProjectileManagerSubsystem::SpawnProjectile(
 		return 0;
 	}
 
-	FProject_JActiveProjectile Proj;
+	TRACE_COUNTER_INCREMENT(ProjectJProjectileLaunched);
+	FProject_JActiveProjectile& Proj = ActiveProjectiles.AddDefaulted_GetRef();
 	Proj.Id = ++NextProjectileId;
 	Proj.Instigator = Instigator;
 	Proj.Location = Origin;
@@ -81,7 +90,6 @@ uint64 UProject_JProjectileManagerSubsystem::SpawnProjectile(
 	Proj.RemainingLifeSeconds = FMath::Min(MaxLifeSeconds, 30.0f);
 	Proj.RemainingPierces = FMath::Max(0, MaxPierces);
 	Proj.OnHit = MoveTemp(OnHit);
-	ActiveProjectiles.Add(MoveTemp(Proj));
 	return Proj.Id;
 }
 
@@ -151,10 +159,11 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 						? FVector(Hit.ImpactNormal) : FVector::UpVector;
 					CueParams.Instigator = Source;
 					CueParams.EffectCauser = Source;
-					SourceASC->ExecuteGameplayCue(ImpactCueTag, CueParams);
+					UProject_JAbilitySystemComponent::ExecuteImpactCue(*SourceASC, HitActor, ImpactCueTag, CueParams);
 				}
 			}
 		}));
+	if (Id) { TRACE_COUNTER_INCREMENT(ProjectJProjectileCombatLaunched); }
 	return static_cast<int64>(Id);
 }
 
@@ -164,7 +173,7 @@ bool UProject_JProjectileManagerSubsystem::CancelProjectile(uint64 ProjectileId)
 	const int32 Index = ActiveProjectiles.IndexOfByPredicate([ProjectileId](const FProject_JActiveProjectile& P) { return P.Id == ProjectileId; });
 	if (Index != INDEX_NONE)
 	{
-		ActiveProjectiles.RemoveAtSwap(Index);
+		ActiveProjectiles.RemoveAtSwap(Index, EAllowShrinking::No);
 		return true;
 	}
 	return false;
@@ -222,6 +231,7 @@ void UProject_JProjectileManagerSubsystem::Tick(float DeltaSeconds)
 	}
 	else
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_ProjectileManager_SerialKinematics);
 		for (int32 i = 0; i < Count; ++i)
 		{
 			IntegrateOne(i);
@@ -263,6 +273,7 @@ void UProject_JProjectileManagerSubsystem::Tick(float DeltaSeconds)
 		const FVector NextLocation = Proj.Location + Step.Displacement;
 		if (bUseAsyncSweep)
 		{
+			TRACE_COUNTER_INCREMENT(ProjectJProjectileAsyncQueued);
 			PrepareSweep(Proj);
 			Proj.PendingAsyncEndLocation = NextLocation;
 			Proj.PendingAsyncTraceHandle = World->AsyncSweepByChannel(
@@ -313,6 +324,7 @@ void UProject_JProjectileManagerSubsystem::PrepareSweep(const FProject_JActivePr
 bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 	UWorld& World, FProject_JActiveProjectile& Proj, const FVector& NextLocation, const FTraceHandle* Handle)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_ProjectileManager_ResolveSweep);
 	FHitResult Hit;
 	bool bParamsPrepared = false;
 	const auto SweepSync = [&]()
@@ -327,24 +339,30 @@ bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 	};
 
 	bool bHit = false;
-	FTraceDatum Datum;
-	if (Handle && World.QueryTraceData(*Handle, Datum))
+	if (Handle)
 	{
-		if (!Datum.OutHits.IsEmpty())
+		// Only the opt-in async path needs trace storage. A stale result must
+		// resolve the original segment synchronously before the next step.
+		FTraceDatum Datum;
+		if (!World.QueryTraceData(*Handle, Datum))
 		{
-			Hit = Datum.OutHits[0];
+			TRACE_COUNTER_INCREMENT(ProjectJProjectileAsyncFallback);
+			bHit = SweepSync();
+		}
+		else if (!Datum.OutHits.IsEmpty())
+		{
+			Hit = MoveTemp(Datum.OutHits[0]);
 			bHit = Hit.bBlockingHit;
 			// The queried component can disappear between dispatch and delivery.
 			if (bHit && !IsValid(Hit.GetComponent()))
 			{
+				TRACE_COUNTER_INCREMENT(ProjectJProjectileAsyncFallback);
 				bHit = SweepSync();
 			}
 		}
 	}
 	else
 	{
-		// UE exposes async results for one frame. Resolve the original segment
-		// synchronously if it expired or was never queued.
 		bHit = SweepSync();
 	}
 
@@ -362,6 +380,7 @@ bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 		if (!bParamsPrepared) { PrepareSweep(Proj); bParamsPrepared = true; }
 		if (bMovementShape) ReusableQueryParams.AddIgnoredComponent(Hit.GetComponent());
 		else { ReusableQueryParams.AddIgnoredActor(Hit.GetActor()); Proj.AlreadyHitActors.Add(Hit.GetActor()); }
+		TRACE_COUNTER_INCREMENT(ProjectJProjectileRechecks);
 		bHit = SweepSync();
 	}
 
@@ -372,11 +391,18 @@ bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 	}
 
 	AActor* HitActor = Hit.GetActor();
+	const bool bTerminal = !Cast<APawn>(HitActor) || Proj.RemainingPierces == 0;
 	if (Proj.OnHit.IsBound())
 	{
-		ReusablePendingHits.Add({Proj.Id, HitActor, Hit, Proj.OnHit});
+		// Only a surviving projectile needs another copy of the bound delegate.
+		auto& Pending = ReusablePendingHits.AddDefaulted_GetRef();
+		Pending.ProjectileId = Proj.Id;
+		Pending.HitActor = HitActor;
+		Pending.Hit = Hit;
+		if (bTerminal) Pending.Callback = MoveTemp(Proj.OnHit);
+		else Pending.Callback = Proj.OnHit;
 	}
-	if (!Cast<APawn>(HitActor) || Proj.RemainingPierces == 0)
+	if (bTerminal)
 	{
 		return false;
 	}

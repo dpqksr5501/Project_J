@@ -211,9 +211,87 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	Step(true);
 	TestEqual(TEXT("View entry restores full pose in that mesh tick"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	TestTrue(TEXT("Transforms recompute on view entry"), Mesh->ShouldUpdateTransform(false));
+	TestTrue(TEXT("A simulated visible follower owns visual bones"), Mesh->HasRemoteVisualPoseDemand());
+	TestFalse(TEXT("Visual bones do not imply gameplay sockets"), Mesh->HasGameplayPoseDemand());
+	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::GameplayPose);
+	TestFalse(TEXT("A gameplay consumer takes precedence"), Mesh->HasRemoteVisualPoseDemand());
+	TestTrue(TEXT("An explicit socket reader keeps gameplay pose"), Mesh->HasGameplayPoseDemand());
+	Mesh->ReleaseAnimationUpdate(Follower);
+	TestTrue(TEXT("Releasing the last reader restores visual ownership"), Mesh->HasRemoteVisualPoseDemand());
 	Follower->SetLastRenderTime(World->GetTimeSeconds());
 	Step(false);
 	TestEqual(TEXT("One recently drawn follower keeps full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	auto* Early = IConsoleManager::Get().FindConsoleVariable(TEXT("Project_J.Anim.EarlyRenderedLeaders"));
+	if (!TestNotNull(TEXT("Visible proxy scheduling switch"), Early)) return false;
+	const int32 SavedEarly = Early->GetInt();
+	ON_SCOPE_EXIT { Early->Set(SavedEarly, ECVF_SetByConsole); };
+	Early->Set(1, ECVF_SetByConsole);
+	Budget->Refresh();
+	TestEqual(TEXT("A drawn follower no longer defers the full pose to the camera"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
+	auto* Hold = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.AnimationBudget.RemotePoseHold"));
+	if (!TestNotNull(TEXT("Visual hold policy"), Hold)) return false;
+	const int32 PreviousHold = Hold->GetInt();
+	ON_SCOPE_EXIT { Hold->Set(PreviousHold, ECVF_SetByConsole); };
+	Hold->Set(1, ECVF_SetByConsole);
+	// A proxy awaiting its replicated identity is deliberately protected.
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	Step(true);
+	TestTrue(TEXT("An unresolved player identity keeps full evaluation"), Mesh->LastRemotePoseDispatch != GFrameCounter);
+	auto* RemoteState = World->SpawnActor<APlayerState>();
+	if (!TestNotNull(TEXT("Remote player identity"), RemoteState)) return false;
+	Player->SetPlayerState(RemoteState);
+	if (!TestTrue(TEXT("Both sides of the pawn binding are ready"), RemoteState->GetPawn() == Player)) return false;
+	// Inject only the world's one-frame grant. The real mesh still has to veto
+	// unsafe reuse, dispatch native tasks, and keep the authored montage alive.
+	bool bHeldLast = false;
+	int32 Held = 0;
+	for (int32 Index = 0; Index < 6; ++Index)
+	{
+		Follower->SetLastRenderTime(World->GetTimeSeconds());
+		Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+		const float PreviousPosition = Anim->Montage_GetPosition(Attack);
+		Step(true);
+		const bool bHeld = Mesh->HeldRemoteVisualPoseThisFrame();
+		TestFalse(TEXT("No cold or consecutive holds"), bHeld && (Index == 0 || bHeldLast));
+		TestFalse(TEXT("Holding never also requests interpolation"), Mesh->RequestedRemoteInterpolationThisFrame());
+		TestTrue(TEXT("Graph update keeps montage time advancing"), Anim->Montage_GetPosition(Attack) > PreviousPosition);
+		Held += bHeld;
+		bHeldLast = bHeld;
+	}
+	if (!TestTrue(TEXT("Eligible remote visual pose is actually held"), Held > 0))
+	{
+		AddInfo(FString::Printf(TEXT("Frame=%llu dispatch=%llu evaluated=%llu rootMotion=%llu budget=%d urgent=%d visual=%d"),
+			GFrameCounter, Mesh->LastRemotePoseDispatch, Mesh->LastRemoteEvaluation, Mesh->RequiredRootMotionFrame,
+			Mesh->bAllowProjectBudget, Coordinator->HasUrgentRemoteAnimationUpdate(), Mesh->HasRemoteVisualPoseDemand()));
+	}
+	Hold->Set(2, ECVF_SetByConsole);
+	Mesh->SetLastRenderTime(-100.f);
+	bool bLastClock = false;
+	for (int32 Index = 0; Index < 8; ++Index)
+	{
+		Follower->SetLastRenderTime(World->GetTimeSeconds());
+		Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+		const float Position = Anim->Montage_GetPosition(Attack);
+		Step(true);
+		const bool bClock = Mesh->AdvancedMontageOnlyThisFrame();
+		TestFalse(TEXT("Clock-only ticks cannot be consecutive"), bClock && bLastClock);
+		TestTrue(TEXT("Clock-only ticks preserve the visible evaluation budget"), !bClock || Mesh->HeldRemoteVisualPoseThisFrame());
+		TestTrue(TEXT("Montage time advances on each granted tick"), Anim->Montage_GetPosition(Attack) > Position);
+		TestEqual(TEXT("No temporary visibility mode survives TickPose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+		bLastClock = bClock;
+	}
+	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::GameplayPose);
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	Step(true);
+	TestFalse(TEXT("A fresh socket request prevents montage-only dispatch"), Mesh->AdvancedMontageOnlyThisFrame());
+	TestFalse(TEXT("Socket request supersedes a previously issued grant"), Mesh->HeldRemoteVisualPoseThisFrame());
+	Mesh->ReleaseAnimationUpdate(Follower);
+	Step(true);
+	TestFalse(TEXT("Expired grant cannot suppress a fresh evaluation"), Mesh->HeldRemoteVisualPoseThisFrame());
+	Early->Set(0, ECVF_SetByConsole);
+	Budget->Refresh();
+	TestEqual(TEXT("Switch restores the post-camera path"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), TG_PostUpdateWork);
+	Early->Set(1, ECVF_SetByConsole);
 	Follower->SetLastRenderTime(-100.f);
 	Step(false);
 	Coordinator->RequestUrgentRemoteAnimationUpdate(.5f);

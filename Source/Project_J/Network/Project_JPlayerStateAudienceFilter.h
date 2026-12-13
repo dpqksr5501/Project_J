@@ -8,6 +8,7 @@
 class AActor;
 class AProject_JPlayerState;
 class APawn;
+class UProject_JCrowdDensityNetObjectFilter;
 class UEngineReplicationBridge;
 class UWorld;
 
@@ -16,6 +17,7 @@ struct FProjectJPlayerStateAudienceBinding
 {
 	bool bAssigned = false;
 	bool bSpatial = false;
+	bool bCrowd = false;
 	uint32 FallbackReasons = 0;
 	uint32 ObjectIndex = 0;
 	uint32 OwnerConnectionId = 0;
@@ -40,7 +42,7 @@ struct FProjectJPlayerStateAudienceStats
 
 /**
  * Default-enabled Iris spatial audience filter for AProject_JPlayerState.
- * Supplies conservative Pawn+Avatar bounds to the shared Iris grid while always
+ * Mirrors the crowd selection or supplies conservative Pawn+Avatar bounds to the Iris grid while always
  * allowing the owning connection. Unknown history, private bootstrap pawns,
  * unsupported policies, and retired/replaced/mounted sources fail safe to broad
  * audience containment instead of dropping live references.
@@ -89,6 +91,7 @@ private:
 		FProjectJPlayerStateAudienceBinding View;
 		uint32 LatchedReasons = 0;
 		bool bEstablished = false;
+		bool bEstablishedCrowd = false;
 	};
 	struct FPolicyState
 	{
@@ -106,7 +109,7 @@ private:
 	bool PolicyMatches(UEngineReplicationBridge* Bridge) const;
 	bool PrivateBootstrap(const APawn* Pawn, UEngineReplicationBridge* Bridge) const;
 	bool ReadSource(APawn* Pawn, UEngineReplicationBridge* Bridge, UE::Net::FNetRefHandle& OutHandle,
-		uint32& OutIndex, FVector& OutPosition, float& OutRadius) const;
+		uint32& OutIndex, FVector& OutPosition, float& OutRadius, bool& bOutCrowd) const;
 	void RefreshEntry(uint32 ObjectIndex, FEntry& Entry);
 	void ObservePawnPreSpawn(AActor* Actor);
 	TWeakObjectPtr<UReplicationSystem> System;
@@ -117,6 +120,8 @@ private:
 	FDelegateHandle PreSpawnHandle;
 	TMap<uint32, TArray<uint32>> OwnerObjects;
 	TArray<uint32> FallbackObjects;
+	TWeakObjectPtr<UProject_JCrowdDensityNetObjectFilter> CrowdFilter;
+	TMap<uint32, uint32> CrowdStateByPawn;
 	FProjectJPlayerStateAudienceStats Stats;
 	uint32 ObjectCapacity = 0;
 	bool bCurrentPolicyMatches = false;

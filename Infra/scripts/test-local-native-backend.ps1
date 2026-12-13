@@ -4,16 +4,29 @@ param(
     [string]$UnrealEditor,
     [switch]$VerifyGameLogin,
     [switch]$VerifyGameChat,
+    [switch]$VerifyPartyApi,
     [switch]$RenderLoginClient,
     [switch]$VerifyServerDrain,
     [switch]$VerifyOnlineDungeon,
     [switch]$VerifyDungeonAdvancement,
     [switch]$VerifyAuthoredSandbox,
     [switch]$VerifyPublicRegions,
+    [switch]$VerifyRegionBoundary,
+    [switch]$VerifyBoundaryContinuity,
+    [switch]$VerifyRollingRegion,
+    [switch]$VerifyOccupiedPressure,
+    [switch]$VerifyMarketScale,
     [ValidateRange(1026,65533)][int]$PostgresPort = 15432,
     [ValidateRange(1026,65533)][int]$NakamaPort = 17350
 )
 $ErrorActionPreference = 'Stop'
+if ($VerifyOccupiedPressure) { $VerifyRollingRegion = $true }
+if ($VerifyRollingRegion) { $VerifyBoundaryContinuity = $true }
+if ($VerifyBoundaryContinuity) { $VerifyRegionBoundary = $true }
+if ($VerifyRegionBoundary -and (!$UnrealEditor -or $VerifyGameChat -or $VerifyGameLogin -or $VerifyOnlineDungeon -or
+    $VerifyDungeonAdvancement -or $VerifyServerDrain -or $VerifyAuthoredSandbox -or $VerifyPublicRegions)) {
+    throw 'Run VerifyRegionBoundary alone with UnrealEditor. It assigns an exclusive region layout to Entry.'
+}
 Add-Type -AssemblyName System.Net.Http
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $mcpAutoStartOff = '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
@@ -137,6 +150,38 @@ function Invoke-CompetingCommands([string]$Name, $Intent) {
         $bodies | ForEach-Object { $_.Dispose() }
         $http.Dispose()
     }
+}
+
+function Test-OnlineCommerce {
+    # Isolate currency and item assertions from the login/restart fixtures above.
+    $sellerId, $buyerId, $sale, $bank, $guild = 1..5 | ForEach-Object { [guid]::NewGuid().ToString() }
+    $prepare = @"
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id,session_epoch)
+ VALUES ('$sellerId','$account','AuctionSeller','Test',1),('$buyerId','$account','AuctionBuyer','Test',1);
+INSERT INTO pj_inventory_items(item_instance_id,owner_character_id,owner_scope,definition_id,slot_index)
+ VALUES ('$sale','$sellerId','CHAR_INV','NativeAuction',0),('$bank',NULL,'GUILD_BANK','NativeBank',-1);
+INSERT INTO pj_currency_balances(owner_id,currency_code,balance) VALUES ('$sellerId','GOLD',5),('$buyerId','GOLD',100);
+INSERT INTO pj_guilds(guild_id,guild_name,master_char_id) VALUES ('$guild','TestBank','$buyerId');
+INSERT INTO pj_guild_members(guild_id,character_id,rank_tier) VALUES ('$guild','$buyerId',3);
+INSERT INTO pj_guild_bank_items(guild_id,slot_index,item_instance_id) VALUES ('$guild',0,'$bank');
+"@
+    Invoke-Postgres @('-c',$prepare) | Out-Null
+    $list = @{ kind='list'; character_id=$sellerId; session_epoch='1'; expected_inventory_revision='1'
+        item=$sale; price='100'; duration=60 }
+    $key = [guid]::NewGuid().ToString()
+    $listed = Invoke-CommandRpc world_commerce $list $key
+    if ($listed.status -ne 'COMMITTED' -or $listed.deposit -ne '5' -or $listed.items.Count -ne 0 -or
+        (Invoke-CommandRpc world_commerce $list $key).status -ne 'REPLAYED') { throw 'Auction registration or replay failed.' }
+    $buy = @{ buyer_char_id=$buyerId; listing_id=$listed.listing_id; session_epoch='1'; expected_revision='1' }
+    $winners = @(Invoke-CompetingCommands auction_buyout $buy)
+    if (($winners | Sort-Object) -join ',' -ne 'COMMITTED,CONFLICT') { throw "Auction did not settle once: $winners" }
+    $revision = Invoke-Postgres @('-c',"SELECT revision FROM pj_guild_bank_items WHERE guild_id='$guild' AND slot_index=0;")
+    $withdraw = @{ kind='withdraw'; character_id=$buyerId; session_epoch='1'; guild=$guild; slot=0; expected_revision=[string]$revision }
+    $outcomes = @(Invoke-CompetingCommands world_commerce $withdraw)
+    if (($outcomes | Sort-Object) -join ',' -ne 'COMMITTED,STALE') { throw "Guild item did not settle once: $outcomes" }
+    $inbox = Invoke-CommandRpc mail_inbox @{character_id=$buyerId; session_epoch='1'; limit=10} ''
+    if ($inbox.mail.Count -ne 2) { throw 'Expected two independently claimable deliveries.' }
+    Write-Output 'Auction listing, competing buyout and competing guild withdrawal passed.'
 }
 
 function New-NakamaPlayer {
@@ -418,7 +463,8 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         if (!$drainingObserved -or $drainLog -notmatch 'Graceful Server Drain started.*players=1' -or
             !$drainLog.Contains('ONLINE_DRAIN_AUTHORIZED_LOGOUT') -or
             !$drainLog.Contains('Graceful Server Drain completed (evacuated=1 outboxSettled=1)') -or
-            !$clientLog.Contains('ONLINE_DRAIN_CLIENT_POSSESSED') -or !$clientLog.Contains('ONLINE_DRAIN_CLIENT_DISCONNECTED')) {
+            !$clientLog.Contains('ONLINE_DRAIN_CLIENT_POSSESSED') -or !$clientLog.Contains('ONLINE_DRAIN_CLIENT_DISCONNECTED') -or
+            !$clientLog.Contains('ONLINE_DRAIN_CLIENT_IDLE')) {
             throw "Connected-player drain failed. See $scratch/DrainServer.log and DrainClient.log"
         }
     } elseif (!(Select-String -LiteralPath "$scratch/LoginClient.log" -SimpleMatch 'ONLINE_FIXTURE_INVENTORY_REPLICATED' -Quiet)) {
@@ -431,21 +477,42 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
 
 function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receiver, [string]$ReceiverToken) {
     if (!$UnrealEditor) { throw 'VerifyGameChat requires an existing Unreal Editor executable.' }
+    $listing = [guid]::NewGuid().ToString()
+    $vendor = [guid]::NewGuid().ToString()
+    $goods = [guid]::NewGuid().ToString()
+    $chatGuild = [guid]::NewGuid().ToString()
+    # Only the disposable test DB gets this witness. A successful local
+    # delivery alone cannot prove the durable roster authorized it.
+    $setupMarket = @"
+INSERT INTO pj_guilds(guild_id,guild_name,master_char_id) VALUES ('$chatGuild','RelayTest','$Sender');
+INSERT INTO pj_guild_members(guild_id,character_id,rank_tier) VALUES
+    ('$chatGuild','$Sender',3),('$chatGuild','$Receiver',1);
+CREATE UNLOGGED TABLE fixture_guild_delivery (sender UUID, recipient UUID, author UUID, member UUID);
+CREATE RULE fixture_record_guild AS ON INSERT TO pj_chat_transit
+    WHERE NEW.guild='$chatGuild' AND NEW.body='Guild'
+    DO ALSO INSERT INTO fixture_guild_delivery VALUES(NEW.sender,NEW.recipient,NEW.sender_membership,NEW.recipient_membership);
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id)
+    SELECT '$vendor',account_id,'Chat vendor','GreatSword' FROM pj_characters WHERE character_id='$Sender';
+INSERT INTO pj_inventory_items(item_instance_id,owner_character_id,owner_scope,definition_id)
+    VALUES('$goods','$vendor','AUCTION_ESCROW','HealthPotion');
+INSERT INTO pj_auction_listings(listing_id,seller_char_id,item_instance_id,definition_id,buyout_price,expires_at)
+    VALUES('$listing','$vendor','$goods','HealthPotion',10,now()+interval '30 minutes');
+INSERT INTO pj_currency_balances(owner_id,currency_code,balance) VALUES('$Sender','GOLD',10);
+"@
+    Invoke-Postgres @('-c',$setupMarket) | Out-Null
     $channel = 5
     $port = 17993
     $map = '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture'
     $common = @("$root/Project_J.uproject", $map, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
         '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1',
-        '-ProjectJOnlineLoginFixture', '-ProjectJOnlineChatFixture', '-corelimit=2', '-ExecCmds=t.MaxFPS 30')
+        '-ProjectJOnlineLoginFixture', '-ProjectJOnlineChatFixture', '-ProjectJMarketFixture', '-ProjectJChatRelay', '-corelimit=2', '-ExecCmds=t.MaxFPS 30')
     $serverArgs = $common + @('-server', "-port=$port", "-UserDir=$scratch/ChatServer", "-ABSLOG=$scratch/ChatServer.log",
         "-ProjectJChatSender=$Sender", "-ProjectJChatReceiver=$Receiver", "-ProjectJOnlineOutboxPath=$scratch/ChatOutbox.sqlite",
-        "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
-        '-ini:Game:[/Script/Project_J.Project_JNakamaServicePortSubsystem]:RuntimeMode=LocalDockerNakama',
-        "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineAdvertisedEndpoint=127.0.0.1:$port",
-        "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineChannelId=$channel")
+        '-ProjectJHosted')
     $children = @()
     try {
-        $server = Start-ProcessWithEnv $UnrealEditor $serverArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null }
+        $server = Start-ProcessWithEnv $UnrealEditor $serverArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $nakamaKey; PGPASSWORD = $null
+            PROJECT_J_GATEWAY_URL = $uri; PROJECT_J_CHANNEL = "$channel"; PROJECT_J_ENDPOINT = "127.0.0.1:$port" }
         $children += $server
         $deadline = [DateTime]::UtcNow.AddSeconds(90)
         do {
@@ -459,7 +526,7 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
                 "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri")
             $client = Start-ProcessWithEnv $UnrealEditor $clientArgs @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PGPASSWORD = $null
                 PROJECT_J_TEST_LOGIN_CHARACTER = $peer.Character; PROJECT_J_TEST_LOGIN_ACCESS = $peer.Token
-                PROJECT_J_TEST_CHAT_SENDER = $Sender }
+                PROJECT_J_TEST_CHAT_SENDER = $Sender; PROJECT_J_TEST_LISTING = $listing }
             $children += $client
             $null = $client.Handle
         }
@@ -473,6 +540,14 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
             $chatStarted = (Test-Path -LiteralPath $serverLogPath) -and
                 (Select-String -LiteralPath $serverLogPath -SimpleMatch 'ONLINE_CHAT_SAME_WORLD_STARTED' -Quiet)
         } until ($chatStarted)
+        # A simulated second worker sends an addressed whisper to the live UE poller.
+        $peerWorker = [guid]::NewGuid().ToString()
+        $heartbeat = @{ zone='RelaySmoke';channel=1;worker=$peerWorker;population=1;capacity=2;endpoint='127.0.0.1:17994';draining=$false }
+        if ((Invoke-CommandRpc world_channel_heartbeat $heartbeat '').status -ne 'OK' -or
+            (Invoke-CommandRpc world_chat_receive @{worker=$peerWorker} '').status -ne 'OK') { throw 'Chat peer registration failed' }
+        Invoke-Postgres @('-c',"UPDATE pj_characters SET session_epoch=1,chat_worker='$peerWorker',chat_epoch=1 WHERE character_id='$vendor';") | Out-Null
+        $relay = @{worker=$peerWorker;character_id=$vendor;session_epoch='1';kind='whisper';target=$Sender;message='RelaySmoke'}
+        if ((Invoke-CommandRpc world_chat_send $relay ([guid]::NewGuid().ToString())).status -ne 'OK') { throw 'Relay admission failed' }
         $exerciseTime = [System.Diagnostics.Stopwatch]::StartNew()
         while ($children | Where-Object { !$_.HasExited }) {
             if (($children | Where-Object { $_.HasExited -and $_.ExitCode -ne 0 }) -or $exerciseTime.Elapsed.TotalSeconds -ge 90) {
@@ -483,16 +558,323 @@ function Invoke-GameChat([string]$Sender, [string]$SenderToken, [string]$Receive
         if ($children | Where-Object ExitCode -ne 0) { throw "A chat process failed. See $scratch/Chat*.log" }
         $senderLog = Get-Content -LiteralPath "$scratch/ChatSender.log" -Raw
         $receiverLog = Get-Content -LiteralPath "$scratch/ChatReceiver.log" -Raw
+        if ($senderLog -notmatch 'ONLINE_MARKET_UI_PURCHASED' -or $senderLog -notmatch 'ONLINE_CHAT_RELAY_RECEIVED' -or
+            $receiverLog -match 'ONLINE_CHAT_RELAY_RECEIVED' -or
+            (Invoke-Postgres @('-c',"SELECT count(*) FROM pj_mail_messages WHERE recipient_char_id='$Sender' AND attached_item_id='$goods'")) -ne '1') {
+            throw 'Missing market purchase, single mail delivery or directed cross-worker receipt.'
+        }
+        Write-Output 'UE market page, confirmed purchase, single mail delivery and addressed peer relay passed.'
         $received = '(?m)ONLINE_CHAT_WORLD_RECEIVED (Before|WhileBlocked|After)\s*$'
         $senderMessages = ([regex]::Matches($senderLog, $received) | ForEach-Object { $_.Groups[1].Value }) -join ','
         $receiverMessages = ([regex]::Matches($receiverLog, $received) | ForEach-Object { $_.Groups[1].Value }) -join ','
         if ($senderMessages -ne 'Before,WhileBlocked,After' -or $receiverMessages -ne 'Before,After' -or
+            $senderLog -notmatch 'ONLINE_CHAT_INDEXED_ROUTES commerce=1' -or $receiverLog -notmatch 'ONLINE_CHAT_INDEXED_ROUTES commerce=1' -or
             $receiverLog -notmatch '(?s)ONLINE_CHAT_ACK Block.*ONLINE_CHAT_MUTED_CHECKPOINT.*ONLINE_CHAT_ACK Unblock' -or
             !(Select-String -LiteralPath "$scratch/ChatServer.log" -SimpleMatch 'ONLINE_CHAT_SAME_WORLD_COMPLETE' -Quiet)) {
             throw "World chat receipt or block/unblock evidence was incomplete. See $scratch/Chat*.log"
         }
         $blockRemains = Invoke-Postgres @('-c', "SELECT EXISTS (SELECT 1 FROM pj_social_relations WHERE owner_char_id='$Receiver' AND target_char_id='$Sender' AND relation_type='BLOCKED');")
         if ($blockRemains -ne 'f') { throw 'The chat fixture unblock did not clear the durable relation.' }
+        $witness = @"
+SELECT count(*)=2 AND count(DISTINCT d.recipient)=2 AND
+       bool_and(a.character_id IS NOT NULL AND b.character_id IS NOT NULL AND d.sender='$Sender')
+FROM fixture_guild_delivery d
+LEFT JOIN pj_guild_members a ON a.guild_id='$chatGuild' AND a.character_id=d.sender AND a.membership_id=d.author
+LEFT JOIN pj_guild_members b ON b.guild_id='$chatGuild' AND b.character_id=d.recipient AND b.membership_id=d.member;
+"@
+        if ((Invoke-Postgres @('-c',$witness)) -ne 't') {
+            throw 'Expected exactly one DB-authorized guild recipient and one sender echo.'
+        }
+        Write-Output 'DB-authorized guild route and sender echo passed.'
+    } finally {
+        foreach ($child in $children) {
+            if (!$child.HasExited) { Stop-Process -InputObject $child; $child.WaitForExit() }
+            $child.Dispose()
+        }
+    }
+}
+
+function Test-IndependentRegionAdmission([string]$Account, [string]$Traveler) {
+    # Hold a real admission uncommitted on the west worker. The east worker
+    # must route a different player while the west FIFO lock is still held.
+    $app = 'region-' + [guid]::NewGuid().ToString('N')
+    $other = [guid]::NewGuid().ToString()
+    $west = @"
+BEGIN;
+SELECT pj_player_channel_route(external_sub,'$Traveler','Entry',1,NULL,false)->>'status'
+FROM pj_accounts WHERE account_id='$Account';
+SELECT pg_sleep(3);
+ROLLBACK;
+"@
+    $east = @"
+BEGIN;
+SET LOCAL lock_timeout='500ms';
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id,session_epoch)
+    VALUES ('$other','$Account','East probe','GreatSword',1);
+INSERT INTO pj_region_sessions(character_id,zone_id,channel_id,worker,session_epoch,position)
+    SELECT '$other',zone_id,channel_id,incarnation,1,'{}'::jsonb FROM pj_world_channels WHERE zone_id='Entry' AND channel_id=2;
+SELECT pj_player_channel_route(external_sub,'$other','Entry',1,NULL,false)->>'channel'
+FROM pj_accounts WHERE account_id='$Account';
+SELECT pg_try_advisory_xact_lock(hashtextextended('pj_world_login_queue:Entry:1',0));
+ROLLBACK;
+"@
+    $holder = Start-ProcessWithEnv $psql @('-h','127.0.0.1','-p',"$PostgresPort",'-U','project_j','-d','postgres',
+        '-X','-qAt','-v','ON_ERROR_STOP=1','-c',$west) @{PGAPPNAME=$app}
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(6)
+        do {
+            if ($holder.HasExited -or [DateTime]::UtcNow -gt $deadline) { throw 'No concurrent west transaction.' }
+            $held = Invoke-Postgres @('-c',"SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='$app' AND wait_event='PgSleep');")
+        } until ($held -eq 't')
+        $route = @(Invoke-Postgres @('-q','-c',$east))
+        if (($route -join ',') -ne '2,f') { throw 'East admission did not complete under the west FIFO lock.' }
+        $holder.WaitForExit()
+        if ($holder.ExitCode -ne 0) { throw 'Concurrent west transaction failed.' }
+        Write-Host 'East login routed with a live west admission transaction.'
+    } finally {
+        $holder.WaitForExit()
+        $holder.Dispose()
+    }
+}
+
+function Test-OpposingBoundaryReservations {
+    # A separate zone in this disposable DB lets both connections overlap
+    # without introducing synthetic players into the UE traveler cohort.
+    $tag = [guid]::NewGuid().ToString('N')
+    $west = [guid]::NewGuid().ToString()
+    $east = [guid]::NewGuid().ToString()
+    $a = [guid]::NewGuid().ToString()
+    $b = [guid]::NewGuid().ToString()
+    $origin = "jsonb_build_object('x',-150,'y',0,'z',80,'yaw',0)"
+    $target = "jsonb_build_object('x',125,'y',0,'z',80,'yaw',0)"
+    $left = "jsonb_build_object('zone','Opposing','channel',11,'worker','$west','endpoint','127.0.0.1:7791','population',1,'capacity',10,'draining',false,'region_version',1,'population_seq','1')"
+    $right = "($left || jsonb_build_object('channel',12,'worker','$east','endpoint','127.0.0.1:7792'))"
+    Invoke-Postgres @('-c',@"
+INSERT INTO pj_accounts(account_id,external_sub) VALUES('$a','race-a'),('$b','race-b');
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id,session_epoch)
+    VALUES('$a','$a','RaceAlpha','Test',1),('$b','$b','RaceBeta','Test',1);
+INSERT INTO pj_world_regions(zone_id,channel_id,min_x,min_y,max_x,max_y,spawn_x,spawn_y,spawn_z,is_entry)
+    VALUES('Opposing',11,-5000,-5000,0,5000,-150,0,80,true),('Opposing',12,0,-5000,5000,5000,125,0,80,false);
+SELECT pj_region_heartbeat($left);
+SELECT pj_region_heartbeat($right);
+INSERT INTO pj_region_sessions(character_id,zone_id,channel_id,worker,session_epoch,position)
+    VALUES('$a','Opposing',11,'$west',1,$origin),('$b','Opposing',12,'$east',1,$target);
+"@) | Out-Null
+    $outbound = "pj_region_transfer_coordinated(gen_random_uuid(),$left || jsonb_build_object('action','prepare','character_id','$a','session_epoch','1','position',$target))"
+    $inbound = "pj_region_transfer_coordinated(gen_random_uuid(),$right || jsonb_build_object('action','prepare','character_id','$b','session_epoch','1','position',$origin))"
+    $argsBase = @('-h','127.0.0.1','-p',"$PostgresPort",'-U','project_j','-d','postgres','-X','-qAt','-v','ON_ERROR_STOP=1','-c')
+    $first = Start-ProcessWithEnv $psql ($argsBase + "BEGIN; SELECT $outbound->>'status'; SELECT pg_sleep(3); COMMIT;") @{PGAPPNAME="donor-$tag"}
+    $second = $null
+    try {
+        $until = [DateTime]::UtcNow.AddSeconds(6)
+        do {
+            if ($first.HasExited -or [DateTime]::UtcNow -ge $until) { throw 'Missing uncommitted outbound reservation.' }
+            $ready = Invoke-Postgres @('-c',"SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='donor-$tag' AND wait_event='PgSleep');")
+        } until ($ready -eq 't')
+        $reverse = "SET statement_timeout='6s'; DO `$`$ BEGIN IF $inbound->>'reason' IS DISTINCT FROM 'BOUNDARY_ARRIVAL' THEN RAISE EXCEPTION 'Opposing transfer accepted'; END IF; END `$`$;"
+        $second = Start-ProcessWithEnv $psql ($argsBase + $reverse) @{PGAPPNAME="receiver-$tag"}
+        do {
+            $blocked = Invoke-Postgres @('-c',"SELECT EXISTS(SELECT FROM pg_stat_activity a JOIN pg_stat_activity b ON a.pid=ANY(pg_blocking_pids(b.pid)) WHERE a.application_name='donor-$tag' AND b.application_name='receiver-$tag');")
+        } until ($blocked -eq 't' -or $first.HasExited -or $second.HasExited -or [DateTime]::UtcNow -ge $until)
+        $first.WaitForExit()
+        $second.WaitForExit()
+        $outcome = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_region_sessions WHERE zone_id='Opposing' AND session_epoch=1 AND ((character_id='$a' AND pending_ticket IS NOT NULL) OR (character_id='$b' AND pending_ticket IS NULL));")
+        if ($blocked -ne 't' -or $first.ExitCode -ne 0 -or $second.ExitCode -ne 0 -or $outcome -ne '2') {
+            throw 'Opposing reservations did not serialize to a single pending owner.'
+        }
+        Write-Host 'Two concurrent PostgreSQL crossing requests yielded one reservation.'
+    } finally {
+        foreach ($child in @($first,$second)) { if ($child) { $child.WaitForExit(); $child.Dispose() } }
+    }
+}
+
+function Request-FixtureRegionCut([switch]$AllowRecovery) {
+    # A live frame can hold the shared layout lock. Only this exact refusal
+    # proves that no plan has been created and a new attempt is safe.
+    $limit = if ($AllowRecovery) { ',1' } else { '' }
+    $sql = "SELECT pj_begin_live_region_cut('Entry',1,2,'x',-100,0,0$limit)::text;"
+    for ($attempt = 1; $attempt -le 6; ++$attempt) {
+        $reply = (Invoke-Postgres @('-c',$sql)) | ConvertFrom-Json
+        if ($reply.status -cne 'BUSY' -or $reply.reason -cne 'LAYOUT_IN_USE') { return $reply }
+        if ($attempt -lt 6) { Start-Sleep -Milliseconds (Get-Random -Minimum 30 -Maximum 140) }
+    }
+    throw 'Live cut could not acquire the layout lock after six attempts.'
+}
+
+function Invoke-BoundaryRoundTrip([string]$Account, [string]$AccessToken) {
+    $traveler = [guid]::NewGuid().ToString()
+    $westSpawn = if ($VerifyRollingRegion) { -3000 } else { -200 }
+    $eastSpawn = if ($VerifyRollingRegion) { 5000 } else { 200 }
+    $layout = @"
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id)
+    VALUES ('$traveler','$Account','Boundary traveler','GreatSword');
+INSERT INTO pj_world_regions(zone_id,channel_id,min_x,min_y,max_x,max_y,spawn_x,spawn_y,spawn_z,is_entry)
+    VALUES ('Entry',1,-10000,-5000,0,5000,$westSpawn,0,5000,true),('Entry',2,0,-5000,10000,5000,$eastSpawn,0,5000,false);
+"@
+    Invoke-Postgres @('-c',$layout) | Out-Null
+    $common = @("$root/Project_J.uproject", '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture',
+        '-unattended','-nop4','-nosound','-NullRHI','-NoLiveCoding','-NoDDCCleanup','-DisablePython',
+        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',$mcpAutoStartOff,
+        '-ProjectJOnlineLoginFixture','-ProjectJBoundaryFixture','-multihome=127.0.0.1','-corelimit=2','-ExecCmds=t.MaxFPS 30')
+    if ($VerifyBoundaryContinuity) { $common += '-ProjectJBoundaryContinuityFixture' }
+    if ($VerifyRollingRegion) {
+        Invoke-Postgres @('-c',"INSERT INTO pj_region_corridors(zone_id,receiver,donor,axis,direction,limit_cm,step_cm) VALUES('Entry',1,2,'x',1,1800,2000);") | Out-Null
+        $common += @('-ProjectJRegionApproach','-ProjectJRollingRegionFixture','-ProjectJRegionEngagement')
+    }
+    $children = @()
+    try {
+        foreach ($channel in 1..2) {
+            $port = 17995 + $channel
+            $visits = 3 - $channel
+            $serverArgs = $common + @('-ProjectJHosted','-ProjectJRegionWorker','-server',"-port=$port",
+                "-ProjectJPublicVisits=$visits","-UserDir=$scratch/Boundary$channel","-ABSLOG=$scratch/Boundary$channel.log",
+                "-ProjectJOnlineOutboxPath=$scratch/Boundary$channel.sqlite")
+            if ($VerifyOccupiedPressure -and $channel -eq 1) { $serverArgs += '-ProjectJRegionPressureFixture' }
+            if ($VerifyBoundaryContinuity) { $serverArgs += @('-ProjectJRegionBoundary','-FORCELOGFLUSH') }
+            $children += Start-ProcessWithEnv $UnrealEditor $serverArgs @{ PROJECT_J_NAKAMA_HTTP_KEY=$nakamaKey; PGPASSWORD=$null
+                PROJECT_J_GATEWAY_URL=$uri; PROJECT_J_CHANNEL="$channel"; PROJECT_J_ENDPOINT="127.0.0.1:$port" }
+        }
+        # A first publication alone cannot prove that the worker renews its
+        # lease. Check renewal before timing the independent frame exchange.
+        $renewal = if ($VerifyBoundaryContinuity) { 'AND population_seq>1' } else { '' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        do {
+            if (($children.HasExited -contains $true) -or [DateTime]::UtcNow -ge $deadline) {
+                $progress = Invoke-Postgres @('-c',"SELECT string_agg(channel_id::text||':'||population_seq,',') FROM pj_world_channels WHERE zone_id='Entry';")
+                throw "Region servers were not ready (channel:heartbeat $progress). See $scratch/Boundary*.log"
+            }
+            Start-Sleep -Milliseconds 350
+            $leases = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_world_channels WHERE zone_id='Entry' AND channel_id IN (1,2) AND leased_until>clock_timestamp() AND NOT draining $renewal;")
+        } until ($leases -eq '2')
+        Test-IndependentRegionAdmission $Account $traveler
+        if ($VerifyBoundaryContinuity) {
+            # Initial publication can precede the first game tick. Require
+            # both worker loops and the neighbor exchange to be live first.
+            $deadline = [DateTime]::UtcNow.AddSeconds(35)
+            $probe = "SELECT string_agg(w.channel_id::text||':'||w.population_seq||':'||COALESCE(f.seq,0),',' ORDER BY w.channel_id) FROM pj_world_channels w LEFT JOIN pj_region_boundary_frames f USING(zone_id,channel_id) WHERE w.zone_id='Entry' AND w.channel_id IN (1,2);"
+            do {
+                $ready = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_world_channels w JOIN pj_region_boundary_frames f USING(zone_id,channel_id) WHERE w.zone_id='Entry' AND w.channel_id IN (1,2) AND w.population_seq>1 AND f.generation=0 AND f.worker=w.incarnation AND f.expires_at>clock_timestamp();")
+                if ($children.HasExited -contains $true -or [DateTime]::UtcNow -gt $deadline) {
+                    throw "Missing active lease/neighbor exchanges ($(Invoke-Postgres @('-c',$probe))). See $scratch/Boundary*.log"
+                }
+                if ($ready -ne '2') { Start-Sleep -Milliseconds 250 }
+            } until ($ready -eq '2')
+            Write-Host "Worker heartbeat + boundary frame sequences $(Invoke-Postgres @('-c',$probe))"
+            if (!$VerifyRollingRegion) {
+                # Exercise the real donor's release check with an offline recovery
+                # inside the strip, separate from the active round-trip traveler.
+                $saved = [guid]::NewGuid().ToString()
+                $point = "jsonb_build_object('x',-50,'y',0,'z',5000,'yaw',0)"
+                Invoke-Postgres @('-c',@"
+INSERT INTO pj_characters(character_id,account_id,char_name,class_id,session_epoch)
+    VALUES ('$saved','$Account','Boundary recovery','GreatSword',9);
+INSERT INTO pj_region_sessions(character_id,zone_id,channel_id,worker,session_epoch,position)
+    SELECT '$saved','Entry',1,incarnation,9,$point FROM pj_world_channels WHERE zone_id='Entry' AND channel_id=1;
+"@) | Out-Null
+                $blocked = Request-FixtureRegionCut
+                if ($blocked.status -cne 'BUSY' -or $blocked.reason -cne 'RECOVERY_IN_STRIP') {
+                    throw "Unapproved recovery move was not refused ($blocked)"
+                }
+                $cut = Request-FixtureRegionCut -AllowRecovery
+                if ($cut.status -cne 'PENDING' -or !$cut.cut_id) { throw "Live cut rejected ($cut)" }
+                $deadline = [DateTime]::UtcNow.AddSeconds(25)
+                do {
+                    Start-Sleep -Milliseconds 350
+                    $state = Invoke-Postgres @('-c',"SELECT state FROM pj_region_live_cuts WHERE zone_id='Entry' AND cut_id='$($cut.cut_id)';")
+                    if ($children.HasExited -contains $true -or $state -notin 'PENDING','APPLIED' -or [DateTime]::UtcNow -ge $deadline) {
+                        $ack = Invoke-Postgres @('-c',"SELECT donor_ready,receiver_ready FROM pj_region_live_cuts WHERE zone_id='Entry';")
+                        throw "Live cut not applied ($state, ACK $ack, sequences $(Invoke-Postgres @('-c',$probe))). See $scratch"
+                    }
+                } until ($state -eq 'APPLIED')
+                $ready = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_world_regions WHERE zone_id='Entry' AND layout_generation=1 AND ((channel_id=1 AND max_x=-100) OR (channel_id=2 AND min_x=-100));")
+                if ($ready -ne '2') { throw 'The two new region halves disagree.' }
+                $moved = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_region_sessions s JOIN pj_region_live_cuts c USING(zone_id) WHERE s.character_id='$saved' AND s.channel_id=2 AND s.worker IS NULL AND s.session_epoch=9 AND s.position=$point AND c.recoveries_moved=1 AND c.recovery_plan IS NULL;")
+                if ($moved -ne '1') { throw 'Offline recovery was not transferred intact.' }
+                Write-Host 'Live UE workers moved the shared edge to -100cm at generation 1.'
+            }
+        }
+        $clientArgs = $common + @('-game',"-UserDir=$scratch/BoundaryClient","-ABSLOG=$scratch/BoundaryClient.log",
+            "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri")
+        $children += Start-ProcessWithEnv $UnrealEditor $clientArgs @{ PROJECT_J_TEST_LOGIN_CHARACTER=$traveler
+            PROJECT_J_TEST_LOGIN_ACCESS=$AccessToken; PROJECT_J_NAKAMA_HTTP_KEY=$null; PGPASSWORD=$null }
+        if ($VerifyRollingRegion) {
+            $deadline = [DateTime]::UtcNow.AddSeconds(155)
+            do {
+                if ($children.HasExited -contains $true -or [DateTime]::UtcNow -gt $deadline) {
+                    throw "No continuous traversal with a confirmed checkpoint on the new strip. See $scratch/Boundary*.log"
+                }
+                Start-Sleep -Milliseconds 500
+                $settled = Invoke-Postgres @('-c',@"
+SELECT EXISTS(SELECT FROM pj_region_sessions s JOIN pj_region_live_cuts c USING(zone_id)
+    JOIN pj_world_regions r ON r.zone_id=s.zone_id AND r.channel_id=s.channel_id
+    WHERE s.character_id='$traveler' AND s.channel_id=1 AND s.session_epoch=1 AND s.pending_ticket IS NULL
+      AND s.checkpoint_seq>0 AND abs((s.position->>'x')::float8-1400)<1
+      AND c.state='APPLIED' AND c.expires_at<=clock_timestamp() AND r.max_x=1800 AND r.layout_generation=1);
+"@)
+            } until ($settled -eq 't')
+            # Reverse the move under occupancy, not until the old lease barrier
+            # has elapsed. The server must hand over the active character.
+            foreach ($attempt in 1..6) {
+                $policy = if ($VerifyOccupiedPressure) {
+                    "SELECT pj_start_region_balance('Entry',1,2,'x',-100,1,1,1,1,3000,1500,90,2)::text;"
+                } else { "SELECT pj_begin_occupied_region_cut('Entry',1,2,'x',-100,1,1,1,1)::text;" }
+                $plan = (Invoke-Postgres @('-c',$policy)) | ConvertFrom-Json
+                if ($plan.status -ne 'BUSY' -or $plan.reason -ne 'LAYOUT_IN_USE') { break }
+                Start-Sleep -Milliseconds (Get-Random -Minimum 30 -Maximum 140)
+            }
+            $expected = if ($VerifyOccupiedPressure) { 'PROBING' } else { 'PENDING' }
+            if ($plan.status -ne $expected -or !$plan.cut_id) { throw "Occupied shift refused ($plan)" }
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(165)
+        do {
+            foreach ($child in $children) {
+                if (($child.HasExited -and $child.ExitCode -ne 0) -or [DateTime]::UtcNow -ge $deadline) {
+                    throw "Region fixture failed. See $scratch/Boundary*.log"
+                }
+            }
+            Start-Sleep -Milliseconds 350
+        } until ($children.HasExited -notcontains $false)
+        $west = Get-Content -Raw "$scratch/Boundary1.log"
+        $east = Get-Content -Raw "$scratch/Boundary2.log"
+        if ($VerifyBoundaryContinuity -and (($west + $east) -match 'HTTP request timed out[^\r\n]*j_world_channel_heartbeat')) {
+            throw "A worker timed out while publishing its lease. See $scratch/Boundary*.log"
+        }
+        $client = Get-Content -Raw "$scratch/BoundaryClient.log"
+        if (($west, $east, $client) -match 'LogIrisRpc: Error:') {
+            throw "A boundary crossing rejected an RPC. See $scratch/Boundary*.log"
+        }
+        if ($VerifyRollingRegion) {
+            $complete = Invoke-Postgres @('-c',"SELECT count(*) FROM pj_region_live_cuts c JOIN pj_world_regions r USING(zone_id) WHERE c.cut_id='$($plan.cut_id)' AND c.state='APPLIED' AND c.active_moved=1 AND c.receiver_synced AND r.layout_generation=2 AND ((r.channel_id=1 AND r.max_x=-100) OR (r.channel_id=2 AND r.min_x=-100));")
+            if ($VerifyOccupiedPressure) {
+                $pressure = Invoke-Postgres @('-c',"SELECT pressure::text FROM pj_region_live_cuts WHERE cut_id='$($plan.cut_id)' AND state='APPLIED';") | ConvertFrom-Json
+                if ($plan.edge_cm -ne -100 -or $plan.candidate_count -ne 1 -or $plan.recovery_count -ne 1) {
+                    throw 'Pressure planner did not select the expected occupied strip.'
+                }
+                if ($pressure.streak -lt 3 -or $pressure.donor.p95_us -lt 3000 -or $pressure.receiver.p95_us -ge 3000 -or
+                    ($pressure.donor.p95_us - $pressure.receiver.p95_us) -lt 1500) { throw 'Unproven occupied pressure transfer.' }
+                $script:verifiedRegionPressure = $pressure
+            }
+            if ($complete -ne '2' -or $west -notmatch 'ROLLING_REGION_WALK_OK channel=1 epoch=1 x=1400\.0' -or
+                $east -notmatch 'BOUNDARY_ARRIVAL channel=2 epoch=3 x=1400\.0' -or
+                $east -notmatch 'BOUNDARY_CONTINUITY channel=2 epoch=3 x=-125\.0 ' -or
+                $west -notmatch 'BOUNDARY_ARRIVAL channel=1 epoch=4 x=-500\.0') {
+                throw "Missing connected traversal, occupied handoff or return. See $scratch/Boundary*.log"
+            }
+        } elseif ($VerifyBoundaryContinuity -and (
+            $west -notmatch 'BOUNDARY_CONTINUITY channel=1 epoch=1 x=125\.0 ' -or
+            $east -notmatch 'BOUNDARY_CONTINUITY channel=2 epoch=2 x=-125\.0 ' -or
+            $east -notmatch 'BOUNDARY_ARRIVAL channel=2 epoch=2 x=350\.0' -or
+            $west -notmatch 'BOUNDARY_ARRIVAL channel=1 epoch=3 x=-350\.0')) {
+            throw "Missing continuous shallow crossing or deep transfer. See $scratch/Boundary*.log"
+        }
+        $route = Invoke-Postgres @('-c',"SELECT session_epoch || ':' || channel_id FROM pj_region_sessions WHERE character_id='$traveler' AND zone_id='Entry';")
+        $eastEpoch = if ($VerifyRollingRegion) { 3 } else { 2 }
+        $returnEpoch = $eastEpoch + 1
+        if ($west -notmatch 'BOUNDARY_ARRIVAL channel=1 epoch=1 ' -or $east -notmatch "BOUNDARY_ARRIVAL channel=2 epoch=$eastEpoch " -or
+            $west -notmatch "BOUNDARY_ARRIVAL channel=1 epoch=$returnEpoch " -or $client -notmatch 'BOUNDARY_ROUND_TRIP_COMPLETE' -or
+            $client -notmatch 'BOUNDARY_CLIENT_IDLE' -or [regex]::Matches($client, 'BOUNDARY_POSSESSED').Count -ne 3 -or $route -ne "${returnEpoch}:1") {
+            throw "Missing authority, possession or position evidence. See $scratch/Boundary*.log"
+        }
     } finally {
         foreach ($child in $children) {
             if (!$child.HasExited) { Stop-Process -InputObject $child; $child.WaitForExit() }
@@ -660,6 +1042,12 @@ try {
         throw 'The advancement migration did not preserve the existing character as an empty history.'
     }
     $modules = (Join-Path $root 'Infra/nakama/modules').Replace([IO.Path]::DirectorySeparatorChar, [char]'/')
+    $features = @(
+        if ($VerifyPartyApi) { '"PROJECT_J_PARTY_API=1"' }
+        if ($VerifyBoundaryContinuity) { '"PROJECT_J_REGION_BOUNDARY=1"' }
+        if ($VerifyRollingRegion) { '"PROJECT_J_REGION_APPROACH=1"'; '"PROJECT_J_REGION_ENGAGEMENT=1"' }
+    )
+    $partyEnvironment = if ($features.Count) { '  env: [' + ($features -join ',') + ']' } else { '' }
     @"
 name: project_j_local
 database:
@@ -668,6 +1056,7 @@ database:
 runtime:
   path: '$($modules.Replace("'","''"))'
   js_entrypoint: project_j_mmo.js
+$partyEnvironment
   http_key: $nakamaKey
 session:
   token_expiry_sec: 600
@@ -695,7 +1084,7 @@ console:
         $firstPage.mail[0].mail_id -eq $nextPage.mail[0].mail_id) { throw 'Mailbox pagination did not return two distinct deliveries.' }
     $itemIntent = @{ character_id = $character; mail_id = $reward.mail_ids[0]; session_epoch = $session.character.session_epoch }
     $goldIntent = @{ character_id = $character; mail_id = $reward.mail_ids[1]; session_epoch = $session.character.session_epoch }
-    if ($UnrealEditor -and !$VerifyGameLogin -and !$VerifyGameChat -and !$VerifyOnlineDungeon -and !$VerifyDungeonAdvancement -and !$VerifyAuthoredSandbox -and !$VerifyServerDrain -and !$VerifyPublicRegions) {
+    if ($UnrealEditor -and !$VerifyGameLogin -and !$VerifyGameChat -and !$VerifyOnlineDungeon -and !$VerifyDungeonAdvancement -and !$VerifyAuthoredSandbox -and !$VerifyServerDrain -and !$VerifyPublicRegions -and !$VerifyRegionBoundary -and !$VerifyMarketScale) {
         Invoke-UnrealClaim $character $itemIntent.mail_id $itemKey
         $initialReplay = Invoke-CommandRpc mail_claim $itemIntent $itemKey
         if ($initialReplay.status -ne 'REPLAYED') { throw 'Unreal did not commit the tracked command.' }
@@ -745,6 +1134,33 @@ console:
     $redeemed = Invoke-CommandRpc world_redeem_login $worldIntent $ticket.ticket
     if ($redeemed.status -ne 'OK' -or $redeemed.character -ne $onlineCharacter -or $redeemed.epoch -ne '1') { throw 'Player login did not redeem.' }
     $advancement = Test-OnlineAdvancementLifecycle $account $principal.token
+    if ($VerifyPartyApi) {
+        # Distinct characters, worker identities and authenticated world sessions.
+        $leader = @{worker=$worldWorker; character_id=$onlineCharacter; session_epoch=$redeemed.epoch}
+        $peer = @{worker=$advancement.worker; character_id=$advancement.character; session_epoch=$advancement.epoch}
+        $createKey = [guid]::NewGuid().ToString()
+        $create = $leader + @{action='create'}
+        $formed = Invoke-CommandRpc world_party $create $createKey
+        if ($formed.status -ne 'COMMITTED' -or $formed.group.revision -ne '1' -or
+            $formed.group.leader_character_id -ne $onlineCharacter) { throw 'Party creation failed.' }
+        $partyId = $formed.group.group_id
+        $invite = Invoke-CommandRpc world_party ($leader + @{action='invite'; group_id=$partyId
+            expected_revision='1'; target=$peer.character_id}) ([guid]::NewGuid().ToString())
+        $inbox = Invoke-CommandRpc world_party ($peer + @{action='snapshot'}) ''
+        if ($invite.status -ne 'COMMITTED' -or !$invite.invite_id -or $inbox.invites.Count -ne 1 -or
+            $inbox.invites[0].invite_id -ne $invite.invite_id) { throw 'Cross-worker invitation missing.' }
+        $accept = $peer + @{action='accept'; group_id=$partyId; expected_revision='1'; invite_id=$invite.invite_id}
+        $admissions = @(Invoke-CompetingCommands world_party $accept | Sort-Object)
+        $replay = Invoke-CommandRpc world_party $create $createKey
+        if (($admissions -join ',') -ne 'ALREADY_MEMBER,COMMITTED' -or $replay.status -ne 'REPLAYED' -or
+            $replay.group.revision -ne '2' -or ($replay.group.members -join ',') -ne "$onlineCharacter,$($peer.character_id)") {
+            throw "Concurrent party accept or refreshed receipt failed ($admissions)."
+        }
+    } else {
+        $disabled = Invoke-CommandRpc world_party @{worker=$worldWorker; character_id=$onlineCharacter
+            session_epoch=$redeemed.epoch; action='snapshot'} ''
+        if ($disabled.status -ne 'DISABLED') { throw 'Party API became active without its opt-in.' }
+    }
     $muteIntent = @{ character_id=$onlineCharacter; target=$character; block=$true; block_revision=$redeemed.block_revision; session_epoch=$redeemed.epoch }
     $mute = Invoke-CommandRpc world_set_chat_block $muteIntent ([guid]::NewGuid().ToString())
     if ($mute.status -ne 'OK' -or $mute.blocked_characters -notcontains $character) { throw 'Private block did not persist.' }
@@ -802,7 +1218,76 @@ console:
     $reconnected = Invoke-CommandRpc world_redeem_login $worldIntent $next.ticket
     if ($reconnected.epoch -ne '2' -or $reconnected.blocked_characters -notcontains $character) { throw 'Login or private block projection failed after restart.' }
     if ((Invoke-CommandRpc world_set_chat_block $muteIntent ([guid]::NewGuid().ToString())).status -ne 'STALE_SESSION') { throw 'Old chat lease remained writable.' }
+    if ($VerifyPartyApi) {
+        $old = Invoke-CommandRpc world_party $create $createKey
+        $leader.session_epoch = $reconnected.epoch
+        $peer.session_epoch = $advancementLogin.epoch
+        $resumed = Invoke-CommandRpc world_party ($peer + @{action='snapshot'}) ''
+        if ($old.status -ne 'STALE_SESSION' -or $resumed.group.group_id -ne $partyId -or
+            $resumed.group.revision -ne '2' -or $resumed.invites.Count -ne 0 -or
+            ($resumed.group.members -join ',') -ne "$onlineCharacter,$($peer.character_id)") {
+            throw 'Reconnected party projection or old-session fencing failed.'
+        }
+        # Negotiate the same version as the UE projection, then exercise actual RPC delivery.
+        $projected = Invoke-CommandRpc world_party ($leader + @{action='snapshot';party_version=1}) ''
+        if ($projected.party_version -ne 1 -or $projected.group.revision -ne '2' -or
+            $projected.group.group_id -ne $partyId -or $projected.group.members.Count -ne 2) {
+            throw 'Versioned party projection was missing or stale.'
+        }
+        foreach ($member in @($leader,$peer)) {
+            if ((Invoke-CommandRpc world_chat_receive @{worker=$member.worker;party_version=1} '').status -ne 'OK') {
+                throw 'Party relay worker registration failed.'
+            }
+        }
+        $relay = $leader + @{kind='party';party_version=1;target=$partyId;expected_revision='2';message='party-before-transfer'}
+        $sent = Invoke-CommandRpc world_chat_send $relay ([guid]::NewGuid().ToString())
+        if ($sent.status -ne 'OK' -or $sent.queued -ne 2) { throw 'Party relay audience mismatch.' }
+        foreach ($member in @($leader,$peer)) {
+            $legacy = Invoke-CommandRpc world_chat_receive @{worker=$member.worker} ''
+            $polled = Invoke-CommandRpc world_chat_receive @{worker=$member.worker;party_version=1} ''
+            if ($legacy.status -ne 'OK' -or $legacy.messages.Count -or $polled.status -ne 'OK' -or
+                $polled.messages.Count -ne 1 -or $polled.messages[0].recipient -ne $member.character_id -or
+                $polled.messages[0].sender -ne $leader.character_id -or $polled.messages[0].party -ne $partyId -or
+                $polled.messages[0].party_revision -ne '2' -or $polled.messages[0].message -ne $relay.message) {
+                throw 'Party relay audience, payload or legacy isolation failed.'
+            }
+        }
+        $relay.message = 'held-until-transfer'
+        if ((Invoke-CommandRpc world_chat_send $relay ([guid]::NewGuid().ToString())).queued -ne 2) {
+            throw 'Stale-message probe was never admitted.'
+        }
+        $moved = Invoke-CommandRpc world_party ($leader + @{action='transfer'; group_id=$partyId
+            expected_revision='2'; target=$peer.character_id}) ([guid]::NewGuid().ToString())
+        foreach ($member in @($leader,$peer)) {
+            $stale = Invoke-CommandRpc world_chat_receive @{worker=$member.worker;party_version=1} ''
+            if ($stale.status -ne 'OK' -or $stale.filtered -ne 1 -or $stale.messages.Count -ne 0) {
+                throw 'Party messages queued under the previous revision survived transfer.'
+            }
+        }
+        if ((Invoke-CommandRpc world_chat_send $relay ([guid]::NewGuid().ToString())).status -ne 'DENIED') {
+            throw 'Stale party chat was accepted after transfer.'
+        }
+        $kicked = Invoke-CommandRpc world_party ($peer + @{action='kick'; group_id=$partyId
+            expected_revision='3'; target=$onlineCharacter}) ([guid]::NewGuid().ToString())
+        $retired = Invoke-CommandRpc world_party ($peer + @{action='leave'; group_id=$partyId
+            expected_revision='4'}) ([guid]::NewGuid().ToString())
+        if ($moved.status -ne 'COMMITTED' -or $moved.group.leader_character_id -ne $peer.character_id -or
+            $kicked.status -ne 'COMMITTED' -or ($kicked.group.members -join ',') -ne $peer.character_id -or
+            $retired.status -ne 'COMMITTED' -or !$retired.tombstone.deleted -or $retired.tombstone.revision -ne '5' -or
+            $retired.tombstone.members.Count -ne 0 -or $null -ne $retired.group) { throw 'Party teardown failed.' }
+        Write-Output 'Cross-worker RPC party invite, competing accepts, restart, leadership and teardown passed.'
+    }
+    if ($VerifyMarketScale) { Invoke-Postgres @('-f', "$PSScriptRoot/check-market-scale.sql") | Out-Null }
     $publicRegionEpochs = @(Invoke-ChannelRouting $account $principal.token)
+    if ($VerifyBoundaryContinuity) { Test-OpposingBoundaryReservations }
+    $verifiedRegionPressure = $null
+    $regionClientTiming = @()
+    if ($VerifyRegionBoundary) {
+        Invoke-BoundaryRoundTrip $account $principal.token
+        if ($VerifyRollingRegion) {
+            $regionClientTiming = @(& "$PSScriptRoot/Measure-RegionTravel.ps1" -ClientLog "$scratch/BoundaryClient.log" -RequireClassReuse)
+        }
+    }
     $publicTravel = if ($VerifyPublicRegions) {
         $fieldCharacter = [guid]::NewGuid().ToString()
         Invoke-Postgres @('-c', "INSERT INTO pj_characters(character_id,account_id,char_name,class_id) VALUES ('$fieldCharacter','$account','Field traveler','GreatSword');") | Out-Null
@@ -893,7 +1378,9 @@ console:
         expected_revision = $job.inventory_revision; kind = 'cancel'; job_id = $jobId; changes = @($gearRow) } ([guid]::NewGuid().ToString())
     if ($cancel.status -ne 'COMMITTED' -or $cancel.crafting_jobs.Count -ne 0 -or
         ($cancel.items | Where-Object id -eq $gearId).count -ne 1) { throw 'Craft cancel did not return the original item.' }
-    [ordered]@{ passed = $true; unrealServicePort = [bool]$UnrealEditor; persistedItem = $item.item_instance_id; persistedQuantity = 3; pendingMailRestored = $true
+    if ($reconnected.commerce_version -ne 1) { throw 'Missing online commerce capability.' }
+    Test-OnlineCommerce
+    [ordered]@{ passed = $true; onlineCommerce = $true; unrealServicePort = [bool]$UnrealEditor; persistedItem = $item.item_instance_id; persistedQuantity = 3; pendingMailRestored = $true
         restartReplay = $replay.status; duplicate = $duplicate.status; competingClaims = $competingStatuses
         authenticatedCharacterLogin = $true; sharedChannelAfterRestart = $true; returnReplayRejectedAfterRestart = $true
         serverOnlyChannelRouting = $true; directAndRoutedTicketsShareCapacity = $true; publicRegionRoundTripEpochs = $publicRegionEpochs
@@ -907,12 +1394,25 @@ console:
         gameQuestRewardAndHistory = [bool]$VerifyGameLogin
         gameChatBlockRoundTrip = [bool]$VerifyGameLogin
         gameWorldChatDeliveredAndMuted = [bool]$VerifyGameChat
+        databaseGuildMembershipAndEcho = [bool]$VerifyGameChat
+        partyRpcAcrossRestart = [bool]$VerifyPartyApi
+        partyRelayRevision = [bool]$VerifyPartyApi
+        regionBoundaryRoundTrip = [bool]$VerifyRegionBoundary
+        regionShallowContinuity = [bool]$VerifyBoundaryContinuity
+        regionOfflineRecoveryMove = [bool]($VerifyBoundaryContinuity -and !$VerifyRollingRegion)
+        regionConnectedTraversal = [bool]$VerifyRollingRegion
+        regionOccupiedHandoff = [bool]$VerifyRollingRegion
+        regionClientTiming = $regionClientTiming
+        regionPressure = $verifiedRegionPressure
+        regionOpposingReservations = [bool]$VerifyBoundaryContinuity
+        marketScaleProbe = [bool]$VerifyMarketScale
+        indexedChatAndCommerceCapability = [bool]$VerifyGameChat
         connectedPlayerDrain = [bool]$VerifyServerDrain
         postgresDungeonRoundTrip = ($VerifyOnlineDungeon -or $VerifyDungeonAdvancement -or $VerifyAuthoredSandbox)
         postgresDungeonAdvancement = [bool]$VerifyDungeonAdvancement
         authoredSandboxCraftAndBoss = [bool]$VerifyAuthoredSandbox
         currencyBalance = $gold.currency_balance; ledgerNet = $netCurrency } |
-        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $scratch 'verification.json') -Encoding utf8
+        ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $scratch 'verification.json') -Encoding utf8
     Write-Output "Nakama and PostgreSQL loopback restart checks passed. $scratch"
 } finally {
     try { Stop-Nakama; Stop-Postgres }

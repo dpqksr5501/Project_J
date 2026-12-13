@@ -56,6 +56,8 @@ private:
 	void ForgetEffect(FActiveGameplayEffectHandle Handle);
 	static void RemoveEffectBindings(UAbilitySystemComponent* Source, FActiveGameplayEffectHandle Handle, const FEffectBindings& Bindings);
 	void RefreshObservedEffects();
+	void RefreshCountdown();
+	void RefreshValues(FActiveGameplayEffectHandle Changed);
 	TWeakObjectPtr<UAbilitySystemComponent> ASC;
 	FDelegateHandle AddedHandle;
 	FDelegateHandle RemovedHandle;

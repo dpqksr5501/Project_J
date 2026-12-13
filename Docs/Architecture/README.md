@@ -1,5 +1,7 @@
 # 아키텍처
 
+[대규모 월드 실행 구조와 실측 결과](Runtime/MMO_Scale_2026-12-12.md)에서 보상·채널·온라인 거래의 DB 전환, Iris 관심 영역, NPC 병렬 처리와 렌더링 예산, 검증 범위를 확인한다. [통합 점검](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)에서 현행 설정과 회귀 범위를 확인한다.
+
 [독립 기술 감사 후속 현황](Planning/Project_J_MMO_Audit_Followup_2026-11-24.md)과 [Wave 3·4 및 A-1~A-3 감사 인계](Planning/Project_J_Wave3_Wave4_Audit_Handoff_2026-11-25.md)는 `점검.md`에서 시작한 권위·연결·수명 점검, Wave 1~4·A-1~A-3 대규모 최적화·영속 Outbox 마감 결과와 운영 인프라 게이트를 연결한다.
 
 [MMORPG 아키텍처 기반 구현·검증 기록](Planning/Project_J_MMO_Architecture_Work_2026-10-26.md)은 167차까지 적용한 수명·요청 승인·변경분 복제·worker 직렬화·월드 이벤트 실행을 다룬다. 당시 적용 결과와 콘텐츠·운영 연결은 [11월 4일 범위 점검](../Review/Audits/Project_J_MMO_Architecture_Readiness_2026-11-04.md)에서 확인할 수 있다.

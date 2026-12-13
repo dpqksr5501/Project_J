@@ -17,6 +17,9 @@ struct FBodyValue
     // Raw geometry edits without GUID/dirty notification are unsupported.
     FGuid GeometryGuid;
     FName BoneName;
+    // Index hints are not part of equality. Confirm the actual bone name
+    // and this follower's map before using them on another garment.
+    int32 PartIndex=INDEX_NONE, SourceIndex=INDEX_NONE;
     bool bConsider=false, bPresent=false;
     FTransform Transform=FTransform::Identity;
     bool operator==(const FBodyValue& Other) const

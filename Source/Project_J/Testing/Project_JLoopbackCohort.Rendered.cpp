@@ -48,6 +48,7 @@ struct FProject_JRenderedBossSample
 	TArray<FRenderedFrame> Frames;
 	TMap<TWeakObjectPtr<UProject_JModularMeshComponent>, FClothOriginal> ClothPermissions;
 	double StrikeAt = 0.;
+	double RemoteCloaksReadySince = 0.;
 	double PreviousFrame = 0.;
 	bool bCaptureRequested = false;
 	int32 CaptureFramesToMark = 0;
@@ -97,7 +98,7 @@ struct FProject_JRenderedBossSample
 	void Finish(const TCHAR* Failure) const
 	{
 		FString Rows = TEXT("seconds_from_strike,frame_ms,game_ms,draw_ms,gpu_ms,replicated_players,on_screen_players,cloth_unsuspended,cloth_suspended,capture_adjacent,cloth_interval_ticks,")
-			TEXT("owner_cloth_active,remote_cloth_inactive,remote_skinned_cape_motion\n");
+			TEXT("owner_cloth_active,remote_cloth_inactive,remote_skinned_cape_motion,owner_original_cloaks,remote_proxy_cloaks\n");
 		int32 Count = 0;
 		int32 TimedClothTicks = 0;
 		int32 MinReplicated = ExpectedPlayers;
@@ -109,10 +110,11 @@ struct FProject_JRenderedBossSample
 			{
 				const double Offset = Frame.At - StrikeAt;
 				if (Offset < -PreStrikeSeconds || Offset > PostStrikeSeconds) continue;
-				Rows += FString::Printf(TEXT("%.5f,%.5f,%.5f,%.5f,%.5f,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
+				Rows += FString::Printf(TEXT("%.5f,%.5f,%.5f,%.5f,%.5f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
 					Offset, Frame.Frame, Frame.Game, Frame.Draw, Frame.GPU, Frame.Replicated, Frame.OnScreen,
 					Frame.Unsuspended, Frame.Suspended, Frame.bCaptureAdjacent, Frame.ClothIntervalTicks,
-					Frame.OwnerClothActive, Frame.RemoteClothInactive, Frame.RemoteSkinnedCapeMotion);
+					Frame.OwnerClothActive, Frame.RemoteClothInactive, Frame.RemoteSkinnedCapeMotion,
+					Frame.OwnerOriginalCloaks, Frame.RemoteProxyCloaks);
 				TimedClothTicks += Frame.ClothIntervalTicks;
 				MinReplicated = FMath::Min(MinReplicated, Frame.Replicated);
 				MinOwnerOriginal = FMath::Min(MinOwnerOriginal, Frame.OwnerOriginalCloaks);
@@ -159,6 +161,16 @@ void AProject_JCohortController::BeginPlay()
 	if (Sample.ExpectedPlayers < 2 || !IFileManager::Get().DirectoryExists(*Output) || !GDynamicRHI ||
 		(Sample.ClothHertz && Sample.ClothHertz != 10 && Sample.ClothHertz != 15 && Sample.ClothHertz != 20 && Sample.ClothHertz != 30))
 		Sample.Finish(TEXT("Invalid measurement directory, participant count or RHI"));
+}
+
+bool AProject_JCohortController::HasRenderedPreStrikeCoverage() const
+{
+	// Only the explicit native-cloak probe needs an entirely loaded baseline.
+	// Keep the ordinary encounter and the server's readiness timeout unchanged.
+	if (!RenderedBossSample || !RenderedBossSample->bVerifyRemoteCloak) return true;
+	const auto& Sample = *RenderedBossSample;
+	return Sample.RemoteCloaksReadySince > 0. &&
+		Sample.PreviousFrame - Sample.RemoteCloaksReadySince >= PreStrikeSeconds;
 }
 
 void AProject_JCohortController::MarkRenderedStrike()
@@ -269,6 +281,19 @@ void AProject_JCohortController::PlayerTick(float DeltaTime)
 				}
 				if (bSuspended) ++Sample.Suspended;
 				else ++Sample.Unsuspended;
+			}
+		}
+		if (Sample.bVerifyRemoteCloak && !Sample.StrikeAt)
+		{
+			if (Sample.Replicated != Sample.ExpectedPlayers || Sample.OwnerOriginalCloaks != 1 ||
+				Sample.RemoteProxyCloaks != Sample.ExpectedPlayers - 1)
+			{
+				Sample.RemoteCloaksReadySince = 0.;
+			}
+			else if (!Sample.RemoteCloaksReadySince)
+			{
+				Sample.RemoteCloaksReadySince = Now;
+				UE_LOG(LogTemp, Display, TEXT("COHORT_CLOAK_BASELINE owner=1 remote=%d"), Sample.RemoteProxyCloaks);
 			}
 		}
 	}

@@ -114,6 +114,22 @@ bool FProjectJPhase1HighSpeedStreamingTest::RunTest(const FString&)
 		&& Plan.Stage2ActivatedShapes[0].Location.Y == 0.0 && Plan.Stage2ActivatedShapes[0].Location.Z < 0.0
 		&& Plan.Stage2ActivatedShapes[1].Location.Y < 0.0 && Plan.Stage2ActivatedShapes[2].Location.Y > 0.0);
 
+	using EShapeStage = UProject_JWorldStreamingComponent::EShapeStage;
+	for (const auto Stage : { EShapeStage::Loaded, EShapeStage::Activated })
+	{
+		UProject_JWorldStreamingComponent::FTwoStageStreamingPlan Single;
+		TestTrue(TEXT("A single provider can request only the shapes it needs"),
+			UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(FVector(2000, 0, -1000), true, 90.f, 5000.f, Profile, Single, Stage));
+		const bool bLoad = Stage == EShapeStage::Loaded;
+		const auto& Expected = bLoad ? Plan.Stage1LoadedShapes : Plan.Stage2ActivatedShapes;
+		const auto& Actual = bLoad ? Single.Stage1LoadedShapes : Single.Stage2ActivatedShapes;
+		TestTrue(TEXT("Unused stage remains empty"), (bLoad ? Single.Stage2ActivatedShapes : Single.Stage1LoadedShapes).IsEmpty());
+		TestTrue(TEXT("Shared steering and detail decisions"), Single.bTurnWidened == Plan.bTurnWidened && Single.bSuppressDetailGrid == Plan.bSuppressDetailGrid);
+		if (!TestEqual(TEXT("Shape count"), Actual.Num(), Expected.Num())) return false;
+		for (int32 Index = 0; Index < Actual.Num(); ++Index)
+			TestTrue(TEXT("Shape geometry and order match"), Actual[Index].Location == Expected[Index].Location &&
+				Actual[Index].Radius == Expected[Index].Radius && Actual[Index].bUseGridLoadingRange == Expected[Index].bUseGridLoadingRange);
+	}
 	TestTrue(TEXT("Vertical flight engages both stages without a false heading turn"),
 		UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(FVector(0, 0, 3000), true, 90.f, 20000.f, Profile, Plan)
 		&& Plan.bHighSpeedActive && !Plan.bTurnWidened && Plan.Stage1LoadedShapes.Num() > 0 && Plan.Stage2ActivatedShapes.Num() > 0

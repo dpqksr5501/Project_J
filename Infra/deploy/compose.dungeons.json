@@ -1,0 +1,89 @@
+{
+  "services": {
+    "west": {
+      "command": [
+        "${PROJECT_J_REGION_MAP:?Provide the cooked map path}",
+        "-ProjectJHosted",
+        "-ProjectJRegionWorker",
+        "-ProjectJRequireDungeonTickets",
+        "-ProjectJChatRelay",
+        "-ProjectJOnlineOutboxPath=/app/Project_J/Saved/RegionOutbox.sqlite",
+        "-nullrhi",
+        "-nosound",
+        "-useperfthreads",
+        "-Port=7777",
+        "-ProjectJMetricsPort=9100",
+        "-ProjectJMetricsBindAddress=0.0.0.0",
+        "-ProjectJDrainOnSigterm"
+      ],
+      "environment": {
+        "PROJECT_J_DUNGEON_TICKET_KEY": "${PROJECT_J_DUNGEON_TICKET_KEY:?Inject a dedicated dungeon ticket key}"
+      }
+    },
+    "east": {
+      "command": [
+        "${PROJECT_J_REGION_MAP:?Provide the cooked map path}",
+        "-ProjectJHosted",
+        "-ProjectJRegionWorker",
+        "-ProjectJRequireDungeonTickets",
+        "-ProjectJChatRelay",
+        "-ProjectJOnlineOutboxPath=/app/Project_J/Saved/RegionOutbox.sqlite",
+        "-nullrhi",
+        "-nosound",
+        "-useperfthreads",
+        "-Port=7777",
+        "-ProjectJMetricsPort=9100",
+        "-ProjectJMetricsBindAddress=0.0.0.0",
+        "-ProjectJDrainOnSigterm"
+      ],
+      "environment": {
+        "PROJECT_J_DUNGEON_TICKET_KEY": "${PROJECT_J_DUNGEON_TICKET_KEY:?Inject a dedicated dungeon ticket key}"
+      }
+    },
+    "dungeon": {
+      "image": "${PROJECT_J_SERVER_IMAGE:?Provide a versioned LinuxServer image}",
+      "init": false,
+      "restart": "unless-stopped",
+      "stop_grace_period": "120s",
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "ports": [
+        "8113:7777/udp",
+        "127.0.0.1:9113:9100"
+      ],
+      "volumes": [
+        "dungeon_saved:/app/Project_J/Saved"
+      ],
+      "environment": {
+        "PROJECT_J_DUNGEON_TICKET_KEY": "${PROJECT_J_DUNGEON_TICKET_KEY:?Inject a dedicated dungeon ticket key}",
+        "PROJECT_J_GATEWAY_URL": "${PROJECT_J_GATEWAY_URL:?Provide the HTTPS Nakama origin}",
+        "PROJECT_J_NAKAMA_HTTP_KEY": "${PROJECT_J_NAKAMA_HTTP_KEY:?Inject the runtime key}",
+        "PROJECT_J_HANDOVER_SHARED_KEY": "${PROJECT_J_HANDOVER_SHARED_KEY:?Inject the handover key}",
+        "PROJECT_J_CHANNEL": "13",
+        "PROJECT_J_ENDPOINT": "${PROJECT_J_DUNGEON_HOST:?Provide the dungeon host}:8113"
+      },
+      "command": [
+        "${PROJECT_J_DUNGEON_MAP:?Provide the cooked dungeon map path}",
+        "-ProjectJHosted",
+        "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineDungeonId=${PROJECT_J_DUNGEON_ID:?Provide the dungeon definition ID}",
+        "-ProjectJRequireDungeonTickets",
+        "-ProjectJChatRelay",
+        "-ProjectJOnlineOutboxPath=/app/Project_J/Saved/DungeonOutbox.sqlite",
+        "-nullrhi",
+        "-nosound",
+        "-useperfthreads",
+        "-Port=7777",
+        "-ProjectJMetricsPort=9100",
+        "-ProjectJMetricsBindAddress=0.0.0.0",
+        "-ProjectJDrainOnSigterm"
+      ]
+    }
+  },
+  "volumes": {
+    "dungeon_saved": {}
+  }
+}

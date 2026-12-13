@@ -1,7 +1,11 @@
 #include "Components/Project_JCombatHitValidationComponent.h"
 #include "Combat/Project_JMultiPartHitComponent.h"
+#include "Combat/Project_JCombatQueryTypes.h"
 #include "Combat/Project_JGroundPath.h"
 #include "Animation/Project_JAnimNotifyState_MeleeHit.h"
+#include "Animation/Project_JAnimNotifyState_CombatPresentationCue.h"
+#include "Animation/Project_JAnimNotifyState_ComboWindow.h"
+#include "Animation/Project_JAnimNotifyState_TwoHandIK.h"
 #include "Animation/Project_JAnimNotify_EffectContact.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -18,11 +22,13 @@
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Project_JAbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
 #include "Combat/Project_JServerSideRewindComponent.h"
 #include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JMeleeSweep.h"
+#include "Combat/Project_JAreaContacts.h"
 #include "GameplayEffect.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JGameplayTags.h"
@@ -82,8 +88,21 @@ FGenericTeamId CombatTeam(const AActor* Participant)
 	return Pawn && IsValid(Pawn->GetController()) ? FGenericTeamId::GetTeamIdentifier(Pawn->GetController()) : FGenericTeamId::NoTeam;
 }
 
-bool AreFriendlyCombatParticipants(const AActor* Source, const AActor* Target)
+bool HasCurrentCombatSession(const AActor* Actor)
 {
+	if (!IsValid(Actor) || Actor->IsActorBeingDestroyed()) return false;
+	const AActor* Participant = CombatParticipant(Actor);
+	if (!Cast<AProject_JPlayerCharacter>(Participant)) return true;
+	const auto* State = CombatPlayerState(Participant);
+	const auto* Session = Cast<IProject_JSocialStateInterface>(State);
+	return !Session || Session->IsCombatSessionCurrent(Participant);
+}
+
+}
+
+bool Project_J::Combat::AreFriendlyCombatParticipants(const AActor* Source, const AActor* Target)
+{
+	if (!IsValid(Source) || !IsValid(Target)) return true;
 	const AActor* Attacker = CombatParticipant(Source);
 	const AActor* Defender = CombatParticipant(Target);
 	if (Attacker == Defender) return true;
@@ -122,7 +141,6 @@ bool AreFriendlyCombatParticipants(const AActor* Source, const AActor* Target)
 	const FName Party = AttackerSocial->GetPartyId_Implementation();
 	return !Party.IsNone() && Party == DefenderSocial->GetPartyId_Implementation();
 }
-}
 
 bool Project_J::Combat::CanAffectCombatTarget(const AActor* Source, const AActor* Target, const UAbilitySystemComponent* TargetASC)
 {
@@ -132,7 +150,8 @@ bool Project_J::Combat::CanAffectCombatTarget(const AActor* Source, const AActor
 		return false;
 	}
 	if (IsValid(TargetASC) && !Target->CanBeDamaged()) return false;
-	if (AreFriendlyCombatParticipants(Source, Target)) return false;
+	if (!HasCurrentCombatSession(Source) || !HasCurrentCombatSession(Target)) return false;
+	if (Project_J::Combat::AreFriendlyCombatParticipants(Source, Target)) return false;
 	const FGameplayTag DeadTag = FProject_JGameplayTags::Get().State_Dead;
 	if (const UAbilitySystemComponent* SourceASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Source))
 	{
@@ -274,6 +293,68 @@ void UProject_JCombatHitValidationComponent::ResetSpatialHistory()
 	// In particular, do not let the history lookup's endpoint tolerance admit a
 	// timestamp from before this discontinuity once the first new sample arrives.
 	ActiveAttackStartTimestamp = GameState ? GameState->GetServerWorldTimeSeconds() : (World ? World->GetTimeSeconds() : 0.0f);
+}
+
+bool UProject_JCombatHitValidationComponent::CanAdvanceWithoutMeleeBones(const USkeletalMeshComponent& Mesh, float DeltaSeconds) const
+{
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	if (!Player || Player->GetMesh() != &Mesh || !FMath::IsFinite(DeltaSeconds) || DeltaSeconds <= 0.f) return false;
+	const auto* Montage = MeleePoseMontage.Get();
+	const auto* Anim = MeleePoseAnim.Get();
+	if (!Montage || !Anim || !ActiveAttackDefinition || ActiveAttackDefinition->Montage != Montage ||
+		Mesh.GetOwner() != GetOwner() || !GetWorld() || GetWorld()->GetNetMode() != NM_DedicatedServer ||
+		Anim->GetClass() != MeleePoseAnimClass.Get() || Montage->SlotAnimTracks.Num() != 1 ||
+		ActiveAttackDefinition->MeleeTrajectory.bEnabled || bHitWindowOpen || MeleePoseSamples.IsEmpty() ||
+		ProtectedMesh.Get() != &Mesh || Mesh.GetAnimInstance() != Anim || Mesh.GetSkeletalMeshAsset() != MeleePoseAsset.Get() ||
+		Anim->MontageInstances.Num() != 1 || Montage->CompositeSections.Num() != 1 ||
+		!Montage->CompositeSections[0].NextSectionName.IsNone() || !Montage->SyncGroup.IsNone() ||
+		Montage->TimeStretchCurve.IsValid()) return false;
+	const auto* Instance = Anim->MontageInstances[0];
+	if (!Instance || Instance->Montage != Montage || !Instance->IsPlaying() ||
+		!Instance->GetNextSection().IsNone() || !Instance->GetSyncGroupName().IsNone() ||
+		(MeleePoseInstanceID != INDEX_NONE && MeleePoseInstanceID != Instance->GetInstanceID())) return false;
+	const float Rate = Instance->GetPlayRate() * Montage->RateScale * Mesh.GlobalAnimRateScale;
+	const float Position = Instance->GetPosition();
+	if (!(Rate > 0.f) || !FMath::IsFinite(Rate) || !FMath::IsFinite(Position)) return false;
+	int32 LiveWindows = 0;
+	for (const auto& Event : Montage->Notifies)
+	{
+		// Unknown notify code may consume a socket even outside a melee window.
+		if (const auto* State = Event.NotifyStateClass.Get())
+		{
+			const auto* Class = State->GetClass();
+			if (Class == UProject_JAnimNotifyState_MeleeHit::StaticClass()) ++LiveWindows;
+			else if (Class != UProject_JAnimNotifyState_CombatPresentationCue::StaticClass() &&
+				Class != UProject_JAnimNotifyState_ComboWindow::StaticClass() &&
+				Class != UProject_JAnimNotifyState_TwoHandIK::StaticClass()) return false;
+		}
+		else if (const auto* Contact = Cast<UProject_JAnimNotify_EffectContact>(Event.Notify.Get()))
+		{
+			if (Contact->GetClass() != UProject_JAnimNotify_EffectContact::StaticClass() ||
+				!Contact->MeshSocket.IsNone()) return false;
+		}
+		else return false;
+	}
+	if (LiveWindows != MeleePoseSamples.Num()) return false;
+	// Keep both endpoints of each live sweep. A long tick entering the window
+	// takes the ordinary path. Never resume from a gap between two hit windows.
+	float First = Montage->GetPlayLength(), Last = 0.f;
+	for (const auto& Sample : MeleePoseSamples)
+	{
+		if (!Sample.Notify.IsValid() || !Montage->Notifies.IsValidIndex(Sample.NotifyIndex) ||
+			!(Sample.TriggerTime >= 0.f && Sample.EndTriggerTime > Sample.TriggerTime &&
+				Sample.EndTriggerTime <= Montage->GetPlayLength())) return false;
+		const auto& Event = Montage->Notifies[Sample.NotifyIndex];
+		if (Event.NotifyStateClass.Get() != Sample.Notify.Get() || Event.GetTriggerTime() != Sample.TriggerTime ||
+			Event.GetEndTriggerTime() != Sample.EndTriggerTime) return false;
+		First = FMath::Min(First, Sample.TriggerTime);
+		Last = FMath::Max(Last, Sample.EndTriggerTime);
+	}
+	// End the fast path at blend-in or earlier if the next two updates could
+	// reach the sweep. Reserve a full pre-contact sample even at 4 Hz.
+	const float LookAhead = FMath::Max(DeltaSeconds, .25f);
+	return Position > Last || (Position + Rate * DeltaSeconds < Montage->BlendIn.GetBlendTime() &&
+		Position + Rate * (DeltaSeconds + LookAhead) < First);
 }
 
 bool UProject_JCombatHitValidationComponent::CanUseDedicatedServerMontageOnlyPose(const USkeletalMeshComponent* Mesh) const
@@ -834,7 +915,7 @@ bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActo
 		return false;
 	}
 	// Only eligible opponents occupy an authority swing's limited hit slots.
-	if (AreFriendlyCombatParticipants(GetOwner(), HitActor))
+	if (Project_J::Combat::AreFriendlyCombatParticipants(GetOwner(), HitActor))
 	{
 		UE_LOG(LogProjectJCombatHitValidation, VeryVerbose, TEXT("Authority hit rejected as friendly: source=%s target=%s"),
 			*GetNameSafe(GetOwner()), *GetNameSafe(HitActor));
@@ -1024,7 +1105,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 	}
 	// An ignored contact still consumes its command budget, sequence and clock
 	// admission. Skip rewinding a target that the server cannot damage.
-	if (AreFriendlyCombatParticipants(KeepOwner.Get(), HitActor))
+	if (Project_J::Combat::AreFriendlyCombatParticipants(KeepOwner.Get(), HitActor))
 	{
 		UE_LOG(LogProjectJCombatHitValidation, Verbose,
 			TEXT("SSR decision=Rejected Reason=FriendlyTarget Sequence=%d PredictionKey=%d"), RequestSequence, PredictionKey);
@@ -1254,7 +1335,9 @@ bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TS
 	EffectContext.AddInstigator(GetOwner(), GetOwner());
 	if (PhysicalHit) EffectContext.AddHitResult(*PhysicalHit);
 	const FGameplayEffectSpecHandle SpecHandle = OwnerASC->MakeOutgoingSpec(DamageEffect, 1.0f, EffectContext);
-	if (SpecHandle.IsValid() && IsCurrent())
+	if (SpecHandle.IsValid() && IsCurrent() && IsValid(OwnerASC.Get()) && IsValid(TargetASC.Get()) &&
+		HasCurrentCombatSession(GetOwner()) && HasCurrentCombatSession(HitActor) &&
+		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(HitActor) == TargetASC.Get() && IsCurrent())
 	{
 		if (DamageSetByCallerTag.IsValid() && FMath::IsFinite(DamageMagnitude))
 		{
@@ -1271,7 +1354,7 @@ bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TS
 				? FVector(PhysicalHit->ImpactNormal) : FVector::UpVector;
 			CueParams.Instigator = GetOwner();
 			CueParams.EffectCauser = GetOwner();
-			OwnerASC->ExecuteGameplayCue(ImpactCueTag, CueParams);
+			UProject_JAbilitySystemComponent::ExecuteImpactCue(*OwnerASC.Get(), HitActor, ImpactCueTag, CueParams);
 		}
 		return true;
 	}
@@ -1523,18 +1606,20 @@ bool UProject_JCombatHitValidationComponent::TryGetMeleeRootInterval(USkeletalMe
 	return true;
 }
 
-int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
-	const FProject_JHitQuerySpec& Spec,
-	const TArray<AActor*>& CandidateTargets,
+namespace
+{
+template<bool bUnique, typename FSelect>
+int32 ExecuteOrderedHitQuery(const UProject_JCombatHitValidationComponent& Validation,
+	const FProject_JHitQuerySpec& Spec, int32 Count, FSelect Select,
 	TArray<AActor*>& OutHitActors,
-	TArray<float>& OutDamageMultipliers,
-	double QueryTimeSeconds, TArray<FVector>* OutBodyContacts) const
+	TArray<float>* OutDamageMultipliers,
+	double QueryTimeSeconds, TArray<FVector>* OutBodyContacts)
 {
 	if (OutBodyContacts) OutBodyContacts->Reset();
 	OutHitActors.Reset();
-	OutDamageMultipliers.Reset();
-	const AActor* Owner = GetOwner();
-	const UWorld* World = GetWorld();
+	if (OutDamageMultipliers) OutDamageMultipliers->Reset();
+	const AActor* Owner = Validation.GetOwner();
+	const UWorld* World = Validation.GetWorld();
 	if (!Owner || !Owner->HasAuthority() || !World || Spec.MaxTargets <= 0)
 	{
 		return 0;
@@ -1542,13 +1627,10 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 
 	const double EffectiveTime = (QueryTimeSeconds >= 0.0) ? QueryTimeSeconds : World->GetTimeSeconds();
 	TSet<AActor*, DefaultKeyFuncs<AActor*>, TInlineSetAllocator<16>> SeenTargets;
-	for (AActor* Target : CandidateTargets)
+	for (int32 Index = 0; Index < Count && OutHitActors.Num() < Spec.MaxTargets; ++Index)
 	{
-		if (OutHitActors.Num() >= Spec.MaxTargets)
-		{
-			break;
-		}
-		if (!IsValid(Target) || SeenTargets.Contains(Target) || !Project_J::Combat::CanAffectCombatTarget(
+		AActor* Target = Select(Index);
+		if (!IsValid(Target) || (!bUnique && SeenTargets.Contains(Target)) || !Project_J::Combat::CanAffectCombatTarget(
 			Owner, Target, UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Target)))
 		{
 			continue;
@@ -1560,7 +1642,7 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 		bool bVisibilityTested = false;
 		const auto Visible = [&](const FVector& Point)
 		{
-			return !Spec.bRequireLineOfSight || !IsTargetObstructedFromLocation(Target, Spec.Origin, Point);
+			return !Spec.bRequireLineOfSight || !Validation.IsTargetObstructedFromLocation(Target, Spec.Origin, Point);
 		};
 
 		if (Spec.Kind == EProject_JHitQueryKind::MultiPartBoss)
@@ -1608,12 +1690,51 @@ int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
 			continue;
 		}
 
-		SeenTargets.Add(Target);
+		if constexpr (!bUnique) SeenTargets.Add(Target);
 		OutHitActors.Add(Target);
-		OutDamageMultipliers.Add(Multiplier);
+		if (OutDamageMultipliers) OutDamageMultipliers->Add(Multiplier);
 		if (OutBodyContacts) OutBodyContacts->Add(CheckLocation);
 	}
 	return OutHitActors.Num();
+}
+}
+
+int32 UProject_JCombatHitValidationComponent::ServerExecuteHitQuery(
+	const FProject_JHitQuerySpec& Spec, const TArray<AActor*>& CandidateTargets,
+	TArray<AActor*>& OutHitActors, TArray<float>& OutDamageMultipliers,
+	double QueryTimeSeconds, TArray<FVector>* OutBodyContacts) const
+{
+	// The public entry point clears outputs first, including aliased input.
+	const int32 Count = &CandidateTargets == &OutHitActors ? 0 : CandidateTargets.Num();
+	return ExecuteOrderedHitQuery<false>(*this, Spec, Count,
+		[&](int32 Index) { return CandidateTargets[Index]; }, OutHitActors, &OutDamageMultipliers, QueryTimeSeconds, OutBodyContacts);
+}
+
+void Project_J::Combat::ValidateAreaCandidates(const UProject_JCombatHitValidationComponent& Hit,
+	const FProject_JHitQuerySpec& Query, FAreaCandidates& Candidates, TArray<AActor*>& Targets, TArray<FVector>& Contacts)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ValidateAreaCandidates);
+	const int32 Count = Candidates.Num();
+	// Full sort for small volumes. Dense capped queries extract the next candidate
+	// lazily: a rejected body never consumes one of the eligible target slots.
+	const bool bHeap = Count > 16 && Query.MaxTargets <= Count / 3;
+	if (bHeap)
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_AreaHeapify);
+		Candidates.Heapify();
+	}
+	else
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_AreaSort);
+		Candidates.Sort();
+	}
+	ExecuteOrderedHitQuery<true>(Hit, Query, Count, [&](int32 Index)
+	{
+		if (!bHeap) return Candidates[Index].Target;
+		FAreaCandidate Candidate;
+		Candidates.HeapPop(Candidate, EAllowShrinking::No);
+		return Candidate.Target;
+	}, Targets, nullptr, -1., &Contacts);
 }
 
 float UProject_JCombatHitValidationComponent::ApplyValidatedCC(

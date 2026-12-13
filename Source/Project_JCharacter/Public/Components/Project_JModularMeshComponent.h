@@ -13,6 +13,8 @@ class PROJECT_JCHARACTER_API UProject_JModularMeshComponent : public USkeletalMe
 
 public:
 	UProject_JModularMeshComponent();
+	bool IsGPUOutfitInstanced() const { return bGPUOutfitInstanced; }
+	virtual FPrimitiveSceneProxy* CreateSceneProxy() override;
 	virtual void Activate(bool bReset = false) override;
 	virtual void SetComponentTickEnabled(bool bEnabled) override;
 	/** Opt out synchronously before custom/BP/Sequencer writers change cloth controls.
@@ -22,9 +24,14 @@ public:
 	void SetClothExecutionBudgetAllowed(bool bAllowed);
 	UFUNCTION(BlueprintPure, Category="ModularMesh|Cloth")
 	bool IsClothExecutionBudgetAllowed() const { return bAllowClothExecutionBudget; }
+	bool IsUsingRemotePresentationMesh() const;
 	bool CanUseClothExecutionBudget(bool bBudgetRemoteVariants) const;
 	virtual void SetSkeletalMesh(USkeletalMesh* NewMesh, bool bReinitPose = true) override;
 	void RefreshRemotePresentationMesh();
+	void RetryDeferredRemotePresentation()
+	{
+		if (bRemoteAdmissionDeferred) RefreshRemotePresentationMesh();
+	}
     virtual FBoxSphereBounds CalcBounds(const FTransform& LocalToWorld) const override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual bool ShouldRunClothTick() const override;
@@ -36,8 +43,11 @@ public:
 	/** Same-incarnation native queued-tick completion proof, not a solver-step count. */
 	bool HasQualifiedClothNativeFrame(uint64 InFrame) const;
 
-#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#if WITH_DEV_AUTOMATION_TESTS
 	/** Isolated fixture only. Leaves the pose and native completion tick at their original cadence. */
+	void RequestRemoteVariantForFixture();
+#endif
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	bool SetClothTickRateForTest(int32 Hertz);
 	double GetLastClothIntervalTickForTest() const;
 	bool UsesNativeClothCadenceForTest() const;
@@ -69,6 +79,9 @@ public:
 	/** Common bones must keep the same parent chain; extra peripheral bones are allowed. */
 	static bool CanCopyBasePose(const USkeletalMesh* Source, const USkeletalMesh* Target);
 protected:
+	friend struct FProjectJGPUOutfitState;
+	void SetGPUOutfitInstanced(bool bActive);
+	bool bGPUOutfitInstanced = false;
 	virtual void OnRegister() override;
 	virtual void OnPreUnregister() override;
 	virtual void OnDestroyPhysicsState() override;
@@ -81,6 +94,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMesh> AuthoredPresentationMesh;
 	uint64 RemotePresentationLoad = 0;
+	bool bRemoteAdmissionDeferred = false;
 	bool WantsRemotePresentationMesh() const;
 	void ReleaseRemotePresentationLoad();
 	void ApplyPresentationMesh(USkeletalMesh* NewMesh, bool bReinitPose);
@@ -90,6 +104,9 @@ private:
 		Category="ModularMesh|Cloth", meta=(AllowPrivateAccess="true"))
 	bool bAllowClothExecutionBudget = false;
 	bool bHasClothExecutionOverride = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bFixtureRemoteVariant = false;
+#endif
 	void ReleaseClothExecutionLease();
 	void RefreshAttachParentPose();
 	void RefreshSharedPoseTick();

@@ -320,7 +320,8 @@ void AProject_JCohortController::PollBossReadiness()
 				&& Spec.Ability->CanActivateAbility(Spec.Handle, ASC->AbilityActorInfo.Get());
 		});
 	const uint32 Blocker = (!ObservedBoss.IsValid() << 0) | (!bOwnsAvatar << 1) | (!bHasASC << 2)
-		| (!bHasWeapon << 3) | (!bHasRouter << 4) | ((!Physical.bValid || !Physical.bGrounded) << 5) | (!bCanAttack << 6);
+		| (!bHasWeapon << 3) | (!bHasRouter << 4) | ((!Physical.bValid || !Physical.bGrounded) << 5) | (!bCanAttack << 6)
+		| (!HasRenderedPreStrikeCoverage() << 7);
 	if (Blocker)
 	{
 		if (Blocker != LastBossBlocker)

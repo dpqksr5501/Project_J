@@ -4,6 +4,7 @@
 #include "Project_JGameMode.h"
 #include "Project_JPlayerCharacter.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "Game/Project_JQuestComponent.h"
 #include "CharacterClass/Project_JProgressionComponent.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
@@ -19,6 +20,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Backend/Project_JLocalProfileSubsystem.h"
 #include "Network/Project_JPlayerStateAudienceFilter.h"
+#include "Network/Project_JRegionBoundarySubsystem.h"
 #include "Gameplay/Project_JDeathReviveSubsystem.h"
 #include "Mount/Project_JMountCharacter.h"
 #include "Mount/Project_JMountMoverComponent.h"
@@ -220,6 +222,17 @@ bool AProject_JPlayerState::CanAcceptSessionCommand() const
 	return !bServerSessionRevoked && IsValid(Authority) && !Authority->IsActorBeingDestroyed()
 		&& Authority->IsTrustedSessionCurrent(this, ServerSessionLease)
 		&& AccountId.Value == ServerSessionLease.AccountId && CharacterId.Value == ServerSessionLease.CharacterId;
+}
+
+bool AProject_JPlayerState::IsCombatSessionCurrent(const AActor* Participant) const
+{
+	if (!bServerSessionRequired) return true;
+	if (!CanAcceptSessionCommand() || !IsValid(Participant) || !IsValid(AbilitySystemComponent)) return false;
+	const auto* Avatar = AbilitySystemComponent->GetAvatarActor();
+	if (!IsValid(Avatar) || (Avatar != Participant && Participant->GetAttachParentActor() != Avatar)) return false;
+	const auto* Mode = ServerSessionAuthority.Get();
+	const auto* Boundary = GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>();
+	return !Boundary || Boundary->CanCommitCombat(Participant, CharacterId.Value, Mode->GetOnlineEpoch(this));
 }
 
 ProjectJ::MMO::FServerSessionLease AProject_JPlayerState::CaptureServerSession() const

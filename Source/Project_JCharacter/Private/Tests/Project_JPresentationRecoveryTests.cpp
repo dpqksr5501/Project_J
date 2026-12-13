@@ -36,6 +36,7 @@
 #include "Animation/Project_JAnimNotifyState_CombatPresentationCue.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/Controller.h"
+#include "AIController.h"
 #include "Combat/Project_JGroundAttack.h"
 #include "Combat/Project_JAttackDefinition.h"
 #include "Components/BoxComponent.h"
@@ -107,6 +108,38 @@ public:
 private:
 	TFunction<bool()> Body;
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPresentationCancelBurstTest, "ProjectJ.Presentation.CancelBurst",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJPresentationCancelBurstTest::RunTest(const FString&)
+{
+	FSoftCueWorld S;
+	auto* Budget = S.World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
+	if (!TestNotNull(TEXT("World presentation budget"), Budget)) return false;
+	auto* Middle = NewObject<UProject_JWeaponPresentationComponent>(S.NPC);
+	auto* Tail = NewObject<UProject_JCombatPresentationComponent>(S.NPC);
+	TestTrue(TEXT("Queue surviving owner"), Budget->Request(S.Cue, 1));
+	for (int32 Index = 0; Index < 2 * Budget->MaxPending + 1; ++Index)
+	{
+		if (!Budget->Request(Middle, Index)) { AddError(TEXT("Cancelled work exhausted live capacity")); return false; }
+		Budget->Cancel(Middle);
+	}
+	TestEqual(TEXT("Churn only leaves the survivor"), Budget->GetStats().Pending, 1);
+	TestEqual(TEXT("Every cancellation unlinks one live owner"), Budget->GetStats().Cancelled, uint64(2 * Budget->MaxPending + 1));
+	TestTrue(TEXT("A new tail remains admissible"), Budget->Request(Middle, 1) && Budget->Request(Tail, 1));
+	Budget->Cancel(Middle);
+	TestTrue(TEXT("Readmission joins behind the existing tail"), Budget->Request(Middle, 2));
+	TestTrue(TEXT("Revision coalesces in place"), Budget->Request(Tail, 2));
+	Budget->Cancel(S.Cue);
+	Budget->Cancel(Middle);
+	TestEqual(TEXT("Head and tail removed"), Budget->GetStats().Pending, 1);
+	const auto Before = Budget->GetStats().QueueVisits;
+	Budget->Tick(0.f);
+	TestEqual(TEXT("Only one live entry visited"), Budget->GetStats().QueueVisits - Before, uint64(1));
+	TestEqual(TEXT("One attempt across all cancellations"), Budget->GetStats().FrameApplications, 1);
+	TestFalse(TEXT("Queue drains without housekeeping ticks"), Budget->IsTickable());
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJDodgeWakeLimitsTest, "ProjectJ.Presentation.DodgeWakeLimits",
@@ -751,10 +784,16 @@ bool FProjectJGameplayWarningTest::RunTest(const FString&)
     S.Cue->BeginAttackPresentation(TestAttackTag);
     TestFalse(TEXT("Nonlocal NPC is not protected by the cosmetic local-owner exception"), S.NPC->IsLocallyControlled());
     auto* Budget = S.World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
-    for (int32 Index = 0; Index < Budget->MaxApplications; ++Index)
+    TestTrue(TEXT("One queued owner"), Budget->Request(S.Cue, 1));
+    TestTrue(TEXT("New revision shares the pending credit"), Budget->Request(S.Cue, 2));
+    for (int32 Index = 0; Index < Budget->MaxApplications - 1; ++Index)
     {
-        TestTrue(TEXT("Normal public cosmetic admission fills this real frame's credits"), Budget->TryAcquireOneShot(S.Cue));
+        TestTrue(TEXT("Spare credits stay available without starving the queue"), Budget->TryAcquireOneShot(S.Cue));
     }
+    TestFalse(TEXT("The last queued credit remains protected"), Budget->TryAcquireOneShot(S.Cue));
+    TestEqual(TEXT("One reservation rejection"), Budget->GetStats().RejectedReserved, uint64(1));
+    Budget->Cancel(S.Cue);
+    TestTrue(TEXT("Cancel releases only the unused credit"), Budget->TryAcquireOneShot(S.Cue));
     TestFalse(TEXT("The next ordinary cosmetic is rejected"), Budget->TryAcquireOneShot(S.Cue));
     const int32 Applications = Budget->GetStats().FrameApplications;
     TStrongObjectPtr<UProject_JAnimNotifyState_CombatPresentationCue> Notify(NewObject<UProject_JAnimNotifyState_CombatPresentationCue>());
@@ -798,11 +837,29 @@ bool FProjectJGameplayWarningTest::RunTest(const FString&)
     Opacity->Set(0.25f, OpacityPriority);
     ON_SCOPE_EXIT { Opacity->Set(PreviousOpacity, OpacityPriority); };
     TestEqual(TEXT("Ordinary remote player Niagara receives the configured multiplier"), PlayerPresentation->GetCueOpacityMultiplier(TestCueTag), 0.25f);
+    auto* Bot = S.World->SpawnActor<AAIController>();
+    auto* BotStateClass = LoadClass<APlayerState>(nullptr, TEXT("/Script/Project_J.Project_JPlayerState"));
+    if (!TestTrue(TEXT("The crowd controller and player state class exist"), Bot && BotStateClass)) return false;
+    auto* BotState = S.World->SpawnActor<APlayerState>(BotStateClass);
+    if (!TestNotNull(TEXT("The crowd player has an authoritative state"), BotState)) return false;
+    Bot->SetPlayerState(BotState);
+    BotState->SetOwner(Bot);
+    Bot->Possess(Player);
+    TestTrue(TEXT("AI possesses this simulated player locally"), Player->GetController() == Bot && Player->IsLocallyControlled());
+    TestTrue(TEXT("An AI-driven player consumes remote cosmetic credits"), PlayerPresentation->ShouldBudgetRemoteSpawn(OrdinaryCue));
+    auto ExactCue = OrdinaryCue;
+    ExactCue.bUseRemoteSpawnBudget = false;
+    TestFalse(TEXT("Authored exact timing remains exempt"), PlayerPresentation->ShouldBudgetRemoteSpawn(ExactCue));
     PlayerPresentation->BeginAttackPresentation(TestAttackTag);
     const uint64 PlayerWarning = PlayerPresentation->BeginCueLease(TestCueTag, true);
     TestTrue(TEXT("The active player warning is published"), PlayerWarning && PlayerPresentation->ActiveWarningCues.HasTagExact(TestCueTag));
     TestEqual(TEXT("Active warnings retain their authored opacity"), PlayerPresentation->GetCueOpacityMultiplier(TestCueTag), 1.f);
+    auto WarningCue = OrdinaryCue;
+    WarningCue.CueTag = TestCueTag;
+    TestFalse(TEXT("A bot warning bypasses remote admission"), PlayerPresentation->ShouldBudgetRemoteSpawn(WarningCue));
     PlayerPresentation->EndCueLease(PlayerWarning);
+    TestTrue(TEXT("Last warning end restores remote admission"), PlayerPresentation->ShouldBudgetRemoteSpawn(WarningCue));
+    Bot->UnPossess();
     S.Cue->RefreshPresentation();
     TestEqual(TEXT("Late profile/style refresh preserves the exact producer-owned core"), S.Cue->WarningMarker.Get(), Marker);
     const uint64 Cosmetic = S.Cue->BeginCueLease(TestCueTag);

@@ -23,6 +23,26 @@ void FProject_JAnimNode_FootClearance::Initialize_AnyThread(const FAnimationInit
 	Legs.Reset();
 }
 
+void FProject_JAnimNode_FootClearance::FPreparedLeg::AppendPoint(const TArray<FProject_JFootSupportInfluence>& Incoming)
+{
+	if (PointCount == Data.Points.Num()) Data.Points.AddDefaulted();
+	auto& Previous = Data.Points[PointCount++].Influences;
+	// In-place calibration edits can change the bone mapping or invalidate
+	// a weight sum without changing the asset pointer or the point count.
+	bool bSame = Previous.Num() == Incoming.Num();
+	for (int32 I = 0; bSame && I < Incoming.Num(); ++I)
+	{
+		const auto& A = Previous[I];
+		const auto& B = Incoming[I];
+		bSame = A.Bone == B.Bone && A.Weight == B.Weight && A.Position == B.Position;
+	}
+	if (!bSame)
+	{
+		bBonesResolved = false;
+		Previous = Incoming;
+	}
+}
+
 void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Instance)
 {
 	check(IsInGameThread());
@@ -31,7 +51,7 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 	// nested arrays afresh would allocate once per support vertex, per avatar.
 	for(auto& Leg:Legs)
 	{
-		Leg.bActive=Leg.bValid=false;Leg.PointCount=0;Leg.SourceSignature=0;
+		Leg.bActive=Leg.bValid=false;Leg.PointCount=0;
 #if WITH_EDITOR
 		Leg.DebugRequiredLift=Leg.DebugAppliedLift=-1.f;
 #endif
@@ -80,12 +100,7 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 			}
 			else {Leg->Data.MaxLift=0;continue;}
 			if(Leg->PointCount+Sole.Points.Num()>UProject_JFootContactData::MaxPointsPerLeg){Leg->Data.MaxLift=0;continue;}
-			Leg->SourceSignature = HashCombineFast(Leg->SourceSignature, GetTypeHash(Data));
-			for(const auto& Point:Sole.Points)
-			{
-				if(Leg->Data.Points.Num()<=Leg->PointCount)Leg->Data.Points.AddDefaulted();
-				Leg->Data.Points[Leg->PointCount++].Influences=Point.Influences;
-			}
+			for (const auto& Point : Sole.Points) Leg->AppendPoint(Point.Influences);
 		}
 	}
 	TOptional<FCollisionQueryParams> Query;
@@ -125,7 +140,6 @@ bool FProject_JAnimNode_FootClearance::IsValidToEvaluate(const USkeleton*,const 
 	{
 		if(!Leg.bValid)continue;
 		const bool bCacheMatch = Leg.bBonesResolved && Leg.CachedBoneSerial == BoneSerial
-			&& Leg.CachedSourceSignature == Leg.SourceSignature
 			&& Leg.CachedThighName == Leg.Data.Thigh && Leg.CachedCalfName == Leg.Data.Calf
 			&& Leg.CachedFootName == Leg.Data.Foot && Leg.CachedPointCount == Leg.PointCount;
 		if(!bCacheMatch)
@@ -155,7 +169,6 @@ bool FProject_JAnimNode_FootClearance::IsValidToEvaluate(const USkeleton*,const 
 				}
 			}
 			Leg.CachedBoneSerial = BoneSerial;
-			Leg.CachedSourceSignature = Leg.SourceSignature;
 			Leg.CachedThighName = Leg.Data.Thigh;
 			Leg.CachedCalfName = Leg.Data.Calf;
 			Leg.CachedFootName = Leg.Data.Foot;

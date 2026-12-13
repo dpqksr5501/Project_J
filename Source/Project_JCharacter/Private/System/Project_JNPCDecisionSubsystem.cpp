@@ -2,6 +2,11 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Components/Project_JTargetScoringComponent.h"
 #include "Components/Project_JNPCActionComponent.h"
+#include "Components/Project_JNPCActivationComponent.h"
+#include "AI/Project_JThreatComponent.h"
+#include "Network/Project_JNetObjectPrioritizer_Combat.h"
+#include "Optimization/Project_JServerLoadGovernorSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Project_JNPCCharacter.h"
 #include "Project_JPlayerCharacter.h"
 #include "Project_JCombatInterface.h"
@@ -28,10 +33,11 @@ namespace
 {
 constexpr int32 DefaultPlayerTargetTeam = 2; // Default encounter combatants use team 1.
 
-	bool IsLivingActor(AActor* Actor)
+	// Callers already pin the actor across the query and its post-callback checks.
+	bool IsLivingActor(const TStrongObjectPtr<AActor>& PinnedActor)
 	{
+		auto* Actor = PinnedActor.Get();
 		if (!IsValid(Actor) || Actor->IsActorBeingDestroyed()) { return false; }
-		const TStrongObjectPtr<AActor> PinnedActor(Actor);
 		const bool bDead = Actor->Implements<UProject_JCombatInterface>() && IProject_JCombatInterface::Execute_IsDead(Actor);
 		return !bDead && IsValid(Actor) && !Actor->IsActorBeingDestroyed();
 	}
@@ -338,7 +344,7 @@ bool UProject_JNPCDecisionSubsystem::CanActOnTarget(const UProject_JTargetScorin
 	const TStrongObjectPtr<AActor> PinnedTarget(Target);
 	const uint64 Revision = Component->BatchRegistrationRevision;
 	const int32 Team = Component->NPCDecisionTeam;
-	return IsLivingActor(PinnedOwner.Get()) && PinnedOwner->HasAuthority() && IsEligibleTarget(Target, Team)
+	return IsLivingActor(PinnedOwner) && PinnedOwner->HasAuthority() && IsEligibleTarget(PinnedTarget, Team)
 		&& IsActiveServer() && IsValid(Component) && !Component->IsBeingDestroyed() && Component->IsRegistered()
 		&& Component->GetOwner() == PinnedOwner.Get() && IsValid(PinnedOwner.Get()) && !PinnedOwner->IsActorBeingDestroyed()
 		&& Component->bNPCBatchRegistered && Component->NPCDecisionSubsystem.Get() == this
@@ -358,10 +364,10 @@ void UProject_JNPCDecisionSubsystem::UnregisterTarget(AActor* Target)
 	}
 }
 
-bool UProject_JNPCDecisionSubsystem::IsEligibleTarget(AActor* Target, int32 Team) const
+bool UProject_JNPCDecisionSubsystem::IsEligibleTarget(const TStrongObjectPtr<AActor>& PinnedTarget, int32 Team) const
 {
-	const TStrongObjectPtr<AActor> PinnedTarget(Target);
-	if (!IsLivingActor(Target) || !IsActiveServer() || Target->GetWorld() != GetWorld()) return false;
+	auto* Target = PinnedTarget.Get();
+	if (!IsLivingActor(PinnedTarget) || !IsActiveServer() || Target->GetWorld() != GetWorld()) return false;
 	// IsDead above can reenter gameplay and change registration. Build/read only
 	// afterward, with no callbacks while holding a derived map reference.
 	if (TargetMembershipRevision != TargetRegistryRevision)
@@ -404,16 +410,43 @@ bool UProject_JNPCDecisionSubsystem::GetAgentDecisionBudget(const UProject_JTarg
 	return true;
 }
 
-bool UProject_JNPCDecisionSubsystem::CaptureObserverPositions(TArray<FVector>& Positions)
+double UProject_JNPCDecisionSubsystem::ResolveDecisionInterval(const AProject_JNPCCharacter& NPC,
+	const UProject_JTargetScoringComponent& Component, EProject_JNPCUpdateBudgetTier Tier, float CadenceScale)
+{
+	const float Recommended = NPC.GetRecommendedAIUpdateIntervalForTier(Tier);
+	const double Base = FMath::IsFinite(Recommended) ? FMath::Clamp(double(Recommended), 0.05, 2.0) : 1.0;
+	if (CadenceScale <= 1.f || (Tier != EProject_JNPCUpdateBudgetTier::Far && Tier != EProject_JNPCUpdateBudgetTier::Hidden)
+		|| Component.bUseUrgentNPCDecisionInterval || Component.GetLastScoredTarget()) return Base;
+	if (const auto* Threat = NPC.GetThreatComponent(); Threat && (Threat->bIsEvading || Threat->GetActiveThreatCount() > 0)) return Base;
+	if (const auto* Provider = Component.DamageThreatProvider.Get(); Provider && Provider->GetDamageThreatStats().Sources > 0) return Base;
+	// Reuse the live boss / multipart / combat-tag classifier even without Iris replication.
+	using FPriority = UProject_JNetObjectPrioritizer_Combat;
+	if (FPriority::ResolveIrisPrioritizerName(&NPC) != FPriority::PrioritizerName_DefaultMover) return Base;
+	const double Scaled = FMath::Min(Base * CadenceScale, 2.0);
+	if (Scaled > Base) ++Stats.LastTickScaledIntervals;
+	return Scaled;
+}
+
+bool UProject_JNPCDecisionSubsystem::CanDrainResult(int32 Processed, double ElapsedMs, double AgeSeconds)
+{
+	return Processed < MaxResultsPerTick && ElapsedMs < GameThreadBudgetMilliseconds
+		&& (Processed < MaxResultsPerTick / 2 || ElapsedMs < GameThreadBudgetMilliseconds * 0.5
+			|| AgeSeconds >= MaxResultAgeSeconds * 0.5);
+}
+
+bool UProject_JNPCDecisionSubsystem::CaptureObserverPositions()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_NPCDecision_Observers);
+	auto& Positions = ObserverPositions;
 	Positions.Reset();
-	TSet<TWeakObjectPtr<AActor>> Seen;
+	SeenObservers.Reset();
 	bool bComplete = true;
 	const auto Capture = [&](AActor* Actor)
 	{
-		if (!IsValid(Actor) || Actor->IsActorBeingDestroyed() || Seen.Contains(Actor)) { return; }
-		Seen.Add(Actor);
+		if (!IsValid(Actor) || Actor->IsActorBeingDestroyed()) { return; }
+		bool bAlreadySeen = false;
+		SeenObservers.Add(Actor, &bAlreadySeen);
+		if (bAlreadySeen) return;
 		if (Positions.Num() >= MaxObservers || Actor->GetWorld() != GetWorld() || !Actor->HasAuthority()) { bComplete = false; return; }
 		const FVector Position = Actor->GetActorLocation();
 		if (Position.ContainsNaN()) { bComplete = false; return; }
@@ -428,7 +461,7 @@ bool UProject_JNPCDecisionSubsystem::CaptureObserverPositions(TArray<FVector>& P
 		if (const APlayerController* Controller = It->Get()) { Capture(Controller->GetPawnOrSpectator()); }
 	}
 	Stats.LastTickObservers = Positions.Num();
-	Stats.bObserverCoverageIncomplete = !bComplete || Positions.IsEmpty();
+	Stats.bObserverCoverageIncomplete = !bComplete || Positions.Num() == 0;
 	return !Stats.bObserverCoverageIncomplete;
 }
 
@@ -481,24 +514,26 @@ bool UProject_JNPCDecisionSubsystem::IsTickable() const { return IsActiveServer(
 TStatId UProject_JNPCDecisionSubsystem::GetStatId() const { RETURN_QUICK_DECLARE_CYCLE_STAT(ProjectJ_NPCDecision, STATGROUP_Tickables); }
 
 void UProject_JNPCDecisionSubsystem::QueueResults(const FProjectJTargetScoringBatchCompletion& Batch,
-	const TArray<TSharedPtr<FProjectJNPCDecisionAgent>>& BatchAgents, const TArray<uint64>& Revisions, double CapturedAt)
+	TConstArrayView<FDecisionBinding> Bindings, double CapturedAt)
 {
 	check(IsInGameThread());
 	if (!IsActiveServer()) { return; }
 	ActiveBatches.RemoveAll([&](const auto Token) { return Token.Value == Batch.Token.Value; });
 	// Capacity was reserved before dispatch, including both in-flight and ready decisions.
-	check(Ready.Num() + BatchAgents.Num() <= MaxOutstandingDecisions);
+	check(Ready.Num() + Bindings.Num() <= MaxOutstandingDecisions);
 	++Stats.CompletedBatches;
 	Stats.CompletedComputeMicroseconds += Batch.Result.ComputeMicroseconds;
 	Stats.CompletedCoreDeliveryMilliseconds += Batch.DeliveryMilliseconds;
-	for (int32 Index = 0; Index < BatchAgents.Num(); ++Index)
+	const double ReadyAt = FPlatformTime::Seconds();
+	for (int32 Index = 0; Index < Bindings.Num(); ++Index)
 	{
 		auto& Entry = Ready.EmplaceLast();
-		Entry.Agent = BatchAgents[Index];
+		Entry.Agent = Bindings[Index].Agent;
 		Entry.CapturedAt = CapturedAt;
+		Entry.ReadyAt = ReadyAt;
 		Entry.Completion.Token = Batch.Token;
 		Entry.Completion.WorldEpoch = Batch.WorldEpoch;
-		Entry.Completion.ContextRevision = Revisions[Index];
+		Entry.Completion.ContextRevision = Bindings[Index].ContextRevision;
 		Entry.Completion.DeliveryMilliseconds = Batch.DeliveryMilliseconds;
 		if (Batch.Result.Results.IsValidIndex(Index)) { Entry.Completion.Result = Batch.Result.Results[Index]; }
 	}
@@ -528,12 +563,17 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 	Stats.LastTickTargetPositionReads = Stats.LastTickSnapshotBuilds = Stats.LastTickSpatialCells = Stats.LastTickLinearFallbacks = 0;
 	Stats.LastTickObservers = Stats.LastTickImportanceUpdates = Stats.LastTickPromotions = 0;
 	Stats.LastTickObserverCandidateVisits = 0;
+	Stats.LastTickScaledIntervals = 0;
 	Stats.bObserverCoverageIncomplete = false;
 	const auto WithinBudget = [&]() { return (FPlatformTime::Seconds() - Started) * 1000.0 < GameThreadBudgetMilliseconds; };
-	while (!Ready.IsEmpty() && Stats.LastTickResults < MaxResultsPerTick && WithinBudget())
+	while (!Ready.IsEmpty())
 	{
+		const double Now = FPlatformTime::Seconds();
+		const double ElapsedMs = (Now - Started) * 1000.0;
+		if (!CanDrainResult(Stats.LastTickResults, ElapsedMs, Now - Ready.First().CapturedAt)) break;
 		auto Entry = MoveTemp(Ready.First());
 		Ready.PopFirst();
+		Stats.MaxReadyWaitMilliseconds = FMath::Max(Stats.MaxReadyWaitMilliseconds, (Now - Entry.ReadyAt) * 1000.0);
 		--OutstandingDecisions;
 		++Stats.LastTickResults;
 		Entry.Agent->bPending = false;
@@ -549,12 +589,12 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 		const TStrongObjectPtr<AActor> PinnedTarget(Target);
 		// Query expiry is advisory loss, not authority/context revocation. Extensible
 		// life/eligibility queries run once, before the final exact-context fence.
-		const bool bOwnerLiving = IsLivingActor(Owner);
+		const bool bOwnerLiving = IsLivingActor(PinnedOwner);
 		const bool bExpiredBefore = FPlatformTime::Seconds() - Entry.CapturedAt > MaxResultAgeSeconds;
 		const auto Status = Entry.Completion.Result.Status;
 		const bool bAdvisoryStatus = Status == ProjectJ::TargetScoring::EStatus::Completed || Status == ProjectJ::TargetScoring::EStatus::Expired;
 		const bool bTargetEligible = bOwnerLiving && IsValid(Owner) && !Owner->IsActorBeingDestroyed() && Owner->HasAuthority()
-			&& bAdvisoryStatus && (BestId == INDEX_NONE || IsEligibleTarget(Target, Entry.Agent->Team));
+			&& bAdvisoryStatus && (BestId == INDEX_NONE || IsEligibleTarget(PinnedTarget, Entry.Agent->Team));
 		const bool bAuthorityCurrent = bOwnerLiving && bTargetEligible && IsActiveServer() && IsValid(Component) && !Component->IsBeingDestroyed()
 			&& Component->IsRegistered() && Entry.Agent->bRegistered && IsValid(Owner) && !Owner->IsActorBeingDestroyed() && Owner->HasAuthority()
 			&& Owner->GetWorld() == GetWorld() && Component->GetOwner() == Owner && Component->bNPCBatchRegistered
@@ -578,6 +618,7 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 		if (!IsActiveServer()) { return; }
 	}
 
+	Stats.LastTickReadyRemaining = Ready.Num();
     // Retire data-only work even while producer slots are full. A target
     // registry epoch/order change can never resume an old indexed traversal.
     if (TargetCapture.IsSet())
@@ -597,8 +638,11 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
     // keeps its earlier timestamp; no yield can make an old input fresh.
     const double PassCapturedAt = FPlatformTime::Seconds();
     double CapturedAt = PassCapturedAt;
-	TArray<FVector> ObserverPositions;
-	const bool bCompleteObservers = CaptureObserverPositions(ObserverPositions);
+	const bool bCompleteObservers = CaptureObserverPositions();
+	auto* GI = GetWorld()->GetGameInstance();
+	const auto* Governor = GI && GetWorld()->GetNetMode() != NM_Standalone
+		? GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>() : nullptr;
+	const float CadenceScale = Governor ? Governor->GetNpcDecisionCadenceScale() : 1.f;
     // Completed capture storage is detached here before any component/provider
     // callbacks. Only one eventual dispatch pass consumes that completed value.
 	ProjectJ::TargetScoring::FTargetSpatialSnapshot Spatial;
@@ -636,7 +680,7 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
             const FTarget Entry = Targets[Index];
             AActor* Target = Entry.Actor.Get();
             const TStrongObjectPtr<AActor> PinnedTarget(Target);
-            const bool bLiving = IsLivingActor(Target);
+            const bool bLiving = IsLivingActor(PinnedTarget);
             if (!IsActiveServer() || !TargetCapture.IsSet() || TargetCapture->Serial != Serial) return false;
             if (Registry != TargetRegistryRevision || TargetCount != Targets.Num() || TargetCapture->NextIndex != Index)
             { DiscardTargetCapture(false); return false; }
@@ -669,14 +713,14 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
         return true;
     };
 	TArray<ProjectJ::TargetScoring::FSnapshot> Snapshots;
-	TArray<TSharedPtr<FProjectJNPCDecisionAgent>> BatchAgents;
-	TArray<uint64> Revisions;
-	TArray<uint64> RegistrationRevisions;
-	// Tick-local scratch: Query resets it; PrepareSpatialSnapshot consumes its view synchronously.
-	TArray<int32> CandidateIndices;
+	// Keep the GT-only session and both revision fences in a single ordered
+	// binding. Only immutable target values cross the worker boundary.
+	TArray<FDecisionBinding> Bindings;
+	// Reuse the bounded query buffer across ticks. Only the synchronous capture
+	// borrows it, and TickGuard prevents a nested tick from mutating the view.
 	const int32 VisitLimit = FMath::Min(Agents.Num(), MaxAgentVisitsPerTick);
 	for (int32 Visit = 0; Visit < VisitLimit && !Agents.IsEmpty() && WithinBudget()
-		&& BatchAgents.Num() < MaxQueriesPerDispatch && OutstandingDecisions + BatchAgents.Num() < MaxOutstandingDecisions; ++Visit)
+		&& Bindings.Num() < MaxQueriesPerDispatch && OutstandingDecisions + Bindings.Num() < MaxOutstandingDecisions; ++Visit)
 	{
 		const int32 Index = AgentIndices.FindChecked(AgentCursor);
 		const auto Agent = Agents[Index];
@@ -695,21 +739,19 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 		Agent->DecisionTier = EProject_JNPCUpdateBudgetTier::Near;
 		if (bCompleteObservers && !Origin.ContainsNaN() && !Component->bUseUrgentNPCDecisionInterval)
 		{
-			double NearestSquared = TNumericLimits<double>::Max();
-			for (const FVector& Position : ObserverPositions) { NearestSquared = FMath::Min(NearestSquared, FVector::DistSquared(Origin, Position)); }
+			const double NearestSquared = ObserverPositions.NearestSquared(Origin);
 			Stats.LastTickObserverCandidateVisits += ObserverPositions.Num();
 			Agent->DecisionTier = NPC->GetDecisionTierForDistance(FMath::Sqrt(NearestSquared), PreviousTier);
 		}
 		++Stats.LastTickImportanceUpdates;
 		if (static_cast<uint8>(Agent->DecisionTier) < static_cast<uint8>(PreviousTier)) { ++Stats.LastTickPromotions; }
-		const float Recommended = NPC->GetRecommendedAIUpdateIntervalForTier(Agent->DecisionTier);
-		Agent->Interval = FMath::IsFinite(Recommended) ? FMath::Clamp(double(Recommended), 0.05, 2.0) : 1.0;
+		Agent->Interval = ResolveDecisionInterval(*NPC, *Component, Agent->DecisionTier, CadenceScale);
 		// Recalculate from the last issue time, so promotion does not wait out an old far/hidden interval.
 		Agent->NextDue = Agent->LastScheduled < 0.0 ? 0.0 : Agent->LastScheduled + Agent->Interval;
 		if (Agent->bPending || Now < Agent->NextDue) { continue; }
 		if (Agent->LastScheduled >= 0) { Stats.MaxDecisionLatenessMilliseconds = FMath::Max(Stats.MaxDecisionLatenessMilliseconds, (Now - Agent->NextDue) * 1000); }
 		const TStrongObjectPtr<UProject_JTargetScoringComponent> PinnedComponent(Component);
-		const TStrongObjectPtr<AProject_JNPCCharacter> PinnedNPC(NPC);
+		const TStrongObjectPtr<AActor> PinnedNPC(NPC);
 		const uint64 RegistrationRevision = Component->BatchRegistrationRevision;
 		const uint64 QueryRevision = Component->ContextRevision;
 		const auto IsCurrent = [&]
@@ -719,7 +761,7 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 				&& Component->NPCDecisionSubsystem.Get() == this && Component->BatchRegistrationRevision == RegistrationRevision
 				&& Component->ContextRevision == QueryRevision;
 		};
-		if (!IsLivingActor(NPC)) { if (IsCurrent()) { Component->InvalidateQueryContext(); } continue; }
+		if (!IsLivingActor(PinnedNPC)) { if (IsCurrent()) { Component->InvalidateQueryContext(); } continue; }
 		if (!IsCurrent()) { continue; }
 		if (!bCapturedTargets)
 		{
@@ -747,42 +789,41 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 		if (!Component->PrepareSpatialSnapshot(Spatial, CandidateIndices, CapturedActors, Snapshot)) { continue; }
 		Stats.LastTickSnapshotValues += Snapshot.Candidates.Num();
 		Snapshots.Add(MoveTemp(Snapshot));
-		BatchAgents.Add(Agent);
-		Revisions.Add(Component->ContextRevision);
-		RegistrationRevisions.Add(Component->BatchRegistrationRevision);
+		Bindings.Add({Agent, Component->ContextRevision, Component->BatchRegistrationRevision});
 	}
 	// A later agent/target life callback may retire an earlier prepared query.
 	// Never install that old batch token on a newer registration/context.
-	for (int32 Index = BatchAgents.Num() - 1; Index >= 0; --Index)
+	for (int32 Index = Bindings.Num() - 1; Index >= 0; --Index)
 	{
-		const auto& Agent = BatchAgents[Index];
+		const auto& Agent = Bindings[Index].Agent;
 		const auto* Component = Agent->Component.Get();
 		const auto* Owner = Component ? Component->GetOwner() : nullptr;
 		if (!Agent->bRegistered || !IsValid(Component) || Component->IsBeingDestroyed() || !Component->IsRegistered()
 			|| !Component->bNPCBatchRegistered || Component->NPCDecisionSubsystem.Get() != this
-			|| Component->ContextRevision != Revisions[Index] || Component->BatchRegistrationRevision != RegistrationRevisions[Index]
+			|| Component->ContextRevision != Bindings[Index].ContextRevision || Component->BatchRegistrationRevision != Bindings[Index].RegistrationRevision
 			|| !IsValid(Owner) || Owner->IsActorBeingDestroyed() || !Owner->HasAuthority())
 		{
-			Snapshots.RemoveAt(Index); BatchAgents.RemoveAt(Index); Revisions.RemoveAt(Index); RegistrationRevisions.RemoveAt(Index);
+			Snapshots.RemoveAt(Index, 1, EAllowShrinking::No);
+			Bindings.RemoveAt(Index, 1, EAllowShrinking::No);
 		}
 	}
 	if (!Snapshots.IsEmpty() && IsActiveServer() && Scoring.IsValid() && CapturedRegistryRevision == TargetRegistryRevision)
 	{
 		if (FPlatformTime::Seconds() - CapturedAt > MaxResultAgeSeconds)
 		{
-			Stats.DiscardedDecisions += BatchAgents.Num();
+			Stats.DiscardedDecisions += Bindings.Num();
 			// No Core token or reservation exists yet. Expiry retires only this advisory query; hard owner loss still invalidates.
-			for (int32 Index = 0; Index < BatchAgents.Num(); ++Index)
+			for (int32 Index = 0; Index < Bindings.Num(); ++Index)
 			{
-				const auto Agent = BatchAgents[Index];
+				const auto Agent = Bindings[Index].Agent;
 				const TStrongObjectPtr<UProject_JTargetScoringComponent> Component(Agent->Component.Get());
 				const TStrongObjectPtr<AActor> Owner(Component ? Component->GetOwner() : nullptr);
-				const bool bOwnerLiving = IsLivingActor(Owner.Get());
+				const bool bOwnerLiving = IsLivingActor(Owner);
 				const int32* Slot = AgentIndices.Find(Agent->Component);
 				if (IsActiveServer() && Agent->bRegistered && Slot && Agents[*Slot] == Agent
 					&& IsValid(Component.Get()) && !Component->IsBeingDestroyed() && Component->IsRegistered()
 					&& Component->bNPCBatchRegistered && Component->NPCDecisionSubsystem.Get() == this
-					&& Component->ContextRevision == Revisions[Index] && Component->BatchRegistrationRevision == RegistrationRevisions[Index]
+					&& Component->ContextRevision == Bindings[Index].ContextRevision && Component->BatchRegistrationRevision == Bindings[Index].RegistrationRevision
 					&& IsValid(Owner.Get()) && !Owner->IsActorBeingDestroyed() && Component->GetOwner() == Owner.Get())
 				{
 					if (bOwnerLiving && Owner->HasAuthority() && Owner->GetWorld() == GetWorld()) Component->ResetPendingQuery();
@@ -793,20 +834,24 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 			return;
 		}
 		const TWeakObjectPtr<ThisClass> WeakThis(this);
+		// Admission is synchronous. Share one immutable allocation with the GT
+		// completion instead of copying every agent ref and revision into the delegate.
+		const auto Pending = MakeShared<TArray<FDecisionBinding>>(MoveTemp(Bindings));
 		const auto Token = Scoring->SubmitBatch(this, MoveTemp(Snapshots), EProject_JTargetScoringExecution::TaskParallelFor, 0,
-			[WeakThis, BatchAgents, Revisions, CapturedAt](const FProjectJTargetScoringBatchCompletion& Completion)
+			[WeakThis, Pending, CapturedAt](const FProjectJTargetScoringBatchCompletion& Completion)
 			{
-				if (auto* Self = WeakThis.Get()) { Self->QueueResults(Completion, BatchAgents, Revisions, CapturedAt); }
+				if (auto* Self = WeakThis.Get()) { Self->QueueResults(Completion, *Pending, CapturedAt); }
 			});
 		if (Token.IsValid())
 		{
 			ActiveBatches.Add(Token);
-			OutstandingDecisions += BatchAgents.Num();
+			OutstandingDecisions += Pending->Num();
 			++Stats.SubmittedBatches;
-			Stats.SubmittedDecisions += BatchAgents.Num();
+			Stats.SubmittedDecisions += Pending->Num();
 			const double SubmittedAt = FPlatformTime::Seconds();
-			for (const auto& Agent : BatchAgents)
+			for (const auto& Binding : *Pending)
 			{
+				const auto& Agent = Binding.Agent;
 				Agent->LastScheduled = SubmittedAt;
 				Agent->bPending = true;
 				if (auto* Component = Agent->Component.Get()) { Component->PendingToken = Token; Component->bSharedBatchRequest = true; }
@@ -815,7 +860,7 @@ void UProject_JNPCDecisionSubsystem::Tick(float DeltaTime)
 		else
 		{
 			++Stats.RejectedBatches;
-			for (const auto& Agent : BatchAgents) { if (auto* Component = Agent->Component.Get()) { Component->InvalidateQueryContext(); } }
+			for (const auto& Binding : *Pending) { if (auto* Component = Binding.Agent->Component.Get()) { Component->InvalidateQueryContext(); } }
 		}
 	}
 	Stats.LastTickGameThreadMilliseconds = (FPlatformTime::Seconds() - Started) * 1000.0;

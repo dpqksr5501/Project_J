@@ -4,6 +4,7 @@
 #include "Engine/Texture2D.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Network/Project_JMMOClientBridgeComponent.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "Rendering/DrawElements.h"
@@ -194,6 +195,16 @@ int32 UProject_JMinimapWidget::NativePaint(const FPaintArgs &Args, const FGeomet
 			DrawMarker(Marker);
 	for (const auto &Marker : QuestMarkers)
 		DrawMarker(Marker);
+	if (const auto* PC = GetOwningPlayer())
+		if (const auto* Bridge = PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>())
+			for (const auto& Remote : Bridge->VisibleBoundaryMarkers())
+			{
+				FProject_JMapMarker Marker;
+				Marker.Position = Remote.Position;
+				Marker.Color = (Remote.Flags & 2) ? FLinearColor(1.f, .25f, .12f)
+					: (Remote.Flags & 1) ? FLinearColor(.94f, .7f, .22f) : FLinearColor(.25f, .82f, 1.f);
+				DrawMarker(Marker);
+			}
 	++Layer;
 	FVector2D P;
 	if (bHasPlayer && FMath::IsFinite(PlayerYaw) && PositionOnMap(PlayerPosition, P))

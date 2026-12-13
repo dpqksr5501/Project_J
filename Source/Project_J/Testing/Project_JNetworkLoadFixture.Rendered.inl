@@ -5,6 +5,9 @@
 #include "Misc/App.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PawnMovementComponent.h"
+#if !UE_BUILD_SHIPPING
+#include "Testing/Project_JPublicMotionProbe.h"
+#endif
 
 // Optional real-role render cohort in the existing AOI/socket owner. The static
 // AOI probes remain counters. Only the authored Avatars below execute movement.
@@ -13,7 +16,18 @@ namespace
 constexpr int32 RenderedPopulation=200;
 constexpr int32 RenderedAIPlayerIdBase=10000;
 const TCHAR* RenderedAvatarClass=TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
-FVector RenderedGrid(int32 Index) { return FVector((Index%20)*180,(Index/20)*200,100); }
+bool RenderedGroundCombat()
+{
+    static const bool bGround = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedNetworkGroundCombat"));
+    return bGround;
+}
+FVector RenderedGrid(int32 Index)
+{
+    // The independent input clocks of the two owners can drift relative to the AI.
+    // Keep their sweep lanes clear so the jump cannot end on another capsule.
+    if (Index < 2 && RenderedGroundCombat()) return FVector(900 + Index * 1450, -220, 100);
+    return FVector((Index%20)*180,(Index/20)*200,100);
+}
 int32 RenderedIndex(const AProject_JPlayerState* State)
 {
     if (!IsValid(State)) return INDEX_NONE;
@@ -260,15 +274,20 @@ void ProbeRenderedIrisSelection(UWorld* World,const FString& ServerOutput,
 
 void DriveRenderedInput(AProject_JPlayerCharacter* Player,int32 Phase,double Age,bool bJumpIssued,bool bAttackIssued)
 {
-    const float Direction=(Phase==3 || Phase==4) ? (FMath::Fmod(Age,2.)<1.?1.f:-1.f):0.f;
+    // Complete three full round trips, then release input to settle on the floor.
+    const bool bSettling = Phase == 4 && Age >= 6.0 && RenderedGroundCombat();
+    const float Direction=(Phase==3 || (Phase==4 && !bSettling)) ? (FMath::Fmod(Age,2.)<1.?1.f:-1.f):0.f;
     const FVector Local=FRotator(0,Player->GetControlRotation().Yaw,0).UnrotateVector(FVector(Direction,0,0));
     Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(Local.Y,Local.X));
     if (Phase==4 && !bJumpIssued) Player->Jump();
     else if (Phase!=4 || Player->GetMover()->IsAirborne()) Player->StopJumping();
     if (Phase==5 && !bAttackIssued)
     {
-        Player->HandleSkillInputTagPressed(FProject_JGameplayTags::Get().InputTag_Skill_R);
-        Player->HandleSkillInputTagReleased(FProject_JGameplayTags::Get().InputTag_Skill_R);
+        const auto& Tags = FProject_JGameplayTags::Get();
+        const FGameplayTag Input = RenderedGroundCombat()
+            ? Tags.InputTag_Weapon_LMB : Tags.InputTag_Skill_R;
+        Player->HandleSkillInputTagPressed(Input);
+        Player->HandleSkillInputTagReleased(Input);
     }
 }
 }
@@ -478,6 +497,92 @@ void AProject_JNetworkLoadGameMode::BeginRenderedCrowd()
     }
 }
 
+#if !UE_BUILD_SHIPPING
+// Local-only comparison. The roster, generation and origin are fixed for this
+// fixture. Never register a second replication path or touch a client Pawn.
+struct FProjectJPublicMotionProbe
+{
+    struct FSample
+    {
+        TWeakObjectPtr<AProject_JPlayerCharacter> Identity;
+        FVector Source = FVector::ZeroVector;
+        FProjectJPublicMotionRow Current, Held;
+        double RefreshedAt = 0.;
+    };
+    FSample Samples[RenderedPopulation];
+    TArray<TWeakObjectPtr<const UAnimMontage>> Actions;
+    FString Rows = TEXT("phase,tick,clock_s,encode_us,rows,body_bytes,ready,quantization_cm,held_cm,gap_ms,airborne_mismatch,action_mismatch,attacking,active_montages\n");
+    int32 TickIndex = 0;
+
+    bool Observe(int32 Phase, TConstArrayView<TObjectPtr<AProject_JPlayerCharacter>> Players)
+    {
+        if (Players.Num() != RenderedPopulation || TickIndex >= 8192) return false;
+        const double Now = FPlatformTime::Seconds();
+        // Encode once for the whole field, including the two human-owned slots.
+        for (int32 I = 0; I < RenderedPopulation; ++I)
+        {
+            auto* Player = Players[I].Get();
+            FSample& Sample = Samples[I];
+            if (!IsValid(Player) || !Player->HasAuthority() || !Player->GetMover() || !Player->GetMesh()) return false;
+            if (!TickIndex) Sample.Identity = Player;
+            if (Sample.Identity.Get() != Player) return false;
+            const auto* Anim = Player->GetMesh()->GetAnimInstance();
+            const auto* ASC = Player->GetAbilitySystemComponent();
+            if (!Anim || !ASC) return false;
+            const auto* Montage = Anim->GetCurrentActiveMontage();
+            uint16 Action = 0;
+            uint8 Progress = 0;
+            if (Montage)
+            {
+                const float Length = Montage->GetPlayLength();
+                const float Position = Anim->Montage_GetPosition(Montage);
+                if (!FMath::IsFinite(Length) || Length <= 0.f || !FMath::IsFinite(Position)) return false;
+                // Capture-local dictionary only. Production needs negotiated action IDs.
+                const int32 Code = Actions.AddUnique(TWeakObjectPtr<const UAnimMontage>(Montage)) + 1;
+                if (Code > MAX_uint16) return false;
+                Action = uint16(Code);
+                Progress = uint8(FMath::RoundToInt(FMath::Clamp(Position / Length, 0.f, 1.f) * 255.f));
+            }
+            Sample.Source = Player->GetActorLocation();
+            if (!Sample.Current.Encode(uint16(I + 1), 1, Sample.Source, Player->GetActorRotation().Yaw,
+                Player->GetMover()->IsAirborne(), Action, Progress, ASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Attacking)))
+                return false;
+        }
+        const double EncodeUs = (FPlatformTime::Seconds() - Now) * 1.e6;
+        int32 Sent = 0, Ready = 0, AirMismatch = 0, ActionMismatch = 0, Attacking = 0, Playing = 0;
+        double Quantization = 0., HeldError = 0., Gap = 0.;
+        // Viewer in slot one. Stable tiers isolate cadence from AOI or priority
+        // changes. Compare holding the last row with instant loss-free delivery.
+        for (int32 I = 1; I < RenderedPopulation; ++I)
+        {
+            FSample& S = Samples[I];
+            const int32 Period = I <= 24 ? 2 : 5;
+            Quantization = FMath::Max(Quantization, FVector::Dist(S.Source, S.Current.PositionCm()));
+            if (S.RefreshedAt > 0.) Gap = FMath::Max(Gap, (Now - S.RefreshedAt) * 1000.);
+            if (TickIndex % Period == (I - 1) % Period)
+            {
+                S.Held = S.Current;
+                S.RefreshedAt = Now;
+                ++Sent;
+            }
+            if (!S.RefreshedAt) continue;
+            if (!S.Held.Matches(uint16(I + 1), 1)) return false;
+            ++Ready;
+            HeldError = FMath::Max(HeldError, FVector::Dist(S.Source, S.Held.PositionCm()));
+            AirMismatch += S.Held.MotionFlags() != S.Current.MotionFlags();
+            ActionMismatch += S.Held.ActionId() != S.Current.ActionId() || S.Held.PublicStatus() != S.Current.PublicStatus();
+            Attacking += S.Current.PublicStatus() != 0;
+            Playing += S.Current.ActionId() != 0;
+        }
+        if (Sent != 47 || Quantization > .867 || (TickIndex >= 4 && Ready != 199)) return false;
+        Rows += FString::Printf(TEXT("%d,%d,%.9f,%.3f,%d,%d,%d,%.6f,%.6f,%.6f,%d,%d,%d,%d\n"),
+            Phase, TickIndex++, Now, EncodeUs, Sent, int32(sizeof(FProjectJPublicMotionRow)) * Sent, Ready,
+            Quantization, HeldError, Gap, AirMismatch, ActionMismatch, Attacking, Playing);
+        return true;
+    }
+};
+#endif
+
 bool AProject_JNetworkLoadGameMode::AreRenderedOwnersCurrent() const
 {
     if (Clients.Num()!=2 || RenderedPlayers.Num()<2 || !RenderedPreparationOwner.IsValid() ||
@@ -641,9 +746,22 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
             !FFileHelper::SaveStringToFile(Preparation,*(OutputRoot()/TEXT("rendered-preparation.json"))))
         { Finish(false,TEXT("Rendered server roster evidence write failed")); return; }
         Rows+=FString::Printf(TEXT("39,%.3f,%d,%u\n"),FPlatformTime::Seconds()-StageStarted,Driver->ClientConnections.Num(),Driver->OutTotalBytes-StageOutBytes);
+#if !UE_BUILD_SHIPPING
+        if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJPublicMotionProbe")))
+            PublicMotionProbe = MakeShared<FProjectJPublicMotionProbe>();
+#endif
         StartRenderedStage(40); return;
     }
     const int32 Phase=Stage-39;
+#if !UE_BUILD_SHIPPING
+    if (PublicMotionProbe && !PublicMotionProbe->Observe(Phase, RenderedPlayers))
+    { Finish(false, TEXT("Public motion probe lost its fixed roster or encoding contract")); return; }
+#endif
+    // Same-machine PlatformTime only. No marks on the wire or per-pawn IO.
+    if (Stage == 44)
+    {
+        CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJAttackTick=%.9f"), FPlatformTime::Seconds());
+    }
     const uint64 Revision=RenderedRevision;
     auto* MotionCollector=GetGameInstance()->GetSubsystem<UProject_JRenderedCrowdFixture>();
     const double MotionPhaseAge=GetWorld()->GetTimeSeconds()-RenderedPhaseAt;
@@ -673,6 +791,11 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
         if (Stage<45) StartRenderedStage(Stage+1);
         else
         {
+#if !UE_BUILD_SHIPPING
+            if (PublicMotionProbe && !FFileHelper::SaveStringToFile(PublicMotionProbe->Rows, *(OutputRoot()/TEXT("public-motion.csv")),
+                FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            { Finish(false, TEXT("Failed to save public motion observations")); return; }
+#endif
             CleanupRenderedCrowd(); Stage=6; StageStarted=FPlatformTime::Seconds(); Clients[1]->ClientFinish(true);
         }
     }
@@ -697,6 +820,9 @@ void AProject_JNetworkLoadGameMode::CleanupRenderedCrowd()
     if (bRenderedRetiring) return;
     const TStrongObjectPtr<AProject_JNetworkLoadGameMode> KeepSelf(this);
     bRenderedRetiring=true; ++RenderedRevision;
+#if !UE_BUILD_SHIPPING
+    PublicMotionProbe.Reset();
+#endif
     const uint64 Token=RenderedPreparationToken; RenderedPreparationToken=0;
     const TStrongObjectPtr<UActorComponent> LeaseOwner(RenderedPreparationOwner.Get()); RenderedPreparationOwner.Reset();
     if (auto* Registry=GetWorld()->GetSubsystem<UProject_JWorldEventRegistry>())

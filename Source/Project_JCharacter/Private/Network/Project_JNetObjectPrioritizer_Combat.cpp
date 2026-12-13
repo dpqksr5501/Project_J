@@ -97,6 +97,22 @@ FName UProject_JNetObjectPrioritizer_Combat::ResolveIrisPrioritizerName(const AA
 	return PrioritizerName_DefaultMover;
 }
 
+float UProject_JNetObjectPrioritizer_Combat::ResolveCrowdWeight(const AActor* TargetActor)
+{
+	const auto* Character = Cast<AProject_JBaseCharacter>(TargetActor);
+	// Only reuse a live event-driven binding. A registration gap, controller
+	// change or disabled tier switch must not turn off combat-aware interest.
+	const bool bBound = Character && IsIrisCombatPrioritizerEnabled() &&
+		!Character->AppliedIrisPrioritizerName.IsNone() && Character->IrisPrioritizerTagHandles.Num() == 5 &&
+		Character->BoundIrisPrioritizerASC.IsValid() &&
+		Character->BoundIrisPrioritizerASC.Get() == Character->GetAbilitySystemComponent();
+	const FName Tier = bBound ? Character->AppliedIrisPrioritizerName : ResolveIrisPrioritizerName(TargetActor);
+	if (Tier == PrioritizerName_CombatDead) return 0.25f;
+	if (Tier == PrioritizerName_CombatActive) return 4.0f;
+	if (Tier == PrioritizerName_CombatMode) return 2.0f;
+	return 1.0f;
+}
+
 void UProject_JNetObjectPrioritizer_Combat::RefreshIrisPrioritizersAfterConsoleChange()
 {
 #if UE_WITH_IRIS

@@ -1,0 +1,102 @@
+--- a/Engine/Source/Runtime/Engine/Classes/Engine/NetDriver.h
++++ b/Engine/Source/Runtime/Engine/Classes/Engine/NetDriver.h
+@@ -857,4 +857,8 @@
+ 	UPROPERTY(Config)
+ 	FNetDriverReplicationSystemConfig ReplicationSystemConfigServer;
++
++	/** Dedicated Iris servers only. Count includes reserved connection ID zero. */
++	UPROPERTY(Config)
++	uint32 IrisServerConnectionSlots = 128;
+ 
+ 	/** Can be used to configure Client settings for the ReplicationSystem */
+@@ -2138,4 +2142,5 @@
+ 	ENGINE_API void ResetAsyncLoadDelinquencyAnalytics();
+ 
++	ENGINE_API bool CanAllocateIncomingConnectionId() const;
+ 	inline uint32 AllocateConnectionId() { return ConnectionIdHandler.Allocate(); }
+ 	inline void FreeConnectionId(uint32 Id) { return ConnectionIdHandler.Free(Id); };
+--- a/Engine/Source/Runtime/Engine/Public/Net/NetConnectionIdHandler.h
++++ b/Engine/Source/Runtime/Engine/Public/Net/NetConnectionIdHandler.h
+@@ -15,4 +15,11 @@
+ 	ENGINE_API void Init(uint32 IdCount);
+ 
++	// Match Allocate's search, including IDs that have left the driver but are still closing.
++	bool HasFreeIdBelow(uint32 ExclusiveEnd) const
++	{
++		const int32 End = ExclusiveEnd < static_cast<uint32>(UsedIds.Num()) ? static_cast<int32>(ExclusiveEnd) : UsedIds.Num();
++		return End > 0 && IdHint < static_cast<uint32>(End) && UsedIds.FindFrom(false, static_cast<int32>(IdHint), End) != INDEX_NONE;
++	}
++
+ 	ENGINE_API uint32 Allocate();
+ 	ENGINE_API void Free(uint32 Id);
+--- a/Engine/Source/Runtime/Engine/Private/NetDriver.cpp
++++ b/Engine/Source/Runtime/Engine/Private/NetDriver.cpp
+@@ -7540,4 +7540,9 @@
+ }
+ 
++bool UNetDriver::CanAllocateIncomingConnectionId() const
++{
++	return !ReplicationSystem || ConnectionIdHandler.HasFreeIdBelow(ReplicationSystem->GetMaxConnectionCount());
++}
++
+ void UNetDriver::CreateReplicationSystem(bool bInitAsClient)
+ {
+@@ -7577,4 +7582,16 @@
+ 		Params.ForwardNetRPCCallDelegate.BindUObject(this, &UNetDriver::ForwardRemoteFunction);
+ 		UE::Net::Private::ApplyReplicationSystemConfig(RepSystemConfig, Params);
++		if (!bInitAsClient && IsRunningDedicatedServer() && IrisServerConnectionSlots != 128U)
++		{
++			if (IrisServerConnectionSlots > 128U && IrisServerConnectionSlots <= ConnectionIdHandler.GetMaxConnectionIdCount()
++				&& (IrisServerConnectionSlots % 32U) == 0U)
++			{
++				Params.ConnectionSlots = IrisServerConnectionSlots;
++			}
++			else
++			{
++				UE_LOGF(LogNet, Error, "Invalid IrisServerConnectionSlots %u, keeping the default", IrisServerConnectionSlots);
++			}
++		}
+ 		Params.bAllowExecuteRPC = IsExecuteRPCFunctionsEnabled();
+ 		Params.bAllowExecuteRepNotifies = !ShouldSkipRepNotifies();
+--- a/Engine/Source/Runtime/Net/Iris/Public/Iris/ReplicationSystem/ReplicationSystem.h
++++ b/Engine/Source/Runtime/Net/Iris/Public/Iris/ReplicationSystem/ReplicationSystem.h
+@@ -92,4 +92,5 @@
+ 		/** The replication bridge that allows communication between the replication system and the game engine  */
+ 		UObjectReplicationBridge* ReplicationBridge = nullptr;
++		uint32 ConnectionSlots = 128U;
+ 
+ 		/** 
+--- a/Engine/Source/Runtime/Net/Iris/Private/Iris/ReplicationSystem/ReplicationSystem.cpp
++++ b/Engine/Source/Runtime/Net/Iris/Private/Iris/ReplicationSystem/ReplicationSystem.cpp
+@@ -111,4 +111,5 @@
+ 		{ 
+ 			.ReplicationSystemId = InReplicationSystem->GetId(),
++			.ConnectionSlots = Params.ConnectionSlots,
+ 			.MaxReplicatedObjectCount = Params.MaxReplicatedObjectCount,
+ 			.NetChunkedArrayCount = Params.PreAllocatedMemoryBuffersObjectCount,
+--- a/Engine/Source/Runtime/Net/Iris/Private/Iris/ReplicationSystem/ReplicationSystemInternal.h
++++ b/Engine/Source/Runtime/Net/Iris/Private/Iris/ReplicationSystem/ReplicationSystemInternal.h
+@@ -37,4 +37,5 @@
+ {
+ 	uint32 ReplicationSystemId;
++	uint32 ConnectionSlots = 128U;
+ 	uint32 MaxReplicatedObjectCount;
+ 	uint32 NetChunkedArrayCount;
+@@ -55,4 +56,5 @@
+ 	, ReplicationBridge(nullptr)
+ 	, IrisObjectReferencePackageMap(nullptr)
++	, Connections(Params.ConnectionSlots)
+ 	, Id(Params.ReplicationSystemId)
+ 	, bAllowParallelTasks(Params.bAllowParallelTasks)
+--- a/Engine/Plugins/Online/OnlineSubsystemUtils/Source/OnlineSubsystemUtils/Private/IpNetDriver.cpp
++++ b/Engine/Plugins/Online/OnlineSubsystemUtils/Source/OnlineSubsystemUtils/Private/IpNetDriver.cpp
+@@ -1460,3 +1460,9 @@
+ 		if (!bRestartedHandshake)
+ 		{
++			// New sockets consume IDs. A restarted handshake reuses the old ID.
++			if (!CanAllocateIncomingConnectionId())
++			{
++				return nullptr;
++			}
++
+ 			SCOPE_CYCLE_COUNTER(Stat_IpNetDriverAddNewConnection);

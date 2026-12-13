@@ -73,6 +73,9 @@ public:
 	/** Generate a new movement based on move/orientation intents and the prior state, unconstrained like when flying */
 	UFUNCTION(BlueprintCallable, Category = Mover)
 	static UE_API FProposedMove ComputeControlledFreeMove(const FFreeMoveParams& InParams);
+
+	/** Linear part of ComputeControlledFreeMove. Independent of facing and location. */
+	static FVector ComputeControlledFreeVelocity(const FFreeMoveParams& InParams);
 	
     // Checks if a hit result represents a walkable location that an actor can land on
     UFUNCTION(BlueprintCallable, Category=Mover)

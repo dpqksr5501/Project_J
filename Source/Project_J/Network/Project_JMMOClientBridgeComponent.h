@@ -5,6 +5,7 @@
 #include "Gameplay/Project_JDeathReviveSubsystem.h"
 #include "Gameplay/Project_JProgressionAndLifeSubsystem.h"
 #include "Social/Project_JGuildAndSocialExtensions.h"
+#include "Network/Project_JRegionBoundarySubsystem.h"
 #include "World/Project_JDungeonInstanceSubsystem.h"
 #include "Project_JMMOClientBridgeComponent.generated.h"
 
@@ -12,6 +13,30 @@ class FJsonObject;
 class AProject_JGameMode;
 class AProject_JPlayerState;
 class AProject_JWorldPortal;
+
+UENUM(BlueprintType)
+enum class EProject_JOnlinePartyAction : uint8 { Snapshot, Create, Invite, Accept, Leave, Kick, Transfer };
+
+USTRUCT(BlueprintType)
+struct FProject_JOnlinePartyInvite
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) FGuid InviteId;
+	UPROPERTY(BlueprintReadOnly) FGuid GroupId;
+	UPROPERTY(BlueprintReadOnly) FGuid Leader;
+	UPROPERTY(BlueprintReadOnly) int64 Revision = 0;
+	UPROPERTY(BlueprintReadOnly) FString ExpiresAt;
+};
+
+USTRUCT(BlueprintType)
+struct FProject_JOnlinePartyView
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) bool bReady = false;
+	UPROPERTY(BlueprintReadOnly) FGuid GroupId;
+	UPROPERTY(BlueprintReadOnly) int64 Revision = 0;
+	UPROPERTY(BlueprintReadOnly) TArray<FProject_JOnlinePartyInvite> Invites;
+};
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FProjectJOnDungeonTicketReceived, const FProject_JDungeonJoinTicket&, Ticket);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FProjectJOnDungeonEntrance, AProject_JWorldPortal*, Portal, FName, DungeonId);
@@ -31,6 +56,25 @@ struct FProject_JInboxEntry
 };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FProjectJOnMailInbox, const TArray<FProject_JInboxEntry>&, Entries, FGuid, Next, bool, bSucceeded);
 
+UENUM(BlueprintType)
+enum class EProject_JMarketTab : uint8 { Auction, Bag, Bank };
+
+USTRUCT(BlueprintType)
+struct FProject_JMarketEntry
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) FGuid Id;
+	UPROPERTY(BlueprintReadOnly) FString Definition;
+	UPROPERTY(BlueprintReadOnly) int32 Quantity = 0;
+	UPROPERTY(BlueprintReadOnly) int32 Level = 0;
+	UPROPERTY(BlueprintReadOnly) int64 Price = 0;
+	UPROPERTY(BlueprintReadOnly) bool bOwn = false;
+	UPROPERTY(BlueprintReadOnly) FGuid Guild;
+	UPROPERTY(BlueprintReadOnly) int32 Slot = INDEX_NONE;
+	UPROPERTY(BlueprintReadOnly) int64 Revision = 0;
+};
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FProjectJOnMarketPage, FGuid, Request, const TArray<FProject_JMarketEntry>&, Rows, bool, bMore, bool, bSuccess);
+
 /**
  * Modular server-authoritative RPC bridge attached to AProject_JPlayerController.
  * Routes all Phase 1–3 MMO systems (Dungeon Menu, Revive, Economy/Auction/Trade/Mail,
@@ -44,6 +88,21 @@ class PROJECT_J_API UProject_JMMOClientBridgeComponent : public UActorComponent
 
 public:
 	UProject_JMMOClientBridgeComponent();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Available after authoritative login against a compatible commerce backend. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="MMO|Economy")
+	bool bOnlineCommerceAvailable = false;
+
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="MMO|Economy")
+	bool bMarketAvailable = false;
+	UPROPERTY(BlueprintAssignable, Category="MMO|Economy")
+	FProjectJOnMarketPage OnMarketPage;
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Economy")
+	void ServerRequestMarketPage(FGuid Request, EProject_JMarketTab Tab, const FString& Search, int64 AfterPrice, FGuid AfterId);
+	UFUNCTION(Client, Reliable)
+	void ClientReceiveMarketPage(FGuid Request, const TArray<FProject_JMarketEntry>& Rows, bool bMore, bool bSuccess);
+
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(BlueprintAssignable, Category = "MMO|Dungeon")
@@ -97,17 +156,17 @@ public:
 	void ServerRequestRevive(EProject_JRevivePath Path);
 
 	// --- Economy: Auction, Direct Trade, Mail ---
-	UFUNCTION(Server, Reliable)
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Economy")
 	void ServerCreateAuctionListing(FGuid IdempotencyKey, FGuid ItemInstanceId, int64 BuyoutPrice, int64 DepositFee, float DurationSeconds);
 
-	UFUNCTION(Server, Reliable)
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Economy")
 	void ServerBuyAuctionListing(FGuid IdempotencyKey, FGuid ListingId);
 
 	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Mail")
 	void ServerClaimMail(FGuid MailId);
 
 	// --- Guild Bank, Friends, Block, Chat ---
-	UFUNCTION(Server, Reliable)
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Economy")
 	void ServerWithdrawGuildBank(FGuid GuildId, int32 SlotIndex, int64 ExpectedRevision);
 
 	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Social")
@@ -116,7 +175,18 @@ public:
 	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Social")
 	void ServerUnblockCharacter(FGuid TargetCharacterId);
 
-	void InitializeOnlineChat(const FGuid& OwnerId, int64 Epoch, const FJsonObject& Login);
+	void InitializeOnlineSession(const FGuid& OwnerId, int64 Epoch, const FJsonObject& Login);
+
+	UFUNCTION(Client, Unreliable)
+	void ClientRegionBoundary(int64 Sequence, double ExpiresAt, const TArray<FProject_JBoundaryMarker>& Markers);
+	TConstArrayView<FProject_JBoundaryMarker> VisibleBoundaryMarkers() const;
+
+	/** Group/revision identify the roster seen by this owner. Accept uses an invite ID instead of a target. */
+	UPROPERTY(Replicated, BlueprintReadOnly, Category="MMO|Social|Party")
+	FProject_JOnlinePartyView OnlineParty;
+
+	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Social|Party")
+	void ServerPartyCommand(FGuid Request, EProject_JOnlinePartyAction Action, FGuid GroupId, int64 ExpectedRevision, FGuid TargetOrInvite);
 
 	UFUNCTION(BlueprintCallable, Server, Reliable, Category="MMO|Social")
 	void ServerSendChatMessage(FGuid OptionalRecipientCharId, EProject_JChatChannel Channel, const FString& Message);
@@ -135,6 +205,21 @@ public:
 	static FString BuildDungeonTravelURL(const FProject_JDungeonJoinTicket& Ticket);
 
 private:
+	friend class UProject_JChatRoutingSubsystem;
+	friend class UProject_JRegionBoundarySubsystem;
+	uint8 BoundarySightResume = 0; // Server only, no retained peer identity.
+	int64 BoundarySequence = 0;
+	double BoundaryUntil = 0.;
+	TArray<FProject_JBoundaryMarker> BoundaryMarkers;
+	FTimerHandle PartyRefreshTimer;
+	FGuid PendingParty;
+	void StartOnlineParty();
+	void RefreshOnlineParty();
+	bool SubmitParty(FGuid Request, EProject_JOnlinePartyAction Action, FGuid GroupId, int64 Revision, FGuid Target);
+	bool IsCurrentParty(FGuid GroupId, int64 Revision) const;
+	FGuid PendingMarket;
+	void SubmitOnlineCommerce(FName Action, FGuid Key, const TSharedRef<FJsonObject>& Body, FGuid ListingItem = {});
+	FGuid PendingBuyout;
 	struct FOnlineDungeonEntry;
 	bool BeginOnlineDungeonEntry(FName DungeonId, const TMap<FGuid, APlayerController*>& Controllers,
 		const TMap<FGuid, FProject_JReturnAnchor>& Anchors, bool bAutoTravel);
@@ -150,11 +235,13 @@ private:
 	bool InstallBlockSnapshot(const FJsonObject& Snapshot);
 	bool HasCurrentOnlineChat(const AProject_JGameMode* Mode, const AProject_JPlayerState* Player) const;
 	void SetChatBlock(const FGuid& Target, bool bBlock);
-	FGuid ChatOwner;
-	int64 ChatEpoch = 0;
+	FGuid SessionCharacter;
+	int64 SessionEpoch = 0;
 	int64 BlockRevision = 0;
 	TSet<FGuid> BlockedSenders;
 	FGuid UnconfirmedMute;
+	FGuid GuildMembership;
+	bool bUseGuildRoster = false;
 	bool bEditingBlock = false;
 	FTimerHandle OnlineDungeonPollTimer;
 };

@@ -596,10 +596,13 @@ bool FProjectJIrisCombatPrioritizerRuntimeTest::RunTest(const FString&)
 	const auto& Tags = FProject_JGameplayTags::Get();
 	ASC->AddLooseGameplayTag(Tags.State_CombatMode);
 	TestEqual(TEXT("Iris accepted the CombatMode tier"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatMode);
+	TestEqual(TEXT("Crowd reads the combat tier"), FPolicy::ResolveCrowdWeight(NPC), 2.0f);
 	ASC->AddLooseGameplayTag(Tags.State_Attacking);
 	TestEqual(TEXT("Iris accepted the CombatActive tier"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatActive);
+	TestEqual(TEXT("Active combat keeps Top-K boost"), FPolicy::ResolveCrowdWeight(NPC), 4.0f);
 	SetEnabled(0);
 	TestEqual(TEXT("Disabling immediately returns a live actor to the mover tier"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_DefaultMover);
+	TestEqual(TEXT("Static send tier does not disable combat interest"), FPolicy::ResolveCrowdWeight(NPC), 4.0f);
 	SetEnabled(1);
 	TestEqual(TEXT("Re-enabling reapplies the current combat state"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatActive);
 
@@ -608,6 +611,7 @@ bool FProjectJIrisCombatPrioritizerRuntimeTest::RunTest(const FString&)
 	TestEqual(TEXT("Iris accepted the Boss tier after dynamic registration"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatBoss);
 	ASC->AddLooseGameplayTag(Tags.State_Dead);
 	TestEqual(TEXT("Iris accepted the Dead tier"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatDead);
+	TestEqual(TEXT("Dead tier still yields to live peers"), FPolicy::ResolveCrowdWeight(NPC), 0.25f);
 	ASC->RemoveLooseGameplayTag(Tags.State_Dead);
 	MultiPart->UnregisterComponent();
 	TestEqual(TEXT("Removing the last registered boss hit component restores combat tier"), NPC->GetAppliedIrisPrioritizerName(), FPolicy::PrioritizerName_CombatActive);

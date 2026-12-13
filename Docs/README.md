@@ -23,6 +23,7 @@
 | 버그 수정·리팩터링 후 잔여 로직·중복 에셋 점검 | [공통 작업 규칙](../AGENTS.md) → [변경 마감·중복과 레거시 관리](Maintenance/Change_Completion_Policy.md) |
 | 이동·리타깃·손 접촉 설정 | [애니메이션](Animation/README.md) |
 | 현재 단발→MM 구조·느린 회전·Master 정리 | [통합 재생](Animation/Planning/Unified_Locomotion_Implementation_2026-10-12.md) → [지속 곡선 판정](Animation/Planning/Sustained_Curve_And_Master_Cleanup_2026-10-12.md) |
+| 밀집 전투의 현재 설정·검증 한계 | [서버·클라이언트·복제·지역 통합 점검](Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검) |
 | 200명 시각 예산·기존 병렬 구조·성능 비교 | [2026-10-12 구현과 검증](Animation/Planning/Crowd_Visual_Presentation_Budget_2026-10-12.md) |
 | 측정 원자료 수신·압축 검증·복원 | [Git LFS 검증 자료 보관소](../Archives/Validation/README.md) |
 | 공격·콤보·전투 VFX 제작과 복귀 자세 | [전투](Combat/README.md) · [현재 사냥·스킬 검증](Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) |

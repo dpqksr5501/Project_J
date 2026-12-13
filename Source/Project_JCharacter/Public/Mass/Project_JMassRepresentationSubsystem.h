@@ -5,6 +5,7 @@
 #include "MassEntityTypes.h"
 #include "MassArchetypeTypes.h"
 #include "NavigationData.h"
+#include "Optimization/Project_JNPCObserverSnapshot.h"
 #include "Project_JMassRepresentationSubsystem.generated.h"
 
 struct FMassEntityManager;
@@ -78,6 +79,8 @@ private:
 	uint64 NextId = 0, WorldEpoch = 0;
 	int32 Cursor = 0;
 	bool bAccepting = false, bStepping = false;
+	// Camera points are for representation only. Never substitute AI/pawn locations.
+	FProjectJNPCObserverSnapshot ViewObservers;
 	FDelegateHandle TearDownHandle;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FProjectJMassReentrantRetirementTest;

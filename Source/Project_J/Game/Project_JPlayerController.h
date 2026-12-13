@@ -27,11 +27,16 @@ class AProject_JPlayerController : public APlayerController, public IProject_JFl
 	GENERATED_BODY()
 public:
 	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+	virtual void AcknowledgePossession(APawn* InPawn) override;
+	void RetainArrivalClass(UClass* AvatarClass);
 	virtual void SetViewTarget(AActor* NewViewTarget,FViewTargetTransitionParams TransitionParams=FViewTargetTransitionParams()) override;
 	virtual void UpdateCameraManager(float DeltaSeconds) override;
 	virtual float GetLocalFlightStreamingSpeedScale(const APawn& Mount) const override;
 	UFUNCTION(Client, Reliable)
 	void ClientRequestOnlineLogin();
+	/** One-use ticket sent only to the owning connection, never as a URL option. */
+	UFUNCTION(Client, Reliable)
+	void ClientTravelToRegion(FGuid RegionCharacterId, FGuid Ticket, const FString& Endpoint);
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitOnlineLogin(FGuid Ticket);
 
@@ -71,6 +76,10 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnRep_PlayerState() override;
 	virtual void ReceivedPlayer() override;
+	// Revocation can clear GetPawn() before the region travel RPC arrives.
+	TWeakObjectPtr<UClass> LastLocalAvatarClass;
+	UPROPERTY(Transient)
+	TObjectPtr<UClass> ArrivalClass;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="UI")
 	TObjectPtr<UProject_JPlayerUIComponent> PlayerUI;
 	TWeakObjectPtr<UProject_JInputLeaseSubsystem> InputLeaseSubsystem;

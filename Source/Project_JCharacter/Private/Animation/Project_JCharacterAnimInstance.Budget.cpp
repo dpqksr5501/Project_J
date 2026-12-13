@@ -26,13 +26,17 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 		Input.bLocal = ProjectJ::Animation::IsLocalPlayerAvatar(OwningCharacter);
 		if (!Input.bLocal)
 		{
-			if (const auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(OwningCharacter->GetMesh()))
-				Input.bGameplayPose = Mesh->IsCombatCritical() || Mesh->HasAnimationUpdateRequirement();
+			auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(OwningCharacter->GetMesh());
+			if (Mesh)
+			{
+				Input.bVisualMontage = Mesh->HasRemoteQualityGrant() && Mesh->GetAnimInstance() == this;
+				Input.bGameplayPose = !Input.bVisualMontage && (Mesh->IsCombatCritical() || Mesh->HasAnimationUpdateRequirement());
+			}
 			if (!Input.bGameplayPose)
 			{
-				Input.bRecentlyRendered = WasOwnerRecentlyRendered(RecentlyRenderedTolerance);
+				Input.bRecentlyRendered = Input.bVisualMontage || WasOwnerRecentlyRendered(RecentlyRenderedTolerance);
 				if (Input.bRecentlyRendered)
-					if (const auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(OwningCharacter->GetMesh()))
+					if (Mesh)
 					{ Input.bHasSignificance = true; Input.Significance = Mesh->GetAnimationDistanceTier(); }
 					else if (const auto* Base = Cast<AProject_JBaseCharacter>(OwningCharacter))
 					{ Input.bHasSignificance = true; Input.Significance = Base->GetSignificance(); }

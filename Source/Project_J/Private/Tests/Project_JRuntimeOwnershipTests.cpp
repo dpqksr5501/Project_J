@@ -1170,6 +1170,50 @@ bool FProjectJNativeFlyingTrajectoryParamsTest::RunTest(const FString&)
   for(int32 Index=0;Index<Result135.Samples.Num() && Index<OwnedReference135.Num();++Index)
    TestTrue(TEXT("Detached owned packets remain canonical after source input/settings/state change"),SameFlying135(OwnedReference135[Index],Result135.Samples[Index]));
  }
+ // A constant velocity must not freeze a changing facing, nor a fixed facing
+ // freeze acceleration. Compare each sample with the full two-axis move.
+ for (int32 Case = 0; Case < 3; ++Case)
+ {
+  FMoverNativeFlyingTrajectory Packet = ValidPacket135;
+  Packet.NumPredictionSamples = 92;
+  Packet.Location = FVector(3456789.75, -1234.5, 80);
+  Packet.Velocity = Case == 1 ? FVector::ZeroVector : FVector(128, 0, 0);
+  Packet.Orientation = FRotator::ZeroRotator;
+  Packet.bUsesSyncFacing = false;
+  Packet.bUseVisualRoot = Case != 0;
+  Packet.VisualRootTransform = FTransform(FRotator(0, -90, 0), FVector(3, 1, -92));
+  auto& Params = Packet.MoveParams;
+  Params.MoveInputType = EMoveInputType::Velocity;
+  Params.MoveInput = FVector(128, 0, 0);
+  Params.MaxSpeed = 650.f;
+  Params.Acceleration = 75.f;
+  Params.bUseAccelerationForVelocityMove = true;
+  Params.OrientationIntent = FRotator(0, Case == 2 ? 90. : 0., 0);
+  Params.TurningRate = 45.f;
+  TArray<FTrajectorySampleInfo> Actual;
+  if (!TestTrue(TEXT("Native fixed-axis forecast"), UE::MoverUtils::ComputeNativeFlyingTrajectory(Packet, Actual))
+      || !TestEqual(TEXT("Fixed-axis sample count"), Actual.Num(), Packet.NumPredictionSamples)) return false;
+  FVector Location = Packet.Location, Velocity = Packet.Velocity, PriorVelocity = Velocity;
+  FRotator Orientation = Packet.Orientation, PriorOrientation = Orientation;
+  double Time = Packet.FirstStep.BaseSimTimeMs;
+  for (const FTrajectorySampleInfo& Sample : Actual)
+  {
+   FTransform Expected(Orientation.Quaternion(), Location);
+   if (Packet.bUseVisualRoot) Expected = Packet.VisualRootTransform * Expected;
+   if (!TestTrue(TEXT("Independent axis reuse preserves every sample and derivative"),
+       Sample.Transform.Equals(Expected, 1.e-8) && Sample.SimTimeMs == Time && Sample.LinearVelocity == Velocity
+       && Sample.InstantaneousAcceleration == (Velocity - PriorVelocity) / Packet.SecondsPerSample
+       && Sample.AngularVelocity == (Orientation - PriorOrientation) * (1.f / Packet.SecondsPerSample))) return false;
+   Params.PriorVelocity = PriorVelocity = Velocity;
+   Params.PriorOrientation = PriorOrientation = Orientation;
+   Params.DeltaSeconds = Packet.FirstStep.StepMs * .001f;
+   const FProposedMove Move = UAirMovementUtils::ComputeControlledFreeMove(Params);
+   Velocity = Move.LinearVelocity;
+   Location += Velocity * Packet.SecondsPerSample;
+   Orientation = UMovementUtils::ApplyAngularVelocityToRotator(Orientation, Move.AngularVelocityDegrees, Packet.SecondsPerSample);
+   Time += Packet.FirstStep.StepMs;
+  }
+ }
  // Pure-kernel failure is explicit and clears output; do not route malformed values through ensure-based animation admission.
  FMoverNativeFlyingTrajectory Invalid135;Invalid135.NumPredictionSamples=0;TArray<FTrajectorySampleInfo> InvalidOutput135;InvalidOutput135.SetNum(1);
  TestFalse(TEXT("Malformed zero-count Flying packet is rejected"),UE::MoverUtils::ComputeNativeFlyingTrajectory(Invalid135,InvalidOutput135));TestTrue(TEXT("Zero-count rejection clears output"),InvalidOutput135.IsEmpty());

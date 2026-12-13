@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "InstanceDataTypes.h"
 #include "GameplayTagContainer.h"
 #include "Components/ActorComponent.h"
 #include "Combat/Project_JGroundStrikeTypes.h"
@@ -90,6 +91,8 @@ private:
 	/** Slot 1 is allocated only for overlapping strokes on nearby attackers. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UStaticMeshComponent> WorldBursts[2];
+	TWeakObjectPtr<class UInstancedStaticMeshComponent> BurstGroups[2];
+	FPrimitiveInstanceId BurstInstances[2];
 	FTimerHandle WorldBurstExpiry[2];
 	int32 LatestWorldBurst = 0;
 	void ShowWorldBurst(const FProject_JCombatVFXCueDefinition& Cue);

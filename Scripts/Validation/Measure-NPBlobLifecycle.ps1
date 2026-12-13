@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName,
- [ValidateRange(0,1)][int]$Encoder=1,
+ [ValidateRange(0,2)][int]$Encoder=1,
  [ValidateRange(0,20)][int]$PacketLoss=10,
  [ValidateRange(0,200)][int]$PacketLag=50,
  [ValidateRange(1024,65535)][int]$Port=17941,
@@ -117,7 +117,7 @@ for($i=0;$i -lt 3;$i++){
  $writerOverflows=Counter $csv 'SerializerWriterOverflowAttemptCount'
  $writeRejectedAttempts=Counter $csv 'SerializerErrorOrOverflowCount'
  $categoryEnabled=Select-String -LiteralPath "$runRoot/$role.log" -SimpleMatch "CsvProfiler: category 'ProjectJNPBlobDelta' is now enabled." -Quiet
- $csvOk=$categoryEnabled -and $null -ne $csv -and $codecErrors -eq 0 -and $writeRejectedAttempts -eq ($codecErrors+$writerOverflows) -and $(if($i -eq 0){$maxBits -gt 4096 -and $maxBits -le 16384 -and $(if($Encoder -eq 1){$deltaCount -gt 0}else{$deltaCount -eq 0})}else{$counterEmpty -gt 0 -and $(if($Encoder -eq 1){$deltaDecodeCount -gt 0}else{$deltaDecodeCount -eq 0})})
+ $csvOk=$categoryEnabled -and $null -ne $csv -and $codecErrors -eq 0 -and $writeRejectedAttempts -eq ($codecErrors+$writerOverflows) -and $(if($i -eq 0){$maxBits -gt 4096 -and $maxBits -le 16384 -and $(if($Encoder -gt 0){$deltaCount -gt 0}else{$deltaCount -eq 0})}else{$counterEmpty -gt 0 -and $(if($Encoder -gt 0){$deltaDecodeCount -gt 0}else{$deltaDecodeCount -eq 0})})
  $passed=$null -ne $result -and $result.success -and $processes[$i].ExitCode -eq 0 -and $casesOk -and $rolesOk -and $emptyOk -and $csvOk
  $allPassed=$allPassed -and $passed
  $receipts += [ordered]@{role=$role;observedNetworkRole=$observedRole;networkRolesValid=$rolesOk;passed=$passed;exitCode=$processes[$i].ExitCode;rows=$rows.Count;apiEmptyWitness=$emptyOk;csvCategoryEnabled=$categoryEnabled;csvEmptyDecode=$counterEmpty;quantizedBitsMax=$maxBits;wordDeltaCount=$deltaCount;wordDeltaDecodeCount=$deltaDecodeCount;codecErrors=$codecErrors;writerOverflowAttempts=$writerOverflows;writeRejectedAttempts=$writeRejectedAttempts;writeErrorScope='Serializer write context errors; decode validity remains real lifecycle receipts/engine outcomes';reason=$result.reason;profilerCsv=$(if($csv){$csv.path}else{$null})}

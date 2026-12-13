@@ -96,7 +96,7 @@ protected:
  const UProject_JLocomotionProfile* GetLocomotionProfile() const;
  FProject_JAnimationBudgetSettings GetEffectiveAnimationBudgetSettings() const;
  bool IsPrimaryMeshAnimInstance() const;
- bool FillPlayerThreadSafeData(FProject_JAnimThreadSafeData& Data) const;
+ void FillPlayerThreadSafeData(FProject_JAnimThreadSafeData& Data, const FRotator& AimRotation) const;
  void FillMountThreadSafeData(FProject_JAnimThreadSafeData& Data) const;
  EProject_JStateControllerFoot ResolveStateControllerFootFromContactCurves(
 	const bool bAllowPhaseHistoryFallback,

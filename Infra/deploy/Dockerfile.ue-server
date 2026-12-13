@@ -1,4 +1,4 @@
-# Project J UE 5.8 Linux Headless Dedicated Server Container
+# Project J UE 5.9 Linux Headless Dedicated Server Container
 # Build after packaging LinuxServer target:
 #   docker build -f Infra/deploy/Dockerfile.ue-server -t project-j-server:latest ./Saved/StagedBuilds/LinuxServer
 FROM debian:bookworm-slim
@@ -18,9 +18,13 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
     CMD curl -fsS http://127.0.0.1:9100/healthz || exit 1
 
 # Launch the native executable as PID 1 so the UE drain adapter receives SIGTERM.
-# This path is the staged Development LinuxServer binary under the build context.
-RUN test -x /app/Project_J/Binaries/Linux/Project_JServer
+# Set SERVER_BINARY to the actual staged filename for Shipping.
+ARG SERVER_BINARY=Project_JServer
+RUN case "$SERVER_BINARY" in Project_JServer|Project_JServer-Linux-Shipping) ;; *) exit 1 ;; esac && \
+    test -x "/app/Project_J/Binaries/Linux/$SERVER_BINARY" && \
+    mkdir -p /app/Project_J/Saved && \
+    ln -s "/app/Project_J/Binaries/Linux/$SERVER_BINARY" /app/Project_J/run-server
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/app/Project_J/Binaries/Linux/Project_JServer"]
+ENTRYPOINT ["/app/Project_J/run-server"]
 CMD ["/Game/Maps/Test_MMO_Sandbox", "-log", "-nullrhi", "-nosound", "-useperfthreads", \
     "-Port=7777", "-ProjectJMetricsPort=9100", "-ProjectJMetricsBindAddress=0.0.0.0", "-ProjectJDrainOnSigterm"]

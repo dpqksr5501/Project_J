@@ -272,7 +272,7 @@ void AProject_JHuntMonster::PayContributors()
         if (!Body->HasField(TEXT("changes"))) Body->SetArrayField(TEXT("changes"), {});
         Body->SetStringField(TEXT("character_id"), UProject_JOnlineWorldSubsystem::GuidText(Character));
         Body->SetStringField(TEXT("session_epoch"), LexToString(Epoch));
-        Body->SetStringField(TEXT("earned_at"), LexToString(FDateTime::UtcNow().ToUnixTimestamp()));
+        Body->SetStringField(TEXT("earned_at"), ProjectJ::OnlineQuests::CaptureEarnedAt());
         Body->SetNumberField(TEXT("xp"), KillExperience);
         Body->SetNumberField(TEXT("cap"), FMath::Clamp(Growth->MaximumLevel, 1, 10000));
         TArray<TSharedPtr<FJsonValue>> Requirements;

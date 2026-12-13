@@ -5,34 +5,433 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 
 
 def stats(values):
     values = sorted(values)
-    if not values:
-        raise ValueError('No measured samples')
+    if not values or any(not math.isfinite(x) for x in values):
+        raise ValueError('Missing or non-finite measured samples')
     return dict(samples=len(values), mean=statistics.mean(values), p50=statistics.median(values),
                 p95=values[math.ceil(.95*len(values))-1], p99=values[math.ceil(.99*len(values))-1])
 
 
-def summarize(root):
+def pose_freshness(path, count, frames=()):
+    # Match actual wall sampling times by engine frame. A frame outside the
+    # recording has no known age in ms; never substitute a target FPS.
+    clocks = {}
+    last_key, last_time = -1, -1.
+    for item in frames:
+        if 'trajectory_interval_end_frame' not in item:
+            break
+        key, time = int(item['trajectory_interval_end_frame']), float(item['elapsed_s'])
+        if key <= last_key or not math.isfinite(time) or time < last_time:
+            raise ValueError(f'Invalid frame clock in {path.parent} at {key}')
+        clocks[key] = (time, int(item['phase']), int(item['montages']))
+        last_key, last_time = key, time
+    # A single stalled actor can disappear entirely from the overall p99.
+    # Include transitions and capture frames, which are relevant to starvation.
+    by_tier = {}
+    by_state = {}
+    coverage = set()
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        for row in csv.DictReader(stream):
+            phase, actor, frame, tier, age = (int(row[key]) for key in
+                ('phase', 'actor', 'frame', 'observer_distance_tier', 'pose_age_frames'))
+            if not (2 <= phase <= 6 and 0 <= actor < count and frame >= 0 and -1 <= tier <= 3 and -1 <= age <= frame):
+                raise ValueError(f'Invalid pose sample in {path} at frame {frame}')
+            coverage.add((phase, actor))
+            bucket = by_tier.setdefault(tier, dict(ages=[], unevaluated=0, worst=None))
+            clock = clocks.get(frame)
+            if clocks and (not clock or clock[1] != phase):
+                raise ValueError(f'Unmatched pose sample in {path} at frame {frame}')
+            if clock:
+                state = f'phase_{phase}' if phase != 5 else ('attack_playing' if clock[2] else 'attack_idle')
+                group = by_state.setdefault(state, {}).setdefault(tier, dict(
+                    age_ms=[], missing_origin=0, unevaluated=0, air_mismatches=0, worst=None))
+            if age == -1:
+                bucket['unevaluated'] += 1
+                if clock:
+                    group['unevaluated'] += 1
+                continue
+            if clock:
+                group['air_mismatches'] += int(row['physical_air']) != int(row['evaluated_air'])
+                origin = clocks.get(frame-age)
+                if origin:
+                    duration = round(1000*(clock[0]-origin[0]), 3)
+                    group['age_ms'].append(duration)
+                    if not group['worst'] or duration > group['worst']['age_ms']:
+                        group['worst'] = dict(age_ms=duration, actor=actor, frame=frame, age_frames=age)
+                else:
+                    group['missing_origin'] += 1
+            bucket['ages'].append(age)
+            if not bucket['worst'] or age > bucket['worst']['age_frames']:
+                bucket['worst'] = dict(age_frames=age, actor=actor, frame=frame, phase=phase)
+    if len(coverage) != count * 5:
+        raise ValueError(f'Missing actor or phase in {path}')
+    for bucket in by_tier.values():
+        ages = bucket.pop('ages')
+        bucket['age_frames'] = stats(ages) if ages else None
+    for state in by_state.values():
+        for group in state.values():
+            group['age_ms'] = stats(group['age_ms']) if group['age_ms'] else None
+    return dict(by_observer_distance_tier=by_tier, by_state_and_tier=by_state,
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def cloth_schedule(path, frames, count):
+    """Match each recorded delta to its preceding complete game tick in an Insights GT export."""
+    tick = 'FEngineLoop::Tick'
+    launch = 'FSkeletalMeshComponentClothTickFunction_ExecuteTick'
+    finish = 'STAT_EndParallelClothTask'
+    wait = 'WaitUntilTasksComplete'
+    flush = 'UWorld_SendAllEndOfFrameUpdates'
+    ticks, events = [], []
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        for event in csv.DictReader(stream):
+            name = event['TimerName']
+            if name not in (tick, launch, finish, wait, flush):
+                continue
+            a, b = float(event['StartTime']), float(event['EndTime'])
+            if not (math.isfinite(a) and math.isfinite(b) and 0 <= a <= b):
+                raise ValueError(f'Invalid GT timing in {path}')
+            if name == tick:
+                ticks.append((a, b))
+            else:
+                events.append((a, b, name, int(event['Depth'])))
+    ticks.sort()
+    if len(ticks) != len(frames)+1:
+        raise ValueError('Expected one complete tick per sample and the final exit tick')
+    events.sort()
+    results, errors = [], []
+    cursor = 0
+    # Require active neighbors on each side. This excludes the dispatch, readback
+    # and blend-out edges where game ticks and reported deltas may straddle phases.
+    captures = {i+j for i, r in enumerate(frames) if int(r['capture_requested']) for j in range(3)}
+    def active(i):
+        row = frames[i]
+        return (i not in captures and int(row['phase']) == 5 and int(row['montages']) == count
+                and int(row['rendered_actors']) == count)
+    for i, row in enumerate(frames):
+        start, end = ticks[i]
+        delta = (ticks[i+1][0]-start)*1000
+        error = abs(float(row['frame_delta_ms'])-delta)
+        if not math.isfinite(error) or error > .5 or end > ticks[i+1][0] or start >= end:
+            raise ValueError(f'Unmatched tick at frame {i}')
+        errors.append(error)
+        if i < 2 or not all(active(j) for j in range(i-2, i+1)):
+            continue
+        scopes = {key: [] for key in (launch, finish, wait, flush)}
+        while cursor < len(events) and events[cursor][0] < end:
+            a, b, name, depth = events[cursor]
+            cursor += 1
+            if a >= start:
+                if b > end:
+                    raise ValueError('GT event extends past end of tick')
+                scopes[name].append((a, b, depth))
+        if any(len(scopes[n]) != 1 for n in (launch, finish, flush)):
+            raise ValueError('Requires one native cloth dispatch, end task and world flush per active tick')
+        a, b, _ = scopes[launch][0]
+        c, d, parent = scopes[finish][0]
+        e, f, _ = scopes[flush][0]
+        if not b <= c <= d <= e:
+            raise ValueError('Unexpected native cloth schedule')
+        # A wait may be absent when a task finishes early. Ignore unrelated waits.
+        # Count only outermost task waits inside this cloth completion.
+        elapsed, last = 0., c
+        for x, y, level in scopes[wait]:
+            if c <= x and y <= d and level > parent:
+                elapsed += max(0., y-max(x, last))
+                last = max(last, y)
+        results.append(dict(tick=end-start, dispatch_offset=a-start, completion_offset=c-start,
+                            completion_duration=d-c, nested_wait=elapsed, world_flush=f-e))
+    if not results:
+        raise ValueError('No complete simultaneous cloth ticks')
+    return dict(samples=len(results), delta_error_ms=stats(errors),
+                milliseconds={key: stats([r[key]*1000 for r in results]) for key in results[0]},
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def observer_events(root, rows, passed):
+    """Keep failure evidence outside the successful frame-time distribution."""
+    attack = [r for r in rows if r['phase'] == '5']
+    if not attack:
+        raise ValueError('No attack phase for observer diagnosis')
+    times = [float(r['phase_game_s']) for r in attack]
+    if (not all(math.isfinite(t) and t >= 0 for t in times)
+            or any(b < a for a, b in zip(times, times[1:]))):
+        raise ValueError('Invalid attack phase clock')
+    counts = [int(r['montages']) for r in attack]
+    if any(c < 0 or c > 200 for c in counts):
+        raise ValueError('Invalid attack population')
+    # Older builds do not report this signal. An absent column is not zero.
+    air = None
+    if 'non_grounded_attack_montages' in attack[0]:
+        air = [int(r['non_grounded_attack_montages']) for r in attack]
+        if any(n < 0 or n > c for c, n in zip(counts, air)):
+            raise ValueError('Invalid airborne population')
+    log = root / 'Client1.log'
+    compiles, first = [], None
+    compile_re = re.compile(r'LogNiagara: Compiling System NiagaraSystem (\S+) took ([\d.]+) sec \(time since issued\)')
+    airborne_re = re.compile(r'PROJECT_J_FIRST_AIRBORNE_ATTACK actor=(\d+) role=(\d+) phase_s=([\d.]+) '
+                             r'mode=(\w+) frame=(-?\d+) sim_ms=([-\d.]+) z=([-\d.]+) vz=([-\d.]+)')
+    with log.open(encoding='utf-8-sig', errors='replace') as stream:
+        for line in stream:
+            if match := compile_re.search(line):
+                compiles.append(dict(system=match[1], since_issued_ms=round(float(match[2])*1000, 3),
+                                     log_stamp=line.split('LogNiagara:', 1)[0].strip()))
+            if match := airborne_re.search(line):
+                if first is not None:
+                    raise ValueError('Duplicate first airborne marker')
+                first = dict(actor=int(match[1]), role=int(match[2]), phase_s=float(match[3]), mode=match[4],
+                             sim_frame=int(match[5]), sim_ms=float(match[6]), z_cm=float(match[7]),
+                             vz_cm_s=float(match[8]), log_stamp=line.split('LogTemp:', 1)[0].strip())
+    i = next((i for i, n in enumerate(air or []) if n), None)
+    if first is not None and (i is None or abs(first['phase_s']-times[i]) > .00001
+                              or first['actor'] >= 200 or first['role'] not in (1, 2)):
+        raise ValueError('Airborne marker disagrees with observer frames')
+    return dict(run=root.name, diagnostic_only=True, original_passed=passed,
+                attack_peak=max(counts), first_full_s=next((t for t,c in zip(times,counts) if c == 200), None),
+                airborne_frames=None if air is None else sum(n > 0 for n in air),
+                first_airborne_s=None if i is None else times[i], first_airborne=first,
+                niagara_compile_log=compiles)
+
+
+def remote_receipts(path, roster, *, max_remote_age_ms=None):
+    """One bounded aggregate per SP, with equal actor weighting and no RTT claims."""
+    with roster.open(encoding='utf-8-sig', newline='') as f:
+        roles = list(csv.DictReader(f))
+    expected = {int(r['actor_id']) for r in roles if r['role'] == '1' and r['local'] == '0'}
+    if (len(roles) != 200 or len({int(r['actor_id']) for r in roles}) != 200 or
+            sum(r['role'] == '2' and r['local'] == '1' and int(r['actor_id']) > 0 for r in roles) != 1):
+        raise ValueError('Invalid observer roster')
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        entries = list(csv.DictReader(f))
+    if len(entries) != 199 or len(expected) != 199 or min(expected) <= 0 or {
+            int(r['actor_id']) for r in entries} != expected:
+        raise ValueError('Incomplete or duplicate remote receipt cohort')
+    ages, gaps, starts = [], [], []
+    stale = pending = skipped = unobserved = 0
+    for r in entries:
+        n, observed, distinct, coalesced, over, ended = (int(r[k]) for k in
+            ('total', 'observed', 'distinct', 'coalesced', 'over250', 'ended_stale'))
+        age, gap, onset = (float(r[k]) for k in ('max_age_ms', 'max_gap_ms', 'first_montage_s'))
+        if (r['stable'] != '1' or r['role'] != '1' or not 2 <= distinct <= observed <= n
+                or not 0 <= over <= observed or ended not in (0,1) or ended > over or coalesced < 0
+                or (age > 250.000001 and not over) or (age < 250. and over)
+                or not all(math.isfinite(x) and x >= 0 for x in (age, gap, onset))):
+            raise ValueError('Invalid remote receipt evidence')
+        ages.append(age)
+        gaps.append(gap)
+        starts.append(onset * 1000)
+        stale += over > 0
+        pending += ended
+        skipped += coalesced
+        unobserved += n - observed
+    result = dict(actors=199, actor_max_age_ms=stats(ages), actor_max_gap_ms=stats(gaps),
+                actors_over_250ms=stale, actors_stale_at_end=pending, pre_receipt_samples=unobserved,
+                coalesced_serials=skipped, first_montage_ms=stats(starts), onset_spread_ms=max(starts)-min(starts))
+    combat = ('attack_samples', 'attack_changes', 'onset_age_ms', 'attack_max_age_ms')
+    if any(k in entries[0] for k in combat):
+        onset_age, max_age, changes, samples = [], [], [], []
+        for r in entries:
+            if any(not r.get(k) for k in combat):
+                raise ValueError('Incomplete combat receipt')
+            n, changed = int(r['attack_samples']), int(r['attack_changes'])
+            first, peak = float(r['onset_age_ms']), float(r['attack_max_age_ms'])
+            if not (0 <= changed < n and 0 <= first <= peak and math.isfinite(peak)):
+                raise ValueError('Invalid combat receipt')
+            onset_age.append(first)
+            max_age.append(peak)
+            samples.append(n)
+            changes.append(changed)
+        result.update(attack_onset_age_ms=stats(onset_age), attack_max_age_ms=stats(max_age),
+                      attack_samples=stats(samples), attack_decode_changes=stats(changes),
+                      # Distinguish late onset from peaks observed later. A
+                      # sampled maximum depends on observer frame cadence.
+                      attack_onset_over_250ms=sum(t > 250 for t in onset_age),
+                      attack_actors_over_250ms=sum(t > 250 for t in max_age),
+                      attack_actors_over_250ms_plus_60hz_frame=sum(t > 250 + 1000 / 60 for t in max_age),
+                      attack_actors_over_250ms_plus_30hz_frame=sum(t > 250 + 1000 / 30 for t in max_age),
+                      attack_actors_over_300ms=sum(t > 300 for t in max_age))
+    if max_remote_age_ms is not None:
+        if 'attack_samples' not in result:
+            raise ValueError('Remote age check requires combat receipts')
+        # Check each remote independently. One stalled actor can be invisible in p99.
+        # At 250 ms use the unrounded jump counter emitted by the observer.
+        jumped = stale if max_remote_age_ms == 250 else sum(t > max_remote_age_ms for t in ages)
+        attacked = sum(t > max_remote_age_ms for t in max_age)
+        result['remote_age_check'] = dict(limit_ms=max_remote_age_ms,
+            jump_peak_ms=max(ages), jump_actors_over_limit=jumped,
+            attack_peak_ms=max(max_age), attack_actors_over_limit=attacked,
+            passed=not (jumped or attacked))
+    return result
+
+
+def attack_cpu_scopes(path, group, measured):
+    """Join a unique sequence of paired GT/frame times, not individual rounded durations."""
+    from collections import deque
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        # UE appends columns while recording. The final header precedes the metadata row.
+        tail = deque(csv.reader(stream), maxlen=2)
+    if len(tail) != 2 or tail[0].count('GameThreadTime') != 1 or tail[0].count('FrameTime') != 1:
+        raise ValueError('Missing final UE CSV header')
+    header = tail[0]
+    fields = ('Exclusive/GameThread/Animation', 'Exclusive/GameThread/EndOfFrameUpdates',
+              'Exclusive/GameThread/WorldTickMisc', 'Exclusive/GameThread/NetworkIncoming',
+              'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Animation/GameThread/NativeUpdate',
+              'Animation/AllWorkers/Cloth', 'Animation/AllWorkers/RigidBodyEval',
+              'AnimationParallelEvaluation/TotalTaskTime', 'AnimationParallelEvaluation/MaxTaskTime')
+    columns = {k: header.index(k) for k in fields if header.count(k) == 1}
+    if not columns:
+        raise ValueError('CSV lacks client timing scopes')
+    gt, dt = (header.index(k) for k in ('GameThreadTime', 'FrameTime'))
+    eligible = {id(row) for row in measured}
+    indices = [i for i, row in enumerate(group) if id(row) in eligible]
+    first, last = indices[0], indices[-1]
+    # Include adjacent frames for an unambiguous join even for short overlaps.
+    start = max(0, first - 2)
+    window = group[start:last + 1]
+    target = [(float(r['gt_ms']), float(r['frame_delta_ms'])) for r in window]
+    if len(target) < 3:
+        raise ValueError('Insufficient frames for client CSV alignment')
+    def same(row, expected):
+        return (len(row) > max(gt, dt) and abs(float(row[gt]) - expected[0]) <= .0002
+                and abs(float(row[dt]) - expected[1]) <= .25)
+    match = None
+    recent = deque(maxlen=len(target))
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        reader = csv.reader(stream)
+        next(reader)
+        for row in reader:
+            if row == header or (row and row[0] == '[Metadata]'):
+                break
+            recent.append(row)
+            if len(recent) != len(target) or not all(same(r, pair) for r, pair in zip(recent, target)):
+                continue
+            if match is not None:
+                raise ValueError('Ambiguous client CSV alignment')
+            match = [recent[i - start] for i in indices]
+    if not match:
+        raise ValueError('Client CSV does not match the attack sequence')
+    # Never sum parallel CPU scopes or add nested timers to enclosing scopes.
+    return {k: stats(float(row[n]) for row in match) for k, n in columns.items()
+            if all(n < len(row) and row[n] != '' for row in match)}
+
+
+def screen_policy(root, manifest):
+    requested = manifest.get('renderedScreenBudgetRequested', -1)
+    if type(requested) is not int or requested not in (-1, 0, 1):
+        raise ValueError('Invalid remote screen policy request')
+    if requested == -1:
+        return None  # Older captures and runs with no explicit override.
+    if manifest.get('renderedGroundCombat') is not True or manifest.get('renderedClientCSV') is not True:
+        raise ValueError('A screen comparison requires a profiled ground attack')
+    log = root/'Client1.log'
+    if not log.is_file():
+        raise ValueError('Missing observer screen policy log')
+    # An echoed command line is not proof that the observer applied it.
+    marker = re.compile(r'^(?:\[[^\]]*\]){2}ProjectJ\.AnimationBudget\.RemoteScreenBudget\s*=\s*"(-?\d+)"\s+LastSetBy:\s*(\w+)\s*$')
+    with log.open(encoding='utf-8-sig', errors='replace') as stream:
+        observed = {m.groups() for line in stream if 'RemoteScreenBudget' in line and (m := marker.match(line))}
+    if observed != {(str(requested), 'Console')}:
+        raise ValueError('Missing or conflicting observer screen policy evidence')
+    return requested
+
+
+def summarize(root, *, schedule=False, diagnose_observer=False):
     manifest = json.loads((root/'manifest.json').read_text(encoding='utf-8-sig'))
     verification = json.loads((root/'verification.json').read_text(encoding='utf-8-sig'))
-    count = manifest['actors']
-    if not verification['success'] or not manifest['movement'] or type(count) is not int or not 1 <= count <= 200:
+    network = manifest.get('renderedCrowd') is True
+    if network:
+        check = verification.get('renderedValidation') or {}
+        if (schedule or (not diagnose_observer and (verification.get('passed') is not True or check.get('passed') is not True))
+                or check.get('actors') != 200 or check.get('connections') != 2
+                or verification.get('serverNetworkMode') != 'DedicatedServer'
+                or not all(verification.get(k) is True for k in ('serverModeVerified', 'runtimeBinaryUnchanged'))
+                or not all(check.get(k) is True for k in ('sourceUnchanged', 'assetsUnchanged'))
+                or manifest.get('clientCount') != 2 or manifest.get('renderedPopulation') != 200):
+            raise ValueError('Requires a verified 2-socket dedicated-server observer run')
+        frames_root = root / 'Client1' / 'Rendered'
+        count = 200
+    else:
+        if diagnose_observer:
+            raise ValueError('Diagnosis requires a dedicated-server observer')
+        frames_root = root
+        count = manifest['actors']
+    ground = manifest.get('renderedGroundCombat' if network else 'groundCombat', False)
+    if not network and (not verification['success'] or not manifest['movement'] or type(count) is not int or not 1 <= count <= 200):
         raise ValueError('Requires a verified moving Mover crowd of 1–200 avatars: '+str(root))
-    with (root/'frames.csv').open(encoding='utf-8-sig', newline='') as stream:
+    with (frames_root/'frames.csv').open(encoding='utf-8-sig', newline='') as stream:
         rows = list(csv.DictReader(stream))
+    if network and len(rows) != check.get('frames'):
+        raise ValueError('Observer frame count changed')
+    previous_time = -1.0
+    for row in rows:
+        now = float(row['elapsed_s'])
+        if (not math.isfinite(now) or now <= previous_time or not math.isfinite(float(row['frame_delta_ms']))
+                or float(row['frame_delta_ms']) <= 0 or row['capture_requested'] not in ('0', '1')):
+            raise ValueError('Invalid frame time or capture state')
+        previous_time = now
+        if network and (tuple(row[k] for k in ('network_observer', 'autonomous_actors', 'simulated_actors',
+                        'authority_actors', 'local_actors', 'actors', 'trajectory_metrics_enabled'))
+                        != ('1', '1', '199', '0', '1', '200', '1')):
+            raise ValueError('Missing or inconsistent per-frame observer roles')
+        if not network and row.get('network_observer', '0') != '0':
+            raise ValueError('Unexpected network data in standalone run')
+    if diagnose_observer:
+        if not ground:
+            raise ValueError('Diagnosis requires a ground attack observer')
+        return observer_events(root, rows, verification.get('passed') is True and check.get('passed') is True)
+    attackers = 0 if manifest.get('crowdLocomotion') == 'OTM' else manifest.get('attackers', count)
+    if type(attackers) is not int or not 0 <= attackers <= count:
+        raise ValueError('Invalid caster count')
     phases = {}
     for phase, name in ((2,'idle'),(3,'move_pivot'),(4,'jump_land'),(5,'attack'),(6,'return')):
         group = [r for r in rows if int(r['phase']) == phase]
+        if not group:
+            raise ValueError(f'Missing phase {name}: {root}')
         first = float(group[0]['elapsed_s'])
         # Screenshot readback can affect the following frame deltas as well.
         captures = {i+j for i, r in enumerate(group) if int(r['capture_requested']) for j in range(3)}
         measured = [r for i, r in enumerate(group) if float(r['elapsed_s']) >= first+1 and i not in captures]
         if phase == 5:
-            measured = [r for r in measured if int(r['montages']) == count]
+            if not network and manifest.get('crowdLocomotion') != 'OTM' and (attackers != count or manifest.get('attackSpreadMs', 0) or manifest.get('groundCombat')):
+                if not group or int(group[-1]['attack_inputs']) != attackers:
+                    raise ValueError('Missing attack input evidence')
+                if max(int(r['montages']) for r in group) > attackers:
+                    raise ValueError('Unexpected montage outside caster cohort')
+            # Report the start separately: the ordinary steady-state exclusion
+            # would otherwise discard the synchronized onset we are testing.
+            onset = [r for i, r in enumerate(group) if i not in captures and float(r['elapsed_s']) < first+1]
+            attack_onset = dict(samples=len(onset),
+                                frame_ms=stats([float(r['frame_delta_ms']) for r in onset]),
+                                gt_ms=stats([float(r['gt_ms']) for r in onset]),
+                                peak_montages=max(int(r['montages']) for r in onset))
+            # The full measurement window is comparable even for zero or staggered casts.
+            attack_window = dict(samples=len(measured),
+                                 frame_ms=stats([float(r['frame_delta_ms']) for r in measured]),
+                                 gt_ms=stats([float(r['gt_ms']) for r in measured]))
+            # A short ground montage may end entirely inside the first second.
+            # Retain the original steady sample for R and expose the same active
+            # selection, including onset, for both inputs.
+            active = [r for i, r in enumerate(group) if i not in captures and int(r['montages']) == attackers]
+            if not active:
+                raise ValueError(f'No capture-safe frames for requested cohort: {root}')
+            attack_active = dict(samples=len(active),
+                                 fully_rendered_frames=sum(int(r['rendered_actors']) == count for r in active),
+                                 **{key: stats([float(r[key]) for r in active])
+                                    for key in ('frame_delta_ms', 'gt_ms', 'gpu_ms')})
+            if network:
+                # Neither observer-side input dispatch nor all-visible overlap is assumed.
+                partial = [r for i,r in enumerate(group) if i not in captures and 0 < int(r['montages']) < count]
+                attack_active['partial_overlap_frames'] = len(partial)
+                attack_active['partial_frame_ms'] = stats(float(r['frame_delta_ms']) for r in partial) if partial else None
+                active = [r for r in active if int(r['rendered_actors']) == count]
+                if not active:
+                    raise ValueError('No capture-safe fully visible simultaneous attack sample')
+            measured = active if ground or network else [r for r in measured if int(r['montages']) == attackers]
         if not all(int(r['actors']) == count for r in group):
             raise ValueError('Crowd size changed')
         if not measured:
@@ -48,17 +447,358 @@ def summarize(root):
                             render_ms=stats([float(r['render_ms']) for r in measured]),
                             rhi_ms=stats([float(r['rhi_ms']) for r in measured]),
                             prediction30=stats([int(r['prediction30']) for r in measured]))
-    return dict(run=root.name, phases=phases, frames_sha256=hashlib.sha256((root/'frames.csv').read_bytes()).hexdigest(),
-                manifest=manifest, verification=verification)
+        frame_times = [float(r['frame_delta_ms']) for r in measured]
+        phases[name]['over_60fps_budget'] = sum(t > 1000 / 60 for t in frame_times)
+        phases[name]['over_30fps_budget'] = sum(t > 1000 / 30 for t in frame_times)
+        if phase == 5 and network and manifest.get('renderedClientCSV') is True:
+            profiles = list((root / 'Client1User/Saved/Profiling/CSV').glob('*.csv'))
+            if len(profiles) != 1:
+                raise ValueError('Expected one client CSV')
+            phases[name]['cpu_scopes_ms'] = attack_cpu_scopes(profiles[0], group, measured)
+        # Missing instrumentation on older builds is not a zero-work measurement.
+        signals = ('attack_inputs', 'gameplay_pose_requests', 'timing_only_requests',
+                   'locomotion_evaluated', 'remote_cloth_variants', 'cloth_qualified_native_frame_parts',
+                   'skinned_cape_motion_actors', 'cloth_execution_parked_parts')
+        if 'remote_visual_pose_requests' in measured[0]:
+            signals += ('remote_visual_pose_requests',)
+        if 'early_visual_pose_requests' in measured[0]:
+            signals += ('early_visual_pose_requests',)
+        if 'remote_interpolation_requests' in measured[0]:
+            signals += ('remote_interpolation_requests',)
+        if 'remote_pose_holds' in measured[0]:
+            signals += ('remote_pose_holds',)
+        clock = network and manifest.get('renderedMontageClock', False)
+        if type(clock) is not bool or (clock and (manifest.get('renderedHoldPose') is not True
+                or not manifest.get('renderedRemotePosePopulation'))):
+            raise ValueError('Invalid montage clock policy')
+        if network and manifest.get('poseFromProfile'):
+            quality = manifest.get('renderedEffectsQuality')
+            if (type(quality) is not int or not 0 <= quality <= 4 or
+                    clock != (quality <= 1) or manifest.get('renderedRemotePosePopulation') != (32 if clock else 0)):
+                raise ValueError('Invalid effects profile and remote clock pairing')
+        if clock or 'remote_montage_ticks' in group[0]:
+            for row in group:
+                keys = ('remote_montage_ticks', 'remote_pose_holds', 'remote_visual_pose_requests')
+                if not all((row.get(k) or '').isdecimal() for k in keys):
+                    raise ValueError('Missing remote clock evidence')
+                ticks, held, visual = (int(row[k]) for k in keys)
+                if ticks > held or held > visual or (ticks and not clock):
+                    raise ValueError('Invalid remote clock ownership')
+            if phase == 5 and clock and not any(int(r['remote_montage_ticks']) for r in measured):
+                raise ValueError('No capture-safe remote clock evidence')
+            signals += ('remote_montage_ticks',)
+        pose_policy = manifest.get('renderedCrowdAttackPose', 0) if network else 0
+        if type(pose_policy) is not int or pose_policy not in (0, 1, 2):
+            raise ValueError('Unknown shared attack policy')
+        shared = ('pose_candidates', 'pose_samples', 'pose_reuses', 'pose_capacity_fallbacks',
+                  'pose_hits', 'pose_diverged', 'pose_compared', 'pose_peak_anchor_mm', 'pose_peak_bone_mm', 'pose_peak_angle_cd')
+        if pose_policy or any(k in group[0] for k in shared):
+            for row in group:
+                if any(not (row.get(k) or '').isdecimal() for k in shared):
+                    raise ValueError('Missing shared pose counters')
+                candidates, samples, reuses, full, hits, diverged, compared, anchor, peak, angle = (int(row[k]) for k in shared)
+                if (samples > 64 or candidates > count or samples + reuses + full > candidates or
+                        hits + compared > reuses or diverged > compared or (reuses and not samples) or
+                        (hits and (pose_policy != 2 or compared <= diverged)) or (not pose_policy and candidates) or
+                        ((pose_policy != 1 or not compared) and (anchor or peak or angle))):
+                    raise ValueError('Inconsistent shared pose evaluation')
+            signals += shared
+            if pose_policy and phase == 5:
+                totals = {key: sum(int(r[key]) for r in measured) for key in shared[:7]}
+                if not totals['pose_compared' if pose_policy == 1 else 'pose_hits']:
+                    raise ValueError('No capture-safe shared pose evidence')
+                phases[name]['shared_attack'] = dict(policy=pose_policy, totals=totals,
+                    peaks={k: max(int(r[k]) for r in measured) for k in shared[7:]})
+        mode = manifest.get('renderedGPUOutfit', 0) if network else 0
+        if type(mode) is not int or mode not in (0, 1, 2, 3):
+            raise ValueError('Unknown outfit mode')
+        gpu_keys = ('gpu_outfit_parts', 'gpu_outfit_clips')
+        if mode or any(key in group[0] for key in gpu_keys):
+            for row in group:
+                if any(not (row.get(key) or '').isdecimal() for key in gpu_keys):
+                    raise ValueError('Missing or invalid GPU outfit evidence')
+                parts, clips = (int(row[key]) for key in gpu_keys)
+                if clips > parts or (clips and mode < 2) or (parts and not mode):
+                    raise ValueError('Inconsistent GPU outfit ownership')
+            signals += gpu_keys
+            costs = ('gpu_skipped_packs', 'gpu_held_inputs', 'gpu_direct_sources', 'gpu_full_sources',
+                     'gpu_driven_sources', 'gpu_pose_samples', 'gpu_shared_samples')
+            if mode == 3 or any(k in group[0] for k in costs):
+                for row in group:
+                    if any(not (row.get(k) or '').isdecimal() for k in costs):
+                        raise ValueError('Incomplete GPU pose counters')
+                    sources, full, driven = (int(row[k]) for k in costs[2:5])
+                    if (not driven <= full <= sources <= min(count, int(row['gpu_outfit_clips']))
+                            or (sources and mode != 3) or (mode < 2 and any(int(row[k]) for k in costs))):
+                        raise ValueError('Inconsistent GPU body handoffs')
+                signals += costs
+            if phase == 5 and mode:
+                live = sum(int(r['gpu_outfit_parts']) > 0 for r in measured)
+                direct = sum(int(r['gpu_outfit_clips']) > 0 for r in measured)
+                if not live or (mode >= 2 and not direct):
+                    raise ValueError('No capture-safe GPU outfit evidence during simultaneous attack')
+                report = phases[name]['gpu_outfit'] = dict(mode=mode, instanced_frames=live, direct_clip_frames=direct)
+                if costs[0] in group[0]:
+                    report['simultaneous_totals'] = {k: sum(int(r[k]) for r in measured) for k in (*gpu_keys, *costs)}
+                    report['body_driven_frames'] = sum(int(r['gpu_driven_sources']) > 0 for r in measured)
+                    # Direct clips only prove equipment playback. A zero is a meaningful negative result.
+                    if mode == 3 and not report['simultaneous_totals']['gpu_direct_sources']:
+                        raise ValueError('No source under the coordinated policy')
+        if ground and 'non_grounded_attack_montages' in group[0] and any(int(r['non_grounded_attack_montages']) for r in group):
+            raise ValueError('Non-grounded attack in a ground-only run')
+        if network or manifest.get('trajectoryMetrics'):
+            # Counter differences cover the interval up to this sample. The GT
+            # timer is delayed, so it is not a denominator for these values.
+            phases[name]['trajectory'] = {
+                key: stats([float(row[key]) for row in measured]) for key in
+                ('trajectory_gt_calls_interval', 'trajectory_gt_ms_interval', 'trajectory_local_ms_interval')
+            }
+        if 'attack_inputs' in measured[0]:
+            phases[name]['observed_counts'] = {
+                key: stats([int(row[key]) for row in measured]) for key in signals
+                if (key != 'cloth_execution_parked_parts' or manifest.get('locomotionMetrics')) and (not network or key != 'attack_inputs')
+            }
+        if phase == 5:
+            # Preserve the same capture exclusions across the one-second
+            # boundary, including partial casts and recovery.
+            whole = [r for i, r in enumerate(group) if i not in captures]
+            attack_phase = phases[name]['full_phase'] = attack_frame_costs(whole)
+            if network and 'receipt_count' in whole[0]:
+                observed_remote = [r for r in whole if int(r['receipt_count']) > 0]
+                attack_phase['any_remote'] = attack_frame_costs(observed_remote) if observed_remote else None
+    phases['attack']['active_including_onset'] = attack_active
+    phases['attack']['includes_onset'] = bool(ground or network)
+    phases['attack']['window'] = attack_window
+    phases['attack']['first_second'] = attack_onset
+    result = dict(run=root.name, phases=phases,
+                  role='one autonomous, 199 proxies on two sockets' if network else 'standalone',
+                  cap_override=manifest.get('renderedFullRoster', False), ground=ground,
+                  frames_sha256=hashlib.sha256((frames_root/'frames.csv').read_bytes()).hexdigest(),
+                  manifest=manifest, verification=verification)
+    if network:
+        policy = screen_policy(root, manifest)
+        if policy is not None:
+            result['observed_screen_budget'] = policy
+    if network and ((frames_root/'remote-receipts.csv').exists() or manifest.get('allRemoteReceipts') is True):
+        result['remote_receipts'] = validate_remote_cohort(root)
+        if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
+            with (frames_root/'remote-receipts.csv').open(encoding='utf-8-sig', newline='') as f:
+                series = receipt_frames([r for r in rows if r['phase'] == '5'], list(csv.DictReader(f)))
+            result['attack_server_window'] = iris_attack_window(root, series)
+    if manifest.get('locomotionMetrics'):
+        result['pose_freshness_all_samples'] = pose_freshness(root/'pose_age.csv', count, rows)
+    if schedule:
+        if not manifest.get('trace') or not manifest.get('standaloneRemoteVariants') or attackers != count:
+            raise ValueError('Cloth schedule requires a traced standalone all-caster RemoteVariants run')
+        result['cloth_schedule'] = cloth_schedule(root/'Schedule'/'Dispatch.csv', rows, count)
+    return result
+
+
+def receipt_frames(frames, actors):
+    # Check both axes of the same observation. A missing observer frame must
+    # not masquerade as absence of stalls.
+    data = []
+    previous = -math.inf
+    for r in frames:
+        t, peak = float(r['receipt_clock_s']), float(r['receipt_peak_ms'])
+        observed, changed, stale = (int(r[k]) for k in ('receipt_count', 'receipt_changes', 'receipt_over250'))
+        active = int(r['montages'])
+        if not (0 < t and previous < t and math.isfinite(t) and 0 <= peak and math.isfinite(peak)
+                and max(0, active-1) <= observed <= min(active, 199) and 0 <= changed <= observed
+                and 0 <= stale <= observed and (observed or not peak)
+                and (peak <= 250.000001 or stale) and (not stale or peak >= 250.)):
+            raise ValueError('Invalid combat frame receipt')
+        previous = t
+        if observed:
+            data.append((t, observed, changed, stale, peak))
+    if (not data or sum(r[1] for r in data) != sum(int(r['attack_samples']) for r in actors)
+            or sum(r[2] for r in data) != sum(int(r['attack_changes']) for r in actors)
+            or abs(max(r[4] for r in data)-max(float(r['attack_max_age_ms']) for r in actors)) > .000001):
+        raise ValueError('Combat frame/actor receipt mismatch')
+    return data
+
+
+def iris_attack_window(root, receipts):
+    # Same host and monotonic process clock only. No packet transit estimate.
+    meta = json.loads((root / 'iris-csv-validation.json').read_text(encoding='utf-8-sig'))
+    path = Path(meta['capture'])
+    if not meta['passed'] or hashlib.sha256(path.read_bytes()).hexdigest().lower() != meta['sha256'].lower():
+        raise ValueError('Iris CSV identity')
+    fields = ('FrameTime', 'Iris/AvgPendingObjectCount', 'Iris/AvgReplicatedRootObjectCount',
+              'Iris/AvgDeltaCompressedObjectCount')
+    ticks = []
+    header = None
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        last_marker_row = None
+        for row, line in enumerate(csv.reader(stream)):
+            if not line:
+                continue
+            if line[0] == 'EVENTS':
+                header = line
+                continue
+            if 'ProjectJAttackTick=' not in line[0]:
+                continue
+            # Stage 44 emits one marker per consecutive frame. A missing row
+            # must not turn two normal ticks into one apparent server stall.
+            match = re.search(r'ProjectJAttackTick=([0-9]+\.[0-9]+)(?=##|$)', line[0])
+            if not match or line[0].count('ProjectJAttackTick=') != 1:
+                raise ValueError('Invalid server attack marker')
+            stamp = float(match[1])
+            if not math.isfinite(stamp) or stamp <= 0 or (ticks and stamp <= ticks[-1][0]):
+                raise ValueError('Invalid server observation order')
+            if last_marker_row is not None and row != last_marker_row + 1:
+                raise ValueError('Missing server attack marker')
+            last_marker_row = row
+            ticks.append((stamp, line))
+    if not header or any(header.count(k) != 1 for k in fields):
+        raise ValueError('Missing Iris attack counters')
+    # Sparse CSV stats are absent when no attempt took that path.
+    # These counters include retries. They cannot establish bytes on the socket.
+    names = ('DeltaAttemptCount', 'SerializerSuccessfulAttemptBits', 'WordDeltaCount',
+             'SizeChangeFullCount', 'ResizedWordAttemptCount', 'SerializerWriterOverflowAttemptCount')
+    observed = tuple('ProjectJNPBlobDelta/' + name for name in names if 'ProjectJNPBlobDelta/' + name in header)
+    if any(header.count(key) != 1 for key in observed):
+        raise ValueError('Duplicate NP attempt counter')
+    indexes = [header.index(k) for k in fields + observed]
+    # Times in the two fixture processes share a Windows monotonic clock.
+    # Retain only ticks observed from the first through last active sample.
+    matched = [(t, v) for t, v in ticks if receipts[0][0] <= t <= receipts[-1][0]]
+    active = [v for _, v in matched]
+    if len(active) < 2 or any(len(v) <= max(indexes) for v in active):
+        raise ValueError('No matching server attack window')
+    result = {key: stats(float(v[idx] or 0.) for v in active) for key, idx in zip(fields, indexes)}
+    # Report monitor cadence separately from the duration of a state unchanged
+    # on a proxy. These are neither clock-synchronized packets nor ping samples.
+    result['observer_gaps_ms'] = stats(1000. * (b[0] - a[0]) for a, b in zip(receipts, receipts[1:]))
+    result['server_marker_gaps_ms'] = stats(1000. * (b[0] - a[0]) for a, b in zip(matched, matched[1:]))
+    # Stage 44 includes server work before the first observed remote montage
+    # and after the last. Never clip this series to the client's active window.
+    gaps = [1000. * (b[0] - a[0]) for a, b in zip(ticks, ticks[1:])]
+    worst = max(gaps)
+    result['server_phase_marker_gaps_ms'] = dict(
+        stats(gaps), maximum=worst, peak_start_index=gaps.index(worst), first_intervals=gaps[:4])
+    if observed:
+        totals = {}
+        for key, idx in zip(observed, indexes[len(fields):]):
+            counts = [float(v[idx] or 0.) for v in active]
+            if any(v < 0 or not v.is_integer() for v in counts):
+                raise ValueError('Invalid NP attempt counter')
+            totals[key.split('/')[-1]] = int(sum(counts))
+        result['np_attempt_totals'] = totals
+    return result
+
+
+def attack_frame_costs(rows):
+    return dict(samples=len(rows), frame_ms=stats(float(r['frame_delta_ms']) for r in rows),
+                gt_ms=stats(float(r['gt_ms']) for r in rows), gpu_ms=stats(float(r['gpu_ms']) for r in rows))
+
+
+def public_motion_probe(path):
+    """Loss-free server-side replay. Body bytes exclude headers, owner, ACK and gameplay traffic."""
+    phases = {phase: [] for phase in range(1, 7)}
+    previous_time, previous_phase = 0., 1
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        for tick, row in enumerate(csv.DictReader(f)):
+            phase, t = int(row['phase']), float(row['clock_s'])
+            counters = [int(row[k]) for k in ('airborne_mismatch', 'action_mismatch', 'attacking', 'active_montages')]
+            measures = [float(row[k]) for k in ('encode_us', 'quantization_cm', 'held_cm', 'gap_ms')]
+            ready = int(row['ready'])
+            if (int(row['tick']) != tick or phase not in phases or phase < previous_phase
+                    or not math.isfinite(t) or t <= previous_time or int(row['rows']) != 47 or int(row['body_bytes']) != 752
+                    or ready != min(24, 12*(tick+1)) + min(175, 35*(tick+1))
+                    or any(not 0 <= x <= ready for x in counters)
+                    or not all(math.isfinite(x) and x >= 0 for x in measures) or measures[1] > .867):
+                raise ValueError(f'Invalid public motion sample at tick {tick}')
+            phases[phase].append(row)
+            previous_time, previous_phase = t, phase
+    result = {}
+    for phase, rows in phases.items():
+        if len(rows) < 6:
+            raise ValueError(f'Incomplete public motion phase {phase}')
+        span = float(rows[-1]['clock_s']) - float(rows[0]['clock_s'])
+        result[str(phase)] = dict(ticks=len(rows), simulated_body_Bps=(len(rows)-1)*752/span,
+            encode_200_us=stats([float(x['encode_us']) for x in rows]),
+            **{'max_'+key: max(float(x[key]) for x in rows) for key in (
+                'quantization_cm', 'held_cm', 'gap_ms', 'airborne_mismatch', 'action_mismatch', 'attacking', 'active_montages')})
+    return result
+
+
+def validate_remote_cohort(root, *, max_remote_age_ms=None):
+    client = root / 'Client1'
+    data = client / 'Rendered'
+    receipts = data / 'remote-receipts.csv'
+    manifest = root / 'manifest.json'
+    options = json.loads(manifest.read_text(encoding='utf-8-sig')) if manifest.exists() else {}
+    combat = options.get('combatReceipts') is True
+    if max_remote_age_ms is not None and not combat:
+        raise ValueError('Remote age check requires a run with combatReceipts enabled')
+    metrics = remote_receipts(receipts, client / 'rendered-roster.csv', max_remote_age_ms=max_remote_age_ms)
+    if combat:
+        if 'attack_samples' not in metrics:
+            raise ValueError('Missing combat receipt window')
+        with (data / 'frames.csv').open(encoding='utf-8-sig', newline='') as f:
+            attack_rows = [r for r in csv.DictReader(f) if r['phase'] == '5']
+            attacks = [int(r['montages']) for r in attack_rows]
+        with receipts.open(encoding='utf-8-sig', newline='') as f:
+            actors = list(csv.DictReader(f))
+            counts_by_actor = [int(r['attack_samples']) for r in actors]
+        if attack_rows and any(k.startswith('receipt_') for k in attack_rows[0]):
+            trace = receipt_frames(attack_rows, actors)
+            metrics['attack_stale_frame_count'] = sum(1 for r in trace if r[3])
+            metrics['attack_peak_simultaneous_over250'] = max(r[3] for r in trace)
+            metrics['attack_observations_over250'] = sum(r[3] for r in trace)
+            metrics['attack_observations'] = sum(r[1] for r in trace)
+        # The local actor may contribute one montage to any nonempty frame.
+        if not attacks or min(counts_by_actor) < attacks.count(200) or max(counts_by_actor) > sum(n > 0 for n in attacks) or not (
+                sum(max(0, n - 1) for n in attacks) <= sum(counts_by_actor) <= sum(min(n, 199) for n in attacks)):
+            raise ValueError('Combat receipts disagree with observed montages')
+    with (data / 'motion-observer-phase4.csv').open(encoding='utf-8-sig', newline='') as f:
+        observers = [r for r in csv.DictReader(f) if r['role'] == '1']
+    counts = {int(r['actor_id']): int(r['samples']) for r in observers
+              if r['identity_stable'] == '1' and r['phase'] == '4' and r['invalid_samples'] == '0'}
+    with receipts.open(encoding='utf-8-sig', newline='') as f:
+        totals = {int(r['actor_id']): int(r['total']) for r in csv.DictReader(f)}
+    if len(observers) != 199 or counts != totals:
+        raise ValueError('Remote receipt cohort disagrees with phase 4 motion observers')
+    if options.get('renderedPublicMotionProbe') is True:
+        if not combat or options.get('renderedFullRoster') is not True or options.get('renderedGroundCombat') is not True:
+            raise ValueError('Public motion comparison requires full ground combat evidence')
+        metrics['public_motion_probe'] = public_motion_probe(root / 'Server/public-motion.csv')
+    return metrics
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runs', type=Path, nargs='+')
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--diagnose-observer', action='store_true',
+                        help='Print ground attack events even on failed runs. No performance output.')
+    parser.add_argument('--schedule', action='store_true', help='Validate GameThread Schedule/Dispatch.csv against frames.csv')
+    parser.add_argument('--receipts-only', action='store_true', help='Verify the remote roster before finalizing the network verdict')
+    parser.add_argument('--max-remote-age-ms', type=float,
+                        help='With --receipts-only, fail if any observed jump or combat state exceeds this local age')
     args = parser.parse_args()
+    if args.max_remote_age_ms is not None and (not args.receipts_only or not math.isfinite(args.max_remote_age_ms)
+                                               or args.max_remote_age_ms <= 0):
+        parser.error('--max-remote-age-ms requires --receipts-only and a finite positive limit')
+    if args.receipts_only:
+        if args.output or args.schedule or args.diagnose_observer or len(args.runs) != 1:
+            parser.error('Receipt verification requires a single run without other options.')
+        metrics = validate_remote_cohort(args.runs[0], max_remote_age_ms=args.max_remote_age_ms)
+        print(json.dumps(metrics, allow_nan=False))
+        raise SystemExit(1 if args.max_remote_age_ms is not None and not metrics['remote_age_check']['passed'] else 0)
+    if args.diagnose_observer:
+        if args.output or args.schedule:
+            parser.error('Observer diagnosis is read-only and cannot export a performance report.')
+        print(json.dumps([summarize(path, diagnose_observer=True) for path in args.runs],
+                         ensure_ascii=False, indent=2, allow_nan=False))
+        raise SystemExit(0)
+    if not args.output:
+        parser.error('--output is required for performance reports')
     result = dict(method='p50 median; p95/p99 nearest rank. Separate runs retain their variance. '
-                         'Exclude first 1s per phase, screenshot request frame and next 2 frames. '
-                         'Attack uses rows with montages active on every configured avatar. D3D12 offscreen; no socket clients.',
-                  runs=[summarize(path) for path in args.runs])
-    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+                         'Report first attack second separately. Exclude first 1s per phase, screenshot request frame and next 2 frames. '
+                         'GroundCombat, active_including_onset and full_phase include the first second but still exclude captures. '
+                         'full_phase includes recovery. Its any_remote subset requires at least one active remote observation. '
+                         'Attack uses requested simultaneous montage count. Window includes inactive frames. Role and stress cap are per run. Network attack requires fully rendered simultaneous samples including onset.',
+                  runs=[summarize(path, schedule=args.schedule) for path in args.runs])
+    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')

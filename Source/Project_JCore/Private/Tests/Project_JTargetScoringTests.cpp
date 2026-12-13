@@ -104,6 +104,8 @@ bool FProjectJTargetScoringLifecycleTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Apply runs on game thread"), IsInGameThread());
 			TestEqual(TEXT("Revision preserved"), Completion.ContextRevision, uint64(17));
 			TestTrue(TEXT("World epoch preserved"), Completion.WorldEpoch == Subsystem->GetWorldEpoch());
+			// Nested dispatch must not consume the second ready result before cancellation.
+			Subsystem->Tick(0);
 			Subsystem->Cancel(Second);
 			++Callbacks;
 		});

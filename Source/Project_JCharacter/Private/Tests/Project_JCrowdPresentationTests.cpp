@@ -38,7 +38,8 @@ struct FCrowdEquipmentFrames
 	TArray<UProject_JWeaponPresentationComponent*> Presentations;
 	TArray<TStrongObjectPtr<UProject_JWeaponPresentationComponent>> CapacityOwners;
 	FString CSV = TEXT("mode,step,applications,milliseconds\n");
-	int32 Mode = 0, Stage = 0, Step = 0, CapacityDrainTicks = 0, ExhaustedSameFrameChecks = 0;
+	int32 Mode = 0, Stage = 0, Step = 0, ExhaustedSameFrameChecks = 0;
+	uint64 BeforeReadmissionVisits = 0;
 	uint64 LastUpdateFrame = MAX_uint64, CapacityQueuedFrame = 0, Region = 0;
 	double StartedAt = FPlatformTime::Seconds();
 	bool bRegionOpen = false;
@@ -187,12 +188,14 @@ bool FProjectJCrowdPresentationTest::RunTest(const FString&)
 				TestTrue(TEXT("Still-rejected retry remains scheduled by the existing policy"), RetryTarget->bRetryBudget);
 				for (const auto& Component : Run->CapacityOwners) { Budget->Cancel(Component.Get()); }
 				TestEqual(TEXT("Cancelling capacity holders restores admission"), Budget->GetStats().Pending, 0);
+				TestFalse(TEXT("No cancelled entries need a drain tick"), Budget->IsTickable());
+				Run->BeforeReadmissionVisits = Budget->GetStats().QueueVisits;
 				RetryTarget->NextBudgetRetry = 0;
 				RetryTarget->TickComponent(0, LEVELTICK_All, &RetryTarget->PrimaryComponentTick);
 				TestFalse(TEXT("Successful readmission clears rejection retry"), RetryTarget->bRetryBudget);
 				TestNull(TEXT("Readmission alone does not synchronously create a weapon"), RetryTarget->GetSpawnedWeapon());
 				TestEqual(TEXT("Only the latest real consumer is queued"), Budget->GetStats().Pending, 1);
-				Run->Stage = 2; Run->CapacityDrainTicks = 0; Run->CapacityQueuedFrame = GFrameCounter;
+				Run->Stage = 2; Run->CapacityQueuedFrame = GFrameCounter;
 				return false;
 			}
 			Run->Stage = 3;
@@ -202,7 +205,7 @@ bool FProjectJCrowdPresentationTest::RunTest(const FString&)
 			const uint64 CapacityFrames = GFrameCounter - Run->CapacityQueuedFrame;
 			if (Budget->IsTickable())
 			{
-				PumpBudget(); ++Run->CapacityDrainTicks;
+				PumpBudget();
 				TestTrue(TEXT("Readmitted physical work retains the existing apply count"), Budget->GetStats().LastApplications <= Budget->MaxApplications);
 				if (Budget->IsTickable())
 				{
@@ -210,10 +213,10 @@ bool FProjectJCrowdPresentationTest::RunTest(const FString&)
 					return false;
 				}
 			}
-			TestEqual(TEXT("Cancelled FIFO slots and current admission drain"), Budget->GetStats().Pending, 0);
-			// The real world subsystem may also Tick between latent observations.
-			// Count elapsed real frames rather than treating those applications as manual calls.
-			TestTrue(TEXT("Cancelled capacity FIFO is consumed across bounded visits"), CapacityFrames >= 32 && CapacityFrames < 256);
+			TestEqual(TEXT("Current admission drains"), Budget->GetStats().Pending, 0);
+			// Include any automatic world tick between latent observations.
+			TestEqual(TEXT("Only the readmitted owner consumes a visit after 4096 cancellations"),
+				Budget->GetStats().QueueVisits - Run->BeforeReadmissionVisits, uint64(1));
 			TestNotNull(TEXT("Latest consumer eventually creates its weapon through actual budget apply"), Run->Presentations[2]->GetSpawnedWeapon());
 			TestTrue(TEXT("Real exhausted frame boundaries exercise repeated-Tick rejection"), Run->ExhaustedSameFrameChecks > 0);
 			Run->Pawns[2]->SetCurrentWeaponPresentationProfile(nullptr);

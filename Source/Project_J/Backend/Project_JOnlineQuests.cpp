@@ -5,6 +5,12 @@
 
 namespace ProjectJ::OnlineQuests
 {
+FString CaptureEarnedAt()
+{
+	const int64 UnixTicks = FDateTime::UtcNow().GetTicks() - FDateTime(1970, 1, 1).GetTicks();
+	return LexToString(UnixTicks / ETimespan::TicksPerMicrosecond);
+}
+
 namespace
 {
 bool ReadName(const FJsonObject& Object, const TCHAR* Field, FName& Out)

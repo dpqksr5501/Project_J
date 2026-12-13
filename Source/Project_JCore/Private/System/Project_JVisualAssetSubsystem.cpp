@@ -12,19 +12,11 @@ struct FProjectJVisualAssetGroup
 {
 	FSoftObjectPath Path;
 	TSharedPtr<FStreamableHandle> Handle;
+	FProjectJVisualAssetGroup* Previous = nullptr;
+	FProjectJVisualAssetGroup* Next = nullptr;
 	int32 Consumers = 0;
 	double StartedAt = 0;
 	bool bStarted = false, bReady = false;
-};
-struct FProjectJVisualAssetLease
-{
-	uint64 Token = 0;
-	uint64 PreviousToken = 0, NextToken = 0;
-	TWeakObjectPtr<UObject> Owner;
-	TSharedPtr<FProjectJVisualAssetGroup> Group;
-	TFunction<void(UObject*)> Apply;
-	bool bDelivered = false;
-	double Deadline = 0;
 };
 namespace
 {
@@ -46,12 +38,29 @@ void UProject_JVisualAssetSubsystem::Initialize(FSubsystemCollectionBase& Collec
 	Super::Initialize(Collection); bAccepting = true;
 	TearDownHandle = FWorldDelegates::OnWorldBeginTearDown.AddUObject(this, &ThisClass::OnTearDown);
 }
-uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath Path, TFunction<void(UObject*)> Apply)
+bool UProject_JVisualAssetSubsystem::AllowRemotePrefetch(const FSoftObjectPath& Path)
 {
 	check(IsInGameThread());
+	// Loads already coalesce by path. Avoid paying for hundreds of optional
+	// per-avatar pins and callbacks as well. Leave room for live demand.
+	constexpr int32 SharedPathLimit = MaxLeases / MaxGroups;
+	const auto Group = GroupsByPath.FindRef(Path);
+	if (Leases.Num() >= MaxLeases - MaxGroups || (Group && Group->Consumers >= SharedPathLimit))
+	{
+		++Stats.SkippedPrefetch;
+		return false;
+	}
+	return true;
+}
+
+uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath Path, TFunction<void(UObject*)> Apply,
+	bool* bDeferredForCapacity)
+{
+	check(IsInGameThread());
+	if (bDeferredForCapacity) *bDeferredForCapacity = false;
 	if (!bAccepting || !IsVisualOwnerAlive(Owner) || !GetWorld() || GetWorld()->bIsTearingDown
 		|| Owner->GetWorld() != GetWorld() || GetWorld()->GetNetMode() == NM_DedicatedServer || IsRunningDedicatedServer()
-		|| !Path.IsValid() || Leases.Num() >= MaxLeases) { ++Stats.Rejected; return 0; }
+		|| !Path.IsValid()) { ++Stats.Rejected; return 0; }
 	const double Now = FPlatformTime::Seconds();
 	// A healthy arrival must not sweep unrelated failures for every visual lease.
 	// Expire the requested path here; reclaim other expired entries only when a new failure needs room.
@@ -62,75 +71,108 @@ uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath P
 	}
 	const int32 OwnerLeases = OwnerLeaseCounts.FindRef(Owner);
 	if (OwnerLeases >= MaxLeasesPerOwner) { ++Stats.Rejected; return 0; }
-	auto* Found = Groups.FindByPredicate([&](const auto& G) { return G->Path == Path; });
-	TSharedPtr<FProjectJVisualAssetGroup> Group = Found ? *Found : nullptr;
+	TSharedPtr<FProjectJVisualAssetGroup> Group = GroupsByPath.FindRef(Path);
+	if (Leases.Num() >= MaxLeases || (!Group && GroupsByPath.Num() >= MaxGroups))
+	{
+		if (bDeferredForCapacity) *bDeferredForCapacity = true;
+		++Stats.Rejected;
+		return 0;
+	}
 	if (!Group)
 	{
-		if (Groups.Num() >= MaxGroups) { ++Stats.Rejected; return 0; }
-		Group = MakeShared<FProjectJVisualAssetGroup>(); Group->Path = MoveTemp(Path); Groups.Add(Group);
+		Group = MakeShared<FProjectJVisualAssetGroup>(); Group->Path = MoveTemp(Path);
+		Group->Previous = PendingLast;
+		if (PendingLast) PendingLast->Next = Group.Get();
+		else PendingFirst = Group.Get();
+		PendingLast = Group.Get();
+		GroupsByPath.Add(Group->Path, Group);
 	}
-	auto Lease = MakeShared<FProjectJVisualAssetLease>();
+	auto& Lease = Leases.AddDefaulted_GetRef();
 	// Zero means rejected. A counter wrap must not alias a still-live lease.
 	do { ++NextToken; } while (!NextToken || LeaseSlots.Contains(NextToken));
-	Lease->Token = NextToken;
-	Lease->Owner = Owner; Lease->Group = Group; Lease->Apply = MoveTemp(Apply); ++Group->Consumers;
-	Lease->Deadline = Now + RequestLifetimeSeconds;
+	Lease.Token = NextToken;
+	Lease.Owner = Owner; Lease.Group = Group; Lease.Apply = MoveTemp(Apply); ++Group->Consumers;
+	Lease.Deadline = Now + RequestLifetimeSeconds;
 	if (!LeaseCursorToken)
 	{
-		LeaseCursorToken = Lease->Token;
-		Lease->PreviousToken = Lease->NextToken = Lease->Token;
+		LeaseCursorToken = Lease.Token;
+		Lease.PreviousToken = Lease.NextToken = Lease.Token;
 	}
 	else
 	{
 		// New arrivals join behind every current consumer, including across a
 		// wrap. A continuous arrival burst cannot extend the cursor's frontier.
-		const auto Next = Leases[LeaseSlots.FindChecked(LeaseCursorToken)];
-		const auto Tail = Leases[LeaseSlots.FindChecked(Next->PreviousToken)];
-		Lease->PreviousToken = Tail->Token; Lease->NextToken = Next->Token;
-		Tail->NextToken = Lease->Token; Next->PreviousToken = Lease->Token;
+		auto& Next = Leases[LeaseSlots.FindChecked(LeaseCursorToken)];
+		auto& Tail = Leases[LeaseSlots.FindChecked(Next.PreviousToken)];
+		Lease.PreviousToken = Tail.Token; Lease.NextToken = Next.Token;
+		Tail.NextToken = Lease.Token; Next.PreviousToken = Lease.Token;
 	}
-	LeaseSlots.Add(Lease->Token, Leases.Add(Lease));
-	++OwnerLeaseCounts.FindOrAdd(Lease->Owner); ++Stats.Accepted;
+	LeaseSlots.Add(Lease.Token, Leases.Num() - 1);
+	++OwnerLeaseCounts.FindOrAdd(Lease.Owner); ++Stats.Accepted;
 	++PendingLeases;
-	return Lease->Token;
+	return Lease.Token;
 }
+void UProject_JVisualAssetSubsystem::UnlinkPending(FProjectJVisualAssetGroup& Group)
+{
+	check(!Group.bStarted);
+	if (Group.Previous) Group.Previous->Next = Group.Next;
+	else PendingFirst = Group.Next;
+	if (Group.Next) Group.Next->Previous = Group.Previous;
+	else PendingLast = Group.Previous;
+	Group.Previous = Group.Next = nullptr;
+}
+
+void UProject_JVisualAssetSubsystem::BeginLoad(const TSharedPtr<FProjectJVisualAssetGroup>& Group, double Now)
+{
+	check(ActiveLoads.Num() < MaxLoadsInFlight);
+	UnlinkPending(*Group);
+	Group->bStarted = true;
+	Group->StartedAt = Now;
+	ActiveLoads.Add(Group);
+}
+
 void UProject_JVisualAssetSubsystem::Release(uint64 Token)
 {
 	check(IsInGameThread());
 	const int32* Slot = LeaseSlots.Find(Token);
 	if (!Slot) { return; }
 	const int32 Index = *Slot;
-	if (!ensureMsgf(Leases.IsValidIndex(Index) && Leases[Index]->Token == Token,
+	if (!ensureMsgf(Leases.IsValidIndex(Index) && Leases[Index].Token == Token,
 		TEXT("Visual asset lease index must resolve the current token"))) { return; }
-	const auto Lease = Leases[Index]; Lease->Apply = nullptr;
+	// Defer destruction of the callback until the registry is consistent for reentrant cancellation.
+	const auto Lease = MoveTemp(Leases[Index]);
 	// Order is independent of physical storage. A swap cannot move an unvisited
 	// consumer behind the cursor during repeated cosmetic replacement/cancellation.
 	if (Leases.Num() == 1) { LeaseCursorToken = 0; }
 	else
 	{
-		Leases[LeaseSlots.FindChecked(Lease->PreviousToken)]->NextToken = Lease->NextToken;
-		Leases[LeaseSlots.FindChecked(Lease->NextToken)]->PreviousToken = Lease->PreviousToken;
-		if (LeaseCursorToken == Token) LeaseCursorToken = Lease->NextToken;
+		Leases[LeaseSlots.FindChecked(Lease.PreviousToken)].NextToken = Lease.NextToken;
+		Leases[LeaseSlots.FindChecked(Lease.NextToken)].PreviousToken = Lease.PreviousToken;
+		if (LeaseCursorToken == Token) LeaseCursorToken = Lease.NextToken;
 	}
-	if (!Lease->bDelivered) { --PendingLeases; }
-	if (int32* Count = OwnerLeaseCounts.Find(Lease->Owner))
+	if (!Lease.bDelivered) { --PendingLeases; }
+	if (int32* Count = OwnerLeaseCounts.Find(Lease.Owner))
 	{
-		if (--*Count == 0) { OwnerLeaseCounts.Remove(Lease->Owner); }
+		if (--*Count == 0) { OwnerLeaseCounts.Remove(Lease.Owner); }
 	}
 	LeaseSlots.Remove(Token);
 	Leases.RemoveAtSwap(Index, 1, EAllowShrinking::No);
-	if (Leases.IsValidIndex(Index)) { LeaseSlots.FindChecked(Leases[Index]->Token) = Index; }
+	if (Leases.IsValidIndex(Index)) { LeaseSlots.FindChecked(Leases[Index].Token) = Index; }
+	// Keep routine churn allocation-free, but release a large burst's high-water capacity at idle.
+	if (Leases.IsEmpty() && Leases.Max() > MaxLeaseVisitsPerTick) { Leases.Empty(); }
 	checkSlow(LeaseSlots.Num() == Leases.Num());
-	const auto Group = Lease->Group;
+	const auto Group = Lease.Group;
 	if (--Group->Consumers == 0)
 	{
 		// Preserve an in-flight reservation until completion. Otherwise cancellation churn
 		// could launch new package work faster than the admission limit accounts for.
 		if (!Group->bStarted || Group->bReady)
 		{
+			if (!Group->bStarted) UnlinkPending(*Group);
+			else ActiveLoads.RemoveSingleSwap(Group, EAllowShrinking::No);
+			Stats.InFlight = ActiveLoads.Num();
+			GroupsByPath.Remove(Group->Path);
 			if (Group->Handle) { Group->Handle->CancelHandle(); Group->Handle.Reset(); }
-			Groups.RemoveSingle(Group);
-			if (Groups.IsEmpty()) Stats.InFlight = 0;
 		}
 		else
 		{
@@ -154,25 +196,33 @@ void UProject_JVisualAssetSubsystem::Tick(float DeltaTime)
 	bGroupCleanupNeeded = false;
 	const auto WithinBudget = [&]() { return (FPlatformTime::Seconds() - Started) * 1000.0 < ApplyBudgetMilliseconds; };
 	NextOrphanExpiry = TNumericLimits<double>::Max();
-	Groups.RemoveAll([this, Started](const auto& Group)
+	Stats.LastTickLoadVisits = ActiveLoads.Num();
+	TArray<TSharedPtr<FStreamableHandle>, TInlineAllocator<MaxLoadsInFlight>> Cancellations;
+	for (int32 Index = ActiveLoads.Num()-1; Index >= 0; --Index)
 	{
-		if (Group->Consumers != 0) { return false; }
-		const double ExpiresAt = Group->StartedAt + RequestLifetimeSeconds;
-		if (Group->bReady || (Group->bStarted && Started >= ExpiresAt))
+		const auto& Group = ActiveLoads[Index];
+		if (Group->Consumers == 0)
 		{
-			if (Group->Handle) { Group->Handle->CancelHandle(); }
-			return true;
+			const double ExpiresAt = Group->StartedAt + RequestLifetimeSeconds;
+			if (!Group->bReady && Started < ExpiresAt)
+			{
+				NextOrphanExpiry = FMath::Min(NextOrphanExpiry, ExpiresAt);
+				continue;
+			}
+			if (Group->Handle) Cancellations.Add(MoveTemp(Group->Handle));
+			GroupsByPath.Remove(Group->Path);
 		}
-		if (Group->bStarted) { NextOrphanExpiry = FMath::Min(NextOrphanExpiry, ExpiresAt); }
-		return false;
-	});
-	int32 InFlight = 0, Starts = 0;
-	for (const auto& G : Groups) { InFlight += G->bStarted && !G->bReady ? 1 : 0; }
-	for (const auto& G : Groups)
+		else if (!Group->bReady) continue;
+		ActiveLoads.RemoveAtSwap(Index, 1, EAllowShrinking::No);
+	}
+	// Retire every index before entering any potentially reentrant code.
+	for (const auto& Handle : Cancellations) Handle->CancelHandle();
+	for (int32 Starts = 0; bAccepting && PendingFirst && ActiveLoads.Num() < MaxLoadsInFlight
+		&& Starts < MaxStartsPerTick && WithinBudget(); ++Starts)
 	{
-		if (G->bStarted) { continue; }
-		if (InFlight >= MaxLoadsInFlight || Starts >= MaxStartsPerTick || !WithinBudget()) { break; }
-		G->bStarted = true; G->StartedAt = Started; ++InFlight; ++Starts; ++Stats.Loads;
+		const auto G = GroupsByPath.FindChecked(PendingFirst->Path);
+		BeginLoad(G, Started);
+		++Stats.Loads;
 		TWeakPtr<FProjectJVisualAssetGroup> WeakGroup(G);
 		TWeakObjectPtr<ThisClass> WeakThis(this);
 		G->Handle = UProject_JAssetManager::Get().GetStreamableManager().RequestAsyncLoad(G->Path,
@@ -183,24 +233,25 @@ void UProject_JVisualAssetSubsystem::Tick(float DeltaTime)
 				if (auto* Self = WeakThis.Get(); Self && Self->bAccepting) Self->bGroupCleanupNeeded = true;
 			}));
 		if (!G->Handle) { G->bReady = true; }
-		if (G->bReady) { --InFlight; }
+		if (G->bReady) ActiveLoads.RemoveSingleSwap(G, EAllowShrinking::No);
 	}
-	Stats.InFlight = InFlight; Stats.PeakInFlight = FMath::Max(Stats.PeakInFlight, InFlight);
+	Stats.InFlight = ActiveLoads.Num(); Stats.PeakInFlight = FMath::Max(Stats.PeakInFlight, Stats.InFlight);
 	Stats.LastTickApplications = 0;
 	const int32 VisitLimit = FMath::Min(Leases.Num(), MaxLeaseVisitsPerTick);
 	for (int32 Visit = 0; bAccepting && Visit < VisitLimit && !Leases.IsEmpty()
 		&& Stats.LastTickApplications < MaxApplicationsPerTick && WithinBudget(); ++Visit)
 	{
-		const auto Lease = Leases[LeaseSlots.FindChecked(LeaseCursorToken)];
-		LeaseCursorToken = Lease->NextToken;
+		const uint64 Token = LeaseCursorToken;
+		auto& Lease = Leases[LeaseSlots.FindChecked(Token)];
+		LeaseCursorToken = Lease.NextToken;
 		++Stats.LastTickLeaseVisits;
 		if (bIdleSweep) IdleSweepRemaining = FMath::Max(0, IdleSweepRemaining - 1);
-		if (!IsVisualOwnerAlive(Lease->Owner.Get())) { Release(Lease->Token); continue; }
-		const bool bExpired = !Lease->Group->bReady && FPlatformTime::Seconds() >= Lease->Deadline;
-		if (Lease->bDelivered || (!Lease->Group->bReady && !bExpired)) { continue; }
-		Lease->bDelivered = true;
+		if (!IsVisualOwnerAlive(Lease.Owner.Get())) { Release(Lease.Token); continue; }
+		const bool bExpired = !Lease.Group->bReady && FPlatformTime::Seconds() >= Lease.Deadline;
+		if (Lease.bDelivered || (!Lease.Group->bReady && !bExpired)) { continue; }
+		Lease.bDelivered = true;
 		--PendingLeases;
-		const auto Group = Lease->Group; // pins the handle even if Apply releases the token.
+		const auto Group = Lease.Group; // pins the handle even if Apply releases the token.
 		UObject* Asset = !bExpired && Group->Handle ? Group->Handle->GetLoadedAsset() : nullptr;
 		TStrongObjectPtr<UObject> PinnedAsset(Asset);
 		if (Asset)
@@ -222,12 +273,13 @@ void UProject_JVisualAssetSubsystem::Tick(float DeltaTime)
 			if (FailedUntil.Num() < MaxGroups || FailedUntil.Contains(Group->Path))
 			{ FailedUntil.Add(Group->Path, FailureNow + FailureBackoffSeconds); }
 		}
-		auto Apply = MoveTemp(Lease->Apply);
-		TStrongObjectPtr<UObject> PinnedOwner(Lease->Owner.Get());
+		auto Apply = MoveTemp(Lease.Apply);
+		TStrongObjectPtr<UObject> PinnedOwner(Lease.Owner.Get());
 		++Stats.LastTickApplications; ++Stats.Delivered;
 		if (Apply) { Apply(Asset); }
 		// Failed leases never pin a failed group; callers may explicitly retry.
-		if (!Asset) { Release(Lease->Token); }
+		// Apply can release this lease, compact slots, grow the array or stop the world.
+		if (!Asset) { Release(Token); }
 	}
 	if (PendingLeases == 0 && IdleSweepRemaining == 0) NextIdleSweep = FPlatformTime::Seconds() + IdleSweepIntervalSeconds;
 	check(PendingLeases >= 0 && PendingLeases <= Leases.Num());
@@ -236,19 +288,23 @@ void UProject_JVisualAssetSubsystem::Tick(float DeltaTime)
 void UProject_JVisualAssetSubsystem::Stop()
 {
 	check(IsInGameThread()); bAccepting = false;
-	for (const auto& Lease : Leases) { Lease->Apply = nullptr; }
-	for (const auto& Group : Groups) { if (Group->Handle) { Group->Handle->CancelHandle(); } }
-	Leases.Empty(); LeaseSlots.Empty(); OwnerLeaseCounts.Empty(); Groups.Empty(); FailedUntil.Empty();
+	auto Retired = MoveTemp(Leases);
+	auto RetiredGroups = MoveTemp(GroupsByPath);
+	PendingFirst = PendingLast = nullptr;
+	ActiveLoads.Reset();
+	LeaseSlots.Empty(); OwnerLeaseCounts.Empty(); FailedUntil.Empty();
 	LeaseCursorToken = 0; Stats.InFlight = 0;
 	PendingLeases = IdleSweepRemaining = 0; NextIdleSweep = 0; bGroupCleanupNeeded = false;
 	NextOrphanExpiry = TNumericLimits<double>::Max();
+	for (const auto& Entry : RetiredGroups) { if (Entry.Value->Handle) Entry.Value->Handle->CancelHandle(); }
+	Retired.Empty();
 }
 void UProject_JVisualAssetSubsystem::OnTearDown(UWorld* World) { if (World == GetWorld()) { Stop(); } }
 void UProject_JVisualAssetSubsystem::OnWorldEndPlay(UWorld& World) { Stop(); Super::OnWorldEndPlay(World); }
 void UProject_JVisualAssetSubsystem::Deinitialize() { Stop(); FWorldDelegates::OnWorldBeginTearDown.Remove(TearDownHandle); Super::Deinitialize(); }
 bool UProject_JVisualAssetSubsystem::IsTickable() const
 {
-	if (IsTemplate() || !bAccepting || Groups.IsEmpty()) { return false; }
+	if (IsTemplate() || !bAccepting || GroupsByPath.IsEmpty()) { return false; }
 	if (PendingLeases > 0 || bGroupCleanupNeeded || IdleSweepRemaining > 0) { return true; }
 	const double NextWake = Leases.IsEmpty() ? NextOrphanExpiry : FMath::Min(NextIdleSweep, NextOrphanExpiry);
 	return NextWake != TNumericLimits<double>::Max() && FPlatformTime::Seconds() >= NextWake;
@@ -260,18 +316,17 @@ void UProject_JVisualAssetSubsystem::ExpireForTest(uint64 Token)
 {
 	const int32* Slot = LeaseSlots.Find(Token);
 	if (!Slot) { return; }
-	const auto& Lease = Leases[*Slot];
-	Lease->Deadline = -1;
-	if (!Lease->Group->bStarted)
+	auto& Lease = Leases[*Slot];
+	Lease.Deadline = -1;
+	if (!Lease.Group->bStarted)
 	{
-		Lease->Group->StartedAt = FPlatformTime::Seconds();
-		Lease->Group->bStarted = true;
+		BeginLoad(Lease.Group, FPlatformTime::Seconds());
 	}
 }
 
 void UProject_JVisualAssetSubsystem::AgeOrphanForTest(const FSoftObjectPath& Path)
 {
-	for (const auto& Group : Groups)
+	for (const auto& Group : ActiveLoads)
 	{
 		if (Group->Path == Path && Group->Consumers == 0 && Group->bStarted && !Group->bReady)
 		{

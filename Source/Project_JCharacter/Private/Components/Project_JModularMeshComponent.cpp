@@ -1,4 +1,8 @@
 #include "Components/Project_JModularMeshComponent.h"
+#include "Mass/Project_JPlayerGPUOutfitSubsystem.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "AIController.h"
+#endif
 #include "Engine/SkeletalMesh.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Engine/World.h"
@@ -70,7 +74,8 @@ bool IsFiniteLocalBounds(const FBoxSphereBounds& V)
 // This is the original native PA body selection/getter sequence, not an AABB
 // solver. Local-cache mode calls CalcMeshBound with Identity, not caller world T.
 bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const UProject_JBudgetedSkeletalMeshComponent& Source,
-    const FTransform& Query,Project_J::Bounds::FKey& Key,FSharedBodyValues& Values)
+    const FTransform& Query,Project_J::Bounds::FKey& Key,FSharedBodyValues& Values,
+    const Project_J::Bounds::FEntry* Previous=nullptr)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Bounds_SharedKey);
     static const IConsoleVariable* CacheLocal=nullptr;
@@ -106,6 +111,11 @@ bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const
     Key.DetailMode=GetCachedScalabilityCVars().DetailMode;
     Values.Reset();
     const auto& LeaderMap=Part.GetLeaderBoneMap();
+    const bool bHaveHints=Previous && Previous->bValid && Previous->Key==Key && Previous->Bodies.Num()==Count;
+    const auto ResolveIndex=[](const USkeletalMeshComponent& Mesh,const FReferenceSkeleton& Skeleton,FName Name,int32 Hint)
+    {
+        return Hint>=0 && Hint<Skeleton.GetNum() && Skeleton.GetBoneName(Hint)==Name ? Hint : Mesh.GetBoneIndex(Name);
+    };
     for(int32 I=0;I<Count;++I)
     {
         const int32 BodyIndex=Part.bConsiderAllBodiesForBounds?I:PA->BoundsBodies[I];
@@ -116,12 +126,16 @@ bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const
         V.bConsider=Body->bConsiderForBounds || Part.bConsiderAllBodiesForBounds;
         if(V.bConsider)
         {
-            const int32 BoneIndex=Part.GetBoneIndex(Body->BoneName);V.bPresent=BoneIndex!=INDEX_NONE;
+            const auto* Hint=bHaveHints?&Previous->Bodies[I]:nullptr;
+            V.PartIndex=ResolveIndex(Part,Asset->GetRefSkeleton(),Body->BoneName,Hint?Hint->PartIndex:INDEX_NONE);
+            const int32 BoneIndex=V.PartIndex;
+            V.bPresent=BoneIndex!=INDEX_NONE;
             if(V.bPresent)
             {
                 // Admit canonical named leader mappings only; never reproduce the
                 // missing-bone ancestor fallback. Bone index itself is not the key.
-                const int32 SourceIndex=Source.GetBoneIndex(Body->BoneName);
+                V.SourceIndex=ResolveIndex(Source,SourceAsset->GetRefSkeleton(),Body->BoneName,Hint?Hint->SourceIndex:INDEX_NONE);
+                const int32 SourceIndex=V.SourceIndex;
                 if(!LeaderMap.IsValidIndex(BoneIndex) || SourceIndex<0 || SourceIndex>=Source.GetNumComponentSpaceTransforms() || LeaderMap[BoneIndex]!=SourceIndex) return false;
                 V.Transform=Part.GetBoneTransform(BoneIndex,FTransform::Identity);
                 if(V.Transform.ContainsNaN() || !V.Transform.GetRotation().IsNormalized()) return false;
@@ -147,7 +161,7 @@ FBoxSphereBounds UProject_JModularMeshComponent::CalcBounds(const FTransform& Lo
     // sibling meshes may differ while their actual selected body values agree.
     const auto* ChildAsset=GetSkeletalMeshAsset();
     Project_J::Bounds::FKey Key;FSharedBodyValues Values;
-    if(!CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,Key,Values) || GetSkeletalMeshAsset()!=ChildAsset)
+    if(!CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,Key,Values,&Source->SharedPhysicsBounds) || GetSkeletalMeshAsset()!=ChildAsset)
         return Super::CalcBounds(LocalToWorld);
     FBoxSphereBounds Shared(FVector::ZeroVector,FVector::ZeroVector,0.);
     if(Source->TryReadSharedPhysicsBounds(Key,Values,Shared) && GetSkeletalMeshAsset()==ChildAsset && IsFiniteLocalBounds(Shared))
@@ -346,14 +360,18 @@ void UProject_JModularMeshComponent::SetClothExecutionBudgetAllowed(bool bAllowe
 	bAllowClothExecutionBudget = bAllowed;
 }
 
+bool UProject_JModularMeshComponent::IsUsingRemotePresentationMesh() const
+{
+	return AuthoredPresentationMesh && !RemotePresentationMesh.IsNull() &&
+		GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get();
+}
+
 bool UProject_JModularMeshComponent::CanUseClothExecutionBudget(bool bBudgetRemoteVariants) const
 {
 	// The authored remote slot explicitly selects the cosmetic mesh for other
 	// players. Keep fallback/original meshes and later explicit opt-outs outside
 	// the automatic policy. Proxy installation already validates role and identity.
-	return bAllowClothExecutionBudget || (bBudgetRemoteVariants && !bHasClothExecutionOverride &&
-		AuthoredPresentationMesh && !RemotePresentationMesh.IsNull() &&
-		GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get());
+	return bAllowClothExecutionBudget || (bBudgetRemoteVariants && !bHasClothExecutionOverride && IsUsingRemotePresentationMesh());
 }
 
 void UProject_JModularMeshComponent::SetComponentTickEnabled(bool bEnabled)
@@ -364,6 +382,8 @@ void UProject_JModularMeshComponent::SetComponentTickEnabled(bool bEnabled)
 
 void UProject_JModularMeshComponent::OnPreUnregister()
 {
+	if (auto* World = GetWorld())
+		if (auto* GPU = World->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->UnregisterPart(*this);
 	ReleaseClothExecutionLease();
 	Super::OnPreUnregister();
 }
@@ -441,6 +461,19 @@ void UProject_JModularMeshComponent::OnUnregister()
 	if (AuthoredPresentationMesh && GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get())
 		ApplyPresentationMesh(AuthoredPresentationMesh, false);
 }
+void UProject_JModularMeshComponent::SetGPUOutfitInstanced(bool bActive)
+{
+	check(IsInGameThread());
+	if (bGPUOutfitInstanced == bActive) return;
+	bGPUOutfitInstanced = bActive;
+	MarkRenderStateDirty();
+}
+
+FPrimitiveSceneProxy* UProject_JModularMeshComponent::CreateSceneProxy()
+{
+	return bGPUOutfitInstanced ? nullptr : Super::CreateSceneProxy();
+}
+
 void UProject_JModularMeshComponent::OnRegister()
 {
  if (!RemotePresentationMesh.IsNull() && !AuthoredPresentationMesh && !HasBegunPlay())
@@ -459,6 +492,8 @@ void UProject_JModularMeshComponent::OnRegister()
   SetDisablePostProcessBlueprint(true);
  }
  Super::OnRegister();
+	if (RuntimeWorld && RuntimeWorld->GetNetMode() == NM_Client)
+		if (auto* GPU = RuntimeWorld->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->RegisterPart(*this);
 	if (bFollowAttachParentPose)
 	{
 		RefreshAttachParentPose();
@@ -474,6 +509,8 @@ void UProject_JModularMeshComponent::OnRegister()
 
 void UProject_JModularMeshComponent::OnAttachmentChanged()
 {
+	if (bGPUOutfitInstanced && GetWorld())
+		if (auto* GPU = GetWorld()->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->RestorePart(*this);
 	ReleaseClothExecutionLease();
 	ResetClothNativeObservation();
 	Super::OnAttachmentChanged();
@@ -526,6 +563,8 @@ void UProject_JModularMeshComponent::SetSkeletalMesh(USkeletalMesh* NewMesh, boo
 
 void UProject_JModularMeshComponent::ApplyPresentationMesh(USkeletalMesh* NewMesh, bool bReinitPose)
 {
+	if (GetWorld())
+		if (auto* GPU = GetWorld()->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->RestorePart(*this);
 	ReleaseClothExecutionLease();
 	ResetClothNativeObservation();
 	Super::SetSkeletalMesh(NewMesh, bReinitPose);
@@ -538,17 +577,25 @@ bool UProject_JModularMeshComponent::WantsRemotePresentationMesh() const
 	const auto* World = GetWorld();
 	if (!IsRegistered() || IsBeingDestroyed() || !IsValid(Pawn) || Pawn->IsActorBeingDestroyed() ||
 		!Pawn->HasActorBegunPlay() || !World || World->bIsTearingDown || !FApp::CanEverRender() ||
-		Pawn->IsLocallyControlled() || ProjectJ::Animation::IsLocalPlayerAvatar(Pawn))
+		ProjectJ::Animation::IsLocalPlayerAvatar(Pawn))
 	{
 		return false;
 	}
 	const ENetMode Mode = World->GetNetMode();
+#if WITH_DEV_AUTOMATION_TESTS
+	// Explicit local benchmark only. Never modify pawn roles, ability ownership,
+	// player control, replication or the eligibility rules for networked worlds.
+	if (Mode == NM_Standalone && bFixtureRemoteVariant && Cast<AAIController>(Pawn->GetController()) &&
+		IsValid(Pawn->GetPlayerState())) return true;
+#endif
+	if (Pawn->IsLocallyControlled()) return false;
 	return ((Mode == NM_Client && Pawn->GetLocalRole() == ROLE_SimulatedProxy) || Mode == NM_ListenServer) &&
 		IsValid(Pawn->GetPlayerState());
 }
 
 void UProject_JModularMeshComponent::ReleaseRemotePresentationLoad()
 {
+	bRemoteAdmissionDeferred = false;
 	if (!RemotePresentationLoad) return;
 	const uint64 Token = RemotePresentationLoad;
 	RemotePresentationLoad = 0;
@@ -558,6 +605,7 @@ void UProject_JModularMeshComponent::ReleaseRemotePresentationLoad()
 
 void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 {
+	bRemoteAdmissionDeferred = false;
 	if (!AuthoredPresentationMesh || RemotePresentationMesh.IsNull()) return;
 	if (!WantsRemotePresentationMesh())
 	{
@@ -569,6 +617,7 @@ void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 	if (RemotePresentationLoad || GetSkeletalMeshAsset() != AuthoredPresentationMesh) return;
 	if (auto* Assets = GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>())
 	{
+		// Only global capacity pressure is retried on staggered mesh discovery.
 		RemotePresentationLoad = Assets->Request(this, RemotePresentationMesh.ToSoftObjectPath(),
 			[WeakPart = TWeakObjectPtr<UProject_JModularMeshComponent>(this)](UObject* Object)
 			{
@@ -582,9 +631,18 @@ void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 				{
 					Part->ApplyPresentationMesh(Variant, false);
 				}
-			});
+			}, &bRemoteAdmissionDeferred);
 	}
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+void UProject_JModularMeshComponent::RequestRemoteVariantForFixture()
+{
+	if (!GetWorld() || GetWorld()->GetNetMode() != NM_Standalone || RemotePresentationMesh.IsNull()) return;
+	bFixtureRemoteVariant = true;
+	RefreshRemotePresentationMesh();
+}
+#endif
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 bool UProject_JModularMeshComponent::UsesNativeClothCadenceForTest() const

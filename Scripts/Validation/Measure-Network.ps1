@@ -22,6 +22,7 @@ param(
     [switch]$PartyRoster,
     [switch]$CraftingJobs,
     [switch]$PlayerStateAudience,
+    [switch]$PlayerStateCrowdAudience,
     [switch]$PlayerStateAudienceLifetime,
     [switch]$PlayerStateAudienceOwnerView,
     [switch]$PartyUI,
@@ -34,17 +35,33 @@ param(
     [string]$EngineRoot = 'C:/Program Files/Epic Games/UE_5.9',
     [string]$Executable,
     [switch]$RenderedCrowd,
+    [switch]$RenderedGroundCombat,
+    [switch]$RenderedFullRoster,
+    [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedClientCSV,
     [switch]$RenderedClientTrace,
+    [switch]$RenderedServerTrace,
+    [ValidateRange(-1,1)][int]$ServerMeleeWindow = -1,
+    [ValidateRange(-1,1)][int]$RenderedParallelUpdates = -1,
     [switch]$RenderedClothExecutionObservation,
     [ValidateRange(-1,4000000)][int]$RenderedClothVertexBudget = -1,
     [ValidateSet('hnh','nnn')][string]$RenderedClothTaskPriority,
+    [ValidateRange(0,64)][int]$RenderedLocalClothMax=0,
+    [switch]$RenderedFullPose,
+    [ValidateRange(1,199)][int]$RenderedRemotePosePopulation,
+    [switch]$RenderedHoldPose,
+    [switch]$RenderedMontageClock,
+    [ValidateRange(-1,1)][int]$RenderedScreenBudget = -1,
+    [ValidateRange(-1,4)][int]$RenderedEffectsQuality = -1,
+    [switch]$RenderedMergeOutfits,
+    [ValidateRange(0,3)][int]$RenderedGPUOutfit,
+    [ValidateRange(0,2)][int]$RenderedCrowdAttackPose,
     [ValidateRange(1,2)][int]$RenderedFlyingReuseLevel = 1,
     [switch]$IrisCSV,
     [switch]$RenderedEndpoints,
     [switch]$RenderedFixedEndpoints,
     [switch]$NPBlobObservation,
-    [ValidateRange(-1,1)][int]$NPBlobDelta = -1,
+    [ValidateRange(-1,2)][int]$NPBlobDelta = -1,
     [ValidateRange(0,2000000)][int]$ConnectionBytesPerSecond = 0,
     [ValidateRange(-1,64)][int]$IrisPacketsPerFullSend = -1
 )
@@ -113,19 +130,52 @@ if ($AttributeAudience -and !$Animation) { throw 'AttributeAudience requires act
 if ($Companion -and (!$Animation -or $ClientCount -ne 2 -or $CombatInput)) { throw 'Companion requires exactly2 authored clients and a separate combat cohort.' }
 if ($PartyRoster -and (!$Animation -or $ClientCount -ne 2 -or $CombatInput -or $Companion)) { throw 'PartyRoster requires exactly2 authored clients in its separate cohort.' }
 if ($EquipmentInterest -and (!$Animation -or $ClientCount -ne 2 -or $CombatInput -or $Companion)) { throw 'EquipmentInterest requires exactly2 authored clients without combat/companion phases.' }
+if ($PlayerStateCrowdAudience) {
+    if ($PartyGridReference) { throw 'PlayerStateCrowdAudience needs the production crowd filter.' }
+    $PlayerStateAudience = $true
+}
 if ($PlayerStateAudience -and (!$PartyRoster -or $EquipmentInterest -or $AllRelevant)) { throw 'PlayerStateAudience requires the separate PartyRoster spatial cohort.' }
 if ($PlayerStateAudienceLifetime -and !$PlayerStateAudience) { throw 'PlayerStateAudienceLifetime requires the existing PlayerStateAudience cohort.' }
 if ($PlayerStateAudienceOwnerView -and !$PlayerStateAudienceLifetime) { throw 'PlayerStateAudienceOwnerView requires the existing PlayerStateAudienceLifetime cohort.' }
 if ($CraftingJobs -and ($ClientCount -ne 2 -or !$NoTrace -or $Animation -or $CombatInput -or $Cleave -or $Companion -or $EquipmentInterest -or $PartyRoster -or $Quests -or $AttributeAudience -or $RenderedCrowd)) { throw 'CraftingJobs requires exactly2 NoTrace clients in its separate no-provider cohort.' }
 if ($PartyUI -and !$PartyRoster) { throw 'PartyUI renders/captures only the explicit PartyRoster cohort.' }
 if ($PartyGridReference -and !$PartyRoster) { throw 'PartyGridReference requires PartyRoster.' }
-$usePartyGridReference = $PartyGridReference -or $PlayerStateAudience
+$usePartyGridReference = $PartyGridReference -or ($PlayerStateAudience -and !$PlayerStateCrowdAudience)
+if ($RenderedFullRoster -and !$RenderedCrowd) { throw 'RenderedFullRoster requires the two-socket render stress fixture.' }
+if ($RenderedPublicMotionProbe -and (!$RenderedFullRoster -or !$RenderedEndpoints -or !$RenderedGroundCombat -or $Executable)) {
+    throw 'Public motion observation requires dedicated Editor, full roster, ground combat and receipt evidence.'
+}
+if ($RenderedGroundCombat -and !$RenderedCrowd) { throw 'RenderedGroundCombat requires RenderedCrowd.' }
 if ($RenderedCrowd -and (!$Animation -or !$NoTrace -or $ClientCount -ne 2 -or $Cleave -or $CombatInput -or $Companion -or $EquipmentInterest -or $PartyRoster -or $Quests -or $AttributeAudience -or $MoverBuffers)) { throw 'RenderedCrowd requires two authored owners, NoTrace, and a separate cohort without buffer capture.' }
 if ($RenderedClientCSV -and !$RenderedCrowd) { throw 'RenderedClientCSV requires the existing RenderedCrowd/NoTrace cohort.' }
 if ($RenderedClientTrace -and !$RenderedCrowd) { throw 'RenderedClientTrace requires RenderedCrowd.' }
+if (($ServerMeleeWindow -ge 0 -or $RenderedParallelUpdates -ge 0) -and (!$RenderedCrowd -or !$RenderedGroundCombat -or $Executable)) { throw 'Melee and rendering comparisons require dedicated rendered ground combat.' }
+if ($RenderedServerTrace -and (!$RenderedCrowd -or !$NoTrace -or $Executable -or $ServerBaseline -or $RenderedClientTrace)) {
+    throw 'RenderedServerTrace requires a dedicated RenderedCrowd/NoTrace run without ServerBaseline or RenderedClientTrace.'
+}
 if ($RenderedClothExecutionObservation -and !$RenderedClientCSV) { throw 'RenderedClothExecutionObservation requires the actual Client1 RHI CSV cohort.' }
 if ($RenderedClothVertexBudget -ge 0 -and !$RenderedClothExecutionObservation) { throw 'RenderedClothVertexBudget requires the actual cloth observation/RHI CSV cohort.' }
 if ($RenderedClothTaskPriority -and !$RenderedClientCSV) { throw 'RenderedClothTaskPriority requires the existing Client1 RHI CSV cohort.' }
+if (($RenderedLocalClothMax -or $RenderedFullPose -or $RenderedMergeOutfits -or $RenderedRemotePosePopulation) -and !$RenderedCrowd) { throw 'Client visual policies require a rendered observer.' }
+if ($RenderedScreenBudget -ge 0 -and (!$RenderedGroundCombat -or !$RenderedCrowd -or !$RenderedClientCSV)) {
+    throw 'Screen budget comparison needs ground combat in the rendered cohort with client CSV.'
+}
+if ($RenderedFullPose -and $RenderedRemotePosePopulation) { throw 'Select full pose or a remote interpolation threshold, not both.' }
+if ($RenderedEffectsQuality -ge 0 -and !$RenderedCrowd) { throw 'Effects quality requires a rendered observer.' }
+# An explicit profile with no overrides must exercise the actual project settings.
+# Keep historical comparisons independent of the user's saved quality level.
+$poseFromProfile = $RenderedEffectsQuality -ge 0 -and !$RenderedRemotePosePopulation -and !$RenderedFullPose
+if ($poseFromProfile -and ($RenderedMontageClock -or $RenderedHoldPose)) { throw 'Use the profile or explicit pose switches.' }
+if ($poseFromProfile -and $RenderedEffectsQuality -le 1) {
+    $RenderedRemotePosePopulation = 32
+    $RenderedMontageClock = $true
+}
+if ($RenderedMontageClock) { $RenderedHoldPose = $true }
+if ($RenderedHoldPose -and !$RenderedRemotePosePopulation) { throw 'RenderedHoldPose requires a positive RenderedRemotePosePopulation.' }
+if ($RenderedCrowdAttackPose -and (!$RenderedGroundCombat -or !$RenderedCrowd -or !$RenderedHoldPose -or !$RenderedClientCSV -or $RenderedMergeOutfits)) {
+    throw 'A shared attack trial requires the original ground meshes, remote pose grants and observer CSV.'
+}
+if ($RenderedGPUOutfit -and (!$RenderedGroundCombat -or !$RenderedCrowd -or $RenderedMergeOutfits)) { throw 'GPU outfits require the original ground combat meshes.' }
 # ValidateSet is case-insensitive; the engine's three-character priority parser is not.
 if ($RenderedClothTaskPriority) { $RenderedClothTaskPriority = $RenderedClothTaskPriority.ToLowerInvariant() }
 if ($RenderedEndpoints -and !$RenderedCrowd) { throw 'RenderedEndpoints requires the existing RenderedCrowd/NoTrace cohort.' }
@@ -166,7 +216,7 @@ $executableSHA256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
 $serverNetworkMode = if ($Executable) { 'ListenServer' } else { 'DedicatedServer' }
 $expectedExcludedLocalHosts = if ($Executable) { 1 } else { 0 }
 $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths @($exe)
-[ordered]@{run=$RunName;scratchRoot=$scratch.Root;serverUserDirectory=$serverUserDirectory;clientUserDirectories=$clientUserDirectories;connectionBytesPerSecondRequested=$(if($ConnectionBytesPerSecond){$ConnectionBytesPerSecond}else{$null});irisPacketsPerFullSendRequested=$(if($IrisPacketsPerFullSend -ge 0){$IrisPacketsPerFullSend}else{$null});sendEnvelopeScope='Invocation-only shared sender-resource comparison; bytes and normal full-batch packet allowance are independent native constraints, no delivery guarantee.';serverNetworkMode=$serverNetworkMode;serverPerformanceThreads=[bool]$ServerPerformanceThreads;serverPerformanceThreadsScope='Server argv only: supported -useperfthreads, no client/Hz/NP/animation-quality override.';expectedExcludedLocalHosts=$expectedExcludedLocalHosts;packaged=[bool]$Executable;executable=$exe;executableSHA256=$executableSHA256;allRelevant=[bool]$AllRelevant;parallelNet=[bool]$ParallelNet;animation=[bool]$Animation;rawReceives=[bool]$RawReceives;authorityEncode=[bool]$RawReceives;combatInput=[bool]$CombatInput;canonicalMelee=[bool]$CanonicalMelee;canonicalMeleeMovingRecipient=[bool]$CanonicalMeleeMovingRecipient;cleave=[bool]$Cleave;cleaveFanout=$CleaveFanout;cleaveFanoutScope='32 real authority casters, matching GE/Health and cancellation; clients retain initial AOI checks only. CPU-only trace starts on server after preparation, excluding trace tail.';cleaveThreat=[bool]$CleaveThreat;quests=[bool]$Quests;worldClock=[bool]$WorldClock;attributeAudience=[bool]$AttributeAudience;companion=[bool]$Companion;equipmentInterest=[bool]$EquipmentInterest;equipmentClientsUseRHI=[bool]$EquipmentInterest;equipmentVisualScope='EquipmentInterest asserts physical cosmetic weapons; both clients require RHI while the server remains NullRHI.';craftingJobs=[bool]$CraftingJobs;craftingJobsScope='Explicit synthetic owner-summary projection and real no-provider rejection only; not online durable ownership/authentication.';partyRoster=[bool]$PartyRoster;playerStateAudience=[bool]$PlayerStateAudience;playerStateAudienceOwnerView=[bool]$PlayerStateAudienceOwnerView;playerStateAudienceOwnerViewScope='Separate explicit detached-camera owner-Pawn scope contract: phase29 slot1 views the retained near old Pawn through native SetViewTarget while its current creation-dependent Pawn remains far; stored camera distances must exceed2xcull for8seconds on client and authority. Not a reproduction or fix of LifetimeLoss1.';playerStateAudienceLifetime=[bool]$PlayerStateAudienceLifetime;playerStateAudienceLifetimeScope=$(if($PlayerStateAudienceOwnerView){'Explicit owner-view variant: phase29 slot1 remains near the old Pawn while its current owned Pawn stays far; restore current view before phase31 old destruction. RetiredSource remains containment.'}else{'Separate actual replacement cohort; retains old Pawn alive near then far, destroys it while far, and requires observable broad RetiredSource fallback to remain. This fallback is containment, not completed retirement optimization.'});partyUI=[bool]$PartyUI;renderedCrowd=[bool]$RenderedCrowd;renderedClientCSV=[bool]$RenderedClientCSV;renderedClothExecutionObservation=[bool]$RenderedClothExecutionObservation;renderedClothVertexBudgetRequested=$(if($RenderedClothVertexBudget -ge 0){$RenderedClothVertexBudget}else{$null});renderedClothTaskPriorityRequested=$(if($RenderedClothTaskPriority){$RenderedClothTaskPriority}else{$null});renderedClientCSVScope='Client1 RHI stock CSV only; supported blocking finalization after measured phases, no gameplay policy change.';irisCSV=[bool]$IrisCSV;npBlobDeltaRequested=$(if($NPBlobDelta -ge 0){$NPBlobDelta}else{$null});serverNPObjectDeltaClassRequested=$(if($NPBlobDelta -ge 0){'/Script/NetworkPrediction.NetworkPredictionComponent'}else{$null});renderedEndpoints=[bool]$RenderedEndpoints;renderedFixedEndpoints=[bool]$RenderedFixedEndpoints;npBlobObservation=[bool]($NPBlobObservation -or $NPBlobDelta -ge 0);renderedPopulation=$(if($RenderedCrowd){200}else{0});renderedSocketConnections=$(if($RenderedCrowd){2}else{0});renderedFlyingReuseLevel=$(if($RenderedCrowd){$RenderedFlyingReuseLevel}else{$null});trace=(!$NoTrace);packetLag=$PacketLag;packetLoss=$PacketLoss;port=$Port;head=(& git -c core.fsmonitor=false rev-parse HEAD);cpu=(Get-CimInstance Win32_Processor).Name;clientCount=$ClientCount;npcCount=$NPCCount;scenario=($serverNetworkMode + ' plus separate real socket clients and static AOI counter probes. Server is NullRHI; EquipmentInterest uses RHI for both clients, and optional presentation modes record their own client capability. Packaged listen-server runs exclude the normal local host from fixture participants; only the Editor mode is a dedicated-server checkpoint; authored animation uses actual Mover player avatars. Includes production PlayerState owner-only inventory and equipment FastArrays. Optional WorldClock checks replicated clock values without the authoring asset and synchronized weather. Optional Quests checks production owner-only progress and tracking updates and rejects foreign quest data. Optional authored player animation: Start, Stop, landing, hidden cancellation, coalesced boundaries; simulated proxies, no fake roles. Optional AttributeAudience checks owner-only combat stats and public health/mana on real player ASCs and one native GAS NPC, five initial/delta stages. Total driver bytes include fixture control traffic.');sourceFiles=$snapshot;sourceProvenance=$provenance} |
+[ordered]@{run=$RunName;scratchRoot=$scratch.Root;serverUserDirectory=$serverUserDirectory;clientUserDirectories=$clientUserDirectories;connectionBytesPerSecondRequested=$(if($ConnectionBytesPerSecond){$ConnectionBytesPerSecond}else{$null});irisPacketsPerFullSendRequested=$(if($IrisPacketsPerFullSend -ge 0){$IrisPacketsPerFullSend}else{$null});sendEnvelopeScope='Invocation-only shared sender-resource comparison; bytes and normal full-batch packet allowance are independent native constraints, no delivery guarantee.';serverNetworkMode=$serverNetworkMode;serverPerformanceThreads=[bool]$ServerPerformanceThreads;serverPerformanceThreadsScope='Server argv only: supported -useperfthreads, no client/Hz/NP/animation-quality override.';expectedExcludedLocalHosts=$expectedExcludedLocalHosts;packaged=[bool]$Executable;executable=$exe;executableSHA256=$executableSHA256;allRelevant=[bool]$AllRelevant;parallelNet=[bool]$ParallelNet;animation=[bool]$Animation;rawReceives=[bool]$RawReceives;authorityEncode=[bool]$RawReceives;combatInput=[bool]$CombatInput;canonicalMelee=[bool]$CanonicalMelee;canonicalMeleeMovingRecipient=[bool]$CanonicalMeleeMovingRecipient;cleave=[bool]$Cleave;cleaveFanout=$CleaveFanout;cleaveFanoutScope='32 real authority casters, matching GE/Health and cancellation; clients retain initial AOI checks only. CPU-only trace starts on server after preparation, excluding trace tail.';cleaveThreat=[bool]$CleaveThreat;quests=[bool]$Quests;worldClock=[bool]$WorldClock;attributeAudience=[bool]$AttributeAudience;companion=[bool]$Companion;equipmentInterest=[bool]$EquipmentInterest;equipmentClientsUseRHI=[bool]$EquipmentInterest;equipmentVisualScope='EquipmentInterest asserts physical cosmetic weapons; both clients require RHI while the server remains NullRHI.';craftingJobs=[bool]$CraftingJobs;craftingJobsScope='Explicit synthetic owner-summary projection and real no-provider rejection only; not online durable ownership/authentication.';partyRoster=[bool]$PartyRoster;playerStateAudience=[bool]$PlayerStateAudience;playerStateAudienceOwnerView=[bool]$PlayerStateAudienceOwnerView;playerStateAudienceOwnerViewScope='Separate explicit detached-camera owner-Pawn scope contract: phase29 slot1 views the retained near old Pawn through native SetViewTarget while its current creation-dependent Pawn remains far; stored camera distances must exceed2xcull for8seconds on client and authority. Not a reproduction or fix of LifetimeLoss1.';playerStateAudienceLifetime=[bool]$PlayerStateAudienceLifetime;playerStateAudienceLifetimeScope=$(if($PlayerStateAudienceOwnerView){'Explicit owner-view variant: phase29 slot1 remains near the old Pawn while its current owned Pawn stays far; restore current view before phase31 old destruction. RetiredSource remains containment.'}else{'Separate actual replacement cohort; retains old Pawn alive near then far, destroys it while far, and requires observable broad RetiredSource fallback to remain. This fallback is containment, not completed retirement optimization.'});partyUI=[bool]$PartyUI;renderedCrowd=[bool]$RenderedCrowd;renderedGroundCombat=[bool]$RenderedGroundCombat;renderedLocalClothMax=$RenderedLocalClothMax;renderedFullPose=[bool]$RenderedFullPose;renderedRemotePosePopulation=$RenderedRemotePosePopulation;renderedHoldPose=[bool]$RenderedHoldPose;renderedMontageClock=[bool]$RenderedMontageClock;renderedScreenBudgetRequested=$RenderedScreenBudget;renderedEffectsQuality=$RenderedEffectsQuality;poseFromProfile=[bool]$poseFromProfile;allRemoteReceipts=[bool]$RenderedEndpoints;combatReceipts=[bool]$RenderedEndpoints;renderedMergeOutfits=[bool]$RenderedMergeOutfits;renderedGPUOutfit=$RenderedGPUOutfit;renderedCrowdAttackPose=$RenderedCrowdAttackPose;renderedFullRoster=[bool]$RenderedFullRoster;renderedPublicMotionProbe=[bool]$RenderedPublicMotionProbe;renderedClientCSV=[bool]$RenderedClientCSV;renderedClothExecutionObservation=[bool]$RenderedClothExecutionObservation;renderedClothVertexBudgetRequested=$(if($RenderedClothVertexBudget -ge 0){$RenderedClothVertexBudget}else{$null});renderedClothTaskPriorityRequested=$(if($RenderedClothTaskPriority){$RenderedClothTaskPriority}else{$null});renderedClientCSVScope='Client1 RHI stock CSV only; supported blocking finalization after measured phases, no gameplay policy change.';irisCSV=[bool]$IrisCSV;npBlobDeltaRequested=$(if($NPBlobDelta -ge 0){$NPBlobDelta}else{$null});serverNPObjectDeltaClassRequested=$(if($NPBlobDelta -ge 0){'/Script/NetworkPrediction.NetworkPredictionComponent'}else{$null});renderedEndpoints=[bool]$RenderedEndpoints;renderedFixedEndpoints=[bool]$RenderedFixedEndpoints;npBlobObservation=[bool]($NPBlobObservation -or $NPBlobDelta -ge 0);renderedPopulation=$(if($RenderedCrowd){200}else{0});renderedSocketConnections=$(if($RenderedCrowd){2}else{0});renderedFlyingReuseLevel=$(if($RenderedCrowd){$RenderedFlyingReuseLevel}else{$null});trace=(!$NoTrace);packetLag=$PacketLag;packetLoss=$PacketLoss;port=$Port;head=(& git -c core.fsmonitor=false rev-parse HEAD);cpu=(Get-CimInstance Win32_Processor).Name;clientCount=$ClientCount;npcCount=$NPCCount;scenario=($serverNetworkMode + ' plus separate real socket clients and static AOI counter probes. Server is NullRHI; EquipmentInterest uses RHI for both clients, and optional presentation modes record their own client capability. Packaged listen-server runs exclude the normal local host from fixture participants; only the Editor mode is a dedicated-server checkpoint; authored animation uses actual Mover player avatars. Includes production PlayerState owner-only inventory and equipment FastArrays. Optional WorldClock checks replicated clock values without the authoring asset and synchronized weather. Optional Quests checks production owner-only progress and tracking updates and rejects foreign quest data. Optional authored player animation: Start, Stop, landing, hidden cancellation, coalesced boundaries; simulated proxies, no fake roles. Optional AttributeAudience checks owner-only combat stats and public health/mana on real player ASCs and one native GAS NPC, five initial/delta stages. Total driver bytes include fixture control traffic.');sourceFiles=$snapshot;sourceProvenance=$provenance} |
     ConvertTo-Json -Depth 5 | Set-Content "$runRoot/manifest.json" -Encoding utf8
 $cleaveAssetFiles=@(
     'Content/DataAssetSets/NPC/DA_NPC_PrototypeCleaveActivation.uasset',
@@ -208,7 +258,11 @@ if ($ConnectionBytesPerSecond -gt 0) {
         "-ini:Engine:[/Script/Engine.Player]:ConfiguredInternetSpeed=$ConnectionBytesPerSecond",
         "-ini:Engine:[/Script/Engine.Player]:ConfiguredLanSpeed=$ConnectionBytesPerSecond",
         "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxClientRate=$ConnectionBytesPerSecond",
-        "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxInternetClientRate=$ConnectionBytesPerSecond"
+        "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxInternetClientRate=$ConnectionBytesPerSecond",
+        # The dedicated profile also configures the concrete driver. Its own
+        # section takes precedence over the inherited engine driver settings.
+        "-ini:Engine:[/Script/Project_J.Project_JIpNetDriver]:MaxClientRate=$ConnectionBytesPerSecond",
+        "-ini:Engine:[/Script/Project_J.Project_JIpNetDriver]:MaxInternetClientRate=$ConnectionBytesPerSecond"
     )
 }
 if ($Animation) { $common += '-ProjectJAnimationFixture' }
@@ -216,6 +270,7 @@ if ($Cleave) { $common += '-ProjectJNPCCleaveFixture' }
 if ($CleaveFanout) { $common += "-ProjectJNPCCleaveFanout=$CleaveFanout" }
 if ($CleaveThreat) { $common += '-ProjectJNPCDamageThreatFixture' }
 if ($RenderedCrowd) { $common += '-ProjectJRenderedClientFixture' }
+if ($RenderedGroundCombat) { $common += '-ProjectJRenderedNetworkGroundCombat' }
 if ($Quests) { $common += '-ProjectJQuestFixture' }
 if ($WorldClock) { $common += '-ProjectJWorldClockFixture' }
 if ($AttributeAudience) { $common += '-ProjectJAttributeAudienceFixture' }
@@ -268,8 +323,8 @@ function Start-Fixture($arguments) {
         if ($ServerBaseline -and $role -eq 'Server') {
             $actualArguments += @('-trace=frame,region', "-tracefile=$runRoot/Server.utrace")
         }
-        if ($RenderedClientTrace -and $role -eq 'Client1') {
-            $actualArguments += @('-trace=cpu,frame,bookmark,task', "-tracefile=$runRoot/Client1.utrace", '-statnamedevents')
+        if (($RenderedClientTrace -and $role -eq 'Client1') -or ($RenderedServerTrace -and $role -eq 'Server')) {
+            $actualArguments += @('-trace=cpu,frame,bookmark,task', "-tracefile=$runRoot/$role.utrace", '-statnamedevents')
         }
         $actualArguments|ConvertTo-Json|Set-Content -LiteralPath "$runRoot/$role-effective-arguments.json" -Encoding utf8
     }
@@ -283,7 +338,13 @@ if ($usePartyGridReference) { $serverArgs += '-ini:Engine:[ConsoleVariables]:Pro
 if (!$Executable) { $serverArgs += '-server' }
 # Supported engine process policy, server argv only. Default and client argv remain unchanged.
 if ($ServerPerformanceThreads) { $serverArgs += '-useperfthreads' }
+if ($ServerMeleeWindow -ge 0) {
+    $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",ProjectJ.Animation.ServerMeleeWindow $ServerMeleeWindow,ProjectJ.Animation.ServerMeleeWindow" } else { $_ } })
+}
+if ($RenderedPublicMotionProbe) { $serverArgs += '-ProjectJPublicMotionProbe' }
 if ($RenderedEndpoints) { $serverArgs += '-ProjectJRenderedDecodedEndpoints' }
+# Opt-in rendering ceiling only. Retain Iris spatial filtering and the live Governor.
+if ($RenderedFullRoster) { $serverArgs += '-ini:Engine:[ConsoleVariables]:ProjectJ.Net.MaxVisibleRemoteActors=0' }
 if ($IrisPacketsPerFullSend -ge 0) {
     $serverArgs=@($serverArgs|ForEach-Object {if($_ -like '-ExecCmds=*'){$_+",net.Iris.ReplicationWriterMaxAllowedPacketsIfNotHugeObject $IrisPacketsPerFullSend,net.Iris.ReplicationWriterMaxAllowedPacketsIfNotHugeObject"}else{$_}})
 }
@@ -346,8 +407,31 @@ $clients = @(1..$ClientCount | ForEach-Object {
     }
     if($RenderedCrowd -and $_ -eq 1){
         $clientCommon=@($common|Where-Object {$_ -cne '-NullRHI' -and $_ -notlike '-ExecCmds=*'})+@('-RenderOffscreen','-windowed','-ResX=1280','-ResY=720','-NoVSync',"-ExecCmds=t.MaxFPS 0,r.VSync 0,mover.Prediction.ReuseFlyingParams $RenderedFlyingReuseLevel",'-ProjectJRenderedClientObserver','-ProjectJRenderedCrowdTrajectoryMetrics',"-ProjectJRenderedCrowdOutput=$runRoot/Client1/Rendered")
-        if($RenderedEndpoints){$clientCommon+='-ProjectJRenderedDecodedEndpoints'}
+        if ($RenderedEndpoints) {
+            # The focused scalar capture restores this metadata-only level on phase 5.
+            # SetByConsole outranks the transient SetByCode used by the focused
+            # capture and would block the upgrade to scalar mode during jumps.
+            $clientCommon += @('-ProjectJRenderedDecodedEndpoints','-ProjectJRenderedCombatReceipts',
+                '-ini:Engine:[ConsoleVariables]:np.Diagnostics.ModelWireObservation=1')
+        }
         if($RenderedFixedEndpoints){$clientCommon+='-ProjectJRenderedFixedEndpointSelection'}
+        if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
+        if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
+        $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
+        if ($RenderedParallelUpdates -ge 0) { $policy+=",AllowAsyncRenderThreadUpdatesEditorGameWorld $RenderedParallelUpdates,AllowAsyncRenderThreadUpdatesEditorGameWorld" }
+        if($poseFromProfile){
+            $policy+=',ProjectJ.AnimationBudget.RemotePosePopulation,ProjectJ.AnimationBudget.RemotePoseHold'
+        } elseif(!$RenderedRemotePosePopulation){
+            $policy+=',ProjectJ.AnimationBudget.RemotePosePopulation 0'
+        } else {
+            $policy+=",ProjectJ.AnimationBudget.RemotePosePopulation $RenderedRemotePosePopulation,ProjectJ.AnimationBudget.RemotePoseHold $([int][bool]$RenderedHoldPose + [int][bool]$RenderedMontageClock)"
+        }
+        if ($RenderedScreenBudget -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteScreenBudget $RenderedScreenBudget" }
+        $policy+=',ProjectJ.AnimationBudget.RemoteScreenBudget'
+        if($RenderedLocalClothMax){$policy+=",ProjectJ.ClothBudget.LocalMaxIterations $RenderedLocalClothMax"}
+        if($RenderedGPUOutfit){$policy+=",ProjectJ.Player.GPUOutfit $RenderedGPUOutfit"}
+        $policy+=",ProjectJ.AnimationBudget.CrowdAttackPose $RenderedCrowdAttackPose,ProjectJ.AnimationBudget.CrowdAttackPose"
+        $clientCommon=@($clientCommon|ForEach-Object {if($_ -like '-ExecCmds=*'){$_+$policy}else{$_}})
         if($RenderedClientCSV){
             if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'RenderedClientCSV requires one existing Client1 command argument.'}
             $clientCommon+='-ProjectJRenderedClientCSV'
@@ -498,7 +582,18 @@ if ($IrisCSV) {
     $completed=Select-String -LiteralPath "$runRoot/Server.log" -SimpleMatch 'Capture Ended. Writing CSV to file :' -Quiet
     $csvSaved=$completed -and $captures.Count -eq 1 -and $captures[0].Length -gt 0
     $npCategoryEnabled=(!($NPBlobObservation -or $NPBlobDelta -ge 0)) -or (Select-String -LiteralPath "$runRoot/Server.log" -SimpleMatch "CsvProfiler: category 'ProjectJNPBlobDelta' is now enabled." -Quiet)
-    $irisCSVValidation=[ordered]@{passed=($csvSaved -and $npCategoryEnabled);npBlobCategoryEnabled=$(if($NPBlobObservation -or $NPBlobDelta -ge 0){$npCategoryEnabled}else{$null});captureCount=$captures.Count;capture=$(if($captures.Count -eq 1){$captures[0].FullName}else{$null});sha256=$(if($captures.Count -eq 1){(Get-FileHash -LiteralPath $captures[0].FullName -Algorithm SHA256).Hash}else{$null});bytes=$(if($captures.Count -eq 1){$captures[0].Length}else{0});finalizedLog=$completed;scope='Server-only stock Iris CSV; saved-file completion is separate from functional cohort success and does not identify a PS writer failure by itself.'}
+    $npObservedMode=$null
+    $npModeSource=$null
+    $npModeValid=$true
+    if ($NPBlobObservation -or $NPBlobDelta -ge 0) {
+        $modeLines=@(Select-String -LiteralPath "$runRoot/Server.log" -Pattern 'np\.ProjectJ\.ReplicationBlobDelta\s*=\s*"([012])"\s+LastSetBy:\s*(\w+)' -CaseSensitive)
+        if ($modeLines.Count -eq 1) {
+            $npObservedMode=[int]$modeLines[0].Matches[0].Groups[1].Value
+            $npModeSource=$modeLines[0].Matches[0].Groups[2].Value
+        }
+        $npModeValid=$null -ne $npObservedMode -and ($NPBlobDelta -lt 0 -or $npObservedMode -eq $NPBlobDelta)
+    }
+    $irisCSVValidation=[ordered]@{passed=($csvSaved -and $npCategoryEnabled -and $npModeValid);npBlobObservedMode=$npObservedMode;npBlobModeSource=$npModeSource;npBlobCategoryEnabled=$(if($NPBlobObservation -or $NPBlobDelta -ge 0){$npCategoryEnabled}else{$null});captureCount=$captures.Count;capture=$(if($captures.Count -eq 1){$captures[0].FullName}else{$null});sha256=$(if($captures.Count -eq 1){(Get-FileHash -LiteralPath $captures[0].FullName -Algorithm SHA256).Hash}else{$null});bytes=$(if($captures.Count -eq 1){$captures[0].Length}else{0});finalizedLog=$completed;scope='Server-only stock Iris CSV; saved-file completion is separate from functional cohort success and does not identify a PS writer failure by itself.'}
     $irisCSVValidation|ConvertTo-Json -Depth 4|Set-Content -LiteralPath "$runRoot/iris-csv-validation.json" -Encoding utf8
 }
 $clientCSVValidation=$null
@@ -793,7 +888,7 @@ if($PartyRoster){
         $seen=@{}
         foreach($row in $summary){
             $phase=[int]$row.phase;$count=Get-PartyExpectedCount $phase $slot
-            $peerInScope = (($phase -lt 27) -and (!$usePartyGridReference) -and ($count -gt 1)) -or
+            $peerInScope = (($phase -ne 27) -and (!$usePartyGridReference) -and ($count -gt 1)) -or
                 ($PlayerStateAudience -and ($phase -eq 28 -or ($PlayerStateAudienceLifetime -and $phase -eq 30)))
             $valid=$valid -and !$seen.ContainsKey($phase) -and $phase -in (@(20..$last)+$extraPartyPhases) -and [int]$row.owner_rows -eq $count -and [int]$row.panel_rows -eq $count -and $row.foreign_rows -ceq '0' -and [int]$row.remote_pawns -eq [int]$peerInScope -and $row.passed -ceq '1'
             $seen[$phase]=$true
@@ -813,10 +908,10 @@ if($PartyRoster){
             $interestPhases=@{}
             foreach($entry in $interest){
                 $phase=[int]$entry.phase;$near=$phase -eq 28 -or ($PlayerStateAudienceLifetime -and $phase -eq 30)
-                $foreign=if($near -or ((Test-AudienceAfterReplacement $phase) -and $slot -eq 0 -and $phase -ne 27)){1}else{0}
-                $remote=if($near){1}else{0}
+                $remote=[int]($near -or ($PlayerStateCrowdAudience -and $phase -ne 27 -and (Get-PartyExpectedCount $phase $slot) -gt 1))
+                $foreign=if($remote -or ((Test-AudienceAfterReplacement $phase) -and $slot -eq 0 -and $phase -ne 27)){1}else{0}
                 $valid=$valid -and !$interestPhases.ContainsKey($phase) -and $phase -in $summary.phase -and [int]$entry.observer_slot -eq $slot -and [int]$entry.foreign_states -eq $foreign -and [int]$entry.remote_pawns -eq $remote -and $entry.foreign_private -ceq '0' -and $entry.linked -ceq '1' -and $entry.passed -ceq '1'
-                if($near){$valid=$valid -and [float]$entry.health -eq $(if($slot -eq 0){60}else{80})}
+                if($remote){$valid=$valid -and [float]$entry.health -eq $(if($slot -eq 1){80}elseif($phase -lt 23){40}else{60})}
                 $interestPhases[$phase]=$true
             }
             $bindings=@(Import-Csv -LiteralPath "$runRoot/Server/player-state-bindings.csv")
@@ -854,7 +949,7 @@ if($PartyRoster){
                     $phase=[int]$entry.phase
                     $valid=$valid -and !$lifetimeKeys.ContainsKey($phase) -and $phase -in $summary.phase -and [int]$entry.observer_slot -eq $slot -and [int]$entry.retired_pawns -eq $(if($phase -eq 30 -or ($PlayerStateAudienceOwnerView -and $phase -eq 29 -and $slot -eq 1)){1}else{0}) -and $entry.retired_cleared -ceq '1' -and $entry.own_linked -ceq '1' -and $entry.late_ps_probe -ceq $(if($phase -eq 30){'1'}else{'0'}) -and $entry.late_ps_invariant -ceq $(if($phase -eq 30){'1'}else{'0'}) -and $entry.passed -ceq '1'
                     $ownEquipped=(Test-AudienceAfterReplacement $phase) -and $slot -eq 1
-                    $remotePublic=if(($phase -eq 30) -and $slot -eq 0){1}else{0}
+                    $remotePublic=if(($phase -eq 30 -or ($PlayerStateCrowdAudience -and $phase -in @(29,31))) -and $slot -eq 0){1}else{0}
                     $valid=$valid -and $entry.own_bag -ceq '0' -and [int]$entry.own_private -eq [int]$ownEquipped -and $entry.own_public -ceq '0' -and [int]$entry.remote_public -eq $remotePublic
                     if($ownEquipped){$valid=$valid -and $entry.weapon_id -match '^[0-9a-fA-F]{32}$';$ownWeaponIds+=$entry.weapon_id}else{$valid=$valid -and !$entry.weapon_id}
                     $lifetimeKeys[$phase]=$true
@@ -1036,7 +1131,65 @@ if($RenderedCrowd){
     $measured=@($frames|Where-Object{[int]$_.phase -ge 2 -and [double]$_.phase_game_s -ge 2 -and [double]$_.phase_game_s -le 7 -and $_.capture_requested -ceq '0'})
     foreach($phase in 2..6){$renderedValid=$renderedValid -and @($measured|Where-Object{[int]$_.phase -eq $phase}).Count -gt 0}
     $renderedValid=$renderedValid -and @($measured|Where-Object{$_.network_observer -cne '1' -or $_.actors -cne '200' -or $_.autonomous_actors -cne '1' -or $_.simulated_actors -cne '199' -or $_.authority_actors -cne '0' -or $_.local_actors -cne '1' -or $_.local_body_lod -cne '0' -or $_.local_max_render_lod -cne '0' -or $_.local_cloth_reduced_parts -cne '0' -or $_.weapon_meshes -cne '200' -or $_.weapon_visible -cne '200'}).Count -eq 0
-    $renderedValid=$renderedValid -and @($measured|Where-Object{[int]$_.phase -eq 5 -and [int]$_.montages -eq 200 -and [int]$_.source_gameplay_pose_demands -eq 200}).Count -gt 0
+    # The short ground cut can end before the two-second warmup. Keep the steady window for R.
+    $combatRows=$measured
+    if($RenderedGroundCombat){
+        $captureTail=0
+        $combatRows=@(foreach($row in $frames){
+            if($row.capture_requested -ceq '1'){$captureTail=3}
+            if($captureTail -gt 0){$captureTail--;continue}
+            if($row.phase -ceq '5' -and $row.network_observer -ceq '1' -and $row.autonomous_actors -ceq '1' -and
+                $row.simulated_actors -ceq '199' -and $row.authority_actors -ceq '0' -and $row.rendered_actors -ceq '200'){$row}
+        })
+    }
+    $renderedValid=$renderedValid -and @($combatRows|Where-Object{[int]$_.phase -eq 5 -and [int]$_.montages -eq 200 -and [int]$_.source_gameplay_pose_demands -eq 200}).Count -gt 0
+    if ($RenderedCrowdAttackPose) {
+        $observed = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern ('ProjectJ\.AnimationBudget\.CrowdAttackPose\s*=\s*"' + $RenderedCrowdAttackPose + '"\s+LastSetBy:\s*Console') -Quiet
+        $activePose = @($combatRows | Where-Object { $_.phase -ceq '5' -and $_.montages -ceq '200' -and $_.rendered_actors -ceq '200' })
+        $witness = if ($RenderedCrowdAttackPose -eq 1) { 'pose_compared' } else { 'pose_hits' }
+        $renderedValid = $renderedValid -and $observed -and @($activePose | Where-Object { [int]$_.$witness -gt 0 }).Count -gt 0
+    }
+    if ($RenderedGPUOutfit) {
+        $gpuRows = @($combatRows | Where-Object { $_.phase -ceq '5' -and $_.montages -ceq '200' -and [int]$_.gpu_outfit_parts -gt 0 })
+        $visibleGPU = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PlayerGPUOutfit .*montage_parts=[1-9][0-9]* .*recent_batches=[1-9][0-9]*' -Quiet
+        $renderedValid = $renderedValid -and $gpuRows.Count -gt 0 -and $visibleGPU
+        if ($RenderedGPUOutfit -eq 3) {
+            # Direct-only must not silently recreate the per-part live upload path.
+            $renderedValid = $renderedValid -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PlayerGPUOutfit mode=3 ' -Quiet) -and
+                @($combatRows | Where-Object { [int]$_.gpu_outfit_clips -ne [int]$_.gpu_outfit_parts }).Count -eq 0 -and
+                @($gpuRows | Where-Object { [int]$_.gpu_direct_sources -gt 0 }).Count -gt 0
+        }
+        if ($RenderedGPUOutfit -ge 2) {
+            $renderedValid = $renderedValid -and @($gpuRows | Where-Object { [int]$_.gpu_outfit_clips -gt 0 }).Count -gt 0
+        }
+    }
+    if ($poseFromProfile) {
+        $expectedMode = if ($RenderedMontageClock) {2} else {0}
+        foreach ($check in @("RemotePosePopulation = `"$RenderedRemotePosePopulation`"", "RemotePoseHold = `"$expectedMode`"")) {
+            if (!(Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch "ProjectJ.AnimationBudget.$check" -Quiet)) {
+                throw "Effects profile did not apply $check"
+            }
+        }
+    }
+    $poseEvidence = $null
+    if ($RenderedHoldPose) {
+        $simultaneous = @($combatRows | Where-Object { $_.phase -ceq '5' -and $_.montages -ceq '200' })
+        $holds = @($simultaneous | Where-Object { [int]$_.remote_pose_holds -gt 0 })
+        $clockFrames = @($holds | Where-Object { [int]$_.remote_montage_ticks -gt 0 }).Count
+        $poseEvidence = [ordered]@{ simultaneousFrames=$simultaneous.Count; holdFrames=$holds.Count; clockFrames=$clockFrames }
+        if (!$holds.Count -or ($RenderedMontageClock -and !$clockFrames)) {
+            Write-Warning "Missing remote pose evidence in eligible combat frames. Simultaneous=$($simultaneous.Count) holds=$($holds.Count) clock=$clockFrames"
+            $renderedValid = $false
+        }
+        $renderedValid = $renderedValid -and @($holds | Where-Object {
+            [int]$_.remote_pose_holds -gt [int]$_.remote_visual_pose_requests -or
+            [int]$_.remote_interpolation_requests -ne 0 -or [int]$_.gameplay_pose_requests -lt 1 -or
+            [int]$_.remote_pose_holds + [int]$_.locomotion_evaluated -gt 200
+        }).Count -eq 0
+    }
+    if($RenderedGroundCombat){
+        $renderedValid=$renderedValid -and [bool](Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PROJECT_J_CLOAK_GROUND_ATTACK actors=200 all_grounded_frames=[1-9][0-9]* airborne_frames=0\b' -Quiet)
+    }
     $authorityPath="$runRoot/Server/rendered-roster.csv"
     $authority=if(Test-Path -LiteralPath $authorityPath){@(Import-Csv -LiteralPath $authorityPath)}else{@()}
     $byId=@{};foreach($a in $authority){if(!$a.actor_id -or $a.actor_id -ceq '0' -or $byId.ContainsKey($a.actor_id)){$renderedValid=$false};$byId[$a.actor_id]=$a}
@@ -1099,7 +1252,13 @@ if($RenderedCrowd){
         $irisProbeValidation=[ordered]@{observationValid=$irisProbeValid;boundaries=$irisProbeSummaries;reasons=$irisProbeReasons;scope='Read-only current selected roots and actual parent connection at phase4 start/end; existing Iris Writer/priority/creation/baseline/huge-object log with no protocol dump, plus cumulative connection saturation/bytes/queue samples. No RPC, scheduling policy change, packet-delivery attribution or gameplay pass override.'}
         $irisProbeValidation|ConvertTo-Json -Depth 7|Set-Content -LiteralPath "$runRoot/Client1/Rendered/iris-selected-observation.json" -Encoding utf8
         $decodedEndpointValidation.irisScheduling=$irisProbeValidation
-        $renderedValid=$renderedValid -and $endpointValid -and $irisProbeValid
+        # Require complete coverage of the measured replicas, independently
+        # of whether their measured latencies are high or low.
+        $receiptJson = & python -B "$PSScriptRoot/Summarize-MoverCrowd.py" $runRoot --receipts-only
+        $receiptValid = $LASTEXITCODE -eq 0
+        if ($receiptValid) { $decodedEndpointValidation.remoteReceipts = $receiptJson | ConvertFrom-Json }
+        $decodedEndpointValidation.remoteReceiptsValid = $receiptValid
+        $renderedValid=$renderedValid -and $endpointValid -and $irisProbeValid -and $receiptValid
     }
     $renderedValidation=[ordered]@{passed=$renderedValid;actors=200;connections=2;frames=$frames.Count;measuredFrames=$measured.Count;movementRows=$work.Count;preparation=$preparation;decodedEndpoints=$decodedEndpointValidation;scope='Client1 real RHI/one autonomous and199 simulated proxies; two socket owners plus198 AI-owned authority Avatars. Cold per-instance replication/preparation after warm content family. No200-connection/CCU or standalone timing-equivalence claim.'}
 }
@@ -1206,6 +1365,7 @@ if($RenderedCrowd){
     $renderedAssetsAfter=@($renderedAssetFiles|ForEach-Object{Get-FileHash -LiteralPath (Join-Path $projectRoot $_) -Algorithm SHA256}|Select-Object Path,Hash)
     $renderedAssetsAfter|ConvertTo-Json|Set-Content -LiteralPath "$runRoot/RenderedAssetsAfter.json" -Encoding utf8
     $renderedAssetsUnchanged=($renderedAssetsBefore|ConvertTo-Json -Compress) -ceq ($renderedAssetsAfter|ConvertTo-Json -Compress)
+    if ($poseEvidence) { $renderedValidation.remotePoseEvidence = $poseEvidence }
     $renderedValidation.sourceUnchanged=$renderedSourceUnchanged;$renderedValidation.assetsUnchanged=$renderedAssetsUnchanged
     $renderedValidation.passed=$renderedValidation.passed -and $renderedSourceUnchanged -and $renderedAssetsUnchanged
     $passed=$passed -and $renderedValidation.passed
@@ -1280,6 +1440,19 @@ if ($RenderedClientTrace) {
     $renderedValidation.clientTraceBytes = if ($clientTrace) { $clientTrace.Length } else { 0 }
     $passed = $passed -and $renderedValidation.clientTraceBytes -gt 0
 }
-[ordered]@{passed=$passed;canonicalMeleeValidation=$canonicalMeleeValidation;fanoutValidation=$fanoutValidation;craftingValidation=$craftingValidation;scratchRoot=$scratch.Root;networkBudgetValidation=$networkBudgetValidation;irisCSVValidation=$irisCSVValidation;clientCSVValidation=$clientCSVValidation;renderedClothTaskPriorityValidation=$renderedClothTaskPriorityValidation;serverNetworkMode=$serverNetworkMode;serverModeVerified=$serverModeVerified;excludedLocalHosts=$excludedLocalHosts;packaged=[bool]$Executable;executable=$exe;executableSHA256=$executableSHA256;runtimeBinaryUnchanged=$runtimeBinaryUnchanged;results=$results;exitCodes=$exitCodes;bufferValidations=$bufferValidations;authorityEncodeValidation=$authorityEncodeValidation;renderedValidation=$renderedValidation;cleaveValidation=$cleaveValidation;cleaveThreatValidation=$cleaveThreatValidation;cleaveSourceUnchanged=$cleaveSourceUnchanged;cleaveAssetsUnchanged=$cleaveAssetsUnchanged;attributeAudienceValidation=$attributeAudienceValidation;companionValidation=$companionValidation;equipmentInterestValidation=$equipmentInterestValidation;ownerCommandValidation=$ownerCommandValidation;partyValidation=$partyValidation;partyScreenshotValidation=$partyScreenshotValidation;bufferDiagnostics=$bufferDiagnostics;nativeHandleCapturedBeforeWait=$true;timeouts=$timeouts.Count;startupPythonErrors=$startupErrors;note='Fixture assertions and exit codes are authoritative. Client buffer capture starts after all clients pass Stage 1; optional authority encode capture starts on server startup and is separately typed; every later NP diagnostic fails CSV/log validation. Raw bufferDiagnostics also retains pre-capture startup diagnostics. A passing fixture does not mean the whole startup log is clean.'} | ConvertTo-Json -Depth 5 | Set-Content "$runRoot/verification.json" -Encoding utf8
+if ($RenderedServerTrace) {
+    $serverTrace = Get-Item -LiteralPath "$runRoot/Server.utrace" -ErrorAction SilentlyContinue
+    $renderedValidation.serverTraceBytes = if ($serverTrace) { $serverTrace.Length } else { 0 }
+    $passed = $passed -and $renderedValidation.serverTraceBytes -gt 0
+}
+if ($ServerMeleeWindow -ge 0) {
+    $renderedValidation.serverMeleeWindow = $ServerMeleeWindow
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Server.log" -Pattern ('ProjectJ\.Animation\.ServerMeleeWindow\s*=\s*"' + $ServerMeleeWindow + '"\s+LastSetBy:\s*Console') -Quiet)
+}
+if ($RenderedParallelUpdates -ge 0) {
+    $renderedValidation.parallelUpdates = $RenderedParallelUpdates
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern ('AllowAsyncRenderThreadUpdatesEditorGameWorld\s*=\s*"' + $RenderedParallelUpdates + '"\s+LastSetBy:\s*Console') -Quiet)
+}
+[ordered]@{passed=$passed;canonicalMeleeValidation=$canonicalMeleeValidation;fanoutValidation=$fanoutValidation;craftingValidation=$craftingValidation;scratchRoot=$scratch.Root;networkBudgetValidation=$networkBudgetValidation;irisCSVValidation=$irisCSVValidation;clientCSVValidation=$clientCSVValidation;renderedClothTaskPriorityValidation=$renderedClothTaskPriorityValidation;serverNetworkMode=$serverNetworkMode;serverModeVerified=$serverModeVerified;excludedLocalHosts=$excludedLocalHosts;packaged=[bool]$Executable;executable=$exe;executableSHA256=$executableSHA256;runtimeBinaryUnchanged=$runtimeBinaryUnchanged;results=$results;exitCodes=$exitCodes;bufferValidations=$bufferValidations;authorityEncodeValidation=$authorityEncodeValidation;renderedValidation=$renderedValidation;cleaveValidation=$cleaveValidation;cleaveThreatValidation=$cleaveThreatValidation;cleaveSourceUnchanged=$cleaveSourceUnchanged;cleaveAssetsUnchanged=$cleaveAssetsUnchanged;attributeAudienceValidation=$attributeAudienceValidation;companionValidation=$companionValidation;equipmentInterestValidation=$equipmentInterestValidation;ownerCommandValidation=$ownerCommandValidation;partyValidation=$partyValidation;partyScreenshotValidation=$partyScreenshotValidation;bufferDiagnostics=$bufferDiagnostics;nativeHandleCapturedBeforeWait=$true;timeouts=$timeouts.Count;startupPythonErrors=$startupErrors;note='Fixture assertions and exit codes are authoritative. Client buffer capture starts after all clients pass Stage 1; optional authority encode capture starts on server startup and is separately typed; every later NP diagnostic fails CSV/log validation. Raw bufferDiagnostics also retains pre-capture startup diagnostics. A passing fixture does not mean the whole startup log is clean.'} | ConvertTo-Json -Depth 8 | Set-Content "$runRoot/verification.json" -Encoding utf8
 if (!$passed) { throw "Network fixture failed. Inspect $runRoot/verification.json and logs." }
 Write-Output "All processes completed: $runRoot"

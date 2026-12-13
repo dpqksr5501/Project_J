@@ -3,6 +3,7 @@
 #include "CharacterClass/Project_JCharacterDataSubsystem.h"
 #include "Components/Project_JCommandBudgetComponent.h"
 #include "Dom/JsonObject.h"
+#include "Net/UnrealNetwork.h"
 #include "Economy/Project_JEconomySubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -14,6 +15,7 @@
 #include "Inventory/Project_JItemDefinition.h"
 #include "Security/Project_JServerIntegritySubsystem.h"
 #include "Social/Project_JSocialSubsystem.h"
+#include "Social/Project_JChatRoutingSubsystem.h"
 #include "TimerManager.h"
 #include "World/Project_JWorldPortal.h"
 
@@ -24,6 +26,9 @@ struct UProject_JMMOClientBridgeComponent::FOnlineDungeonEntry
 	TMap<FGuid, TPair<TWeakObjectPtr<APlayerController>, int64>> Party;
 	double Deadline = 0.;
 	bool bAutoTravel = true;
+	bool bPersistentParty = false;
+	FGuid Group;
+	int64 Revision = 0;
 };
 
 UProject_JMMOClientBridgeComponent::UProject_JMMOClientBridgeComponent()
@@ -299,12 +304,22 @@ bool UProject_JMMOClientBridgeComponent::BeginOnlineDungeonEntry(FName DungeonId
 	Entry->Dungeon = DungeonId;
 	Entry->Deadline = FPlatformTime::Seconds() + 15.;
 	Entry->bAutoTravel = bAutoTravel;
+	auto* Social = GetWorld()->GetGameInstance()->GetSubsystem<UProject_JSocialSubsystem>();
+	if (!Social) return false;
+	Entry->bPersistentParty = Social->UsesOnlineParties();
+	Entry->Group = OnlineParty.GroupId;
+	Entry->Revision = OnlineParty.Revision;
 	auto Members = MakeShared<FJsonObject>();
 	for (const auto& Pair : Controllers)
 	{
 		auto* State = Pair.Value->GetPlayerState<AProject_JPlayerState>();
 		const int64 MemberEpoch = Mode->GetOnlineEpoch(State);
 		const auto* Anchor = Anchors.Find(Pair.Key);
+		if (Entry->bPersistentParty)
+		{
+			auto* MemberBridge = Pair.Value->FindComponentByClass<ThisClass>();
+			if (!MemberBridge || !MemberBridge->IsCurrentParty(Entry->Group, Entry->Revision)) return false;
+		}
 		if (MemberEpoch <= 0 || !Anchor || !Anchor->IsValid()) return false;
 		Entry->Party.Add(Pair.Key, {Pair.Value, MemberEpoch});
 		auto Row = MakeShared<FJsonObject>();
@@ -324,6 +339,16 @@ bool UProject_JMMOClientBridgeComponent::BeginOnlineDungeonEntry(FName DungeonId
 	Body->SetStringField(TEXT("session_epoch"), LexToString(Epoch));
 	Body->SetNumberField(TEXT("lifetime_seconds"), FMath::RoundToInt(FMath::Clamp(Definition->TimeLimitSeconds, 60.f, 14400.f)));
 	Body->SetObjectField(TEXT("members"), Members);
+	if (Entry->bPersistentParty)
+	{
+		Body->SetNumberField(TEXT("party_version"), 1);
+		Body->SetStringField(TEXT("worker"), UProject_JOnlineWorldSubsystem::GuidText(Mode->GetOnlineIncarnation()));
+		if (Entry->Group.IsValid())
+		{
+			Body->SetStringField(TEXT("group_id"), UProject_JOnlineWorldSubsystem::GuidText(Entry->Group));
+			Body->SetStringField(TEXT("expected_revision"), LexToString(Entry->Revision));
+		}
+	}
 	OnlineDungeonEntry = Entry;
 	const bool bStarted = UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("Dungeon"), TEXT("Allocate"), Body, Entry->Instance,
 		[WeakThis = TWeakObjectPtr<ThisClass>(this), Entry](const TSharedPtr<FJsonObject>& Response)
@@ -351,6 +376,11 @@ void UProject_JMMOClientBridgeComponent::ReadOnlineDungeonStatus(const TSharedRe
 		const auto* PC = Member.Value.Key.Get();
 		const auto* State = PC ? PC->GetPlayerState<AProject_JPlayerState>() : nullptr;
 		const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+		if (Entry->bPersistentParty)
+		{
+			const auto* MemberBridge = PC ? PC->FindComponentByClass<ThisClass>() : nullptr;
+			if (!MemberBridge || !MemberBridge->IsCurrentParty(Entry->Group, Entry->Revision)) { Reject(); return; }
+		}
 		const auto* Character = Cast<AProject_JBaseCharacter>(Pawn);
 		if (!State || Mode->GetOnlineEpoch(State) != Member.Value.Value || State->GetCharacterId().Value != Member.Key
 			|| !Pawn || (Character && !UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Character))) { Reject(); return; }
@@ -567,12 +597,51 @@ void UProject_JMMOClientBridgeComponent::EndPlay(const EEndPlayReason::Type EndP
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(OnlineDungeonPollTimer);
+		World->GetTimerManager().ClearTimer(PartyRefreshTimer);
 	}
+	PendingParty.Invalidate();
+	OnlineParty = {};
 	OnlineDungeonEntry.Reset();
+	PendingBuyout.Invalidate();
+	bOnlineCommerceAvailable = false;
+	bMarketAvailable = false;
+	PendingMarket.Invalidate();
 	VisibleClaimableMail.Reset();
 	bReadingInbox = false;
 	bClaimingOnlineMail = false;
 	Super::EndPlay(EndPlayReason);
+}
+
+void UProject_JMMOClientBridgeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UProject_JMMOClientBridgeComponent, bOnlineCommerceAvailable, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UProject_JMMOClientBridgeComponent, bMarketAvailable, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UProject_JMMOClientBridgeComponent, OnlineParty, COND_OwnerOnly);
+}
+
+void UProject_JMMOClientBridgeComponent::SubmitOnlineCommerce(FName Action, FGuid Key,
+	const TSharedRef<FJsonObject>& Body, FGuid ListingItem)
+{
+	auto* PC = Cast<APlayerController>(GetOwner());
+	auto* Mode = GetWorld()->GetAuthGameMode<AProject_JGameMode>();
+	auto* PS = PC ? PC->GetPlayerState<AProject_JPlayerState>() : nullptr;
+	if (!bOnlineCommerceAvailable || !Mode || !PS || Mode->GetOnlineEpoch(PS) != SessionEpoch || SessionEpoch <= 0 ||
+		PS->GetCharacterId().Value != SessionCharacter)
+	{
+		ClientNotifyMMOActionResult(Action, false, TEXT("Unavailable"));
+		return;
+	}
+	const TWeakObjectPtr<ThisClass> WeakThis(this);
+	const TWeakObjectPtr<AProject_JPlayerState> WeakPS(PS);
+	const auto Lease = PS->CaptureServerSession();
+	if (!Mode->SubmitOnlineCommerce(PS, Body, Key, ListingItem, [WeakThis, WeakPS, Lease, Action](bool bOk, bool)
+	{
+		auto* Self = WeakThis.Get();
+		auto* Player = WeakPS.Get();
+		if (Self && Player && Player->GetOwner() == Self->GetOwner() && Player->IsServerSessionCurrent(Lease))
+			Self->ClientNotifyMMOActionResult(Action, bOk, bOk ? (Action == TEXT("AuctionList") ? TEXT("Listed") : TEXT("Withdrawn")) : TEXT("NotConfirmed"));
+	})) ClientNotifyMMOActionResult(Action, false, TEXT("Rejected"));
 }
 
 void UProject_JMMOClientBridgeComponent::ServerCreateAuctionListing_Implementation(
@@ -584,10 +653,18 @@ void UProject_JMMOClientBridgeComponent::ServerCreateAuctionListing_Implementati
 		ClientNotifyMMOActionResult(TEXT("AuctionList"), false, TEXT("Denied"));
 		return;
 	}
-	// Fail-closed in Online mode until persistent auction listing RPC is connected (prevents split memory authority).
 	if (UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
 	{
-		ClientNotifyMMOActionResult(TEXT("AuctionList"), false, TEXT("OnlineRoutePending"));
+		if (!ItemInstanceId.IsValid() || BuyoutPrice <= 0 || !FMath::IsFinite(DurationSeconds))
+		{
+			ClientNotifyMMOActionResult(TEXT("AuctionList"), false, TEXT("Invalid"));
+			return;
+		}
+		auto Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("kind"), TEXT("list"));
+		Body->SetStringField(TEXT("price"), LexToString(BuyoutPrice));
+		Body->SetNumberField(TEXT("duration"), FMath::FloorToInt(FMath::Clamp(DurationSeconds, 60.f, 172800.f)));
+		SubmitOnlineCommerce(TEXT("AuctionList"), IdempotencyKey, Body, ItemInstanceId);
 		return;
 	}
 	auto* Econ = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UProject_JEconomySubsystem>() : nullptr;
@@ -610,7 +687,42 @@ void UProject_JMMOClientBridgeComponent::ServerBuyAuctionListing_Implementation(
 	}
 	if (UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
 	{
-		ClientNotifyMMOActionResult(TEXT("AuctionBuy"), false, TEXT("OnlineRoutePending"));
+		auto* PS = CastChecked<APlayerController>(GetOwner())->GetPlayerState<AProject_JPlayerState>();
+		auto* Mode = GetWorld()->GetAuthGameMode<AProject_JGameMode>();
+		const int64 Epoch = Mode ? Mode->GetOnlineEpoch(PS) : 0;
+		if (!bOnlineCommerceAvailable || Epoch <= 0 || Epoch != SessionEpoch || SessionCharacter != CharId ||
+			!ListingId.IsValid() || !IdempotencyKey.IsValid() || PendingBuyout.IsValid())
+		{
+			ClientNotifyMMOActionResult(TEXT("AuctionBuy"), false, TEXT("Unavailable"));
+			return;
+		}
+		auto Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("buyer_char_id"), UProject_JOnlineWorldSubsystem::GuidText(CharId));
+		Body->SetStringField(TEXT("listing_id"), UProject_JOnlineWorldSubsystem::GuidText(ListingId));
+		Body->SetStringField(TEXT("session_epoch"), LexToString(Epoch));
+		// Listings are immutable. A relist always receives a new ID.
+		Body->SetStringField(TEXT("expected_revision"), TEXT("1"));
+		const auto Lease = PS->CaptureServerSession();
+		const TWeakObjectPtr<ThisClass> WeakThis(this);
+		const TWeakObjectPtr<AProject_JPlayerState> WeakPS(PS);
+		PendingBuyout = FGuid::NewGuid();
+		if (!UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("Auction"), TEXT("Buyout"), Body, IdempotencyKey,
+			[WeakThis, WeakPS, Lease, Token = PendingBuyout](const TSharedPtr<FJsonObject>& Response)
+			{
+				auto* Self = WeakThis.Get();
+				if (!Self || Self->PendingBuyout != Token) return;
+				Self->PendingBuyout.Invalidate();
+				const auto* Player = WeakPS.Get();
+				if (!Player || Player->GetOwner() != Self->GetOwner() || !Player->IsServerSessionCurrent(Lease)) return;
+				FString Status;
+				const bool bOk = Response && Response->TryGetStringField(TEXT("status"), Status)
+					&& (Status == TEXT("COMMITTED") || Status == TEXT("REPLAYED"));
+				Self->ClientNotifyMMOActionResult(TEXT("AuctionBuy"), bOk, bOk ? TEXT("Purchased") : TEXT("NotConfirmed"));
+			}))
+		{
+			PendingBuyout.Invalidate();
+			ClientNotifyMMOActionResult(TEXT("AuctionBuy"), false, TEXT("Rejected"));
+		}
 		return;
 	}
 	auto* Econ = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UProject_JEconomySubsystem>() : nullptr;
@@ -708,7 +820,17 @@ void UProject_JMMOClientBridgeComponent::ServerWithdrawGuildBank_Implementation(
 	}
 	if (UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
 	{
-		ClientNotifyMMOActionResult(TEXT("GuildWithdraw"), false, TEXT("OnlineRoutePending"));
+		if (!GuildId.IsValid() || SlotIndex < 0 || SlotIndex >= 256 || ExpectedRevision <= 0)
+		{
+			ClientNotifyMMOActionResult(TEXT("GuildWithdraw"), false, TEXT("Invalid"));
+			return;
+		}
+		auto Body = MakeShared<FJsonObject>();
+		Body->SetStringField(TEXT("kind"), TEXT("withdraw"));
+		Body->SetStringField(TEXT("guild"), UProject_JOnlineWorldSubsystem::GuidText(GuildId));
+		Body->SetStringField(TEXT("expected_revision"), LexToString(ExpectedRevision));
+		Body->SetNumberField(TEXT("slot"), SlotIndex);
+		SubmitOnlineCommerce(TEXT("GuildWithdraw"), FGuid::NewGuid(), Body);
 		return;
 	}
 	auto* Social = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UProject_JGuildAndSocialExtensionsSubsystem>() : nullptr;
@@ -741,7 +863,7 @@ bool UProject_JMMOClientBridgeComponent::InstallBlockSnapshot(const FJsonObject&
 	{
 		FString Text;
 		FGuid Id;
-		if (!Row || !Row->TryGetString(Text) || !FGuid::Parse(Text, Id) || !Id.IsValid() || Id == ChatOwner || Received.Contains(Id)) return false;
+		if (!Row || !Row->TryGetString(Text) || !FGuid::Parse(Text, Id) || !Id.IsValid() || Id == SessionCharacter || Received.Contains(Id)) return false;
 		Received.Add(Id);
 	}
 	BlockedSenders = MoveTemp(Received);
@@ -749,22 +871,46 @@ bool UProject_JMMOClientBridgeComponent::InstallBlockSnapshot(const FJsonObject&
 	return true;
 }
 
-void UProject_JMMOClientBridgeComponent::InitializeOnlineChat(const FGuid& OwnerId, int64 Epoch, const FJsonObject& Login)
+void UProject_JMMOClientBridgeComponent::InitializeOnlineSession(const FGuid& OwnerId, int64 Epoch, const FJsonObject& Login)
 {
-	ChatOwner = OwnerId;
-	ChatEpoch = Epoch;
+	int32 CommerceVersion = 0;
+	bOnlineCommerceAvailable = OwnerId.IsValid() && Epoch > 0 &&
+		Login.TryGetNumberField(TEXT("commerce_version"), CommerceVersion) && CommerceVersion == 1;
+	int32 Version = 0;
+	bMarketAvailable = bOnlineCommerceAvailable && Login.TryGetNumberField(TEXT("market_version"), Version) && Version == 1;
+	PendingMarket.Invalidate();
+	PendingBuyout.Invalidate();
+	SessionCharacter = OwnerId;
+	SessionEpoch = Epoch;
+	bUseGuildRoster = false;
+	GuildMembership.Invalidate();
 	BlockRevision = 0;
 	BlockedSenders.Reset();
 	UnconfirmedMute.Invalidate();
 	bEditingBlock = false;
 	if (!OwnerId.IsValid() || Epoch <= 0 || !InstallBlockSnapshot(Login))
+	{
 		UE_LOG(LogTemp, Warning, TEXT("Online chat unavailable: login has no valid private block list."));
+	}
+	else if (Login.TryGetNumberField(TEXT("relay_version"), Version) && Version == 1 && GetWorld())
+	{
+		if (auto* Router = GetWorld()->GetSubsystem<UProject_JChatRoutingSubsystem>())
+		{
+			Router->StartRelay();
+			bUseGuildRoster = Router->IsRelayActive() &&
+				Login.TryGetNumberField(TEXT("guild_relay_version"), Version) && Version == 1;
+			FString Membership;
+			if (bUseGuildRoster && Login.TryGetStringField(TEXT("guild_membership"), Membership))
+				FGuid::Parse(Membership, GuildMembership);
+		}
+	}
+	StartOnlineParty();
 }
 
 bool UProject_JMMOClientBridgeComponent::HasCurrentOnlineChat(const AProject_JGameMode* Mode, const AProject_JPlayerState* Player) const
 {
-	return Mode && IsValid(Player) && ChatOwner.IsValid() && ChatOwner == Player->GetCharacterId().Value
-		&& ChatEpoch > 0 && ChatEpoch == Mode->GetOnlineEpoch(Player) && BlockRevision > 0;
+	return Mode && IsValid(Player) && SessionCharacter.IsValid() && SessionCharacter == Player->GetCharacterId().Value
+		&& SessionEpoch > 0 && SessionEpoch == Mode->GetOnlineEpoch(Player) && BlockRevision > 0;
 }
 
 void UProject_JMMOClientBridgeComponent::SetChatBlock(const FGuid& TargetCharacterId, bool bBlock)
@@ -794,7 +940,7 @@ void UProject_JMMOClientBridgeComponent::SetChatBlock(const FGuid& TargetCharact
 	auto Body = MakeShared<FJsonObject>();
 	Body->SetStringField(TEXT("character_id"), UProject_JOnlineWorldSubsystem::GuidText(CharId));
 	Body->SetStringField(TEXT("target"), UProject_JOnlineWorldSubsystem::GuidText(TargetCharacterId));
-	Body->SetStringField(TEXT("session_epoch"), LexToString(ChatEpoch));
+	Body->SetStringField(TEXT("session_epoch"), LexToString(SessionEpoch));
 	Body->SetStringField(TEXT("block_revision"), LexToString(BlockRevision));
 	Body->SetBoolField(TEXT("block"), bBlock);
 	// Until a definitive reply, mute the target even if transport lost the acknowledgement.
@@ -802,7 +948,7 @@ void UProject_JMMOClientBridgeComponent::SetChatBlock(const FGuid& TargetCharact
 	if (bBlock) UnconfirmedMute = TargetCharacterId;
 	bEditingBlock = true;
 	const auto Lease = Player->CaptureServerSession();
-	const int64 SubmittedEpoch = ChatEpoch;
+	const int64 SubmittedEpoch = SessionEpoch;
 	const bool bSubmitted = UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("World"), TEXT("Set_Chat_Block"), Body, FGuid::NewGuid(),
 		[Weak = TWeakObjectPtr<ThisClass>(this), Owner = TWeakObjectPtr<AProject_JPlayerState>(Player), Lease, SubmittedEpoch, Action, TargetCharacterId, PriorUnconfirmed, bBlock](const TSharedPtr<FJsonObject>& Response)
 		{
@@ -810,7 +956,7 @@ void UProject_JMMOClientBridgeComponent::SetChatBlock(const FGuid& TargetCharact
 			auto* PS = Owner.Get();
 			auto* PC = Self ? Cast<APlayerController>(Self->GetOwner()) : nullptr;
 			if (!PC || !PS || PC->PlayerState != PS || !PS->IsServerSessionCurrent(Lease)
-				|| Self->ChatEpoch != SubmittedEpoch || Self->ChatOwner != Lease.CharacterId) return;
+				|| Self->SessionEpoch != SubmittedEpoch || Self->SessionCharacter != Lease.CharacterId) return;
 			Self->bEditingBlock = false;
 			FString Status;
 			if (Response) Response->TryGetStringField(TEXT("status"), Status);
@@ -871,50 +1017,107 @@ void UProject_JMMOClientBridgeComponent::ServerSendChatMessage_Implementation(
 	const FName SenderGuildId = PartySub ? PartySub->GetGuildIdForCharacter(CharId) : NAME_None;
 	const APawn* SenderPawn = SenderPC ? SenderPC->GetPawn() : nullptr;
 
-	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+	// Snapshot IDs only. Local listen-server callbacks can revoke membership, swap a
+	// controller or travel. No live group or world iterator may span delivery.
+	TArray<FGuid, TInlineAllocator<ProjectJMaxPartyRosterMembers>> Recipients;
+	if (!PartySub || !SenderPC || PartySub->ResolveOnlineMember(CharId) != SenderPC->PlayerState) return;
+	auto* Router = World->GetSubsystem<UProject_JChatRoutingSubsystem>();
+	if (bOnline && PartySub->UsesOnlineParties() && Channel == EProject_JChatChannel::Party)
 	{
-		APlayerController* TargetPC = It->Get();
-		AProject_JPlayerState* TargetPS = TargetPC ? TargetPC->GetPlayerState<AProject_JPlayerState>() : nullptr;
-		auto* TargetBridge = TargetPC ? TargetPC->FindComponentByClass<UProject_JMMOClientBridgeComponent>() : nullptr;
-		if (!TargetPS || !TargetBridge || !TargetPS->GetCharacterId().IsValid()) continue;
-
-		const FGuid TargetCharId = TargetPS->GetCharacterId().Value;
-		if (bOnline && !TargetBridge->HasCurrentOnlineChat(Mode, TargetPS)) continue;
-		if (TargetCharId != CharId && (bOnline ? (TargetBridge->BlockedSenders.Contains(CharId) || TargetBridge->UnconfirmedMute == CharId)
-			: Social->IsBlockedBy(TargetCharId, CharId))) continue;
-
-		bool bShouldDeliver = (TargetCharId == CharId);
-		if (!bShouldDeliver)
+		if (!Router || !OnlineParty.GroupId.IsValid() || !IsCurrentParty(OnlineParty.GroupId, OnlineParty.Revision) ||
+			!Router->Publish(CharId, SessionEpoch, Channel, OnlineParty.GroupId, Message, true, OnlineParty.Revision))
+			ClientNotifyMMOActionResult(TEXT("Chat"), false, TEXT("Unavailable"));
+		return;
+	}
+	// One authoritative fan-out including local peers and the sender's echo.
+	// Missing/stale admission or a transport failure must never fall through
+	// to a same-named, worker-local guild.
+	if (bOnline && bUseGuildRoster && Channel == EProject_JChatChannel::Guild)
+	{
+		if (!GuildMembership.IsValid())
+			ClientNotifyMMOActionResult(TEXT("Chat"), false, TEXT("NoGuildMembership"));
+		else if (!Router || !Router->Publish(CharId, SessionEpoch, Channel, GuildMembership, Message, true))
+			ClientNotifyMMOActionResult(TEXT("Chat"), false, TEXT("Unavailable"));
+		return;
+	}
+	if (bOnline && Router)
+	{
+		FGuid Guild;
+		if (Channel == EProject_JChatChannel::World ||
+			(Channel == EProject_JChatChannel::Whisper && !PartySub->ResolveOnlineMember(OptionalRecipientCharId)))
+			Router->Publish(CharId, SessionEpoch, Channel, OptionalRecipientCharId, Message);
+		else if (Channel == EProject_JChatChannel::Guild && !SenderGuildId.IsNone() &&
+			FGuid::Parse(SenderGuildId.ToString(), Guild) && Guild.IsValid())
+			Router->Publish(CharId, SessionEpoch, Channel, Guild, Message);
+	}
+	const auto Queue = [&](const FGuid& Id)
+	{
+		if (Id.IsValid() && Id != CharId) Recipients.Add(Id);
+	};
+	switch (Channel)
+	{
+	case EProject_JChatChannel::Whisper:
+		Queue(OptionalRecipientCharId);
+		break;
+	case EProject_JChatChannel::Party:
+	case EProject_JChatChannel::Guild:
+	{
+		const bool bParty = Channel == EProject_JChatChannel::Party;
+		const FName Group = bParty ? SenderPartyId : SenderGuildId;
+		FProject_JSocialGroupSnapshot Snapshot;
+		if (!Group.IsNone() && PartySub->GetGroupSnapshot(bParty ? EProject_JSocialGroupKind::Party :
+			EProject_JSocialGroupKind::Guild, Group, Snapshot) && !Snapshot.bDeleted)
+			for (const FGuid& Id : Snapshot.Members) Queue(Id);
+		break;
+	}
+	case EProject_JChatChannel::World:
+	case EProject_JChatChannel::Local:
+		if (Channel == EProject_JChatChannel::Local)
 		{
-			switch (Channel)
+			if (!SenderPawn) break;
+			TArray<FGuid> Nearby;
+			if (Router && Router->GatherLocal(SenderPawn->GetActorLocation(), Nearby))
 			{
-			case EProject_JChatChannel::Whisper:
-				bShouldDeliver = OptionalRecipientCharId.IsValid() && TargetCharId == OptionalRecipientCharId;
-				break;
-			case EProject_JChatChannel::Party:
-				bShouldDeliver = PartySub && !SenderPartyId.IsNone() && PartySub->GetPartyIdForCharacter(TargetCharId) == SenderPartyId;
-				break;
-			case EProject_JChatChannel::Guild:
-				bShouldDeliver = PartySub && !SenderGuildId.IsNone() && PartySub->GetGuildIdForCharacter(TargetCharId) == SenderGuildId;
-				break;
-			case EProject_JChatChannel::Local:
-				if (const APawn* TargetPawn = TargetPC->GetPawn(); SenderPawn && TargetPawn)
-				{
-					bShouldDeliver = FVector::DistSquared(SenderPawn->GetActorLocation(), TargetPawn->GetActorLocation()) <= FMath::Square(3500.0);
-				}
-				break;
-			case EProject_JChatChannel::World:
-				bShouldDeliver = true;
-				break;
-			default:
+				for (const FGuid& Id : Nearby) Queue(Id);
 				break;
 			}
 		}
-
-		if (bShouldDeliver)
+		for (auto It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			TargetBridge->ClientReceiveChatMessage(CharId, Channel, Message);
+			auto* PC = It->Get();
+			auto* PS = PC ? PC->GetPlayerState<AProject_JPlayerState>() : nullptr;
+			if (!PS || PartySub->ResolveOnlineMember(PS->GetCharacterId().Value) != PS) continue;
+			if (Channel == EProject_JChatChannel::Local && (!SenderPawn || !PC->GetPawn() ||
+				!(FVector::DistSquared(SenderPawn->GetActorLocation(), PC->GetPawn()->GetActorLocation()) <= FMath::Square(UProject_JChatRoutingSubsystem::LocalRadius)))) continue;
+			Queue(PS->GetCharacterId().Value);
 		}
+		break;
+	default:
+		return;
+	}
+	Recipients.Add(CharId);
+	for (const FGuid& TargetCharId : Recipients)
+	{
+		if (!IsValid(SenderPC) || SenderPC->GetWorld() != World || World->bIsTearingDown ||
+			PartySub->ResolveOnlineMember(CharId) != SenderPC->PlayerState) break;
+		auto* TargetPS = PartySub->ResolveOnlineMember(TargetCharId);
+		auto* TargetPC = TargetPS ? Cast<APlayerController>(TargetPS->GetOwner()) : nullptr;
+		if (!IsValid(TargetPC) || TargetPC->GetWorld() != World || TargetPC->PlayerState != TargetPS) continue;
+		auto* TargetBridge = TargetPC->FindComponentByClass<UProject_JMMOClientBridgeComponent>();
+		if (!TargetBridge || (bOnline && !TargetBridge->HasCurrentOnlineChat(Mode, TargetPS))) continue;
+		if (TargetCharId != CharId)
+		{
+			if (Channel == EProject_JChatChannel::Local && (!SenderPC->GetPawn() || !TargetPC->GetPawn() ||
+				!(FVector::DistSquared(SenderPC->GetPawn()->GetActorLocation(), TargetPC->GetPawn()->GetActorLocation())
+					<= FMath::Square(UProject_JChatRoutingSubsystem::LocalRadius)))) continue;
+			if (bOnline ? (TargetBridge->BlockedSenders.Contains(CharId) || TargetBridge->UnconfirmedMute == CharId)
+				: Social->IsBlockedBy(TargetCharId, CharId)) continue;
+			if (Channel == EProject_JChatChannel::Party && (PartySub->GetPartyIdForCharacter(CharId) != SenderPartyId ||
+				PartySub->GetPartyIdForCharacter(TargetCharId) != SenderPartyId)) continue;
+			if (Channel == EProject_JChatChannel::Guild && (PartySub->GetGuildIdForCharacter(CharId) != SenderGuildId ||
+				PartySub->GetGuildIdForCharacter(TargetCharId) != SenderGuildId)) continue;
+		}
+		TargetBridge->ClientReceiveChatMessage(CharId, Channel, Message);
 	}
 }
 

@@ -71,6 +71,7 @@ public:
 	virtual FName GetPartyId_Implementation() const override { return PartyId; }
 	virtual FName GetGuildId_Implementation() const override { return GuildId; }
 	virtual FGuid GetAuthoritativeCharacterGuid() const override { return CharacterId.Value; }
+	virtual bool IsCombatSessionCurrent(const AActor* Participant) const override;
 
 	UFUNCTION(BlueprintPure, Category = "MMO|Identity")
 	FProject_JAccountId GetAccountId() const { return AccountId; }

@@ -305,11 +305,14 @@ DECODED_BASIS = 'MoverStoredBaseOrWorldXYVelocityXYFloat32'
 DECODED_FIELDS = ('RawPosX','RawPosY','RawVelX','RawVelY')
 
 
-def analyze_decoded_rows(rows, expected_ids):
+def analyze_decoded_rows(rows, expected_ids, started):
     """Current latest value samples. A serial gap is explicitly missing evidence."""
     assert 1 <= len(expected_ids) <= 3 and len(set(expected_ids)) == len(expected_ids), 'Expected1..3 unique actor IDs'
     assert all(str(int(i)) == i and 0 < int(i) <= 2**64-1 for i in expected_ids), 'Invalid selected Iris identity'
     streams = {}
+    ages, gaps = defaultdict(list), defaultdict(list)
+    last_observation, last_decode = {}, {}
+    stale_since, recoveries = {}, defaultdict(list)
     for row in rows:
         actor = row['ActorId']
         assert actor in expected_ids and row['Role'] == '1' and row['RawChannel'] == 'SP', 'Wrong focused actor or role'
@@ -333,6 +336,21 @@ def analyze_decoded_rows(rows, expected_ids):
         current = (identity, int(row['RawApplySerial']), int(row['RawTimeMS']), values)
         assert identity[0] > 0 and identity[1] > 0 and current[1] > 0, 'Invalid decode identity'
         previous = state['last']
+        # Same-process FPlatformTime clock. These describe local snapshot age at
+        # the sampling tick, not RTT, wire loss or time since a server hit.
+        observation = started + float(row['WallSeconds'])
+        decode = float(row['RawDecodeSeconds'])
+        if actor in last_observation and observation < last_observation[actor]:
+            raise ValueError('Focused observation clock regressed')
+        last_observation[actor] = observation
+        age_ms = max(0., (observation - decode) * 1000.)
+        ages[actor].append(age_ms)
+        # Time between observed samples, not the unknowable instant a client
+        # first went stale. A capture ending mid-episode is right-censored.
+        if age_ms > 250:
+            stale_since.setdefault(actor, observation)
+        elif actor in stale_since:
+            recoveries[actor].append((observation - stale_since.pop(actor)) * 1000.)
         if previous:
             assert identity == previous[0], 'Selected Actor changed NP binding during observation'
             assert current[1] >= previous[1], 'Decode serial regressed'
@@ -341,6 +359,9 @@ def analyze_decoded_rows(rows, expected_ids):
             else:
                 state['coalesced_unobserved_decodes'] += current[1]-previous[1]-1
         if not previous or current[1] != previous[1]:
+            if actor in last_decode:
+                gaps[actor].append((decode - last_decode[actor]) * 1000.)
+            last_decode[actor] = decode
             state['observed_decode_serials'] += 1
             state['raw_negative_vx_decodes'] += values[2] < -5
         for prefix, key in (('Consumed','consumed'), ('Presentation','presentation')):
@@ -361,7 +382,21 @@ def analyze_decoded_rows(rows, expected_ids):
         state['samples'] += 1
     assert set(streams) == set(expected_ids), 'A selected actor has no current decoded row'
     assert len({s['world'] for s in streams.values()}) == 1, 'Focused capture crossed worlds'
-    for state in streams.values():
+    def distribution(values):
+        if not values:
+            return None
+        values.sort()
+        return dict(samples=len(values), p50=values[math.ceil(.5 * len(values))-1],
+                    p95=values[math.ceil(.95 * len(values))-1], maximum=values[-1])
+
+    for actor, state in streams.items():
+        state['local_decoded_age_ms'] = distribution(ages[actor])
+        state['observed_decode_gap_ms'] = distribution(gaps[actor])
+        state['age_over_250ms_samples'] = sum(age > 250 for age in ages[actor])
+        state['observed_stale_recovery_ms'] = distribution(recoveries[actor])
+        state['unrecovered_at_end'] = actor in stale_since
+        state['open_stale_span_ms'] = ((last_observation[actor] - stale_since[actor]) * 1000.
+                                       if actor in stale_since else None)
         assert state['samples'] > 0 and state['observed_decode_serials'] > 0, 'No decoded evidence'
         state['intermediate_decode_values_missing'] = state['coalesced_unobserved_decodes'] > 0
     return streams
@@ -381,10 +416,10 @@ def validate_decoded_endpoints(path, selection_path=None):
         assert selection.get('selection_phase') == 3 and selection.get('observation_phase') == 4, 'Wrong selection phases'
         assert [r['actor_id'] for r in selection['selected']] == expected, 'Runtime selection/filter identity mismatch'
     with path.with_suffix('.actors.csv').open(encoding='utf-8-sig',newline='') as source:
-        streams = analyze_decoded_rows(csv.DictReader(source), expected)
+        streams = analyze_decoded_rows(csv.DictReader(source), expected, receipt['capture_started_seconds'])
     return dict(observation_valid=True, capture=str(path), decoded_basis=DECODED_BASIS,
         basis_world_proven=False, raw=raw, streams=streams,
-        semantics='Same post-codec payload projected to float32 stored-basis PositionXY/VelocityXY. Consumed is the current public pending endpoint. Presentation is the independently owned service output when available, with pending fallback on unsupported views. Historical captures can retain a prior interpolant during endpoint hold; the current service publishes its selected held endpoint. The sampled view need not equal the current Actor/published velocity at another update boundary. Latest-only samples and serial gaps omit intermediate observed codec-event values, not packets lost in transit; equal times never prove raw/view identity. Current weak base resolution does not reveal the original decoded base-use bit. No workload pass override.')
+        semantics='Age is time since the latest local decode, sampled after first receipt. Gaps are between observed serial changes and include coalescing. Neither is packet loss or server latency. Same post-codec payload projected to float32 stored-basis PositionXY/VelocityXY. Consumed is the current public pending endpoint. Presentation is the independently owned service output when available, with pending fallback on unsupported views. Historical captures can retain a prior interpolant during endpoint hold; the current service publishes its selected held endpoint. The sampled view need not equal the current Actor/published velocity at another update boundary. Latest-only samples and serial gaps omit intermediate observed codec-event values, not packets lost in transit; equal times never prove raw/view identity. Current weak base resolution does not reveal the original decoded base-use bit. No workload pass override.')
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)

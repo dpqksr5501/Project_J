@@ -51,6 +51,7 @@
 #include "ProfilingDebugging/CsvProfiler.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Components/Project_JModularMeshComponent.h"
+#include "Mass/Project_JPlayerGPUOutfitSubsystem.h"
 #include "Engine/SkeletalMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "ClothingSimulationInstance.h"
@@ -170,6 +171,18 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 		(AmbientNPCCount != 50 && AmbientNPCCount != 100 && AmbientNPCCount != 200)))
 	{ Finish(false, TEXT("Ambient NPC only requires an Editor host and 50, 100 or 200 independent NPCs")); return; }
 	if (bAmbientNPCOnly) CrowdCount = 1;
+	Attackers = CrowdCount;
+	const bool bCustomCount = FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedAttackers="), Attackers);
+	const bool bCustomSpread = FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedAttackSpreadMs="), AttackSpreadMs);
+	if ((bCustomCount || bCustomSpread) && (bNetworkObserver || !bSimulateMovement || CrowdLayout.IsEmpty() || !CrowdLocomotion.IsEmpty()
+		|| bCanonicalProof || AmbientNPCCount || NPCCombatCount || FXResourceCount || bClothExecutionExperiment
+		|| Attackers < 0 || Attackers > CrowdCount || AttackSpreadMs < 0 || AttackSpreadMs > 1000
+		|| (AttackSpreadMs && Attackers < 2)))
+	{
+		Finish(false, TEXT("Invalid rendered attack cohort"));
+		return;
+	}
+	ObservedAttacks.Init(false, CrowdCount);
 	if (AmbientNPCCount < 0 || AmbientNPCCount > 200 ||
 		(AmbientNPCCount > 0 && (CrowdDistance != TEXT("Far") || NPCCombatCount ||
 			(AmbientNPCMode != TEXT("Independent") && AmbientNPCMode != TEXT("Shared")))) ||
@@ -221,6 +234,22 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 	{
 		Finish(false, TEXT("Cloak ground attack requires a movement-enabled cloak trial"));
 		return;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedGroundCombat")))
+	{
+		if (!bCustomCount || Attackers != CrowdCount || AttackSpreadMs || !CloakTrial.IsEmpty() ||
+			bCloakGroundAttack || !bWithLocalPlayer || !bSimulateMovement || bNetworkObserver)
+		{
+			Finish(false, TEXT("Ground combat requires a synchronous standalone movement cohort with ordinary assets"));
+			return;
+		}
+		// Exercise the same authored ground input and Mover proof without a cloth override.
+		bCloakGroundAttack = true;
+	}
+	if (bNetworkObserver && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedNetworkGroundCombat")))
+	{
+		// Inputs remain on the two owners and the 198 server controllers.
+		bCloakGroundAttack = true;
 	}
 	if (bRequirePlayerPoseReadiness)
 	{
@@ -376,6 +405,14 @@ bool UProject_JRenderedCrowdFixture::Setup()
 			if (!Body || !FindHairTrialAssetSlot(*Body, ActiveHair, true)) return false;
 		}
 #endif
+#if WITH_DEV_AUTOMATION_TESTS
+		if (I > 0 && bWithLocalPlayer && !CrowdLayout.IsEmpty() && !bNetworkObserver &&
+			FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants")))
+		{
+			TInlineComponentArray<UProject_JModularMeshComponent*> Parts(Player);
+			for (auto* Part : Parts) Part->RequestRemoteVariantForFixture();
+		}
+#endif
 		RegisterObservedPlayer(Player, I);
 	}
 #if WITH_EDITOR
@@ -521,6 +558,24 @@ void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerChar
 	if (bMeasureLocomotion) LastPhysicalModeChangeFrame.Add(GFrameCounter);
 }
 
+void UProject_JRenderedCrowdFixture::DispatchCrowdAttack(double AgeSeconds)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CrowdFixture_AttackInputs);
+	const auto& Tags = FProject_JGameplayTags::Get();
+	const FGameplayTag Input = bCloakGroundAttack ? Tags.InputTag_Weapon_LMB : Tags.InputTag_Skill_R;
+	// Uniformly sample the existing layout, keeping index zero (local) in each non-empty group.
+	while (DispatchedAttackers < Attackers &&
+		double(DispatchedAttackers * AttackSpreadMs) <= AgeSeconds * 1000.0 * FMath::Max(1, Attackers - 1))
+	{
+		const int32 Index = DispatchedAttackers * CrowdCount / Attackers;
+		AProject_JPlayerCharacter* Player = Players[Index].Get();
+		if (!IsValid(Player)) return; // The roster check reports a disappeared actor.
+		++DispatchedAttackers;
+		Player->HandleSkillInputTagPressed(Input);
+		Player->HandleSkillInputTagReleased(Input);
+	}
+}
+
 bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 {
 	if (bFinished) { return false; }
@@ -574,6 +629,11 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	const FVector NearViewLocation = bMeasureNearLayout ? ReviewCamera->GetActorLocation() : FVector::ZeroVector;
 	bool bHairLandingFrame = false;
 	int32 AirborneMontages = 0;
+	int32 RemoteInterpolationRequests = 0;
+	int32 RemotePoseHolds = 0, RemoteClockTicks = 0;
+	CombatReceiptFrame = {};
+	const double ReceiptClock = bCombatReceipts && Phase == 5 ? FPlatformTime::Seconds() : 0.;
+	int32 GPUOutfitParts = 0;
  uint64 TrajectoryCalls = 0, TrajectoryCycles = 0, LocalTrajectoryCalls = 0, LocalTrajectoryCycles = 0;
  uint64 OldestTrajectoryUpdate = MAX_uint64, NewestTrajectoryUpdate = 0;
 	int32 BodyLODs[3]={}, LocalLOD=INDEX_NONE;
@@ -600,6 +660,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 ClothSimulations=0,ClothSubsteps1=0,ClothSubsteps3=0,RemoteMaxIterations=0,LocalClothSubsteps=0,LocalClothIterations=0;
 	int32 WeaponMeshes=0, VisibleWeapons=0, RenderedWeapons=0, AutoLODWeapons=0, MatchingWeapons=0;
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
+	int32 GameplayRequests = 0, RemoteVisualRequests = 0, EarlyVisualRequests = 0, TimingOnly = 0, Evaluated = 0, RemoteVariants = 0;
+	if (Phase == 5 && AttackSpreadMs && DispatchedAttackers < Attackers) DispatchCrowdAttack(PhaseAge);
 	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
 	if (!ObserveNPCCombatCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
@@ -632,10 +694,17 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	{
 		auto* Player=Players[Index].Get();
 		if (!IsValid(Player)) { Finish(false, TEXT("Authored actor disappeared")); return false; }
-		if (bClothExecutionExperiment)
+		if (const auto* Source = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh()))
 		{
-			const auto* Source=Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
-			if (Source && Source->WasSkinnedCapeMotionApplied())
+			GameplayPoseDemands += Source->IsCombatCritical();
+			GameplayRequests += Source->HasGameplayPoseDemand();
+			RemoteVisualRequests += Source->HasRemoteVisualPoseDemand();
+			RemoteInterpolationRequests += Source->RequestedRemoteInterpolationThisFrame();
+			RemotePoseHolds += Source->HeldRemoteVisualPoseThisFrame();
+			RemoteClockTicks += Source->AdvancedMontageOnlyThisFrame();
+			EarlyVisualRequests += Source->HasRemoteVisualPoseDemand() && Source->PrimaryComponentTick.TickGroup < TG_PostUpdateWork;
+			TimingOnly += Source->HasTimingOnlyDemand();
+			if (Source->WasSkinnedCapeMotionApplied())
 			{
 				++SkinnedCapeMotionActors;
 				LocalSkinnedCapeMotion+=bWithLocalPlayer && Index==0;
@@ -653,7 +722,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			ClothVertexCost+=Coordinator->GetManagedClothVertexCost(UnknownParts);
 			UnknownClothCostParts+=UnknownParts;
 			QualifiedClothNativeFrames+=Coordinator->GetQualifiedClothNativeFrameCount(GFrameCounter);
-			if(bClothExecutionExperiment)
+			if (bMeasureLocomotion || bClothExecutionExperiment)
 			{
 				const auto Stats=Coordinator->GetClothExecutionStats();
 				ClothExecutionStats.Eligible+=Stats.Eligible; ClothExecutionStats.Reserved+=Stats.Reserved; ClothExecutionStats.Protected+=Stats.Protected;
@@ -735,7 +804,6 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			Body=Mesh;
 		}
 		if (!Body) { Finish(false,TEXT("No body contact pose producer"));return false; }
-		if (const auto* Source = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh())) GameplayPoseDemands += Source->IsCombatCritical();
 		auto* Contact = Cast<UProject_JRetargetAnimInstance>(Body->GetPostProcessInstance());
 		if (!Contact) Contact = Cast<UProject_JRetargetAnimInstance>(Body->GetAnimInstance());
 		if (Contact)
@@ -807,7 +875,16 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			}
 			// Workload counters are useful even when no render-path override is requested.
 			{
-				ModularParts += Mesh->IsA<UProject_JModularMeshComponent>();
+				if (const auto* Part = Cast<UProject_JModularMeshComponent>(Mesh))
+				{
+					++ModularParts;
+					if (Part->IsGPUOutfitInstanced())
+					{
+						if (Player->GetLocalRole() != ROLE_SimulatedProxy || (bWithLocalPlayer && Index == 0))
+						{ Finish(false, TEXT("GPU outfit changed a protected character")); return false; }
+						++GPUOutfitParts;
+					}
+				}
 				if (const auto* Asset = Mesh->GetSkeletalMeshAsset())
 				{
 #if WITH_EDITORONLY_DATA
@@ -821,6 +898,12 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 					if (Asset->HasActiveClothingAssets())
 					{
 						++ClothParts;
+						if (const auto* Modular = Cast<UProject_JModularMeshComponent>(Mesh); Modular && Modular->IsUsingRemotePresentationMesh())
+						{
+							if (bWithLocalPlayer && Index == 0)
+							{ Finish(false, TEXT("Local player lost authored garment")); return false; }
+							++RemoteVariants;
+						}
 						ClothTickParts += Mesh->IsComponentTickEnabled() && !Mesh->bDisableClothSimulation && !Mesh->IsClothingSimulationSuspended();
 						for(const auto& Simulation:Mesh->GetClothingSimulationInstances())
 							if(const auto* Interactor=Simulation.GetClothingSimulationInteractor();Interactor && Interactor->GetNumCloths()>0)
@@ -842,7 +925,24 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		Visible += bVisible;
 		const bool bMontagePlaying = Player->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying();
 		Montages += bMontagePlaying;
-		if (bCloakGroundAttack && Phase == 5 && bMontagePlaying && !Player->GetMover()->IsOnGround()) ++AirborneMontages;
+		if (Phase == 5 && bMontagePlaying && RemoteReceipts.IsValidIndex(Index) &&
+			RemoteReceipts[Index].FirstMontageSeconds < 0.)
+			RemoteReceipts[Index].FirstMontageSeconds = PhaseAge;
+		if (bCombatReceipts && Phase == 5 && bMontagePlaying && Index > 0 && RemoteReceipts.IsValidIndex(Index))
+			ObserveRemoteReceipt(Index, *Player, true);
+		if (Phase == 5 && bMontagePlaying) ObservedAttacks[Index] = true;
+		if (bCloakGroundAttack && Phase == 5 && bMontagePlaying && !Player->GetMover()->IsOnGround())
+		{
+			if (bNetworkObserver && !AirborneMontages && !AirborneAttackFrames)
+			{
+				const auto* Mover = Player->GetMover();
+				const auto& Step = Mover->GetLastTimeStep();
+				UE_LOG(LogTemp, Display, TEXT("PROJECT_J_FIRST_AIRBORNE_ATTACK actor=%d role=%d phase_s=%.6f mode=%s frame=%d sim_ms=%.3f z=%.2f vz=%.2f"),
+					Index, int32(Player->GetLocalRole()), PhaseAge, *Mover->GetMovementModeName().ToString(),
+					Step.ServerFrame, double(Step.BaseSimTimeMs), Player->GetActorLocation().Z, Player->GetVelocity().Z);
+			}
+			++AirborneMontages;
+		}
 		if(const auto* Anim=Cast<UProject_JPlayerAnimInstance>(Player->GetMesh()->GetAnimInstance()))
 		{
 			Prediction30+=Anim->GetTrajectoryPredictionRate()==30;
@@ -862,6 +962,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 #endif
 			const auto& Policy=Anim->GetCurrentOptimizationPolicy();
 #if !UE_BUILD_SHIPPING
+			Evaluated += Anim->GetLastLocomotionEvaluationFrame() == GFrameCounter;
 			if (bMeasureLocomotion && Phase > 1 && (GFrameCounter % 6 == 0 || LastPhysicalModeChangeFrame[Index] == GFrameCounter))
 			{
 				const uint64 EvaluatedFrame = Anim->GetLastLocomotionEvaluationFrame();
@@ -950,12 +1051,30 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
  Rows.RemoveFromEnd(TEXT("\n"));
  Rows+=FString::Printf(TEXT(",%lld,%d,%d\n"),ClothVertexCost,UnknownClothCostParts,QualifiedClothNativeFrames);
  Rows.RemoveFromEnd(TEXT("\n"));
- Rows+=FString::Printf(TEXT(",%d,%d,%d,%lld,%lld,%lld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
+ Rows+=FString::Printf(TEXT(",%d,%d,%d,%lld,%lld,%lld,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),
   ClothExecutionOptedIn,ClothExecutionSuspended,LocalClothAuthoringMismatches,
   ClothExecutionStats.Eligible,ClothExecutionStats.Reserved,ClothExecutionStats.Protected,ClothExecutionStats.Unknown,
   ClothExecutionStats.Active,ClothExecutionStats.FadeOut,ClothExecutionStats.Parked,ClothExecutionStats.Warming,ClothExecutionStats.FadeIn,
   ClothExecutionStats.Unmanaged,ClothExecutionStats.Draining,ClothExecutionStats.Desired,ClothExecutionStats.MayResume,
-  SkinnedCapeMotionActors,LocalSkinnedCapeMotion);
+  SkinnedCapeMotionActors,LocalSkinnedCapeMotion, DispatchedAttackers, GameplayRequests, TimingOnly, Evaluated, RemoteVariants);
+ Rows.RemoveFromEnd(TEXT("\n"));
+	static const auto* OutfitPolicy = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Player.GPUOutfit"));
+	const auto* Outfits = OutfitPolicy && OutfitPolicy->GetInt() > 0 ? World->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>() : nullptr;
+	if (Outfits && Phase == 5 && Montages == CrowdCount && OutfitReports < 3 &&
+		(OutfitPolicy->GetInt() != 3 || GPUOutfitParts > 0) && (OutfitReports == 0 || PhaseAge >= .35 * OutfitReports))
+	{
+		Outfits->Dump();
+		++OutfitReports;
+	}
+	const auto GPU = Outfits ? Outfits->GetMetrics() : FProjectJGPUOutfitMetrics{};
+	const auto* Bank = UProject_JPlayerGPUOutfitSubsystem::CrowdPoseMode() ? World->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>() : nullptr;
+	const auto SharedPose = Bank ? Bank->GetCrowdPoseStats() : FProjectJCrowdPoseStats{};
+	Rows+=FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%.9f,%d,%d,%d,%.6f\n"),RemoteVisualRequests,EarlyVisualRequests,
+		AirborneMontages,RemoteInterpolationRequests,RemotePoseHolds,GPUOutfitParts,Outfits ? Outfits->GetClipInstanceCount() : 0,RemoteClockTicks,
+		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
+		SharedPose.Candidates, SharedPose.Sampled, SharedPose.Reused, SharedPose.Full, SharedPose.Hits, SharedPose.Diverged,
+		SharedPose.Compared, SharedPose.MaxAnchorMM, SharedPose.MaxBoneMM, SharedPose.MaxAngleCD,
+		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
 	if (bNPCMetrics)
 	{
 		const auto* Decisions = World->GetSubsystem<UProject_JNPCDecisionSubsystem>();
@@ -1086,6 +1205,40 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 #endif
 	if (PhaseAge >= (bAmbientNPCOnly ? 4.0 : 8.0))
 	{
+#if WITH_DEV_AUTOMATION_TESTS
+		if (Phase == 1 && !bNetworkObserver && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants")))
+		{
+			// Cosmetic application is explicitly time-sliced. Record startup
+			// independently, never include a half-converted crowd in the A/B.
+			const bool bReady = RemoteVariants == CrowdCount - 1;
+			const bool bExpired = PhaseAge >= 45.;
+			if (bReady || bExpired || GFrameCounter % 60 == 0)
+			{
+				if (const auto* Assets = World->GetSubsystem<UProject_JVisualAssetSubsystem>())
+				{
+					const auto& Stats = Assets->GetStats();
+					UE_LOG(LogTemp, Display, TEXT("PROJECT_J_REMOTE_WARMUP age_s=%.3f wall_s=%.3f variants=%d expected=%d leases=%d groups=%d rejected=%llu skipped_prefetch=%llu failed=%llu"),
+						PhaseAge, Now - Started, RemoteVariants, CrowdCount - 1, Assets->GetLeaseCount(), Assets->GetGroupCount(),
+						Stats.Rejected, Stats.SkippedPrefetch, Stats.Failed);
+				}
+			}
+			if (!bReady && bExpired) { Finish(false, TEXT("Remote presentation did not converge")); return false; }
+			if (!bReady) return true;
+		}
+#endif
+		if (Phase == 5 && !bNetworkObserver && !CrowdLayout.IsEmpty() && CrowdLocomotion.IsEmpty() &&
+			!AmbientNPCCount && !NPCCombatCount)
+		{
+			UE_LOG(LogTemp, Display, TEXT("PROJECT_J_RENDERED_ATTACK inputs=%d observed=%d spread_ms=%d"),
+				DispatchedAttackers, ObservedAttacks.CountSetBits(), AttackSpreadMs);
+			for (int32 Slot = 0; Slot < Attackers; ++Slot)
+			{
+				if (!ObservedAttacks[Slot * CrowdCount / Attackers])
+				{ Finish(false, TEXT("Requested caster never played a montage")); return false; }
+			}
+			if (DispatchedAttackers != Attackers)
+			{ Finish(false, TEXT("Incomplete attack input delivery")); return false; }
+		}
 		if (bCloakGroundAttack && Phase == 5)
 		{
 			UE_LOG(LogTemp, Display, TEXT("PROJECT_J_CLOAK_GROUND_ATTACK actors=%d all_grounded_frames=%d airborne_frames=%d"),
@@ -1116,6 +1269,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		if (bNetworkObserver)
 		{
 			WriteNetworkMotionWitness(Phase,Output/FString::Printf(TEXT("motion-observer-phase%d.csv"),Phase));
+			if (Phase == 5 && !RemoteReceipts.IsEmpty() && !WriteRemoteReceipts())
+			{ Finish(false,TEXT("Could not persist remote receipt evidence")); return false; }
             // Opt-in observation only. The existing phase-completion guard makes
             // selection once, after phase3. The same capture closes on phase5 entry.
             if (Phase==3 && FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedDecodedEndpoints")))
@@ -1198,13 +1353,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		++Phase; PhaseAt = World->GetTimeSeconds(); Samples = VisibleSamples = 0; bShot = false;
 		TRACE_BOOKMARK(TEXT("ProjectJ.RenderedCrowd Phase=%d Actors=%d"), Phase, Players.Num());
 		if (Phase==5 && !BeginNPCCombatCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
-		if (Phase == (bSimulateMovement?5:3)) for (AProject_JPlayerCharacter* Player : Players)
-		{
-			const auto& Tags = FProject_JGameplayTags::Get();
-			const FGameplayTag Input = bCloakGroundAttack ? Tags.InputTag_Weapon_LMB : Tags.InputTag_Skill_R;
-			Player->HandleSkillInputTagPressed(Input);
-			Player->HandleSkillInputTagReleased(Input);
-		}
+		if (Phase == (bSimulateMovement?5:3)) DispatchCrowdAttack(0.0);
 	}
 	return true;
 }
@@ -1602,6 +1751,12 @@ bool UProject_JRenderedCrowdFixture::BindNetworkPlayers(const TArray<AProject_JP
         if (Bodies!=1) return false;
     }
     for (int32 I=0; I<Actors.Num(); ++I) { Players.Add(Actors[I]); RegisterObservedPlayer(Actors[I], I); NetworkSawJump.Add(false); }
+    if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedMergeOutfits")) && !MergeObserverOutfits(Actors))
+    {
+        ReleaseObserverOutfits();
+        Finish(false, TEXT("The remote outfit set is not eligible for a shared merged render mesh"));
+        return false;
+    }
     const auto* Visual=GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>();
     const auto* Presentation=GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
     const auto V=Visual ? Visual->GetStats() : FProjectJVisualAssetStats{};
@@ -1647,6 +1802,12 @@ void UProject_JRenderedCrowdFixture::SetNetworkPhase(int32 InPhase)
     }
     if (InPhase!=RequestedNetworkPhase+1 || (InPhase>1 && CompletedNetworkPhase!=InPhase-1))
     { Finish(false,TEXT("Network render phase skipped or advanced before measurement completion")); return; }
+    if (InPhase==4 && FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedDecodedEndpoints")))
+    {
+        RemoteReceipts.SetNum(200);
+        bCombatReceipts = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCombatReceipts"));
+        RemoteReceiptStart = FPlatformTime::Seconds();
+    }
     if (InPhase==5 && FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedDecodedEndpoints")))
     {
         // Phase4 is eight GAME seconds; the existing capture has its separate
@@ -1675,6 +1836,7 @@ void UProject_JRenderedCrowdFixture::StopNetworkObservation()
     const TStrongObjectPtr<UProject_JRenderedCrowdFixture> KeepSelf(this);
 	RestoreClothExecutionOverrides();
     bNetworkViewRetired=true; // One fixture view lease; cleanup callbacks cannot recreate it.
+    ReleaseObserverOutfits();
     const TStrongObjectPtr<ACameraActor> Camera(ReviewCamera.Get());
     const TStrongObjectPtr<AActor> Floor(NetworkFloor.Get()), Light(NetworkLight.Get());
     const TStrongObjectPtr<APlayerController> Observer(NetworkObserver.Get());
@@ -1698,6 +1860,8 @@ void UProject_JRenderedCrowdFixture::ObserveNetworkMotion(int32 InPhase,int32 Ac
         !IsValid(ObservationWorld) || ObservedAvatar->GetWorld()!=ObservationWorld || ObservationWorld->bIsTearingDown) return;
     if (NetworkMotionWitness.IsEmpty()) NetworkMotionWitness.SetNum(400);
     auto& Witness=NetworkMotionWitness[(InPhase-3)*200+ActorIndex];
+    if (InPhase == 4 && ActorIndex > 0 && RemoteReceipts.IsValidIndex(ActorIndex))
+        ObserveRemoteReceipt(ActorIndex, *ObservedAvatar);
     if (!FMath::IsFinite(Position.X) || !FMath::IsFinite(Velocity.X) || !FMath::IsFinite(PhaseAge)) { ++Witness.InvalidSamples; return; }
     const auto* Mover=ObservedAvatar->GetMover();
     const uint64 QPC=FPlatformTime::Cycles64();

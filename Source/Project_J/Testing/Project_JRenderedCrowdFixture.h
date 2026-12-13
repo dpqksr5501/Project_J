@@ -51,7 +51,34 @@ private:
 	};
 	// At most2 phases*200 values. No actor ownership, ticker, timer or per-frame IO.
 	TArray<FNetworkMotionWitnessEntry> NetworkMotionWitness;
+	// All simulated proxies share the existing focused decode window. No
+	// per-frame rows or extra instrumentation enable/disable owner.
+	struct FRemoteReceipt
+	{
+		TWeakObjectPtr<class UNetworkPredictionComponent> Component;
+		uint64 Epoch=0, Serial=0, Coalesced=0;
+		int32 SimID=0, Observations=0, Distinct=0, Over250=0;
+		double LastDecode=0., MaxAgeMS=0., MaxGapMS=0., FirstMontageSeconds=-1.;
+		uint64 AttackSerial=0;
+		double AttackDecode=0., OnsetAgeMS=-1., AttackMaxAgeMS=0.;
+		int32 AttackSamples=0, AttackChanges=0;
+		bool bInvalid=false, bEndedStale=false;
+	};
+	TArray<FRemoteReceipt> RemoteReceipts;
+	double RemoteReceiptStart=0.;
+	bool bCombatReceipts = false;
+	struct FCombatReceiptFrame
+	{
+		int32 Observed = 0, Changed = 0, Over250 = 0;
+		double PeakMS = 0.;
+	} CombatReceiptFrame;
+	void ObserveRemoteReceipt(int32 Index, const AProject_JPlayerCharacter& Player, bool bAttack = false);
+	bool WriteRemoteReceipts() const;
 	void RegisterObservedPlayer(AProject_JPlayerCharacter* Player, int32 Index);
+	bool MergeObserverOutfits(const TArray<AProject_JPlayerCharacter*>& Actors);
+	void ReleaseObserverOutfits();
+	TArray<TWeakObjectPtr<class USkeletalMeshComponent>> MergedOutfits;
+	TArray<TWeakObjectPtr<class USkeletalMeshComponent>> ConcealedOutfitParts;
 	bool ApplyCloakTrial(AProject_JPlayerCharacter* Player, USkeletalMesh* CollisionControl);
 	bool CheckMemoryReserve();
 	int32 MemoryReserveMiB = 0;
@@ -110,6 +137,9 @@ private:
 	double LastCloakCadenceSampleTime = -1.;
 	TArray<TWeakObjectPtr<class UProject_JModularMeshComponent>> CadenceCloaks;
 	bool Tick(float Delta);
+	void DispatchCrowdAttack(double AgeSeconds);
+	int32 Attackers = 0, AttackSpreadMs = 0, DispatchedAttackers = 0;
+	TBitArray<> ObservedAttacks;
 	bool Setup();
 	void Finish(bool bSuccess, const TCHAR* Reason);
 	void ReleaseCanonicalProofDemands();
@@ -143,7 +173,9 @@ private:
 		TEXT("phase,elapsed_s,frame_delta_ms,gpu_ms,actors,rendered_actors,montages,capture_requested,body_lod0,body_lod1,body_lod2,local_body_lod,gt_ms,render_ms,rhi_ms,prediction30,nanite_candidates,nanite_parts,cloth_parts,cloth_tick_parts,modular_parts,phase_game_s,weapon_meshes,weapon_visible,weapon_rendered,weapon_auto_lod,weapon_mesh_matches,direct_bodies,retarget_bodies,cloth_managed_parts,")
 		TEXT("cloth_reduced_parts,local_cloth_reduced_parts,render_lod0_parts,render_lod1_parts,render_lod2_parts,local_max_render_lod,cloth_simulations,cloth_substeps1,cloth_substeps3,remote_cloth_max_iterations,local_cloth_substeps,local_cloth_iterations,source_gameplay_pose_demands,secondary_budget_opted_in,secondary_policy_enabled,secondary_policy_disabled,local_secondary_policy_disabled,")
 		TEXT("trajectory_metrics_enabled,trajectory_interval_start_frame,trajectory_interval_end_frame,trajectory_gt_calls_interval,trajectory_gt_ms_interval,trajectory_local_calls_interval,trajectory_local_ms_interval,trajectory_oldest_last_update_frame,trajectory_newest_last_update_frame,network_observer,autonomous_actors,simulated_actors,authority_actors,local_actors,")
-		TEXT("cloth_max_lod_physics_vertex_cost,cloth_unknown_cost_parts,cloth_qualified_native_frame_parts,cloth_execution_opted_in_parts,cloth_execution_suspended_parts,local_cloth_execution_authoring_mismatches,cloth_execution_eligible_vertices,cloth_execution_reserved_vertices,cloth_execution_protected_vertices,cloth_execution_unknown_parts,cloth_execution_active_parts,cloth_execution_fadeout_parts,cloth_execution_parked_parts,cloth_execution_warming_parts,cloth_execution_fadein_parts,cloth_execution_unmanaged_parts,cloth_execution_draining_parts,cloth_execution_desired_sources,cloth_execution_may_resume_sources,skinned_cape_motion_actors,local_skinned_cape_motion\n");
+		TEXT("cloth_max_lod_physics_vertex_cost,cloth_unknown_cost_parts,cloth_qualified_native_frame_parts,cloth_execution_opted_in_parts,cloth_execution_suspended_parts,local_cloth_execution_authoring_mismatches,cloth_execution_eligible_vertices,cloth_execution_reserved_vertices,cloth_execution_protected_vertices,cloth_execution_unknown_parts,cloth_execution_active_parts,cloth_execution_fadeout_parts,cloth_execution_parked_parts,cloth_execution_warming_parts,cloth_execution_fadein_parts,cloth_execution_unmanaged_parts,cloth_execution_draining_parts,cloth_execution_desired_sources,cloth_execution_may_resume_sources,skinned_cape_motion_actors,local_skinned_cape_motion,")
+		TEXT("attack_inputs,gameplay_pose_requests,timing_only_requests,locomotion_evaluated,remote_cloth_variants,remote_visual_pose_requests,early_visual_pose_requests,non_grounded_attack_montages,remote_interpolation_requests,remote_pose_holds,gpu_outfit_parts,gpu_outfit_clips,remote_montage_ticks,gpu_skipped_packs,gpu_held_inputs,gpu_direct_sources,gpu_full_sources,gpu_driven_sources,gpu_pose_samples,gpu_shared_samples,pose_candidates,pose_samples,pose_reuses,pose_capacity_fallbacks,pose_hits,pose_diverged,pose_compared,pose_peak_anchor_mm,pose_peak_bone_mm,pose_peak_angle_cd,receipt_clock_s,receipt_count,receipt_changes,receipt_over250,receipt_peak_ms\n");
+	uint8 OutfitReports = 0;
 	FString PoseRoutes=TEXT("actor,component,asset,main_class,post_class,leader,bones,modular,")
 		TEXT("child_class,bounds_scale,use_leader_bounds,use_attach_parent_bounds,fixed_skel_bounds,own_physics_asset,leader_asset,leader_physics_asset,leader_class,leader_bounds_scale,leader_fixed_skel_bounds,relative_transform_identity,cloth_metadata_all_lod\n");
 	int32 ExpectedModularParts=0;

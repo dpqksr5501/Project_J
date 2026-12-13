@@ -46,6 +46,8 @@ public:
         TArray<FStreamingSourceShape> Stage2ActivatedShapes;
     };
 
+    enum class EShapeStage : uint8 { Both, Loaded, Activated };
+
     /** Computes Stage 1 (Loaded preload) & Stage 2 (Activated) shapes with turn widening and altitude detail suppression. */
     static bool BuildTwoStageVelocityShapes(
         const FVector& Velocity,
@@ -53,7 +55,7 @@ public:
         float YawRateDegPerSec,
         TOptional<float> AltitudeAboveGroundCm,
         const FProject_JStreamingVelocityProfile& Profile,
-        FTwoStageStreamingPlan& OutPlan);
+        FTwoStageStreamingPlan& OutPlan, EShapeStage Stage = EShapeStage::Both);
 
     /** Evaluates whether a trailing hysteresis anchor should remain active to prevent boundary cell thrashing. */
     static bool ShouldHoldHysteresisAnchor(
@@ -135,7 +137,7 @@ private:
     friend class FProjectJPhase1HighSpeedStreamingTest;
     const FProject_JStreamingVelocityProfile& GetVelocityProfile() const;
     FName GetDetailGridName() const;
-    bool BuildPawnVelocityPlan(const APawn& Pawn, const FProject_JStreamingVelocityProfile& Profile, FTwoStageStreamingPlan& OutPlan) const;
+    bool BuildPawnVelocityPlan(const APawn& Pawn, const FProject_JStreamingVelocityProfile& Profile, FTwoStageStreamingPlan& OutPlan, EShapeStage Stage = EShapeStage::Both) const;
     bool HasDiscontinuousPosition(const APawn& Pawn, const FVector& Position, double Now) const;
     mutable TWeakObjectPtr<const APawn> ObservedPawn;
     mutable uint64 VelocitySampleFrame = MAX_uint64;

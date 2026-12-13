@@ -1,5 +1,11 @@
 # Project J Mover lifecycle patch
 
+## 2026-12-13 · 비행 궤적과 호환 조건
+
+한 번의 비행 예측 안에서 속도와 방향의 반복 계산을 분리한다. 입력이 고정되고 직전과 다음 값이 비트 단위로 같을 때 해당 계산만 멈춘다. 시간·위치 표본은 기존 순서로 계속 누적한다. `ProjectJ.Mover.NativeFlyingTrajectoryParams`와 `ProjectJ.Mover.FlightSolverReplicationOrder`에서 확인한다. [NetworkPrediction의 프로토콜 22 조건](../NetworkPrediction/PROJECT_J_PATCH.md)과 두 모듈의 빌드를 함께 맞춘다.
+
+## 기존 수명·예측 패치
+
 The project plugin overrides Epic's Mover because it consumes the project NetworkPrediction override. The current upstream base is Epic UE 5.9 Preview 2 (60738873). The project trajectory implementation enters the new rollback-blackboard prediction session before sampling. The project builds and runs with this override on UE 5.9.0 final (61469031). The installed final source has movement API changes. Rebase this override together with NetworkPrediction and rerun the rollback and connection lifetime tests before adopting the final upstream plugin.
 
 `UKinematicActorSimulation::BeginDestroy` releases its UObject references without invoking runtime `Uninit`. Both liaison implementations already call `Uninit` from EndPlay/UninitializeComponent (and simulation replacement). Garbage collection has no ordering guarantee between the simulation and its FSM: the FSM can have cleared its queued transition before the simulation starts destruction. Runtime clear also constructs replacement default modes, which must not run while collecting the object graph.

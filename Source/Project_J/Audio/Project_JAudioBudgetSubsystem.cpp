@@ -8,6 +8,12 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
+#include "ProfilingDebugging/CountersTrace.h"
+
+TRACE_DECLARE_INT_COUNTER(ProjectJAudioPlaybackChecks, TEXT("ProjectJ/Audio/PlaybackChecks"));
+TRACE_DECLARE_INT_COUNTER(ProjectJAudioTrackedStarts, TEXT("ProjectJ/Audio/TrackedStarts"));
+TRACE_DECLARE_INT_COUNTER(ProjectJAudioVoiceDenied, TEXT("ProjectJ/Audio/VoiceDenied"));
+TRACE_DECLARE_INT_COUNTER(ProjectJAudioDistanceDenied, TEXT("ProjectJ/Audio/DistanceDenied"));
 
 namespace
 {
@@ -60,7 +66,7 @@ void UProject_JAudioBudgetSubsystem::OnWorldCleanup(UWorld* World, bool, bool)
 			CachedListenerPositions.Reset();
 		}
 		ActiveCounts.Reset(); // Compatibility for native callers with unscoped manual reservations.
-		TArray<TWeakObjectPtr<UAudioComponent>, TInlineAllocator<TotalVoiceHardCap>> Retired;
+		TArray<FVoiceKey, TInlineAllocator<TotalVoiceHardCap>> Retired;
 		for (const auto& Pair : ActivePlayback)
 			if (Pair.Value.World.Get() == World) Retired.Add(Pair.Key);
 		for (const auto& Component : Retired) RetirePlayback(Component, true);
@@ -134,59 +140,72 @@ FProject_JAudioAdmissionResult UProject_JAudioBudgetSubsystem::EvaluateRuntimeAd
 		return Denied;
 	}
 
-	if (CachedListenerFrame != GFrameCounter || CachedListenerWorld.Get() != World)
+	// Only remote players use a distance gate. Keep authoritative warning,
+	// local, party and boss voices independent of listener availability.
+	if (Group == EProject_JAudioGroup::OtherPlayerSFX)
 	{
-		CachedListenerFrame = GFrameCounter;
-		CachedListenerWorld = World;
-		CachedListenerPositions.Reset();
-		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		if (CachedListenerFrame != GFrameCounter || CachedListenerWorld.Get() != World)
 		{
-			if (const APlayerController* PC = It->Get(); PC && PC->IsLocalController())
+			CachedListenerFrame = GFrameCounter;
+			CachedListenerWorld = World;
+			CachedListenerPositions.Reset();
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 			{
-				FVector ListenerPos, Front, Right;
-				PC->GetAudioListenerPosition(ListenerPos, Front, Right);
-				if (!ListenerPos.ContainsNaN())
+				if (const APlayerController* PC = It->Get(); PC && PC->IsLocalController())
 				{
-					CachedListenerPositions.Add(ListenerPos);
+					FVector ListenerPos, Front, Right;
+					PC->GetAudioListenerPosition(ListenerPos, Front, Right);
+					if (!ListenerPos.ContainsNaN())
+					{
+						CachedListenerPositions.Add(ListenerPos);
+					}
 				}
 			}
 		}
+		const bool bInRange = CachedListenerPositions.ContainsByPredicate([&Location](const FVector& Listener)
+		{
+			return FVector::DistSquared(Listener, Location) <= FMath::Square(OtherPlayerCullDistanceCm);
+		});
+		if (!bInRange)
+		{
+			TRACE_COUNTER_INCREMENT(ProjectJAudioDistanceDenied);
+			return Denied;
+		}
 	}
 
-	double MinDistCm = 0.0;
-	const bool bHasListener = !CachedListenerPositions.IsEmpty();
-	for (int32 i = 0; i < CachedListenerPositions.Num(); ++i)
-	{
-		const double Dist = FVector::Dist(CachedListenerPositions[i], Location);
-		MinDistCm = (i == 0) ? Dist : FMath::Min(MinDistCm, Dist);
-	}
-
-	if (!bHasListener && Group == EProject_JAudioGroup::OtherPlayerSFX)
-	{
-		// Fail closed for non-critical remote player SFX when no local audio listener is active.
-		MinDistCm = OtherPlayerCullDistanceCm + 1.0;
-	}
-
-	// Fast-reject culled distant remote SFX before scanning ActivePlayback.
-	if (Group == EProject_JAudioGroup::OtherPlayerSFX && MinDistCm > OtherPlayerCullDistanceCm)
-	{
-		return Denied;
-	}
-
-	if (LastPruneFrame != GFrameCounter || GetActiveGroupVoices(Group) >= GetGroupVoiceCap(Group) || GetActiveTotalVoices() >= TotalVoiceHardCap)
-	{
-		LastPruneFrame = GFrameCounter;
-		PrunePlayback();
-	}
-	return GetAdmission(Group, MinDistCm);
+	PruneForAdmission(Group);
+	const auto Admission = GetAdmission(Group, 0.0); // Listener range was checked above.
+	if (!Admission.bAdmitted) { TRACE_COUNTER_INCREMENT(ProjectJAudioVoiceDenied); }
+	return Admission;
 }
 
-void UProject_JAudioBudgetSubsystem::TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component)
+int32 UProject_JAudioBudgetSubsystem::PruneForAdmission(EProject_JAudioGroup Group)
 {
-	if (!IsValid(Component) || !Component->IsPlaying()) { return; }
-	ActivePlayback.Add(Component, FTrackedVoice{World, Group});
-	++PlaybackCounts.FindOrAdd(Group);
+	// A missed completion in another group cannot open this group's saturated
+	// limit. Continue checking the exact affected voices even within one frame.
+	if (LastPruneFrame != GFrameCounter)
+	{
+		LastPruneFrame = GFrameCounter;
+		return PrunePlayback();
+	}
+	if (GetActiveGroupVoices(Group) >= GetGroupVoiceCap(Group))
+	{
+		const auto* Members = PlaybackByGroup.Find(Group);
+		return Members ? PrunePlayback(Members) : 0;
+	}
+	return GetActiveTotalVoices() >= TotalVoiceHardCap ? PrunePlayback() : 0;
+}
+
+bool UProject_JAudioBudgetSubsystem::TrackSpawnedPlayback(UWorld* World, EProject_JAudioGroup Group, UAudioComponent* Component)
+{
+	if (!IsValid(Component) || !Component->IsPlaying()) { return false; }
+	const FVoiceKey Key(Component);
+	if (ActivePlayback.Contains(Key)) return true;
+	ActivePlayback.Add(Key, FTrackedVoice{World, Group});
+	PlaybackByGroup.FindOrAdd(Group).Add(Key);
 	Component->OnAudioFinishedNative.AddUObject(this, &ThisClass::OnPlaybackFinished);
+	TRACE_COUNTER_INCREMENT(ProjectJAudioTrackedStarts);
+	return true;
 }
 
 bool UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocation(
@@ -225,9 +244,7 @@ UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAtLocationEx(
 		World, Sound, Location, FRotator::ZeroRotator,
 		FMath::Max(0.0f, BaseVolumeMultiplier) * Admission.VolumeMultiplier,
 		FMath::Clamp(PitchMultiplier, 0.1f, 4.0f));
-	if (!IsValid(Component) || !Component->IsPlaying()) { return nullptr; }
-	TrackSpawnedPlayback(World, AudioGroup, Component);
-	return Component;
+	return TrackSpawnedPlayback(World, AudioGroup, Component) ? Component : nullptr;
 }
 
 UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAttachedEx(
@@ -258,9 +275,7 @@ UAudioComponent* UProject_JAudioBudgetSubsystem::PlayBudgetedSoundAttachedEx(
 		EAttachLocation::KeepRelativeOffset, true,
 		FMath::Max(0.0f, BaseVolumeMultiplier) * Admission.VolumeMultiplier,
 		FMath::Clamp(PitchMultiplier, 0.1f, 4.0f));
-	if (!IsValid(Component) || !Component->IsPlaying()) { return nullptr; }
-	TrackSpawnedPlayback(World, AudioGroup, Component);
-	return Component;
+	return TrackSpawnedPlayback(World, AudioGroup, Component) ? Component : nullptr;
 }
 
 void UProject_JAudioBudgetSubsystem::StopTrackedAudioComponent(UAudioComponent* Component)
@@ -279,29 +294,35 @@ void UProject_JAudioBudgetSubsystem::OnPlaybackFinished(UAudioComponent* Compone
 	RetirePlayback(Component, false);
 }
 
-void UProject_JAudioBudgetSubsystem::RetirePlayback(TWeakObjectPtr<UAudioComponent> Component, bool bStop)
+void UProject_JAudioBudgetSubsystem::RetirePlayback(FVoiceKey Component, bool bStop)
 {
 	FTrackedVoice Voice;
 	if (!ActivePlayback.RemoveAndCopyValue(Component, Voice)) return;
-	--PlaybackCounts.FindChecked(Voice.Group);
-	if (auto* Audio = Component.Get())
+	PlaybackByGroup.FindChecked(Voice.Group).RemoveSingleSwap(Component, EAllowShrinking::No);
+	if (auto* Audio = Component.ResolveObjectPtr())
 	{
 		Audio->OnAudioFinishedNative.RemoveAll(this);
 		if (bStop) Audio->Stop();
 	}
 }
 
-void UProject_JAudioBudgetSubsystem::PrunePlayback()
+int32 UProject_JAudioBudgetSubsystem::PrunePlayback(const FPlaybackGroup* OnlyGroup)
 {
 	// The engine omits the finish delegate when an async playback cannot start.
 	// Reclaim those voices on the next admission using the same bounded tracking set.
-	TArray<TWeakObjectPtr<UAudioComponent>, TInlineAllocator<TotalVoiceHardCap>> Finished;
-	for (const auto& Pair : ActivePlayback)
+	const int32 Checks = OnlyGroup ? OnlyGroup->Num() : ActivePlayback.Num();
+	if (Checks == 0) return 0;
+	TRACE_COUNTER_ADD(ProjectJAudioPlaybackChecks, Checks);
+	TArray<FVoiceKey, TInlineAllocator<TotalVoiceHardCap>> Finished;
+	const auto Inspect = [&Finished](FVoiceKey Key)
 	{
-		const auto* Component = Pair.Key.Get();
-		if (!Component || !Component->IsPlaying()) Finished.Add(Pair.Key);
-	}
+		const auto* Component = Key.ResolveObjectPtr();
+		if (!Component || !Component->IsPlaying()) Finished.Add(Key);
+	};
+	if (OnlyGroup) { for (const auto& Key : *OnlyGroup) Inspect(Key); }
+	else { for (const auto& Pair : ActivePlayback) Inspect(Pair.Key); }
 	for (const auto& Component : Finished) RetirePlayback(Component, false);
+	return Checks;
 }
 
 int32 UProject_JAudioBudgetSubsystem::GetActiveTotalVoices() const
@@ -316,14 +337,17 @@ int32 UProject_JAudioBudgetSubsystem::GetActiveTotalVoices() const
 
 int32 UProject_JAudioBudgetSubsystem::GetActiveGroupVoices(EProject_JAudioGroup Group) const
 {
-	return ActiveCounts.FindRef(Group) + PlaybackCounts.FindRef(Group);
+	const auto* Members = PlaybackByGroup.Find(Group);
+	return ActiveCounts.FindRef(Group) + (Members ? Members->Num() : 0);
 }
 
 void UProject_JAudioBudgetSubsystem::ResetAllVoices()
 {
 	ActiveCounts.Reset();
-	TArray<TWeakObjectPtr<UAudioComponent>> Components;
+	TArray<FVoiceKey> Components;
 	ActivePlayback.GenerateKeyArray(Components);
 	for (const auto& Component : Components) RetirePlayback(Component, true);
-	PlaybackCounts.Reset();
+	// RetirePlayback already unlinks both indices before calling Stop. Do not
+	// erase newly registered playback if a finish listener reenters here.
+	if (ActivePlayback.IsEmpty()) PlaybackByGroup.Reset();
 }

@@ -21,10 +21,10 @@ docker compose -f Infra/docker-compose.yml --profile observability up -d
 
 ## 2. 소스 엔진과 Linux 전용 서버 빌드
 
-프로젝트 에디터와 Win64 Game의 엔진 기준은 UE 5.9.0 정식판 (CL 61469031)입니다. 프로젝트에 포함된 Mover와 NetworkPrediction의 소스 기반은 5.9 Preview 2 (CL 60738873)입니다. Launcher 설치본에는 `Project_JServer`의 Server 타깃 지원이 없습니다. Linux `Project_JServer`는 SQLiteCore 설정을 위해 독립 빌드 환경을 사용하므로, 정식판 소스 엔진에서 두 프로젝트 플러그인을 함께 빌드하고 서버를 패키징합니다. 공개 5.9의 Windows Editor 검증과 별도로 Linux 서버 패키지, 같은 엔진·커밋으로 빌드한 클라이언트의 연결, 테스트 DB의 `016_hunt_rewards.sql`·`017_online_advancements.sql` 적용과 복구를 확인한 뒤 운영에 배포합니다. [Epic 전용 서버 요구사항](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) · [Installed Build의 WithServer 옵션](https://dev.epicgames.com/documentation/unreal-engine/create-an-installed-build-of-unreal-engine)
+프로젝트 에디터와 Win64 Game의 엔진 기준은 UE 5.9.0 정식판 (CL 61469031)입니다. 프로젝트에 포함된 Mover와 NetworkPrediction의 소스 기반은 5.9 Preview 2 (CL 60738873)입니다. Launcher 설치본에는 `Project_JServer`의 Server 타깃 지원이 없습니다. Linux `Project_JServer`는 SQLiteCore 설정을 위해 독립 빌드 환경을 사용하므로, 정식판 소스 엔진에서 두 프로젝트 플러그인을 함께 빌드하고 서버를 패키징합니다. 공개 5.9의 Windows Editor 검증과 별도로 Linux 서버 패키지, 같은 엔진·커밋으로 빌드한 클라이언트의 연결, 테스트 DB의 `016_hunt_rewards.sql`·`017_online_advancements.sql`·[018~036과 실시간 프로토콜 22](region-routing.md) 적용과 복구를 확인한 뒤 운영에 배포합니다. [Epic 전용 서버 요구사항](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) · [Installed Build의 WithServer 옵션](https://dev.epicgames.com/documentation/unreal-engine/create-an-installed-build-of-unreal-engine)
 
 1. Epic Games GitHub에 접근 권한을 연결하고 프로젝트 기준과 호환되는 소스를 준비합니다. 엔진의 `Engine/Build/Build.version`과 프로젝트의 [Mover·NetworkPrediction 패치 기준](../../../README.md#59에서-사용할-수-있는-기능)을 확인합니다.
-2. 기본 Iris의 Project J 입장 한도는 127입니다. 슬롯 확장은 별도 엔진 변경으로 다룹니다. NetDriver 정원, Iris 연결 ID와 할당 배열, 필터·우선순위 메모리, 프로토콜 비트 폭을 대조한 뒤 목표 인원을 단계적으로 실측합니다.
+2. 기본 Iris의 Project J 입장 한도는 127입니다. 슬롯 확장에는 [UE 5.9 소스 패치와 별도 빌드](../../../Docs/Performance/Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L193)가 필요합니다. 설치본의 검증 기록에는 실제 128명 이상 접속이 포함되지 않습니다. NetDriver 정원, Iris 연결 ID와 할당 배열, 필터·우선순위 메모리, 프로토콜 비트 폭을 대조한 뒤 목표 인원을 단계적으로 실측합니다.
 3. Windows 호스트에 해당 엔진이 요구하는 Linux 크로스 컴파일 도구를 설치합니다. 저장소 루트에서 `$engineRoot`를 준비한 소스 엔진의 루트로 지정합니다. 실행 중인 빌드와 에디터가 모두 종료된 상태에서 직접 UBT를 실행하고, 성공한 바이너리로 Cook·Stage를 진행합니다.
    ```powershell
    $projectFile = (Resolve-Path './Project_J.uproject').Path
@@ -57,6 +57,15 @@ kubectl apply -f Infra/deploy/agones/fleet-zone-server.yaml
 이 Fleet는 로컬 오케스트레이션용입니다. 실제 온라인 다중 채널 운영에는 인스턴스별 채널 ID·광고 주소, Nakama 연결, SQLite Outbox의 영속 볼륨과 교체 후 복구 정책이 필요합니다. Linux 전용 서버 타깃은 엔진의 `bCompileCustomSQLitePlatform=false` 옵션으로 SQLiteCore를 빌드합니다. 이 타깃에는 소스 엔진의 독립 빌드 환경이 필요합니다. 프로젝트는 연결마다 SQLite의 표준 `unix` VFS를 지정합니다. 해당 VFS가 빌드에서 빠졌거나 Outbox가 열리지 않으면 온라인 입장을 거부합니다. 채널의 첫 heartbeat는 저장소 복구 뒤에 전송하고, 채널 임대 응답 후에 입장을 허용합니다. Pod 교체 시 동일 채널의 저장소를 한 프로세스만 소유하도록 구성하고, 고유한 광고 주소와 채널 ID를 공급해야 합니다. [SQLite Unix VFS](https://www.sqlite.org/vfs.html)
 
 Linux 이미지, Pod 준비 상태, SIGTERM 종료는 Kubernetes에서 별도로 실측합니다.
+
+## 던전 지원 역할 선택
+
+일반 영역만 구동하면 던전 키를 주입하지 않는다. 던전을 제공할 때는 진입을 발급하는 영역 서버와 도착지 던전 워커에만 같은 `PROJECT_J_DUNGEON_TICKET_KEY`를 주입한다. 32~256자이며 `PROJECT_J_HANDOVER_SHARED_KEY`와 다른 전용 비밀값을 배포 시스템에서 공급한다. 키를 이미지, 실행 인수, 클라이언트, 저장소 또는 검사 로그에 남기지 않는다.
+
+- Compose 예시는 `compose.regions.yaml`에 [던전 오버레이](../compose.dungeons.json)를 두 번째 파일로 병합한다. 서쪽과 동쪽은 진입 발급 역할, 13번 채널은 별도 저장 볼륨을 가진 도착 역할이다. `PROJECT_J_DUNGEON_MAP`, `PROJECT_J_DUNGEON_ID`, `PROJECT_J_DUNGEON_HOST`를 배포 대상의 Cook된 지도, 카탈로그 ID, 클라이언트가 연결 가능한 호스트에 맞춘다. 두 지도에 같은 영역 구성을 적용하지 않는다. UE 런타임 설정 재정의를 지원하지 않는 패키징 구성은 워커별 GameMode 설정의 `OnlineDungeonId`를 별도로 지정한다.
+- 비밀값을 출력하지 않는 로컬 구성 검사에는 `docker compose -f Infra/deploy/compose.regions.yaml -f Infra/deploy/compose.dungeons.json config --quiet`을 사용한다. 단독으로 사용할 파일은 첫 번째 영역 구성뿐이다. 런타임의 `-ProjectJRequireDungeonTickets`는 서명키가 없거나 인계용 키와 같으면 해당 워커의 입장을 닫는다. 던전 ID가 있는 워커는 이 옵션 없이도 검사한다.
+- Agones에서는 온라인 역할을 별도 Fleet로 나눈 뒤 발급·도착 Fleet에만 [JSON Patch](dungeon-ticket.patch.json)를 적용한다. 패치는 `project-j-secrets`의 `dungeon-ticket-key`를 필수 참조로 추가한다. 두 역할 모두 실행 인수에 `-ProjectJRequireDungeonTickets`를 지정한다. 앞의 로컬 Fleet만으로는 채널 할당, 영속 볼륨, 역할별 실행 인수가 구성되지 않는다.
+- 확인할 조합은 영역 단독, 양쪽 키가 정상인 던전 왕복, 한쪽 키 누락, 양쪽 키 불일치, 인계용 키 재사용이다. 서로 다른 서버의 키 일치 여부는 로컬 준비 검사만으로 확인할 수 없으므로 실제 왕복과 서명 오류를 함께 본다.
 
 ## 입장과 보상 복구 확인
 

@@ -4,6 +4,11 @@
 #include "Modules/ModuleManager.h"
 #include "Misc/NetworkVersion.h"
 #include "Backend/Project_JProfileDatabase.h"
+#if PLATFORM_WINDOWS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Windows/WindowsHWrapper.h"
+#endif
 
 #if defined(PROJECT_J_LANDSCAPE_PSO_REACTIVATION_WORKAROUND)
 #include "DynamicRHI.h"
@@ -65,6 +70,33 @@ class FProjectJGameModule final:public FDefaultGameModuleImpl
 	void StartupModule() override
 	{
 		FDefaultGameModuleImpl::StartupModule();
+#if PLATFORM_WINDOWS && defined(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)
+		// UE requests 1 ms resolution at process startup. Windows can disregard
+		// this for inaudible, hidden windows. Preserve CPU QoS and only opt the
+		// dedicated process into honoring its own request for its lifetime.
+		if (IsRunningDedicatedServer() && !FParse::Param(FCommandLine::Get(), TEXT("ProjectJDefaultServerTimer")))
+		{
+			PROCESS_POWER_THROTTLING_STATE Policy{};
+			Policy.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+			if (::GetProcessInformation(::GetCurrentProcess(), ProcessPowerThrottling, &Policy, sizeof(Policy)))
+			{
+				Policy.ControlMask |= PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+				Policy.StateMask &= ~static_cast<ULONG>(PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION);
+				if (::SetProcessInformation(::GetCurrentProcess(), ProcessPowerThrottling, &Policy, sizeof(Policy)))
+				{
+					UE_LOG(LogProject_J, Display, TEXT("Dedicated server timer resolution requests enabled"));
+				}
+				else
+				{
+					UE_LOG(LogProject_J, Warning, TEXT("Server timer policy unchanged (set error %u)"), ::GetLastError());
+				}
+			}
+			else
+			{
+				UE_LOG(LogProject_J, Warning, TEXT("Server timer policy unchanged (query error %u)"), ::GetLastError());
+			}
+		}
+#endif
 		// Use the engine's existing game protocol slot before any NetDriver
 		// handshake. Current and replay-compatible versions advance together
 		// until replay compatibility is explicitly implemented and tested.

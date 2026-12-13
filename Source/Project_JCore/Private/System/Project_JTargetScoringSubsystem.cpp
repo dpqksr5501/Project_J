@@ -48,6 +48,18 @@ struct FProjectJTargetScoringJob
 	TSharedPtr<FWork, ESPMode::ThreadSafe> Work;
 	UE::Tasks::TTask<ProjectJ::TargetScoring::FBatchResult> Task;
 	bool bExpired = false;
+
+	void Launch()
+	{
+		check(IsInGameThread() && !Task.IsValid() && TrackedTasks.Num() < UProject_JTargetScoringSubsystem::MaxGlobalWorkerTasks);
+		// Only immutable values and the cancellation flag can cross into the task.
+		Task = UE::Tasks::Launch(UE_SOURCE_LOCATION,
+			[Input = Work, bParallel = Mode == EProject_JTargetScoringExecution::TaskParallelFor]()
+			{
+				return ProjectJ::TargetScoring::EvaluateBatch(Input->Snapshots, bParallel, Input->Cancelled);
+			});
+		TrackedTasks.Add({Work, Task});
+	}
 };
 
 void ProjectJ::TargetScoring::DrainTasksForModuleShutdown()
@@ -154,6 +166,16 @@ FProject_JGameplayAsyncRequestToken UProject_JTargetScoringSubsystem::SubmitBatc
 	Job->Mode = Mode;
 	Job->Completion = MoveTemp(Completion);
 	Job->Work = MakeShared<FWork, ESPMode::ThreadSafe>(MoveTemp(Snapshots));
+	// Overlap the NPC batch with the remainder of this frame instead of
+	// waiting for next world's scoring tick. Preserve queued jobs' priority.
+	// Delivery is still GT-only, never during submission or a nested dispatch.
+	if (!bDispatching && Mode != EProject_JTargetScoringExecution::Serial && Job->Work->Snapshots.Num() > 1 &&
+		TrackedTasks.Num() < MaxGlobalWorkerTasks && !Jobs.ContainsByPredicate([](const auto& Older)
+		{ return Older->Mode != EProject_JTargetScoringExecution::Serial && !Older->Task.IsValid(); }))
+	{
+		Job->Launch();
+		++LaunchedTaskCount;
+	}
 	Jobs.Add(Job);
 	return Job->Token;
 }
@@ -175,9 +197,13 @@ void UProject_JTargetScoringSubsystem::Cancel(FProject_JGameplayAsyncRequestToke
 void UProject_JTargetScoringSubsystem::CancelForOwner(const UObject* Owner)
 {
 	check(IsInGameThread());
-	TArray<FProject_JGameplayAsyncRequestToken> Tokens;
-	for (const auto& Job : Jobs) { if (Job->Owner.Get() == Owner) { Tokens.Add(Job->Token); } }
-	for (const auto Token : Tokens) { Cancel(Token); }
+	Jobs.RemoveAll([Owner](const auto& Job)
+	{
+		if (Job->Owner.Get() != Owner) return false;
+		Job->Completion = nullptr;
+		Job->Work->Cancelled.store(true, std::memory_order_relaxed);
+		return !Job->Task.IsValid();
+	});
 }
 
 bool UProject_JTargetScoringSubsystem::IsPending(FProject_JGameplayAsyncRequestToken Token) const
@@ -192,8 +218,9 @@ TStatId UProject_JTargetScoringSubsystem::GetStatId() const { RETURN_QUICK_DECLA
 void UProject_JTargetScoringSubsystem::Tick(float DeltaTime)
 {
 	check(IsInGameThread());
-	if (!IsInitialized() || !bAcceptingQueries) { return; }
+	if (!IsInitialized() || !bAcceptingQueries || bDispatching) { return; }
 	TStrongObjectPtr<ThisClass> PinnedThis(this);
+	TGuardValue<bool> DispatchGuard(bDispatching, true);
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_TargetScoring_DispatchAndApply);
 	TrackedTasks.RemoveAll([](const FTrackedTask& Entry) { return Entry.Task.IsCompleted(); });
 	struct FReady { TSharedPtr<FProjectJTargetScoringJob> Job; FProjectJTargetScoringBatchCompletion Completion; };
@@ -224,7 +251,9 @@ void UProject_JTargetScoringSubsystem::Tick(float DeltaTime)
 		{
 			if (!Job->Task.IsCompleted() || Ready.Num() >= MaxCompletionsPerTick) { ++Index; continue; }
 			// GetResult contains Wait internally; only call after completion is published.
-			Result = Job->Task.GetResult();
+			// The tracker only joins the task. This GT pass is the sole consumer
+			// and transfers the entire array without copying per-query results.
+			Result = MoveTemp(Job->Task.GetResult());
 		}
 		else if (Job->Work->Cancelled.load(std::memory_order_relaxed))
 		{
@@ -240,14 +269,7 @@ void UProject_JTargetScoringSubsystem::Tick(float DeltaTime)
 		else
 		{
 			if (TrackedTasks.Num() >= MaxGlobalWorkerTasks) { ++Index; continue; }
-			// The lambda deliberately captures no Job, delegate, weak object, subsystem, or world.
-			const auto Work = Job->Work;
-			const bool bParallel = Job->Mode == EProject_JTargetScoringExecution::TaskParallelFor;
-			Job->Task = UE::Tasks::Launch(UE_SOURCE_LOCATION, [Work, bParallel]()
-			{
-				return ProjectJ::TargetScoring::EvaluateBatch(Work->Snapshots, bParallel, Work->Cancelled);
-			});
-			TrackedTasks.Add({Work, Job->Task});
+			Job->Launch();
 			++LaunchedTaskCount;
 			++Index;
 			continue;

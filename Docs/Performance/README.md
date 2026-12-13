@@ -1,5 +1,37 @@
 # 성능 설계·수집·결과
 
+**2026-12-13 · [최적화 통합 점검](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)**에서 채택·제거한 변경과 검증 한계를 먼저 확인한다. [동시 공격 대조](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)에서 서버 판정 구간의 본 평가와 에디터 게임 월드의 병렬 갱신을 유지했다. [후속 검증](Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L282)은 원격 이동 공백과 대검 1타의 실제 접점을 구분한다. 설치본 정원은 127명이다. 2연결·200캐릭터 결과로 200명 실접속을 판정할 수 없다.
+
+2026-12-13 · [MMO 최적화 기술 검토와 실험 우선순위](Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md)에서 UE 5.9 공식 자료·설치 소스, 논문, 공개 구현과 게임사 사례를 비교했다. 5회 실행의 캡처 전후 차이와 서버·클라이언트 실험의 선택 기준을 담았다.
+
+2026-12-13 · [MMO 재설계 감사 대조 결과와 실행 계획](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md)에서 [감사 원문](Planning/ProjectJ_MMO_Redesign_Audit_2026-12-13.md)의 30개 과제를 현행 코드와 대조했다. 2소켓·200캐릭터 재측정, 판정용 포즈와 표시용 포즈의 구분, 단계별 검증 기준을 담았다.
+
+2026-12-13 · [공격 UAF 슬롯 공유와 GPU 장비 대조](Reports/ProjectJ_Crowd_Attack_Pose_2026-12-13.md)에 원본 클립 교체를 제외한 근거, 워커 간 포즈 공유 조건, 장비 캐시 조정과 200캐릭터 검증 결과를 정리했다.
+
+2026-12-13 · [GPU P1 구현과 200캐릭터 비교](Reports/ProjectJ_GPU_P1_2026-12-13.md)에 직접 재생 전용 경로, 장비와 몸체의 구분, 공간별 효과 일괄 처리, 회귀 시험과 기본 모드를 유지한 근거를 정리했다.
+
+2026-12-13 · [GPU 연산 이전 조사와 실험 순서](Planning/ProjectJ_GPU_Offload_Research_2026-12-13.md)에 200명 동시 공격 기록 재집계, 원거리 포즈와 Niagara의 CPU 비용, UE 5.9 적용 조건, 논문·공개 구현과 P1·P2 검증 기준을 정리했다.
+
+2026-12-13 · [P1 23개 항목과 최종 비교](Reports/ProjectJ_Crowd_Balance_2026-12-13.md)에 200캐릭터의 GT·GPU·수신 표본, NPC 추적과 영역 확장, SQL 036, 시각 자산과 위치 기록의 변경 및 미달 조건을 정리했다.
+
+2026-12-13 · [밀집 전투의 이동 복제와 경계 조회](Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md)에 실시간 프로토콜 22의 호환 조건, 인코더 비교, 장비 행렬 공유, 경계 조회 통합과 두 워커의 왕복 결과를 정리했다.
+
+2026-12-13 · [밀집 전투와 점유 구역의 부하 이전](Reports/ProjectJ_Pressure_and_Combat_2026-12-13.md)에 효과 품질별 원격 포즈 비교, Iris 직접 위협, 경계 시야 분배, SQL 035와 실제 두 워커의 부하 이전 결과를 정리했다.
+
+2026-12-13 · [구역 이동과 200캐릭터 장비·수신 실측](Reports/ProjectJ_Connected_World_2026-12-13.md)은 SQL 032~034, 접속 중 경계 이동, 점유자 이전, 장비 인스턴싱과 원격 캐릭터별 공격 중 수신을 다룬다.
+
+2026-12-13 · [원격 포즈 갱신과 영역 부하 검증](Reports/ProjectJ_Combat_Dispatch_and_Region_Pressure_2026-12-13.md)에서 200캐릭터 전투 비교, 199명 수신 지연, SQL 030·031과 경계 이전 결과를 확인할 수 있다.
+
+2026-12-13 · [P1 후속 검증](Reports/ProjectJ_MMO_P1_2026-12-13.md)에 지상 공격 재현·원격 평가·천·장비 병합 비교, NPC 표시, 실행 중 경계 재배치와 연속 체류의 범위를 정리했다.
+
+2026-12-13 · [200캐릭터 역할 분리·전투·영역과 소셜 검증](Reports/ProjectJ_MMO_Role_and_Regions_2026-12-13.md)은 두 소켓에서 관찰한 원격 포즈 비용과 지상 공격 실패, 비전투 NPC 인스턴싱, SQL 026·027을 정리한다.
+
+2026-12-12 · [200명 지상 전투·연출 예산·소셜 후속 검증](Reports/ProjectJ_MMO_Combat_Followup_2026-12-12.md)은 지상과 비행 공격, 상태 HUD와 오라 수명, SQL 024·025 및 실제 클라이언트 확인 범위를 구분한다.
+
+2026-12-12 · [구현·실측 결과와 남은 조건](Reports/ProjectJ_MMO_Implementation_2026-12-12.md)에서 50·100·200명 동시 공격, 원격 망토 전환, 포즈 갱신 공백, 실제 4인 Iris 검증과 서버 간 왕복 결과를 확인할 수 있다.
+
+[대규모 오픈월드 통합 개선 계획](Planning/ProjectJ_MMO_Architecture_Plan_2026-12-12.md)은 애니메이션·전투·표현부터 월드·DB·분산 서버까지 30개 후속 과제와 기존 9개 경로의 회귀 조건을 정리한다. [검증 설계와 기술 조사](Planning/ProjectJ_MMO_Validation_2026-12-12.md)에서 50명 시험 재분석, 단계별 대조군, 관련 논문·OSS·공개 구현과 장비 확보 후의 검증 범위를 확인할 수 있다.
+
 2026-11-30의 [플레이어 UAF 패키지 비교](../Animation/Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)는 50·200명 밀집·분산에서 이동 Blend Stack 호출당 CPU, 전체 병렬 작업과 프레임 시간을 각각 측정했다. [발바닥 보정 후속](../Animation/Architecture/Player_Locomotion_Architecture.md#발바닥-보정과-본별-블렌딩)은 200명 밀집·분산·원거리 배치의 노드 비용과 프레임 p95를 기록한다. 두 비교는 실접속 서버 부하와 별개다.
 
 Iris 필드 40인·던전 24인 완주와 별도 24인 Iris/Generic 대조는 [전용 서버 애니메이션·부하 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#전용-서버-병렬-평가montagetiming-및-24인-irisgeneric-ab-2026-11-24-후속)에 있다. [야간 재검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#문서-기준-로컬-재검증--2026-11-24-야간)은 필드 16·24·32인 완주, 40인 타격 후 RAM 보호 중단, 던전 16인 D3D12 실행을 기록한다. [수용량 추정](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#수용량-추정과-분리-호스트-검증)의 74~120인은 Burst p95가 33.33ms에 닿는 외삽 범위다. 그래픽·의상은 관측 클라이언트의 프레임과 작업 대기를 보고, 서버는 처리·복제·틱 간격을 따로 읽는다.

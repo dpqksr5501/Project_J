@@ -73,6 +73,7 @@ public:
 	void SendPendingLogin(APlayerController* Controller);
 	bool HasOnlineClientSession() const { return OnlineCharacter.IsValid() && !OnlineAccessToken.IsEmpty(); }
 	bool ConnectTravel(APlayerController* Controller, FName Zone, int32 Channel, const FString& TravelUrl);
+	bool ConnectReservedRegion(APlayerController* Controller, FGuid Character, FGuid Ticket, const FString& Endpoint, UClass* AvatarClass);
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
@@ -194,6 +195,13 @@ private:
 	UPROPERTY(Config)
 	FString OnlineOutboxDatabasePath;
 	FGuid PendingLogin;
+	// One resident content class for a validated same-character reservation.
+	// No world, actor instance, animation state or session authority travels with it.
+	UPROPERTY(Transient)
+	TObjectPtr<UClass> PendingRegionClass;
+	FDelegateHandle RegionNetworkFailure;
+	FDelegateHandle RegionTravelFailure;
+	void ReleaseRegionClass();
 	FString PendingEndpoint;
 	FString OnlineAccessToken;
 	FGuid OnlineCharacter;

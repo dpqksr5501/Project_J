@@ -12,5 +12,8 @@ namespace ProjectJ::Network
     // Realtime RPC/replication wire contract. Bump for incompatible changes;
     // independent of marketing, persistence schema and backend API versions.
     // 19: replicated progression now includes the ordered active advancement stack.
-    inline constexpr uint32 RealtimeProtocolVersion = 19;
+    // 20: owner-only commerce capability on the MMO bridge.
+    // 21: owner market pages and regional transfer RPCs.
+    // 22: NetworkPrediction Iris deltas can realign resized state against a prior baseline.
+    inline constexpr uint32 RealtimeProtocolVersion = 22;
 }

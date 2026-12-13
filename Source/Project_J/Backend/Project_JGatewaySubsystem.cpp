@@ -10,6 +10,8 @@
 #include "Dom/JsonObject.h"
 #include "JsonObjectConverter.h"
 #include "Misc/Base64.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Serialization/JsonSerializer.h"
 #include "MMO/Coordination.h"
 
@@ -266,6 +268,12 @@ void UProject_JGatewaySubsystem::DispatchTrackedRequest(const FString& Endpoint,
 void UProject_JGatewaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJHosted")))
+	{
+		// Leave an incomplete deployment unavailable. Runtime requests still
+		// require the ordinary HTTPS/loopback validation and runtime secret.
+		GatewayUrl = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_GATEWAY_URL"));
+	}
 	RequestTracker = MakeShared<ProjectJ::MMO::FRequestTracker, ESPMode::ThreadSafe>(FMath::Clamp(MaxInFlightRequests, 1, 4096));
 	// Telemetry is opt-in. The first accepted log schedules the existing GI timer.
 }

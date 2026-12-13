@@ -91,7 +91,7 @@ struct FSoftCrowdCueWorld
 	int32 PreviousPool;
 	bool bColdSetup = false, bReplacedQueuedOwner = false;
 	int32 ApplyTicks = 0;
-	uint64 LastApplyFrame = MAX_uint64, CapacityQueuedFrame = 0;
+	uint64 LastApplyFrame = MAX_uint64, CapacityQueuedFrame = 0, BeforeDrainVisits = 0;
 	explicit FSoftCrowdCueWorld(const FSoftObjectPath& Path)
 	{
 		Pool = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool"));
@@ -962,7 +962,12 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 		CrowdCueExtra4.GetTag(), CrowdCueExtra5.GetTag(), CrowdCueExtra6.GetTag(), CrowdCueExtra7.GetTag()})
 	{ auto Cue = BaseCue; Cue.CueTag = Tag; ManyProfile->Cues.Add(Cue); }
 	auto* FairProfile = Async->Presentations[2]->BasePresentationSet->AttackPresentations[0].Profile.Get();
-	auto ExtraFairCue = BaseCue; ExtraFairCue.CueTag = CrowdCueExtra1; FairProfile->Cues.Add(ExtraFairCue);
+	// The latent command observes the queue only after Tick. A fast frame can
+	// visit the same owner twice, regardless of the order of loader callbacks.
+	// Leave a continuation even if this owner receives every credit in a frame.
+	constexpr int32 FrameCredits = UProject_JPresentationBudgetSubsystem::MaxApplications;
+	if (!TestTrue(TEXT("Fixture has distinct tags beyond a full frame of credits"), ManyProfile->Cues.Num() > FrameCredits)) { return false; }
+	for (int32 Index = 1; Index <= FrameCredits; ++Index) { FairProfile->Cues.Add(ManyProfile->Cues[Index]); }
 	for (int32 Owner = 0; Owner < 3; ++Owner)
 	{
 		auto* C = Async->Presentations[Owner]; C->BeginAttackPresentation(CrowdAttackTag);
@@ -1009,6 +1014,7 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 		{
 		TestEqual(TEXT("One loader completion cannot drain eight same-system remote loops"), Current->ActiveLoopingCues.Num(), 0);
 		TestEqual(TEXT("Distinct tags sharing one system retain eight pending visual meanings"), Current->PendingLoopingCues.Num(), 8);
+		TestEqual(TEXT("Second owner has a continuation beyond the first frame"), Fair->PendingLoopingCues.Num(), FrameCredits + 1);
 		TestEqual(TEXT("Local-view cold completion preserves immediate visual timing"), Local->ActiveLoopingCues.Num(), 1);
 		const int32 AdmittedOwners = Async->Budget->GetStats().Pending;
 		Current->ApplyReplicatedState();
@@ -1048,6 +1054,7 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 		TestTrue(TEXT("Stopping a consumed attempt cannot refund its admission"), Rejected->StartedCueTags.HasTagExact(CrowdCueTag));
 		for (const auto& Holder : Async->Capacity) { Async->Budget->Cancel(Holder.Get()); }
 		Async->Capacity.Reset(); Async->CapacityQueuedFrame = GFrameCounter;
+		Async->BeforeDrainVisits = Async->Budget->GetStats().QueueVisits;
 		Current->StopCue(CrowdCueExtra7);
 		TestEqual(TEXT("Matching stop before budget apply removes just one deferred tag"), Current->PendingLoopingCues.Num(), 7);
 		RejectedProfile->Cues[0].bUseRemoteSpawnBudget = false; // Existing recovery/pool ownership check explicitly isolates immediate timing.
@@ -1086,8 +1093,9 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 			return false; // The next apply pass must receive a naturally advanced GFrameCounter.
 		}
 		TestTrue(TEXT("Second-owner FIFO progress and queued-generation replacement were exercised"), Async->bReplacedQueuedOwner);
-		TestTrue(TEXT("Cancelled capacity tombstones retain bounded real-frame visits and eventually drain"),
-			GFrameCounter-Async->CapacityQueuedFrame >= 32 && GFrameCounter-Async->CapacityQueuedFrame < 256 && Async->ApplyTicks < 256);
+		TestTrue(TEXT("Cancelled capacity owners consume no visits in the live loop and equipment queue"),
+			Async->Budget->GetStats().QueueVisits - Async->BeforeDrainVisits < 32 &&
+			GFrameCounter-Async->CapacityQueuedFrame < 256 && Async->ApplyTicks < 256);
 		TestEqual(TEXT("Deferred request and continuation queue drains"), Async->Budget->GetStats().Pending, 0);
 		TestNotNull(TEXT("The interleaved actual weapon consumer reaches native creation"), Async->InterleavedWeapon->GetSpawnedWeapon());
 		TestFalse(TEXT("Stopped deferred tag never appears after continuation"), Current->ActiveLoopingCues.Contains(CrowdCueExtra7));

@@ -79,12 +79,37 @@ bool FProjectJVisualPressureTest::RunTest(const FString& Parameters)
  TArray<uint64> Tokens;
  for (int32 I = 0; I < S->MaxLeasesPerOwner; ++I) { Tokens.Add(S->Request(Owner, Path)); }
  TestEqual(TEXT("One owner cannot monopolize global capacity"), S->Request(Owner, Path), uint64(0));
+ TestFalse(TEXT("Shared cosmetic prewarming yields to live demand"), S->AllowRemotePrefetch(Path));
+ TestTrue(TEXT("Distinct cold paths still warm"), S->AllowRemotePrefetch(FSoftObjectPath(TEXT("/Engine/BasicShapes/Sphere.Sphere"))));
  const auto OtherToken = S->Request(Other, Path);
  TestTrue(TEXT("Another owner retains admission capacity"), OtherToken != 0);
  for (auto Token : Tokens) { S->Release(Token); } S->Release(OtherToken);
+ TestTrue(TEXT("Released groups can warm on the next arrival"), S->AllowRemotePrefetch(Path));
  const uint64 Readmitted = S->Request(Owner, Path);
  TestTrue(TEXT("Releasing all owner leases restores admission"), Readmitted != 0); S->Release(Readmitted);
  TestEqual(TEXT("Invalid soft paths never reserve a lease"), S->Request(Owner, FSoftObjectPath()), uint64(0));
+ // Simulate an arrival burst without starting a loader tick.
+ {
+  TArray<uint64> Burst;
+  AActor* Producer = nullptr;
+  for (int32 I = 0; I < S->MaxLeases; ++I)
+  {
+   if (I % S->MaxLeasesPerOwner == 0) Producer = World->SpawnActor<AActor>();
+   Burst.Add(S->Request(Producer, Path));
+  }
+  TestEqual(TEXT("A crowd fills the lease pool"), S->GetLeaseCount(), S->MaxLeases);
+  bool bDeferred = false;
+  TestEqual(TEXT("Full pool rejects a required garment"), S->Request(Other, Path, {}, &bDeferred), uint64(0));
+  TestTrue(TEXT("Global saturation signals a deferred request"), bDeferred);
+  S->Release(Burst.Pop());
+  const uint64 Garment = S->Request(Other, Path, {}, &bDeferred);
+  TestTrue(TEXT("Readmission consumes the available slot"), Garment != 0 && !bDeferred);
+  S->Release(Garment);
+  for (uint64 Handle : Burst) S->Release(Handle);
+  bDeferred = true;
+  S->Request(Other, FSoftObjectPath(), {}, &bDeferred);
+  TestFalse(TEXT("An invalid asset does not start capacity retries"), bDeferred);
+ }
  // A bounded failure storm must not make every healthy warm-asset arrival scan all old failures.
  const FSoftObjectPath ActiveFailure(TEXT("/Game/ProjectJVisualNegativeCache/Active.Active"));
  const FSoftObjectPath ExpiredFailure(TEXT("/Game/ProjectJVisualNegativeCache/Expired0.Expired0"));
@@ -117,10 +142,12 @@ bool FProjectJVisualPressureTest::RunTest(const FString& Parameters)
  for (const uint64 WarmToken : WarmTokens) { S->Release(WarmToken); }
  TestEqual(TEXT("Cancelled warm waiters never run callbacks"), WarmCallbacks, 0);
  TestEqual(TEXT("Cancelling all pre-start warm waiters releases the physical group"), S->GetGroupCount(), 0);
+ TestTrue(TEXT("Pre-start cancellation removes the path index"), S->GroupsByPath.IsEmpty());
  S->FailedUntil.Add(ExpiredFailure, CacheNow); // Refill the bounded map before a new real timeout is delivered.
  TestEqual(TEXT("Timeout starts with a full bounded negative cache"), S->FailedUntil.Num(), S->MaxGroups);
  int32 Calls = 0;
- const auto Token = S->Request(Owner, Path, [&](UObject* Asset)
+ uint64 Token = 0;
+ Token = S->Request(Owner, Path, [&](UObject* Asset)
  {
   ++Calls; TestNull(TEXT("Expired request delivers null"), Asset);
   TestEqual(TEXT("New failure admission reclaims expired cache entries before its callback"), S->FailedUntil.Num(), 2);
@@ -128,6 +155,25 @@ bool FProjectJVisualPressureTest::RunTest(const FString& Parameters)
   TestFalse(TEXT("Capacity reclamation removes the old expired path"), S->FailedUntil.Contains(ExpiredFailure));
   TestTrue(TEXT("The newly failed path is recorded before reentrant consumer code"), S->FailedUntil.Contains(Path));
   TestEqual(TEXT("Reentrant failed-path request observes cooldown"), S->Request(Owner, Path), uint64(0));
+  // Grow the slot array and remove the current lease while its completion is still on the stack.
+  TArray<uint64> Nested;
+  for (int32 I = 0; I < S->MaxLeasesPerOwner; ++I)
+  {
+   Nested.Add(S->Request(Other, FSoftObjectPath(FString::Printf(TEXT("/Game/ProjectJVisualBurst/P%d.P%d"), I, I))));
+  }
+  S->Release(Token);
+  TestEqual(TEXT("Reentrant admission preserves the orphan alongside distinct groups"), S->GroupsByPath.Num(), S->MaxLeasesPerOwner + 1);
+  TestTrue(TEXT("Pending queue preserves first arrival"), S->PendingFirst == S->GroupsByPath.FindChecked(FSoftObjectPath(TEXT("/Game/ProjectJVisualBurst/P0.P0"))).Get());
+  for (int32 I=1; I<Nested.Num(); I+=2) S->Release(Nested[I]);
+  TestTrue(TEXT("Removing alternate queued requests relinks the tail"), S->PendingLast == S->Leases[S->LeaseSlots.FindChecked(Nested[Nested.Num() - 2])].Group.Get());
+  for (int32 I=0; I<Nested.Num(); I+=2)
+  {
+   TestTrue(TEXT("Cancelled paths leave no FIFO tombstones"), S->PendingFirst == S->GroupsByPath.FindChecked(FSoftObjectPath(FString::Printf(TEXT("/Game/ProjectJVisualBurst/P%d.P%d"), I, I))).Get());
+   S->Release(Nested[I]);
+  }
+  TestTrue(TEXT("No lingering queue nodes after the last cancellation"), !S->PendingFirst && !S->PendingLast);
+  TestEqual(TEXT("Churn does not free the issued orphan"), S->ActiveLoads.Num(), 1);
+  TestTrue(TEXT("Only the original in-flight reservation remains"), S->GroupsByPath.Num() == 1 && S->GroupsByPath.Contains(Path));
  });
  // Simulate other failed paths filling the bounded map after this request was admitted.
  // The failure-delivery boundary, rather than an earlier Request sweep, owns the new backoff entry.
@@ -173,10 +219,15 @@ bool FProjectJVisualPressureTest::RunTest(const FString& Parameters)
  TestTrue(TEXT("An orphan deadline wakes cleanup even with no leases"), S->IsTickable());
  S->Tick(0);
  TestEqual(TEXT("Only the expired orphan releases its reservation"), S->GetGroupCount(), 1);
+ TestFalse(TEXT("Expired orphan also leaves the index"), S->GroupsByPath.Contains(OverflowPath));
+ const uint64 ReusedToken = S->Request(Other, Path);
+ TestTrue(TEXT("Readmission shares the unfinished reservation"), ReusedToken != 0 && S->GetGroupCount() == 1);
+ S->Release(ReusedToken);
  TestFalse(TEXT("The remaining orphan sleeps until its own deadline"), S->IsTickable());
  AddInfo(TEXT("VisualNegativeAdmission warm_burst=32 bounded_failed_entries=256 requested_expiry=1 full_expired_reclaim=1 full_active_no_eviction=1; no per-healthy-request full-cache sweep or CPU/FPS percentage claim."));
  S->OnWorldEndPlay(*World);
  TestEqual(TEXT("World end drains reserved work"), S->GetGroupCount(), 0);
+ TestTrue(TEXT("World end clears path index"), S->GroupsByPath.IsEmpty());
  TestEqual(TEXT("World end releases both live and lazily retained failed-path entries"), S->FailedUntil.Num(), 0);
  World->DestroyWorld(false); GEngine->DestroyWorldContext(World);
  return true;

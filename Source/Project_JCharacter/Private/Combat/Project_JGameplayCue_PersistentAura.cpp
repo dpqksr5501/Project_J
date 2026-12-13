@@ -171,15 +171,42 @@ bool AProject_JGameplayCue_PersistentAura::WhileActive_Implementation(AActor* My
 	const TWeakObjectPtr<AActor> WeakTarget(MyTarget);
 	bool bStartedAny = false;
 
-	const auto Request = [this, VisualAssets, &bStartedAny](const FSoftObjectPath& Path, TFunction<void(UObject*)> Apply)
+	enum class EPayload : uint8 { Effect, OneShot, Loop };
+	const auto Request = [&](const FSoftObjectPath& Path, EPayload Payload)
 	{
-		if (VisualAssets)
-		{
-			if (const uint64 Token = VisualAssets->Request(this, Path, MoveTemp(Apply)))
+		if (!VisualAssets) { return; }
+		// Request never delivers inline. Keep pending slot indices stable:
+		// a sound can finish loading before a previously requested Niagara system.
+		const uint8 Slot = static_cast<uint8>(AssetLeases.Num()); // At most three payloads per activation.
+		const uint64 Token = VisualAssets->Request(this, Path,
+			[WeakThis, WeakTarget, WeakAssets = TWeakObjectPtr<UProject_JVisualAssetSubsystem>(VisualAssets),
+				Serial, Slot, Payload](UObject* Loaded)
 			{
-				AssetLeases.Add(Token);
-				bStartedAny = true;
-			}
+				auto* Self = WeakThis.Get();
+				if (!Self || Self->ActivationSerial != Serial || !Self->AssetLeases.IsValidIndex(Slot)) { return; }
+				// Tick pins Loaded throughout this callback. From activation onward the
+				// Niagara/audio component owns its asset, exactly as on the warm path.
+				// Retire before external callbacks can remove or recycle this cue.
+				const uint64 Delivered = Self->AssetLeases[Slot];
+				if (!Delivered) { return; }
+				Self->AssetLeases[Slot] = 0;
+				while (!Self->AssetLeases.IsEmpty() && !Self->AssetLeases.Last())
+				{
+					Self->AssetLeases.Pop(EAllowShrinking::No);
+				}
+				if (auto* Assets = WeakAssets.Get()) { Assets->Release(Delivered); }
+				auto* Target = WeakTarget.Get();
+				if (!Loaded) { return; }
+				if (Payload == EPayload::Effect)
+				{
+					if (Self->IsCurrentActivation(Target, Serial)) Self->SpawnAuraEffect(Target, Cast<UNiagaraSystem>(Loaded));
+				}
+				else Self->SpawnAuraSound(Target, Cast<USoundBase>(Loaded), Payload == EPayload::Loop, Serial);
+			});
+		if (Token)
+		{
+			AssetLeases.Add(Token);
+			bStartedAny = true;
 		}
 	};
 
@@ -192,16 +219,7 @@ bool AProject_JGameplayCue_PersistentAura::WhileActive_Implementation(AActor* My
 		}
 		else if (!SoftBuffEffect.IsNull())
 		{
-			Request(SoftBuffEffect.ToSoftObjectPath(),
-				[WeakThis, WeakTarget, Serial](UObject* Loaded)
-				{
-					auto* Self = WeakThis.Get();
-					AActor* Target = WeakTarget.Get();
-					if (Self && Self->IsCurrentActivation(Target, Serial))
-					{
-						Self->SpawnAuraEffect(Target, Cast<UNiagaraSystem>(Loaded));
-					}
-				});
+			Request(SoftBuffEffect.ToSoftObjectPath(), EPayload::Effect);
 		}
 	}
 
@@ -214,14 +232,7 @@ bool AProject_JGameplayCue_PersistentAura::WhileActive_Implementation(AActor* My
 		}
 		else
 		{
-			Request(Asset.ToSoftObjectPath(),
-				[WeakThis, WeakTarget, Serial, bLoop](UObject* Loaded)
-				{
-					if (auto* Self = WeakThis.Get())
-					{
-						Self->SpawnAuraSound(WeakTarget.Get(), Cast<USoundBase>(Loaded), bLoop, Serial);
-					}
-				});
+			Request(Asset.ToSoftObjectPath(), bLoop ? EPayload::Loop : EPayload::OneShot);
 		}
 	};
 	if ((!StartSound.IsNull() || !LoopSound.IsNull()) && Project_J::Audio::FindBudgetService(MyTarget))
@@ -299,7 +310,7 @@ void AProject_JGameplayCue_PersistentAura::StopEffect()
 		{
 			for (const uint64 Token : LeasesToRelease)
 			{
-				VisualAssets->Release(Token);
+				if (Token) { VisualAssets->Release(Token); }
 			}
 		}
 	}

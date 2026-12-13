@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Project_JGameMode.h"
+#include "CoreGlobals.h"
 #include "Network/Project_JMMOClientBridgeComponent.h"
 #include "Engine/World.h"
 #include "Project_JGameState.h"
@@ -13,6 +14,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Network/Project_JIpNetDriver.h"
+#include "Optimization/Project_JServerLoadGovernorSubsystem.h"
 #include "Backend/Project_JLocalProfileSubsystem.h"
 #include "Backend/Project_JOnlineWorldSubsystem.h"
 #include "Backend/Project_JServerDrainSubsystem.h"
@@ -78,10 +80,32 @@ void AProject_JGameMode::InitGameState()
 	{
 		bRequireTrustedSessions = true;
 		bRequireDungeonTicket |= !OnlineDungeonId.IsNone();
+		bOnlineRegionWorker |= FParse::Param(FCommandLine::Get(), TEXT("ProjectJRegionWorker"));
+		if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJHosted")))
+		{
+			const FString ChannelText = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_CHANNEL"));
+			const FString Endpoint = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_ENDPOINT"));
+			FString Host, PortText;
+			int32 ChannelNumber = 0, PortNumber = 0;
+			OnlineAdvertisedEndpoint.Reset();
+			if (LexTryParseString(ChannelNumber, *ChannelText) && ChannelNumber > 0 && LexToString(ChannelNumber) == ChannelText &&
+				Endpoint.Len() <= 256 && Endpoint.Split(TEXT(":"), &Host, &PortText, ESearchCase::CaseSensitive, ESearchDir::FromEnd) &&
+				!Host.IsEmpty() && LexTryParseString(PortNumber, *PortText) && PortNumber > 0 && PortNumber <= 65535 &&
+				LexToString(PortNumber) == PortText)
+			{
+				OnlineChannelId = ChannelNumber;
+				OnlineAdvertisedEndpoint = Endpoint;
+			}
+			else
+			{
+				UE_LOG(LogGameMode, Error, TEXT("Hosted channel or advertised endpoint invalid; admission remains closed."));
+			}
+		}
 	}
+	else bOnlineRegionWorker = false;
 	const auto* Driver = Cast<UProject_JIpNetDriver>(GetWorld()->GetNetDriver());
 	const int32 RequestedCapacity = FMath::Max(1, MaxTrustedSessions);
-	ChannelCapacity = Driver ? FMath::Min(RequestedCapacity, Driver->GetIncomingCapacity()) : RequestedCapacity;
+	ChannelCapacity = Driver ? FMath::Min(RequestedCapacity, Driver->GetConnectionLimits().Players) : RequestedCapacity;
 	const bool bCapacityConfigured = SessionGate.SetCapacity(ChannelCapacity);
 	ensureMsgf(bCapacityConfigured, TEXT("Trusted session capacity must be configured before any login"));
 	Super::InitGameState();
@@ -130,6 +154,14 @@ void AProject_JGameMode::BeginPlay()
 		Integrity->SetAntiCheatBridge(MakeShared<FProject_JBackendIntegrityBridge>(GetWorld()));
 	if (OnlineAdvertisedEndpoint.IsEmpty()) return;
 	auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
+	if ((!OnlineDungeonId.IsNone() || FParse::Param(FCommandLine::Get(), TEXT("ProjectJRequireDungeonTickets")))
+		&& (!Dungeon || !Dungeon->HasNetworkSigningSecret()
+			|| FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_DUNGEON_TICKET_KEY"))
+				== FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_HANDOVER_SHARED_KEY"))))
+	{
+		UE_LOG(LogGameMode, Error, TEXT("Dungeon service requires a dedicated ticket signing key. Admission remains closed."));
+		return;
+	}
 	const bool bCatalogWorker = Dungeon->IsCatalogDungeon(OnlineDungeonId);
 	const bool bCatalogMap = Dungeon->FindCatalogDungeonForWorld() != nullptr;
 	if ((bCatalogMap && !bCatalogWorker) || (bCatalogWorker
@@ -141,10 +173,14 @@ void AProject_JGameMode::BeginPlay()
 	}
 	OnlineIncarnation = FGuid::NewGuid();
 	Dungeon->SetOnlineChannelId(OnlineChannelId);
-	PublishOnlineHeartbeat();
+	// BeginPlay can precede a blocking initial asset scan. Advertising here
+	// grants live tickets before the worker can process connections or HTTP
+	// replies. The first core tick starts the lease, then owns every renewal.
 	OnlineHeartbeat = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
 	{
+		if (!GIsRunning || IsEngineExitRequested()) return true;
 		if (FPlatformTime::Seconds() >= NextOnlineHeartbeat) PublishOnlineHeartbeat();
+		if (OnlineRegion.IsSet() && FPlatformTime::Seconds() >= NextRegionCheck) PollRegionPlayers();
 		return true;
 	}));
 }
@@ -159,23 +195,60 @@ void AProject_JGameMode::PublishOnlineHeartbeat()
 		NextOnlineHeartbeat = SentAt + 0.5;
 		return;
 	}
+	LastHeartbeatDispatch = SentAt;
 	NextOnlineHeartbeat = SentAt + 5.;
 	auto Body = MakeShared<FJsonObject>();
 	Body->SetStringField(TEXT("zone"), GetWorld()->GetMapName());
 	Body->SetNumberField(TEXT("channel"), OnlineChannelId);
 	Body->SetStringField(TEXT("worker"), UProject_JOnlineWorldSubsystem::GuidText(OnlineIncarnation));
+	Body->SetStringField(TEXT("population_seq"), LexToString(++OnlinePopulationSequence));
 	Body->SetStringField(TEXT("endpoint"), OnlineAdvertisedEndpoint);
-	Body->SetNumberField(TEXT("population"), GetNumPlayers());
+	Body->SetNumberField(TEXT("population"), IsRegionCheckpointBacklogged() ? ChannelCapacity : GetNumPlayers());
 	Body->SetNumberField(TEXT("capacity"), ChannelCapacity);
 	Body->SetBoolField(TEXT("draining"), IsServerDraining());
 	Body->SetBoolField(TEXT("is_dungeon"), bRequireDungeonTicket);
+	if (bOnlineRegionWorker)
+	{
+		Body->SetNumberField(TEXT("region_version"), 1);
+		Body->SetNumberField(TEXT("live_cut_version"), 1);
+		Body->SetNumberField(TEXT("occupied_version"), 1);
+		Body->SetStringField(TEXT("layout_generation"), LexToString(FMath::Max<int64>(0, RegionGeneration)));
+		if (RegionProbeId.IsValid() && RegionProbeBounds.IsSet() && OnlineRegion.IsSet())
+		{
+			if (const auto* Governor = GetGameInstance()->GetSubsystem<UProject_JServerLoadGovernorSubsystem>())
+			{
+				const auto Count = Governor->GetTickIntervalHistogram().Count;
+				const double P95 = Governor->GetSnapshot().TickP95Ms;
+				if (Count >= UProject_JServerLoadGovernorSubsystem::SampleWindowSize && FMath::IsFinite(P95)
+					&& P95 >= 0.001 && P95 <= 60000.)
+				{
+					Body->SetStringField(TEXT("probe_id"), UProject_JOnlineWorldSubsystem::GuidText(RegionProbeId));
+					Body->SetStringField(TEXT("probe_samples"), LexToString(Count));
+					Body->SetNumberField(TEXT("probe_p95_us"), FMath::RoundToInt(P95 * 1000.));
+					Body->SetBoolField(TEXT("probe_clear"), CanOfferRegionStrip(*OnlineRegion, *RegionProbeBounds));
+				}
+			}
+		}
+		if (IsRegionCutPending())
+		{
+			Body->SetStringField(TEXT("live_cut_id"), UProject_JOnlineWorldSubsystem::GuidText(PendingRegionCut));
+			const bool bReady = RegionCutEnvelope.IsSet() && OnlineRegion.IsSet() && CanReleaseRegionRecoveries(RegionCutRecoveries)
+				&& CanHoldRegionCut(*OnlineRegion, *RegionCutEnvelope);
+			Body->SetStringField(TEXT("live_cut_ack"), bReady ? TEXT("READY") : TEXT("REJECT"));
+			if (bReady && !RegionCutRecoveries.IsEmpty())
+				Body->SetNumberField(TEXT("released_recoveries"), RegionCutRecoveries.Num());
+			if (bReady && !CutDepartures.IsEmpty()) WriteCutDepartures(*Body);
+		}
+	}
 	UProject_JOnlineWorldSubsystem::Submit(GetWorld(), TEXT("World"), TEXT("Channel_Heartbeat"), Body, {},
-		[WeakThis = TWeakObjectPtr<ThisClass>(this), SentAt](const TSharedPtr<FJsonObject>& Ack)
+		[WeakThis = TWeakObjectPtr<ThisClass>(this), SentAt, Sequence = OnlinePopulationSequence](const TSharedPtr<FJsonObject>& Ack)
 		{
 			auto* Mode = WeakThis.Get();
 			FString Status;
-			if (!Mode || Mode->IsServerDraining() || !Ack || !Ack->TryGetStringField(TEXT("status"), Status)
-				|| Status != TEXT("OK")) return;
+			if (!Mode || Mode->IsServerDraining() || Sequence <= Mode->LastAcceptedHeartbeat
+				|| FPlatformTime::Seconds() >= SentAt + 30. || !Ack || !Ack->TryGetStringField(TEXT("status"), Status)
+				|| Status != TEXT("OK") || !Mode->ReadRegionLease(*Ack)) return;
+			Mode->LastAcceptedHeartbeat = Sequence;
 			// The database grants 30 s from execution. Starting at dispatch is conservative on delayed replies.
 			Mode->OnlineChannelLeaseDeadline = FMath::Max(Mode->OnlineChannelLeaseDeadline, SentAt + 30.);
 			if (Mode->HasOnlineChannelLease() && !Mode->OnlineDungeonId.IsNone())
@@ -191,9 +264,11 @@ bool AProject_JGameMode::RedeemOnlineLogin(APlayerController* Player, FGuid Tick
 		|| State->GetCharacterId().IsValid() || OnlineLoginPending.Contains(Player) || OnlineLoginPending.Num() >= ChannelCapacity) return false;
 	auto Body = MakeShared<FJsonObject>();
 	Body->SetStringField(TEXT("ticket"), UProject_JOnlineWorldSubsystem::GuidText(Ticket));
+	if (bOnlineRegionWorker) Body->SetNumberField(TEXT("region_version"), 1);
 	Body->SetStringField(TEXT("zone"), GetWorld()->GetMapName());
 	Body->SetNumberField(TEXT("channel"), OnlineChannelId);
 	Body->SetStringField(TEXT("worker"), UProject_JOnlineWorldSubsystem::GuidText(OnlineIncarnation));
+	Body->SetStringField(TEXT("population_seq"), LexToString(++OnlinePopulationSequence));
 	if (const auto* Travel = PendingDungeonTickets.Find(Player))
 	{
 		auto* Dungeon = GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
@@ -313,8 +388,14 @@ bool AProject_JGameMode::InstallOnlineLogin(APlayerController* PC, const FJsonOb
 	}
 	OnlineEpochs.Add(State, Epoch);
 	if (auto* Bridge = PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>())
-		Bridge->InitializeOnlineChat(Character.Value, Epoch, Response);
+		Bridge->InitializeOnlineSession(Character.Value, Epoch, Response);
 	if (!Current()) return false;
+	if (OnlineRegion.IsSet() || Response.HasField(TEXT("region_position")))
+	{
+		if (SpawnRegionPlayer(PC, Response, Character.Value, Epoch) && Current()) return true;
+		RevokeTrustedSession(State, Lease);
+		return false;
+	}
 	HandleStartingNewPlayer(PC);
 	return true;
 }
@@ -417,7 +498,7 @@ bool AProject_JGameMode::SubmitOnlineQuestProgress(AProject_JPlayerState* Player
 	const FGuid Character = Player->GetCharacterId().Value;
 	Body->SetStringField(TEXT("character_id"), UProject_JOnlineWorldSubsystem::GuidText(Character));
 	Body->SetStringField(TEXT("session_epoch"), LexToString(Epoch));
-	Body->SetStringField(TEXT("earned_at"), LexToString(FDateTime::UtcNow().ToUnixTimestamp()));
+	Body->SetStringField(TEXT("earned_at"), ProjectJ::OnlineQuests::CaptureEarnedAt());
 	return UProject_JOnlineWorldSubsystem::EnqueueDurableMutation(GetWorld(), TEXT("World"), TEXT("Quest_Progress"),
 		Body, FGuid::NewGuid(), TEXT("earned quest progress"),
 		[WeakMode = TWeakObjectPtr<ThisClass>(this), WeakPlayer = TWeakObjectPtr<AProject_JPlayerState>(Player),
@@ -456,6 +537,22 @@ void AProject_JGameMode::PublishRecoveredQuestProgress(FGuid Character, const FJ
 		UProject_JOnlineWorldSubsystem::ApplyInventory(Player, Snapshot, Current);
 		return;
 	}
+}
+
+bool AProject_JGameMode::SubmitOnlineCommerce(AProject_JPlayerState* Player, const TSharedRef<FJsonObject>& Body,
+	FGuid Key, FGuid ListingItem, FProject_JPersistentCompletion Complete)
+{
+	if (!Key.IsValid() || GetOnlineEpoch(Player) <= 0) return false;
+	if (ListingItem.IsValid())
+	{
+		const auto* Inventory = Player->GetInventoryComponent();
+		FProject_JItemInstanceData Item;
+		if (!Inventory || !Inventory->FindItemInstance(ListingItem, Item) || !Item.IsValid() ||
+			Item.bIsLocked || Item.bIsEquipped || Player->OnlineInventoryRevision <= 0) return false;
+		Body->SetStringField(TEXT("item"), UProject_JOnlineWorldSubsystem::GuidText(ListingItem));
+		Body->SetStringField(TEXT("expected_inventory_revision"), LexToString(Player->OnlineInventoryRevision));
+	}
+	return SubmitOnlineSnapshotEdit(Player, TEXT("Commerce"), Body, Key, MoveTemp(Complete), {});
 }
 
 bool AProject_JGameMode::SubmitOnlineSnapshotEdit(AProject_JPlayerState* Player, FName Route, const TSharedRef<FJsonObject>& Body, FGuid Key,
@@ -518,6 +615,7 @@ void AProject_JGameMode::NotifyServerDraining()
 {
 	if (OnlineIncarnation.IsValid())
 	{
+		FlushRegionCheckpoints();
 		PublishOnlineHeartbeat();
 	}
 }
@@ -708,6 +806,8 @@ void AProject_JGameMode::Logout(AController* Exiting)
 {
 	if (auto* Player = Cast<APlayerController>(Exiting))
 	{
+		ReleaseDepartingPawn(Player);
+		LeaveRegion(Player);
 		OnlineLoginPending.Remove(Player);
 		OnlineEpochs.Remove(Player->GetPlayerState<AProject_JPlayerState>());
 		if (auto* State = Player->GetPlayerState<AProject_JPlayerState>())
@@ -901,6 +1001,7 @@ void AProject_JGameMode::RetireSession(const FBoundSession& Binding)
 	const TStrongObjectPtr<APlayerController> Player(Binding.Controller.Get());
 	auto StillOwns = [&] { return IsValid(State.Get()) && State->OwnsServerSession(this, Binding.Lease); };
 	if (IsValid(State.Get()) && !StillOwns()) return; // A newer lease may already own this PlayerState.
+	if (IsValid(Player.Get())) LeaveRegion(Player.Get());
 	OnlineEpochs.Remove(TWeakObjectPtr<const AProject_JPlayerState>(Binding.State));
 	ReleaseOnlineSnapshotEdit(Binding.Lease.CharacterId, Binding.State);
 	if (!StillOwns()) return;
@@ -939,6 +1040,21 @@ void AProject_JGameMode::RetireSession(const FBoundSession& Binding)
 void AProject_JGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (OnlineHeartbeat.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(OnlineHeartbeat);
+	if (HasPendingRegionCheckpoints())
+		UE_LOG(LogGameMode, Warning, TEXT("World ended with %d unconfirmed region checkpoints"), GetRegionCheckpointStats().Pending);
+	RegionWrites.Reset();
+	RegionFlights.Reset();
+	RegionPlayers.Reset();
+	DepartingRegionPawns.Reset();
+	OnlineRegion.Reset();
+	PendingRegionCut.Invalidate();
+	RegionCutEnvelope.Reset();
+	RegionCutRecoveries.Reset();
+	CutDepartures.Reset();
+	RegionGeneration = -1;
+	RegionProbeId.Invalidate();
+	RegionProbeBounds.Reset();
+	RegionProbeLimit = 0;
 	OnlineLoginPending.Reset();
 	OnlineEpochs.Reset();
 	OnlineInventoryPending.Reset();

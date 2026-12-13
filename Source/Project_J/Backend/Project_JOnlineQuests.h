@@ -9,6 +9,8 @@ class UProject_JProgressionComponent;
 
 namespace ProjectJ::OnlineQuests
 {
+/** Capture once when credit is earned. Retries must reuse this Unix microsecond string. */
+FString CaptureEarnedAt();
 bool Prepare(const UProject_JQuestComponent& Quests, const FProject_JPersistentEdit& Edit, FJsonObject& Command);
 bool PrepareClaim(const UProject_JQuestComponent& Quests, const UProject_JProgressionComponent& Progression,
 	const UProject_JCharacterDataSubsystem& Definitions, FName Quest, int64 ProfileRevision, FJsonObject& Command);

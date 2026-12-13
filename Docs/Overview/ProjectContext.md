@@ -1,5 +1,23 @@
 # Project J 프로젝트 맥락
 
+**2026-12-13 · [밀집 전투 통합 점검](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)** · 서버는 플레이어 본체의 타격 전후 일부에 한해 본 평가를 생략한다. 에디터 게임 월드는 프레임 끝 갱신을 병렬 처리한다. GPU 추가 이관은 보류했다. 실시간 프로토콜 22와 SQL 036을 함께 확인한다.
+
+**2026-12-13 · [P1 로컬 검증과 한계](../Performance/Reports/ProjectJ_Crowd_Balance_2026-12-13.md)** · DB는 SQL 036까지 순서대로 적용한다. [구역 재분배](../../Infra/deploy/agones/region-routing.md)는 운영자가 지정한 두 채널에 한해 선택할 수 있다. 실시간 프로토콜 22는 유지한다. 화면 크기 기반 추가 포즈 예산과 장비 인스턴싱은 기본 해제다.
+
+**2026-12-13 · [밀집 전투 복제와 경계 조회](../Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md)** · 서버와 클라이언트는 실시간 프로토콜 22와 동일한 NetworkPrediction 플러그인이 필요하다. 이 시험은 SQL 035와 Nakama에서 실행했다. Mover의 무손실 차분은 모드 2가 기본이며 장비 인스턴싱은 기본 해제 상태다.
+
+**2026-12-13 · [밀집 전투와 부하 이전](../Performance/Reports/ProjectJ_Pressure_and_Combat_2026-12-13.md)** · 이 시점의 기준은 SQL 035와 당시의 Nakama·UE였다. 점유자 부하 이전은 승인한 구간에만 작동한다. 효과 품질 낮음·중간에서는 적격 원격 포즈 수요가 32명 이상일 때 조건부 갱신이 켜진다.
+
+**2026-12-13 · [구역과 장비·수신 후속 결과](../Performance/Reports/ProjectJ_Connected_World_2026-12-13.md)** · 접속을 유지하는 방향별 확장, 활성 플레이어의 티켓 이전, 경계 교전, 장비 인스턴싱을 구분한다. [구역 구성과 복원](../../Infra/deploy/agones/region-routing.md)을 확인한다.
+
+**2026-12-13 · [원격 공격 표시와 영역 부하 검증](../Performance/Reports/ProjectJ_Combat_Dispatch_and_Region_Pressure_2026-12-13.md)** · 최초 임대 요청은 엔진 초기화 이후 시작한다. 경계 체류와 부하 감시는 선택 기능이다. NPC 공격 인스턴싱은 기본 해제 상태다.
+
+**2026-12-13 · [P1 후속 변경](../Performance/Reports/ProjectJ_MMO_P1_2026-12-13.md)** 이후에는 SQL 027 다음에 028·029를 적용하고 같은 버전의 UE와 Nakama 모듈을 사용한다. 026의 정지 상태 재분할과 달리 028은 양쪽 워커의 승인 후 비어 있는 띠만 옮긴다. 029의 얕은 경계 체류는 별도 선택 기능이다.
+
+**2026-12-13 · [200인 관찰과 두 서버 검증](../Performance/Reports/ProjectJ_MMO_Role_and_Regions_2026-12-13.md).** 이 시점의 변경을 함께 사용하려면 025~027을 순서대로 적용하고 같은 버전의 서버·클라이언트와 Nakama를 사용한다. 영역 재분할은 해당 존이 멈춘 상태로 한정한다. 영속 파티는 양쪽에서 선택한 경우에만 사용한다.
+
+**2026-12-12 · 대규모 월드 실행 구조 변경.** [서버·클라이언트 변경과 검증](../Architecture/Runtime/MMO_Scale_2026-12-12.md)을 참고한다. 당시 기준은 실시간 프로토콜 21과 DB 018~024였다. 현재 버전은 상단을 따른다. [파티 API 시험](../Performance/Reports/ProjectJ_MMO_Combat_Followup_2026-12-12.md)에는 025가 추가로 필요하다. 기존 세션 보상 Outbox를 먼저 비우고 잔여 건을 대조한다. [같은 지도 내 영역 이전](../../Infra/deploy/agones/region-routing.md)과 서버 간 채팅은 별도 활성화한다.
+
 **2026-12-11 · UE 5.9 정식판 공개 통합.** 공개 브랜치의 개발 엔진은 5.9.0 정식판 (CL 61469031)이다. 프로젝트가 로드하는 Mover·NetworkPrediction의 소스 기반은 5.9 Preview 2 (CL 60738873)다. Spellblade 일반 전투 이동은 공용 전방 가드를 사용하고, 시작 마을에 시선 대상이 복제되는 주민을 배치했다. 후속 통합분에는 검은맥 광산의 입장·복귀와 미노타우르스 보스, 회피·Zap 연출이 포함된다. Editor 빌드와 집중 자동화의 대상 커밋과 운영 배포 검증 범위는 전환 기록에 있다. [정식판 전환과 검증](../Review/Audits/Project_J_UE59_Integration_Audit_2026-11-30.md#2026-12-11-정식판-전환) · [공개 에셋 범위](../../THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋)
 
 **2026-12-07 · 온라인 전직·교차 감사 후속 보강.** Codex 교차 감사 변경분 점검에서 발견한 3건(상한 도달 시 `ActiveLoopingAudio` 에셋 리스 퇴출 보호 누락 및 회귀 테스트 추가, `UProject_JGameplayCue_BudgetedImpact`·`AProject_JGameplayCue_PersistentAura` Niagara 풀 재사용 시 `User.OpacityScale` 양방향 초기화)과 `Infra/scripts/test-local-native-backend.ps1`의 기본 Windows PowerShell 5.1/7 겸용 호환성(`Start-Process` ExitCode·HTTP·환경변수 헬퍼)을 수정했다. 수정 후 Direct UBT `Project_JEditor Win64 Development`(0오류/0경고), 로컬 PostgreSQL 16.16 + Nakama + UE 전용 서버 2대 `-VerifyDungeonAdvancement` 통합 검증(`ExitCode=0`), RHI 자동화 23/23 통과(`ExitCode=0`)를 확인했다. 운영 호스팅 연결·Cook/Shipping·대규모 부하는 별도 검증 범위다. [전투 연출·서버 판정](../Combat/Architecture/CombatVFXArchitecture.md)

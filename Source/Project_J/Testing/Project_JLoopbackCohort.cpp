@@ -127,7 +127,7 @@ void AProject_JLoopbackCohort::BeginPlay()
 	Super::BeginPlay();
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	const TCHAR* CommandLine = FCommandLine::Get();
-	bFixtureEnabled = FParse::Value(CommandLine, TEXT("ProjectJCohort="), Expected) && Expected > 0 && Expected <= 200;
+	bFixtureEnabled = FParse::Value(CommandLine, TEXT("ProjectJCohort="), Expected) && Expected > 0 && Expected <= FProjectJConnectionLimits::MaxPlayers;
 	if (!bFixtureEnabled) return;
 	FParse::Value(CommandLine, TEXT("ProjectJCohortMemoryReserveMiB="), MemoryReserveMiB);
 	if (MemoryReserveMiB < 0 || MemoryReserveMiB > 65536) { FinishCohort(false); return; }
@@ -162,7 +162,10 @@ void AProject_JLoopbackCohort::BeginPlay()
 			UE_LOG(LogProjectJLoopbackCohort, Display, TEXT("COHORT_SPLIT_HOST role=server local=%s peer=%s run=%s"),
 				*SplitHostLocal, *SplitHostPeer, *SplitHostRunId);
 		}
-		const int32 Capacity = Driver->GetIncomingCapacity();
+		const FProjectJConnectionLimits Limits = Driver->GetConnectionLimits();
+		const int32 Capacity = Limits.Players;
+		UE_LOG(LogProjectJLoopbackCohort, Display, TEXT("COHORT_LIMITS slots=%u players=%d sockets=%d"),
+			Driver->GetReplicationSystem() ? Driver->GetReplicationSystem()->GetMaxConnectionCount() : 0U, Capacity, Limits.Sockets);
 		if (Expected > Capacity)
 		{
 			UE_LOG(LogProjectJLoopbackCohort, Display, TEXT("COHORT_CAPACITY_REJECTED requested=%d capacity=%d"), Expected, Capacity);
@@ -311,6 +314,32 @@ bool AProject_JLoopbackCohort::AdvanceCohort(float)
 		for (const auto& Connection : Driver->ClientConnections)
 			if (Connection && Cast<AProject_JCohortController>(Connection->PlayerController)) ++Ready;
 		Peak = FMath::Max(Peak, Ready);
+		if (Ready == Expected && !bVerifiedParentIds)
+		{
+			// Count actual open parent sockets and check Iris bindings, including IDs above 127.
+			const auto* System = Driver->GetReplicationSystem();
+			const uint32 Slots = System ? System->GetMaxConnectionCount() : 0;
+			TSet<uint32> Ids;
+			uint32 Highest = 0;
+			for (const UNetConnection* Connection : Driver->ClientConnections)
+			{
+				if (!Connection || !Cast<AProject_JCohortController>(Connection->PlayerController)) continue;
+				const auto Handle = Connection->GetConnectionHandle();
+				const uint32 Id = Handle.GetParentConnectionId();
+				if (!Handle.IsParentConnection() || Connection->GetConnectionState() != USOCK_Open ||
+					(System && (Id >= Slots || System->GetConnectionUserData(Id) != Connection))) break;
+				Ids.Add(Id);
+				Highest = FMath::Max(Highest, Id);
+			}
+			if (Ids.Num() != Expected)
+			{
+				UE_LOG(LogProjectJLoopbackCohort, Error, TEXT("Invalid parent bindings count=%d expected=%d"), Ids.Num(), Expected);
+				FinishCohort(false);
+				return false;
+			}
+			bVerifiedParentIds = true;
+			UE_LOG(LogProjectJLoopbackCohort, Display, TEXT("COHORT_PARENTS unique=%d highest=%u slots=%u"), Ids.Num(), Highest, Slots);
+		}
 		if (!MetricsPath.IsEmpty()) return AdvanceMeasuredCombat(*Driver, Ready, Now);
 		if (Ready == Expected && !bSentStrike)
 		{
@@ -464,6 +493,51 @@ void AProject_JLoopbackCohort::AcknowledgeMeasuredHealth(AProject_JCohortControl
 }
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+bool AProject_JLoopbackCohort::SampleBurstConnections(double Now, bool bFinal)
+{
+	// Observe cumulative socket counters at most ten times a second plus the
+	// final endpoint. No per-frame logging or serialization instrumentation.
+	if (!bFinal && !BurstSampleTimes.IsEmpty() && Now - BurstSampleTimes.Last() < .1) return true;
+	const int32 Index = BurstSampleTimes.Add(Now);
+	while (BurstWindowStart + 1 < Index && Now - BurstSampleTimes[BurstWindowStart + 1] >= 1.)
+		++BurstWindowStart;
+	const double Span = Now - BurstSampleTimes[BurstWindowStart];
+	if (Span >= 1.)
+	{
+		++BurstWindows;
+		LongestBurstWindow = FMath::Max(LongestBurstWindow, Span);
+	}
+	for (auto& [Player, Participant] : Participants)
+	{
+		auto* Connection = Player.IsValid() ? Player->GetNetConnection() : nullptr;
+		if (!Connection || Connection->GetConnectionState() != USOCK_Open) return false;
+		if (!Index)
+		{
+			Participant.BurstConnection = Connection;
+			Participant.BurstOutBytes.Reserve(int32(BurstSeconds * 10.) + 2);
+		}
+		else if (Connection != Participant.BurstConnection.Get()) return false;
+		const uint32 Total = uint32(Connection->OutTotalBytes);
+		Participant.BurstOutBytes.Add(Total);
+		if (Span >= 1.)
+		{
+			const uint32 Bytes = Total - Participant.BurstOutBytes[BurstWindowStart];
+			Participant.PeakOutRate = FMath::Max(Participant.PeakOutRate, uint32(FMath::CeilToDouble(Bytes / Span)));
+		}
+	}
+	if (bFinal)
+	{
+		if (!BurstWindows || Participants.Num() != Expected) return false;
+		TArray<uint32, TInlineAllocator<256>> Rates;
+		for (const auto& Pair : Participants) Rates.Add(Pair.Value.PeakOutRate);
+		Rates.Sort();
+		UE_LOG(LogProjectJLoopbackCohort, Display,
+			TEXT("COHORT_BURST_RATES connections=%d windows=%d longest_ms=%.3f p95_peak_Bps=%u max_peak_Bps=%u"),
+			Rates.Num(), BurstWindows, LongestBurstWindow * 1000., Rates[(Rates.Num() * 95 - 1) / 100], Rates.Last());
+	}
+	return true;
+}
+
 bool AProject_JLoopbackCohort::AdvanceMeasuredCombat(const UNetDriver& Driver, int32 Ready, double Now)
 {
 	const auto SetPhase = [this, Now](ECombatPhase Phase)
@@ -602,14 +676,17 @@ bool AProject_JLoopbackCohort::AdvanceMeasuredCombat(const UNetDriver& Driver, i
 			}
 		}
 		SetPhase(ECombatPhase::Burst);
+		if (!SampleBurstConnections(Now, false)) return Fail(TEXT("missing connection at burst start"));
 		for (auto& [Player, Participant] : Participants)
 		{
 			if (!Player.IsValid()) return Fail(TEXT("lost a participant before the burst"));
 			Send(*Player.Get(), Participant);
 		}
 	}
-	else if (CombatPhase == ECombatPhase::Burst && Elapsed >= BurstSeconds)
+	else if (CombatPhase == ECombatPhase::Burst)
 	{
+		if (!SampleBurstConnections(Now, Elapsed >= BurstSeconds)) return Fail(TEXT("invalid burst connection sample"));
+		if (Elapsed < BurstSeconds) return true;
 		if (MeasuredStrikes != Expected) return Fail(TEXT("burst did not finish in its measured window"));
 		// Authored attacks move the pawns. Measure one burst without teleporting them back.
 		SetPhase(bBossCombat ? ECombatPhase::Drain : ECombatPhase::Sustained);

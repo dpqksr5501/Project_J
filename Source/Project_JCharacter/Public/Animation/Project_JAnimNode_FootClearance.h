@@ -30,6 +30,7 @@ public:
 	TArray<FContactDebug> GetContactDebugData() const;
 #endif
 private:
+	friend class FProjectJFootClearanceTest;
 	struct FPreparedLeg
 	{
 		FProject_JFootSupportSole Data;
@@ -40,8 +41,7 @@ private:
 		int32 PointCount = 0;
 		bool bActive = false;
 		bool bValid = false;
-		uint64 SourceSignature = 0;
-		uint64 CachedSourceSignature = 0;
+		void AppendPoint(const TArray<FProject_JFootSupportInfluence>& Incoming);
 		uint16 CachedBoneSerial = 0;
 		FName CachedThighName = NAME_None, CachedCalfName = NAME_None, CachedFootName = NAME_None;
 		int32 CachedPointCount = 0;

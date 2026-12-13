@@ -147,6 +147,8 @@ void AProject_JPlayerController::BeginPlay()
 
 void AProject_JPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ArrivalClass = nullptr;
+	LastLocalAvatarClass.Reset();
 #if WITH_EDITOR
 	StopSprintInputTest();
 #endif
@@ -258,6 +260,33 @@ void AProject_JPlayerController::ClientRequestOnlineLogin_Implementation()
 {
 	if (auto* Instance = GetGameInstance())
 		if (auto* Online = Instance->GetSubsystem<UProject_JOnlineWorldSubsystem>()) Online->SendPendingLogin(this);
+}
+
+void AProject_JPlayerController::RetainArrivalClass(UClass* AvatarClass)
+{
+	if (IsLocalController() && GetNetMode() == NM_Client && !GetPawn()) ArrivalClass = AvatarClass;
+}
+
+void AProject_JPlayerController::AcknowledgePossession(APawn* InPawn)
+{
+	Super::AcknowledgePossession(InPawn);
+	if (!IsValid(InPawn) || InPawn != GetPawn() || !IsLocalController() || GetNetMode() != NM_Client) return;
+	if (ArrivalClass)
+	{
+		UE_LOG(LogProject_J, Display, TEXT("Region avatar class released after possession, reused=%d"), ArrivalClass == InPawn->GetClass());
+		ArrivalClass = nullptr;
+	}
+	LastLocalAvatarClass = InPawn->IsA<AProject_JPlayerCharacter>() ? InPawn->GetClass() : nullptr;
+}
+
+void AProject_JPlayerController::ClientTravelToRegion_Implementation(FGuid RegionCharacterId, FGuid Ticket, const FString& Endpoint)
+{
+	auto* Instance = GetGameInstance();
+	auto* Online = Instance ? Instance->GetSubsystem<UProject_JOnlineWorldSubsystem>() : nullptr;
+	if (!Online || !Online->ConnectReservedRegion(this, RegionCharacterId, Ticket, Endpoint, LastLocalAvatarClass.Get()))
+	{
+		ClientReturnToMainMenuWithTextReason(NSLOCTEXT("ProjectJOnline", "RegionTravelFailed", "Reconnect to resume at your last confirmed location."));
+	}
 }
 
 void AProject_JPlayerController::ServerSubmitOnlineLogin_Implementation(FGuid Ticket)

@@ -554,7 +554,7 @@ namespace UE::Net
 
 static TAutoConsoleVariable<int32> CVarProjectJReplicationBlobDelta(
 	TEXT("np.ProjectJ.ReplicationBlobDelta"), 0,
-	TEXT("Encode lossless word deltas for NP Iris blobs when strictly smaller. Decoder always supports both modes."),
+	TEXT("0 full, 1 equal-length deltas, 2 also align variable-length deltas. Encoder only. Protocol 22."),
 	ECVF_Default);
 
 CSV_DEFINE_CATEGORY(ProjectJNPBlobDelta, false);
@@ -829,25 +829,54 @@ void FReplicationProxyNetSerializer::SerializeDelta(FNetSerializationContext& Co
 	if (Context.HasErrorOrOverflow()) return;
 	if (!Writer->WriteBool(NumBits != 0U)) return;
 	WritePackedUint32(Writer, NumBits);
+	// Even a fully predicted value needs the mode bit and a mask. Let Iris
+	// retry on a fresh packet before doing any planning on an exhausted one.
+	if (Writer->GetBitsLeft() < 1U + WordCount)
+	{
+		Writer->DoOverflow();
+		return;
+	}
 
-	ProjectJNPBlobDelta::FPlan Plan;
+	ProjectJNPBlobDelta::FPlan Plan{};
+	const int32 Mode = CVarProjectJReplicationBlobDelta.GetValueOnAnyThread();
+	const bool bEncodeEnabled = Mode > 0;
+	const bool bResized = NumBits != Prev.NumDataBits;
+	uint32 Split = 0U;
+	const uint32* Base = Prev.DataBitsStorage.GetData();
 	bool bWordDelta = false;
-	const bool bEncodeEnabled = CVarProjectJReplicationBlobDelta.GetValueOnAnyThread() != 0;
-	if (bEncodeEnabled &&
-		NumBits <= ProjectJNPBlobDelta::MaxBlobBits && NumBits == Prev.NumDataBits &&
-		WordCount <= Prev.DataBitsStorage.Num())
+	if (bEncodeEnabled && NumBits <= ProjectJNPBlobDelta::MaxBlobBits &&
+		Prev.NumDataBits > 0U && Prev.NumDataBits <= ProjectJNPBlobDelta::MaxBlobBits &&
+		GetWordCount(Prev.NumDataBits) <= Prev.DataBitsStorage.Num())
 	{
 		CSV_SCOPED_TIMING_STAT(ProjectJNPBlobDelta, WordPlanCPU);
-		bWordDelta = ProjectJNPBlobDelta::BuildPlan(Value.DataBitsStorage.GetData(), Prev.DataBitsStorage.GetData(), NumBits, Plan) && Plan.EncodedBits < NumBits;
+		if (!bResized)
+			bWordDelta = ProjectJNPBlobDelta::BuildPlan(Value.DataBitsStorage.GetData(), Base, NumBits, Plan);
+		else if (Mode >= 2)
+		{
+			bWordDelta = ProjectJNPBlobDelta::PlanResize(Value.DataBitsStorage.GetData(), NumBits, Base,
+				Prev.NumDataBits, Split, Plan);
+		}
+		bWordDelta = bWordDelta && Plan.EncodedBits < NumBits;
 	}
 	if (!bEncodeEnabled) { CSV_CUSTOM_STAT(ProjectJNPBlobDelta, EncoderOffFullCount, 1, ECsvCustomStatOp::Accumulate); }
-	else if (NumBits != Prev.NumDataBits) { CSV_CUSTOM_STAT(ProjectJNPBlobDelta, SizeChangeFullCount, 1, ECsvCustomStatOp::Accumulate); }
+	else if (bResized && !bWordDelta) { CSV_CUSTOM_STAT(ProjectJNPBlobDelta, SizeChangeFullCount, 1, ECsvCustomStatOp::Accumulate); }
 	else if (!bWordDelta) { CSV_CUSTOM_STAT(ProjectJNPBlobDelta, NoSavingsOrUnavailableFullCount, 1, ECsvCustomStatOp::Accumulate); }
+	if (Writer->GetBitsLeft() < 1U + (bWordDelta ? Plan.EncodedBits : NumBits))
+	{
+		Writer->DoOverflow();
+		return;
+	}
 	Writer->WriteBool(bWordDelta);
 	const uint32 PayloadBegin = Writer->GetPosBits();
 	if (bWordDelta)
 	{
-		ProjectJNPBlobDelta::Write(*Writer, Value.DataBitsStorage.GetData(), Prev.DataBitsStorage.GetData(), NumBits, Plan);
+		if (bResized)
+		{
+			Writer->WriteBits(Split, ProjectJNPBlobDelta::SplitWidth(NumBits));
+			CSV_CUSTOM_STAT(ProjectJNPBlobDelta, ResizedWordAttemptCount, 1, ECsvCustomStatOp::Accumulate);
+		}
+		ProjectJNPBlobDelta::Write(*Writer, Value.DataBitsStorage.GetData(), Base, NumBits, Plan,
+			bResized ? Prev.NumDataBits : 0U, Split);
 	}
 	else
 	{
@@ -941,13 +970,26 @@ void FReplicationProxyNetSerializer::DeserializeDelta(FNetSerializationContext& 
 	const uint32 WordCount = GetWordCount(NumBits);
 	if (bWordDelta)
 	{
-		if (NumBits > ProjectJNPBlobDelta::MaxBlobBits || NumBits != Prev.NumDataBits || WordCount > Prev.DataBitsStorage.Num())
+		if (NumBits > ProjectJNPBlobDelta::MaxBlobBits || !Prev.NumDataBits ||
+			Prev.NumDataBits > ProjectJNPBlobDelta::MaxBlobBits || GetWordCount(Prev.NumDataBits) > Prev.DataBitsStorage.Num())
 		{
 			Context.SetError(GNetError_InvalidValue);
 			return;
 		}
 		uint32 Decoded[ProjectJNPBlobDelta::MaxWords];
-		if (!ProjectJNPBlobDelta::Read(*Reader, Prev.DataBitsStorage.GetData(), NumBits, Decoded))
+		const uint32* Base = Prev.DataBitsStorage.GetData();
+		const bool bResized = NumBits != Prev.NumDataBits;
+		uint32 Split = 0;
+		if (bResized)
+		{
+			Split = Reader->ReadBits(ProjectJNPBlobDelta::SplitWidth(NumBits));
+			if (Reader->IsOverflown() || Split > WordCount)
+			{
+				Context.SetError(Reader->IsOverflown() ? GNetError_BitStreamOverflow : GNetError_InvalidValue);
+				return;
+			}
+		}
+		if (!ProjectJNPBlobDelta::Read(*Reader, Base, NumBits, Decoded, bResized ? Prev.NumDataBits : 0U, Split))
 		{
 			Context.SetError(Reader->IsOverflown() ? GNetError_BitStreamOverflow : GNetError_InvalidValue);
 			return;

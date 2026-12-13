@@ -25,6 +25,10 @@
 #include "Project_JPlayerCharacter.h"
 #include "World/Project_JWorldEncounter.h"
 #include "World/Project_JDungeonInstanceSubsystem.h"
+#include "System/Project_JVisualAssetSubsystem.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJBlackveinMine, Log, All);
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ArenaBossMovement, "Movement.Boss.Arena");
@@ -51,6 +55,13 @@ constexpr double CartSeconds = 2.05;
 constexpr double CartHalfLength = 135.0;
 constexpr double CartHalfWidth = 145.0;
 constexpr int32 CartsPerLane = 2;
+
+float MineMontagePlayRate(float TimelineRate, float AssetScale)
+{
+	if (!FMath::IsFinite(AssetScale) || AssetScale <= 0.f) return 0.f;
+	const float Rate = TimelineRate / AssetScale;
+	return FMath::IsFinite(Rate) && Rate > 0.f ? Rate : 0.f;
+}
 
 FName CheckpointId(bool bBoss, int32 Slot)
 {
@@ -111,7 +122,25 @@ void AProject_JBlackveinMine::GetLifetimeReplicatedProps(TArray<FLifetimePropert
 void AProject_JBlackveinMine::BeginPlay()
 {
 	Super::BeginPlay();
-	InitializeCartPatterns();
+	auto* Assets = GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>();
+	const TWeakObjectPtr<AProject_JBlackveinMine> WeakThis(this);
+	if (FindPattern(EProject_JMineAttack::Shockwave) &&
+		(!FindPattern(EProject_JMineAttack::RunawayCarts) || !FindPattern(EProject_JMineAttack::CrossingCarts)))
+	{
+		// The authority needs authored timing before scheduling. Remote clients
+		// can join the current montage at server time when it becomes resident.
+		if (HasAuthority() || CartReleaseMontage.IsValid())
+			InitializeCartPatterns(HasAuthority() ? CartReleaseMontage.LoadSynchronous() : CartReleaseMontage.Get());
+		else if (Assets)
+			CartMontageLease = Assets->Request(this, CartReleaseMontage.ToSoftObjectPath(), [WeakThis](UObject* Asset)
+			{
+				auto* Mine = WeakThis.Get();
+				auto* Montage = Cast<UAnimMontage>(Asset);
+				if (!Mine || !Montage || !Mine->CartMontageLease || Mine->IsActorBeingDestroyed()) return;
+				Mine->InitializeCartPatterns(Montage);
+				Mine->ApplyMontagePresentation();
+			});
+	}
 	if (GetNetMode() != NM_DedicatedServer && RailMarkerMesh)
 	{
 		RailMarker = NewObject<UStaticMeshComponent>(this);
@@ -131,21 +160,17 @@ void AProject_JBlackveinMine::BeginPlay()
 		CrossingMarker->SetCanEverAffectNavigation(false);
 		CrossingMarker->SetCastShadow(false);
 		CrossingMarker->RegisterComponent();
-		if (auto* Mesh = CartMesh.LoadSynchronous())
-		{
-			for (int32 Index = 0; Index < 2 * CartsPerLane; ++Index)
+		if (auto* Mesh = CartMesh.Get()) CreateCarts(Mesh);
+		else if (Assets)
+			CartMeshLease = Assets->Request(this, CartMesh.ToSoftObjectPath(), [WeakThis](UObject* Asset)
 			{
-				auto* Cart = NewObject<UStaticMeshComponent>(this);
-				Cart->SetupAttachment(GetRootComponent());
-				Cart->SetMobility(EComponentMobility::Movable);
-				Cart->SetStaticMesh(Mesh);
-				Cart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				Cart->SetCanEverAffectNavigation(false);
-				Cart->SetVisibility(false);
-				Cart->RegisterComponent();
-				Carts.Add(Cart);
-			}
-		}
+				auto* Mine = WeakThis.Get();
+				auto* Loaded = Cast<UStaticMesh>(Asset);
+				if (!Mine || !Loaded || !Mine->CartMeshLease || Mine->IsActorBeingDestroyed()) return;
+				Mine->CreateCarts(Loaded);
+				Mine->SetActorTickEnabled(Mine->IsCartAttack() && Mine->State.Pulse == EProject_JRailPulsePhase::Impact);
+				Mine->UpdateCartPresentation();
+			});
 	}
 	ApplyPresentation();
 	if (!HasAuthority()) return;
@@ -168,7 +193,24 @@ const AProject_JNPCCharacter* AProject_JBlackveinMine::GetActiveBoss() const
 	return State.Stage == EProject_JMineStage::Boss ? State.ActiveBoss.Get() : nullptr;
 }
 
-void AProject_JBlackveinMine::InitializeCartPatterns()
+void AProject_JBlackveinMine::CreateCarts(UStaticMesh* Mesh)
+{
+	if (!Carts.IsEmpty()) return;
+	for (int32 Index = 0; Index < 2 * CartsPerLane; ++Index)
+	{
+		auto* Cart = NewObject<UStaticMeshComponent>(this);
+		Cart->SetupAttachment(GetRootComponent());
+		Cart->SetMobility(EComponentMobility::Movable);
+		Cart->SetStaticMesh(Mesh);
+		Cart->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Cart->SetCanEverAffectNavigation(false);
+		Cart->SetVisibility(false);
+		Cart->RegisterComponent();
+		Carts.Add(Cart);
+	}
+}
+
+void AProject_JBlackveinMine::InitializeCartPatterns(UAnimMontage* Montage)
 {
 	const auto* Rail = FindPattern(EProject_JMineAttack::Shockwave);
 	if (!Rail) return;
@@ -176,7 +218,7 @@ void AProject_JBlackveinMine::InitializeCartPatterns()
 	Runaway.Attack = EProject_JMineAttack::RunawayCarts;
 	Runaway.WarningSeconds = 1.85f;
 	Runaway.RecoverySeconds = 1.65f;
-	if (auto* Montage = CartReleaseMontage.LoadSynchronous())
+	if (Montage)
 	{
 		Runaway.Montage = Montage;
 		Runaway.ContactMontageTime = Montage->GetPlayLength() * .46f;
@@ -191,6 +233,12 @@ void AProject_JBlackveinMine::InitializeCartPatterns()
 
 void AProject_JBlackveinMine::EndPlay(EEndPlayReason::Type Reason)
 {
+	if (auto* Assets = GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>())
+	{
+		if (CartMeshLease) Assets->Release(CartMeshLease);
+		if (CartMontageLease) Assets->Release(CartMontageLease);
+	}
+	CartMeshLease = CartMontageLease = 0;
 	GetWorldTimerManager().ClearTimer(UpdateTimer);
 	if (HasAuthority())
 	{
@@ -553,8 +601,8 @@ void AProject_JBlackveinMine::AdvancePattern(AProject_JNPCCharacter& Boss, doubl
 			if (!bPairFollowup)
 			{
 				const auto* Montage = Pattern ? Pattern->Montage.Get() : nullptr;
-				const double EndOfMontage = Montage
-					? State.WarningStart + Montage->GetPlayLength() / FMath::Max(State.MontageRate * Montage->RateScale, 0.1f)
+				const double EndOfMontage = Montage && MineMontagePlayRate(State.MontageRate, Montage->RateScale) > 0.f
+					? State.WarningStart + Montage->GetPlayLength() / State.MontageRate
 					: Now;
 				ResumeActionsTime = FMath::Clamp(EndOfMontage, Now, NextActionTime);
 			}
@@ -717,9 +765,10 @@ void AProject_JBlackveinMine::ApplyMontagePresentation()
 	const auto* GameState = GetWorld()->GetGameState();
 	const double ServerNow = GameState ? GameState->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
 	const float Offset = FMath::Max(0.0, ServerNow - State.WarningStart) * State.MontageRate;
+	const float PlayRate = MineMontagePlayRate(State.MontageRate, Pattern->Montage->RateScale);
 	PresentedAttackRevision = State.AttackRevision;
-	if (Offset < Pattern->Montage->GetPlayLength() &&
-		Anim->Montage_Play(Pattern->Montage, State.MontageRate, EMontagePlayReturnType::MontageLength, Offset) > 0.f)
+	if (PlayRate > 0.f && Offset < Pattern->Montage->GetPlayLength() &&
+		Anim->Montage_Play(Pattern->Montage, PlayRate, EMontagePlayReturnType::MontageLength, Offset) > 0.f)
 	{
 		PlayedMontage = Pattern->Montage;
 		MontageBoss = Boss;
@@ -816,3 +865,22 @@ void AProject_JBlackveinMine::UpdateCartPresentation()
 	}
 	if (!bRunning) SetActorTickEnabled(false);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMineTimelineTest, "ProjectJ.World.BlackveinMine.MontageTimeline",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJMineTimelineTest::RunTest(const FString&)
+{
+	constexpr float Contact = 0.9f, Warning = 1.8f, Delay = 0.45f;
+	constexpr float TimelineRate = Contact / Warning;
+	for (float Scale : {0.8f, 1.f, 1.2f})
+	{
+		const float Effective = MineMontagePlayRate(TimelineRate, Scale) * Scale;
+		TestTrue(TEXT("Late viewer reaches contact at warning end"),
+			FMath::IsNearlyEqual(Delay * TimelineRate + (Warning - Delay) * Effective, Contact));
+		TestTrue(TEXT("Server and animation agree on recovery"), FMath::IsNearlyEqual(2.f / Effective, 2.f / TimelineRate));
+	}
+	TestEqual(TEXT("Paused asset is not started"), MineMontagePlayRate(TimelineRate, 0.f), 0.f);
+	return true;
+}
+#endif

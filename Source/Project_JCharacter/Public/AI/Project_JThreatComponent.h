@@ -120,6 +120,7 @@ public:
 	/** Returns all character IDs meeting the boss contribution threshold (e.g. >= 0.1% of BossMaxHealth). */
 	TArray<FGuid> GetEligibleContributors(double BossMaxHealth, double MinFraction = 0.001) const;
 
+	bool HasEncounterParticipation() const { return !ActiveThreat.IsEmpty() || !ContributionMap.IsEmpty() || CurrentTarget.IsValid() || ForcedTauntTarget.IsValid(); }
 	int32 GetActiveThreatCount() const { return ActiveThreat.Num(); }
 	double GetThreatValue(const AActor* Actor) const;
 

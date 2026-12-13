@@ -135,7 +135,7 @@ bool UProject_JServerDrainSubsystem::IsReadyForAdmission() const
 		return false;
 	if (!UProject_JOnlineWorldSubsystem::UsesOnlineBackend(World)) return true;
 	const auto* Mode = World->GetAuthGameMode<AProject_JGameMode>();
-	return Online->IsPersistentOutboxReady() && Mode && Mode->HasOnlineChannelLease();
+	return Online->IsPersistentOutboxReady() && Mode && Mode->HasOnlineChannelLease() && !Mode->IsRegionCheckpointBacklogged();
 }
 
 void UProject_JServerDrainSubsystem::TickAgones(double NowSeconds)
@@ -254,8 +254,14 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 		{
 			bOutboxSettled = !Online->HasOutstandingDrainWork();
 		}
-		if (bOutboxSettled || NowSeconds >= FlushDeadlineAt)
+		const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
+		const auto* Mode = World ? World->GetAuthGameMode<AProject_JGameMode>() : nullptr;
+		const bool bCheckpointsSettled = !Mode || !Mode->HasPendingRegionCheckpoints();
+		if ((bOutboxSettled && bCheckpointsSettled) || NowSeconds >= FlushDeadlineAt)
 		{
+			if (!bCheckpointsSettled)
+				UE_LOG(LogProjectJServerDrain, Warning, TEXT("Drain timeout with %d unconfirmed region checkpoints"),
+					Mode->GetRegionCheckpointStats().Pending);
 			SetDrainState(EProject_JServerDrainState::ReadyToExit);
 			UE_LOG(LogProjectJServerDrain, Display,
 				TEXT("Graceful Server Drain completed (evacuated=%d outboxSettled=%d). Ready to exit."),

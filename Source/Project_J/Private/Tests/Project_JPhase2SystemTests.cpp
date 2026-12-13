@@ -622,6 +622,20 @@ bool FProjectJAuditCombatAuthorityTest::RunTest(const FString&)
 	Controller->Possess(Player);
 	auto* ASC = State->GetProjectJAbilitySystemComponent();
 	if (!TestNotNull(TEXT("Player ASC"), ASC)) return false;
+	auto* PeerState = Scope.Spawn<AProject_JPlayerState>();
+	if (!PeerState) return false;
+	OtherPlayer->SetPlayerState(PeerState);
+	PvP->Set(1, PreviousPriority);
+	const FGuid Leader = FGuid::NewGuid();
+	State->SetSocialState(TEXT("GroupA"), NAME_None, Leader, {});
+	PeerState->SetSocialState(TEXT("GroupA"), NAME_None, Leader, {});
+	TestTrue(TEXT("Party member cannot be the opposing participant of a boundary fight"),
+		Project_J::Combat::AreFriendlyCombatParticipants(Player, OtherPlayer));
+	PeerState->SetSocialState(NAME_None, NAME_None, {}, {});
+	TestFalse(TEXT("Party departure ends that protection immediately"),
+		Project_J::Combat::AreFriendlyCombatParticipants(Player, OtherPlayer));
+	State->SetSocialState(NAME_None, NAME_None, {}, {});
+	PvP->Set(0, PreviousPriority);
 	Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(0, 1));
 	FMoverInputCmdContext Command;
 	Player->ProduceInput_Implementation(16, Command);

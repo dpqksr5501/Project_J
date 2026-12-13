@@ -70,6 +70,7 @@ struct FProject_JMineState
 	UPROPERTY(BlueprintReadOnly, Category="Mine") FVector_NetQuantize HazardCenter = FVector::ZeroVector;
 	UPROPERTY(BlueprintReadOnly, Category="Mine") float HazardHalfLength = 0.0f;
 	UPROPERTY(BlueprintReadOnly, Category="Mine") double WarningStart = 0.0;
+	/** Montage timeline seconds per server second, including the asset's RateScale. */
 	UPROPERTY(BlueprintReadOnly, Category="Mine") float MontageRate = 1.0f;
 	UPROPERTY(BlueprintReadOnly, Category="Mine") int32 AttackRevision = 0;
 	UPROPERTY() TObjectPtr<AProject_JNPCCharacter> AttackingBoss;
@@ -118,6 +119,8 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Carts;
 	UPROPERTY() TSoftObjectPtr<UStaticMesh> CartMesh;
 	UPROPERTY() TSoftObjectPtr<UAnimMontage> CartReleaseMontage;
+	uint64 CartMeshLease = 0;
+	uint64 CartMontageLease = 0;
 	FTimerHandle UpdateTimer;
 	TSet<FName> DefeatedWorkshopEncounters;
 	double NextActionTime = 0;
@@ -153,7 +156,8 @@ private:
 	void HitChargePath(AProject_JNPCCharacter& Boss, TConstArrayView<AProject_JPlayerCharacter*> Players);
 	void HitCartPaths(AProject_JNPCCharacter& Boss, double Now, TConstArrayView<AProject_JPlayerCharacter*> Players);
 	void UpdateCartPresentation();
-	void InitializeCartPatterns();
+	void InitializeCartPatterns(UAnimMontage* Montage);
+	void CreateCarts(UStaticMesh* Mesh);
 	FVector GetCartLocation(int32 Index, double Now) const;
 	bool IsCartAttack() const;
 	double LastCartSample = 0.0;

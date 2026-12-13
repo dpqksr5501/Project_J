@@ -5,6 +5,7 @@
 #include "Project_JCrowdDensityNetObjectFilter.generated.h"
 
 class AActor;
+class APawn;
 class UWorld;
 class UNetConnection;
 class UObjectReplicationBridge;
@@ -18,6 +19,7 @@ struct PROJECT_JCHARACTER_API FProject_JCrowdDensityCandidate
 	double MaxCullDistanceSq = 12000.0 * 12000.0;
 	float CombatWeight = 1.0f;
 	bool bAlwaysExempt = false;
+	bool bDirectThreat = false;
 };
 
 struct FProject_JCrowdDensitySelectionCounts
@@ -35,11 +37,22 @@ struct PROJECT_JCHARACTER_API FProject_JCrowdDensityStats
 	int64 LastPassCulledPairs = 0;
 	int64 LastPassExemptPairs = 0;
 	int64 LastPassOverCapPairs = 0;
+	int64 LastPassVisitedPairs = 0;
+	int64 ImpactSelections = 0;
+	int64 ImpactRecipients = 0;
+	int64 ImpactProtectedRecipients = 0;
+	int64 ImpactRankBuilds = 0;
+	int64 ImpactRankCandidates = 0;
+	int64 ImpactRankExtractions = 0;
+	int64 ImpactOptionalSkipped = 0;
 };
+
+/** The caller adds protected owners and party members first. */
+using FProjectJImpactRecipients = TArray<uint32, TInlineAllocator<48>>;
 
 /**
  * Pure Top-K crowd-density budget solver with hysteresis retention.
- * Caps selected in-range non-exempt actors per viewer. Candidate enumeration still visits tracked actors.
+ * Caps selected in-range non-exempt actors per viewer. The broad phase must include every exemption.
  */
 struct PROJECT_JCHARACTER_API FProject_JCrowdDensityBudgetSolver
 {
@@ -88,6 +101,11 @@ public:
 	static FProject_JCrowdDensityStats GetLatestStats(const UWorld* World);
 
 	void RegisterTrackedActor(UE::Net::FNetRefHandle Handle, AActor* Actor);
+	bool TracksActor(uint32 Index, const AActor* Actor) const;
+	/** Same-pass selection shared by Pawn and PlayerState regardless of Iris filter order. */
+	const TSet<uint32>* GetPassSelection(const FNetObjectFilteringParams& Params);
+	/** Last completed pass only. A false result requires normal GAS multicast. */
+	bool AppendNearbyImpactRecipients(AActor* Source, int32 Limit, FProjectJImpactRecipients& Recipients);
 
 protected:
 	virtual void OnInit(const FNetObjectFilterInitParams& Params) override;
@@ -102,16 +120,20 @@ protected:
 	virtual void PostFilter(FNetObjectPostFilteringParams& Params) override;
 
 private:
+	friend class FProjectJGovernorAndCrowdDensity500Test;
+	friend class FProjectJCrowdAudienceTransitionTest;
 	struct FPreFilteredActor
 	{
 		UE::Net::FInternalNetRefIndex ObjectIndex = UE::Net::InvalidInternalNetRefIndex;
 		TWeakObjectPtr<AActor> Actor;
+		FIntPoint Cell = FIntPoint::ZeroValue;
 		FVector Location = FVector::ZeroVector;
 		double MaxCullDistSq = 12000.0 * 12000.0;
 		float CombatWeight = 1.0f;
 		FName PartyId;
 		FName GuildId;
 		TWeakObjectPtr<UNetConnection> OwnerConnection;
+		TWeakObjectPtr<AActor> AttackTarget;
 		bool bIsBoss = false;
 		bool bAlwaysRelevant = false;
 		bool bOnlyRelevantToOwner = false;
@@ -128,6 +150,78 @@ private:
 
 	TMap<UE::Net::FInternalNetRefIndex, TWeakObjectPtr<AActor>> TrackedActors;
 	TArray<FPreFilteredActor> FrameActors;
+	// Each frame index is in one cell and zero or more distance-independent lists.
+	TMultiMap<FIntPoint, int32> Cells;
+	TMultiMap<FName, int32> Parties, Guilds;
+	TMultiMap<TWeakObjectPtr<UNetConnection>, int32> Owners;
+	TMap<TWeakObjectPtr<AActor>, int32> ActorIndices;
+	TArray<int32> GlobalExemptions;
+	TBitArray<> Visited;
+	double CellSize = 0;
+	FIntPoint CellMin, CellMax;
+	struct FViewer
+	{
+		TWeakObjectPtr<UNetConnection> Connection;
+		FVector Position;
+		uint32 Id;
+	};
+	TArray<FViewer> Viewers;
+	// One budget per live connection, shared by all emitters and filter passes.
+	struct FImpactBudget
+	{
+		uint64 Frame = MAX_uint64;
+		int32 Used = 0;
+
+		bool TryReserve(uint64 Now, int32 Limit, bool bReady, int32 BytesPerSecond, int32 NetSpeed)
+		{
+			if (Limit <= 0) return true;
+			if (!bReady || (NetSpeed > 0 && BytesPerSecond >= FMath::Min(75000, NetSpeed - NetSpeed / 4))) return false;
+			if (Now != Frame) { Frame = Now; Used = 0; }
+			if (Used >= Limit) return false;
+			++Used;
+			return true;
+		}
+	};
+	TArray<FImpactBudget> ImpactBudgets;
+	TMultiMap<FIntPoint, int32> ViewerCells;
+	struct FImpactRanking
+	{
+		struct FCandidate
+		{
+			double DistanceSquared;
+			uint32 ConnectionId;
+			int32 ViewerIndex;
+			bool operator<(const FCandidate& Other) const
+			{
+				return DistanceSquared == Other.DistanceSquared ? ConnectionId < Other.ConnectionId :
+					DistanceSquared < Other.DistanceSquared;
+			}
+		};
+		FVector Origin = FVector::ZeroVector;
+		TArray<FCandidate> Pending;
+		TArray<int32> Prefix;
+		int32 Num() const { return Pending.Num() + Prefix.Num(); }
+	};
+	TMap<uint32, FImpactRanking> ImpactViewers;
+	uint64 FeedbackFrame = MAX_uint64;
+	double ViewerCellSize = 0;
+	void RankImpactViewers(uint32 ObjectIndex, FVector Origin, double Radius, FImpactRanking& Ranking);
+	enum class EImpactDecision : uint8 { Stale, Admit, Skip };
+	void AppendImpactViewers(FImpactRanking& Ranking, int32 Limit, FProjectJImpactRecipients& Recipients,
+		TFunctionRef<EImpactDecision(const FViewer&)> Select);
+	void BuildCandidateIndex(double MaxDistance);
+	void PopulateCandidateBuckets();
+	template <typename TConsumer>
+	void VisitCandidates(const FVector& Location, APawn* ViewerPawn, UNetConnection* Connection,
+		FName ViewerPartyId, FName ViewerGuildId, TConsumer&& Consume);
+	int32 SelectCandidates(const FVector& Location, APawn* ViewerPawn, UNetConnection* Connection,
+		FName ViewerPartyId, FName ViewerGuildId, const TSet<uint32>& Previous, float Hysteresis,
+		FProject_JCrowdDensitySelectionCounts& Counts, bool bTrace);
+#if WITH_DEV_AUTOMATION_TESTS
+	void GatherCandidates(const FVector& Location, APawn* ViewerPawn, UNetConnection* Connection,
+		FName ViewerPartyId, FName ViewerGuildId);
+#endif
+	TBitArray<> SelectionReady;
 	TArray<TSet<uint32>> PreviousAllowedByConnection;
 	TArray<FProject_JCrowdDensityCandidate> ScratchCandidates;
 	TSet<uint32> ScratchAllowed;
@@ -138,4 +232,5 @@ private:
 	int64 PassCulledPairs = 0;
 	int64 PassExemptPairs = 0;
 	int64 PassOverCapPairs = 0;
+	int64 PassVisitedPairs = 0;
 };

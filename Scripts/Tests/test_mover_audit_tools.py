@@ -126,6 +126,32 @@ class MoverAuditToolsTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError,'Same decode serial changed raw values'):
             buffer.validate_decoded_endpoints(path,selection)
 
+    def test_local_decode_age_holds_and_recovery(self):
+        path,rows,selection=self.decoded_capture()
+        rows[0].update(RawDecodeSeconds=10,WallSeconds=0)
+        rows[1]=dict(rows[0],WallSeconds=.375,ObservationWorldSeconds=.375)
+        rows[2].update(RawDecodeSeconds=10.5,WallSeconds=.5,ObservationWorldSeconds=.5)
+        self.write_raw_rows(path,rows)
+        stream=buffer.validate_decoded_endpoints(path,selection)['streams']['1556']
+        self.assertAlmostEqual(stream['local_decoded_age_ms']['p95'],375.)
+        self.assertEqual(stream['age_over_250ms_samples'],1)
+        self.assertFalse(stream['unrecovered_at_end'])
+        self.assertAlmostEqual(stream['observed_stale_recovery_ms']['maximum'],125.)
+        self.assertIsNone(stream['open_stale_span_ms'])
+        self.assertAlmostEqual(stream['observed_decode_gap_ms']['maximum'],500.)
+        self.assertEqual(stream['observed_decode_gap_ms']['samples'],1)
+        self.assertEqual(stream['coalesced_unobserved_decodes'],1)
+        stalled = [rows[0],rows[1],dict(rows[1],WallSeconds=.625,ObservationWorldSeconds=.625)]
+        self.write_raw_rows(path,stalled)
+        ended=buffer.validate_decoded_endpoints(path,selection)['streams']['1556']
+        self.assertTrue(ended['unrecovered_at_end'])
+        self.assertAlmostEqual(ended['open_stale_span_ms'],250.)
+        self.assertEqual(ended['age_over_250ms_samples'],2)
+        rows[1]['WallSeconds']=.6
+        self.write_raw_rows(path,rows)
+        with self.assertRaisesRegex(ValueError,'observation clock regressed'):
+            buffer.validate_decoded_endpoints(path,selection)
+
     def test_decoded_filter_receipt_rejects_capacity_duplicate_and_uint64_overflow(self):
         for identities in (('1','2','3','4'),('1','1'),('0',),('18446744073709551616',)):
             with self.subTest(identities=identities):

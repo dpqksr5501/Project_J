@@ -176,7 +176,7 @@ bool UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(
     float YawRateDegPerSec,
     TOptional<float> AltitudeAboveGroundCm,
     const FProject_JStreamingVelocityProfile& Profile,
-    FTwoStageStreamingPlan& OutPlan)
+    FTwoStageStreamingPlan& OutPlan, EShapeStage Stage)
 {
     OutPlan = FTwoStageStreamingPlan{};
     if (Velocity.ContainsNaN() || !FMath::IsFinite(YawRateDegPerSec)
@@ -212,31 +212,46 @@ bool UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(
     OutPlan.bSuppressDetailGrid = bFlying && AltitudeAboveGroundCm.IsSet()
         && AltitudeAboveGroundCm.GetValue() + LowestOffset >= Profile.SuppressDetailAltitudeCm;
 
-    auto AppendCorridor = [](TArray<FStreamingSourceShape>& OutCorridorShapes, const FVector& Offset, float Radius)
+    // The two providers share altitude and steering decisions but consume
+    // different shape arrays. Allocate only the requested corridors.
+    auto BuildCorridor = [&OutPlan](TArray<FStreamingSourceShape>& CorridorShapes, const FVector& Offset, float Radius)
     {
-        const double Dist = Offset.Size();
-        const int32 Segments = Dist > UE_KINDA_SMALL_NUMBER ? FMath::Clamp(FMath::CeilToInt(Dist / FMath::Max(1000.0f, Radius)), 1, 6) : 1;
-        FStreamingSourceShape Shape;
-        Shape.bUseGridLoadingRange = false;
-        Shape.Radius = Radius;
-        for (int32 i = 1; i <= Segments; ++i)
+        const auto SegmentsFor = [Radius](const FVector& Direction)
         {
-            Shape.Location = Offset * (double(i) / Segments);
-            OutCorridorShapes.Add(Shape);
+            const double Distance = Direction.Size();
+            return Distance > UE_KINDA_SMALL_NUMBER
+                ? FMath::Clamp(FMath::CeilToInt(Distance / FMath::Max(1000.0f, Radius)), 1, 6) : 1;
+        };
+        const int32 ForwardCount = SegmentsFor(Offset);
+        const auto Append = [&CorridorShapes, Radius](const FVector& Direction, int32 Count)
+        {
+            FStreamingSourceShape Shape;
+            Shape.bUseGridLoadingRange = false;
+            Shape.Radius = Radius;
+            for (int32 I = 1; I <= Count; ++I)
+            {
+                Shape.Location = Direction * (double(I) / Count);
+                CorridorShapes.Add(Shape);
+            }
+        };
+        if (!OutPlan.bTurnWidened)
+        {
+            CorridorShapes.Reserve(ForwardCount);
+            Append(Offset, ForwardCount);
+            return;
         }
+        const FVector Left = Offset.RotateAngleAxis(-45., FVector::UpVector) * .85;
+        const FVector Right = Offset.RotateAngleAxis(45., FVector::UpVector) * .85;
+        const int32 LeftCount = SegmentsFor(Left), RightCount = SegmentsFor(Right);
+        CorridorShapes.Reserve(ForwardCount + LeftCount + RightCount);
+        Append(Offset, ForwardCount);
+        Append(Left, LeftCount);
+        Append(Right, RightCount);
     };
-
-    const float ActivatedRadius = Profile.LoadedShapeRadiusCm * 0.75f;
-    AppendCorridor(OutPlan.Stage1LoadedShapes, LoadedOffset, Profile.LoadedShapeRadiusCm);
-    AppendCorridor(OutPlan.Stage2ActivatedShapes, ActivatedOffset, ActivatedRadius);
-    if (OutPlan.bTurnWidened)
-    {
-        for (const double Yaw : {-45.0, 45.0})
-        {
-            AppendCorridor(OutPlan.Stage1LoadedShapes, LoadedOffset.RotateAngleAxis(Yaw, FVector::UpVector) * 0.85, Profile.LoadedShapeRadiusCm);
-            AppendCorridor(OutPlan.Stage2ActivatedShapes, ActivatedOffset.RotateAngleAxis(Yaw, FVector::UpVector) * 0.85, ActivatedRadius);
-        }
-    }
+    if (Stage != EShapeStage::Activated)
+        BuildCorridor(OutPlan.Stage1LoadedShapes, LoadedOffset, Profile.LoadedShapeRadiusCm);
+    if (Stage != EShapeStage::Loaded)
+        BuildCorridor(OutPlan.Stage2ActivatedShapes, ActivatedOffset, Profile.LoadedShapeRadiusCm * 0.75f);
     return true;
 }
 
@@ -322,7 +337,7 @@ float UProject_JWorldStreamingComponent::GetLocalFlightStreamingSpeedScale(const
 
     FTwoStageStreamingPlan Plan;
     FWorldPartitionStreamingSource ForwardSource;
-    const bool bHasPlan = BuildPawnVelocityPlan(Pawn, Profile, Plan);
+    const bool bHasPlan = BuildPawnVelocityPlan(Pawn, Profile, Plan, EShapeStage::Activated);
     FlightReadinessPawn = &Pawn;
     NextFlightReadinessSample = Now + 0.25;
     if (!bHasPlan || !Plan.bHighSpeedActive || !Super::GetStreamingSource(ForwardSource)
@@ -351,7 +366,7 @@ bool UProject_JWorldStreamingComponent::HasDiscontinuousPosition(const APawn& Pa
 }
 
 bool UProject_JWorldStreamingComponent::BuildPawnVelocityPlan(
-    const APawn& Pawn, const FProject_JStreamingVelocityProfile& Profile, FTwoStageStreamingPlan& OutPlan) const
+    const APawn& Pawn, const FProject_JStreamingVelocityProfile& Profile, FTwoStageStreamingPlan& OutPlan, EShapeStage Stage) const
 {
     const bool bSamePawn = ObservedPawn.Get() == &Pawn;
     const bool bFlying = UsesAirbornePrediction(Pawn);
@@ -403,7 +418,7 @@ bool UProject_JWorldStreamingComponent::BuildPawnVelocityPlan(
             }
         }
     }
-    return BuildTwoStageVelocityShapes(LastObservedVelocity, bObservedFlying, ObservedYawRate, ObservedFlightAltitude, Profile, OutPlan);
+    return BuildTwoStageVelocityShapes(LastObservedVelocity, bObservedFlying, ObservedYawRate, ObservedFlightAltitude, Profile, OutPlan, Stage);
 }
 
 bool UProject_JWorldStreamingComponent::GetStreamingSource(FWorldPartitionStreamingSource& Out) const
@@ -458,7 +473,7 @@ bool UProject_JWorldStreamingComponent::GetStreamingSource(FWorldPartitionStream
     {
         const double Now = GetWorld()->GetTimeSeconds();
         FTwoStageStreamingPlan Plan;
-        if (BuildPawnVelocityPlan(*Pawn, Profile, Plan) && Plan.bHighSpeedActive)
+        if (BuildPawnVelocityPlan(*Pawn, Profile, Plan, EShapeStage::Activated) && Plan.bHighSpeedActive)
         {
             Out.Shapes = MoveTemp(Plan.Stage2ActivatedShapes);
             if (Profile.TrailingBufferCm > 0.0f)
@@ -529,8 +544,8 @@ bool UProject_JWorldPreloadStreamingComponent::GetStreamingSource(FWorldPartitio
         || !Companion->bEnableHighSpeedTwoStage || !Companion->ResolveWorldDefinition())) return false;
     const auto& Profile = Companion ? Companion->GetVelocityProfile() : VelocityProfile;
     UProject_JWorldStreamingComponent::FTwoStageStreamingPlan Plan;
-    if (!(Companion ? Companion->BuildPawnVelocityPlan(*Pawn, Profile, Plan)
-            : UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(Pawn->GetVelocity(), UsesAirbornePrediction(*Pawn), 0.0f, {}, Profile, Plan))
+    if (!(Companion ? Companion->BuildPawnVelocityPlan(*Pawn, Profile, Plan, UProject_JWorldStreamingComponent::EShapeStage::Loaded)
+            : UProject_JWorldStreamingComponent::BuildTwoStageVelocityShapes(Pawn->GetVelocity(), UsesAirbornePrediction(*Pawn), 0.0f, {}, Profile, Plan, UProject_JWorldStreamingComponent::EShapeStage::Loaded))
         || !Plan.bHighSpeedActive || Plan.Stage1LoadedShapes.IsEmpty())
     {
         return false;

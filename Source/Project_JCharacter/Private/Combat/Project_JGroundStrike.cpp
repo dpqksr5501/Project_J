@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "GameplayEffect.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 struct UProject_JCombatHitValidationComponent::FReleasedGroundStrike
 {
@@ -210,6 +211,7 @@ void UProject_JCombatHitValidationComponent::ReleaseStrikePulse(uint8 Index)
 int32 Project_J::Combat::CollectAreaContacts(const UProject_JCombatHitValidationComponent& Hit, const FProject_JHitQuerySpec& Query,
 	const FVector& Extent, TArray<AActor*>& Targets, TArray<FVector>& Contacts, const TSet<TWeakObjectPtr<AActor>>* AlreadyHit)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_CollectAreaContacts);
 	auto* Source = Hit.GetOwner();
 	auto* World = Hit.GetWorld();
 	Targets.Reset();
@@ -228,18 +230,14 @@ int32 Project_J::Combat::CollectAreaContacts(const UProject_JCombatHitValidation
 		if (IsValid(Target) && (!AlreadyHit || !AlreadyHit->Contains(Target))) Unique.Add(Target);
 	}
 	if (Unique.IsEmpty()) return 0;
-	TArray<AActor*> Candidates;
+	FAreaCandidates Candidates;
 	Candidates.Reserve(Unique.Num());
-	for (auto* Target : Unique) Candidates.Add(Target);
-	Candidates.Sort([&](const AActor& A, const AActor& B)
+	for (auto* Target : Unique)
 	{
-		const double DA = FVector::DistSquared(A.GetActorLocation(), Query.Origin);
-		const double DB = FVector::DistSquared(B.GetActorLocation(), Query.Origin);
-		return DA == DB ? A.GetUniqueID() < B.GetUniqueID() : DA < DB;
-	});
-	TArray<float> Multipliers;
-	Hit.ServerExecuteHitQuery(Query, Candidates, Targets, Multipliers, -1., &Contacts);
-	return Candidates.Num();
+		Candidates.Add({Target, FVector::DistSquared(Target->GetActorLocation(), Query.Origin), Target->GetUniqueID()});
+	}
+	ValidateAreaCandidates(Hit, Query, Candidates, Targets, Contacts);
+	return Unique.Num();
 }
 
 void UProject_JCombatHitValidationComponent::ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent,

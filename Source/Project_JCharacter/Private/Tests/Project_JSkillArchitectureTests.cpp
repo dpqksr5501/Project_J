@@ -79,6 +79,8 @@ public:
 	FVector LastLocation = FVector::ZeroVector;
 	float LastVolume = 0.0f;
 	TWeakObjectPtr<UAudioComponent> SpawnedComponent;
+	// Multi-tick audio tests mimic the live audio device retaining playing components.
+	TArray<TStrongObjectPtr<UAudioComponent>>* Playing = nullptr;
 
 	virtual UAudioComponent* PlayBudgetedSoundAtLocationEx(
 		UObject* WorldContextObject, USoundBase* Sound, const FVector& Location,
@@ -110,6 +112,7 @@ public:
 		if (IsValid(AttachToComponent) && IsValid(AttachToComponent->GetOwner()))
 		{
 			UAudioComponent* Comp = NewObject<UAudioComponent>(AttachToComponent->GetOwner());
+			if (Playing) Playing->Emplace(Comp);
 			SpawnedComponent = Comp;
 			return Comp;
 		}
@@ -220,7 +223,8 @@ namespace
 class FColdAuraStartSound final : public IAutomationLatentCommand
 {
 public:
-	explicit FColdAuraStartSound(FAutomationTestBase* InTest) : Test(InTest) {}
+	explicit FColdAuraStartSound(FAutomationTestBase* InTest, int32 ExtraLoops = 0)
+		: Test(InTest), LoopCount(ExtraLoops) {}
 
 	bool Update() override
 	{
@@ -241,7 +245,19 @@ public:
 			Cancelled->Recycle();
 			Test->TestEqual(TEXT("Recycling cancels its own deferred start lease"),
 				Scope->World->GetSubsystem<UProject_JVisualAssetSubsystem>()->GetLeaseCount(), 1);
-			// Make the soft object resolvable only after both activations requested it.
+			Audio.Playing = &Playing;
+			for (int32 Index = 0; Index < LoopCount; ++Index)
+			{
+				auto* Loop = Scope->World->SpawnActor<AProject_JGameplayCue_PersistentAura>();
+				// Deliberately share a path. Start and loop are two separate authored plays.
+				Loop->StartSound = Loop->LoopSound = Aura->StartSound;
+				Loops.Add(Loop);
+				Test->TestTrue(TEXT("Additional cold aura admitted"), Loop->WhileActive_Implementation(Target.Get(), {}));
+			}
+			auto* Loader = Scope->World->GetSubsystem<UProject_JVisualAssetSubsystem>();
+			Test->TestEqual(TEXT("One pending lease per authored playback"), Loader->GetLeaseCount(), 1 + 2 * LoopCount);
+			Test->TestEqual(TEXT("Cold consumers share one physical request"), Loader->GetGroupCount(), 1);
+			// Make the soft object resolvable only after all activations requested it.
 			Sound.Reset(NewObject<USoundWaveProcedural>(GetTransientPackage(), SoundName));
 			StartedAt = FPlatformTime::Seconds();
 			return false;
@@ -249,14 +265,26 @@ public:
 
 		auto* Assets = Scope->World->GetSubsystem<UProject_JVisualAssetSubsystem>();
 		Assets->Tick(0.0f);
-		if (Audio.PlayAttachedCalls == 0 && FPlatformTime::Seconds() - StartedAt < 8.0) { return false; }
-		Test->TestEqual(TEXT("Only the surviving cold activation plays its start sound"), Audio.PlayAttachedCalls, 1);
+		const int32 Expected = 1 + 2 * LoopCount;
+		Test->TestEqual(TEXT("Each delivery retires exactly one loading lease"), Assets->GetLeaseCount(), Expected - Audio.PlayAttachedCalls);
+		if (Audio.PlayAttachedCalls < Expected && FPlatformTime::Seconds() - StartedAt < 8.0) { return false; }
+		Test->TestEqual(TEXT("Surviving activations play once per authored slot"), Audio.PlayAttachedCalls, Expected);
+		Test->TestEqual(TEXT("Active auras do not pin completed loads"), Assets->GetLeaseCount(), 0);
+		Test->TestEqual(TEXT("No completed stream group remains"), Assets->GetGroupCount(), 0);
+		Test->TestFalse(TEXT("No idle sweep for delivered auras"), Assets->IsTickable());
 		Test->TestTrue(TEXT("The active aura acknowledges a repeated WhileActive event"), Aura->WhileActive_Implementation(Target.Get(), {}));
-		Test->TestEqual(TEXT("Repeated WhileActive does not replay a warmed one-shot"), Audio.PlayAttachedCalls, 1);
+		for (const auto& Loop : Loops)
+		{
+			Test->TestTrue(TEXT("Live loop remains active without a lease"), Loop->WhileActive_Implementation(Target.Get(), {}));
+			Loop->OnRemove_Implementation(Target.Get(), {});
+			Loop->Recycle();
+		}
+		Test->TestEqual(TEXT("Each loop stops once across removal and recycle"), Audio.StopCalls, LoopCount);
+		Test->TestEqual(TEXT("Repeated WhileActive never duplicates start or loop"), Audio.PlayAttachedCalls, Expected);
 		Aura->OnRemove_Implementation(Target.Get(), {});
-		Test->TestEqual(TEXT("Removing the aura retires the original cold lease"), Assets->GetLeaseCount(), 0);
+		Test->TestEqual(TEXT("Removal keeps the loader idle"), Assets->GetLeaseCount(), 0);
 		Aura->WhileActive_Implementation(Target.Get(), {});
-		Test->TestEqual(TEXT("A fresh warm activation plays once"), Audio.PlayAttachedCalls, 2);
+		Test->TestEqual(TEXT("A fresh warm activation plays once"), Audio.PlayAttachedCalls, Expected + 1);
 		Aura->OnRemove_Implementation(Target.Get(), {});
 		return true;
 	}
@@ -268,6 +296,9 @@ public:
 
 private:
 	FAutomationTestBase* Test;
+	int32 LoopCount;
+	TArray<TWeakObjectPtr<AProject_JGameplayCue_PersistentAura>> Loops;
+	TArray<TStrongObjectPtr<UAudioComponent>> Playing;
 	FMockCombatAudioBudgetService Audio;
 	TUniquePtr<FSkillArchTestWorld> Scope;
 	TWeakObjectPtr<AActor> Target;
@@ -281,6 +312,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJColdAuraStartSoundTest, "ProjectJ.Skil
 bool FProjectJColdAuraStartSoundTest::RunTest(const FString&)
 {
 	ADD_LATENT_AUTOMATION_COMMAND(FColdAuraStartSound(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJColdAuraLeaseBurstTest, "ProjectJ.SkillArchitecture.ColdAuraLeaseBurst", SkillArchTestFlags)
+bool FProjectJColdAuraLeaseBurstTest::RunTest(const FString&)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(FColdAuraStartSound(this, 49));
 	return true;
 }
 
@@ -395,6 +433,24 @@ bool FProjectJGenericLockedGroundAimTest::RunTest(const FString&)
 	// Sound played cleanly at the attack's locked cue position (not at moved X=1500) without hardcoding Attack.Spellblade.Air.Heavy.
 	TestEqual(TEXT("Non-Spellblade locked-ground cue played"), MockAudio.PlayAtLocationCalls, 1);
 	TestTrue(TEXT("Locked ground cue preserved original ground aim X < 600 instead of moved actor X=1500"), MockAudio.LastLocation.X < 600.0);
+	const FVector LockedPoint = MockAudio.LastLocation;
+	// No asset service tick in this scope. Keep the visual unresolved while sound is resident.
+	Presentation->EndAttackPresentation();
+	Cue.NiagaraSystem = TSoftObjectPtr<UNiagaraSystem>(FSoftObjectPath(TEXT("/Game/Tests/NS_PendingGround.NS_PendingGround")));
+	Cue.bUseRemoteSpawnBudget = false;
+	Actor->SetActorLocation(FVector(0, 0, 120));
+	Presentation->BeginAttackPresentation(SkillArchTestAttackA);
+	Actor->SetActorLocation(FVector(1500, 0, 120));
+	Presentation->PlayCue(SkillArchTestCueLocked);
+	Presentation->PlayCue(SkillArchTestCueLocked);
+	TestEqual(TEXT("Cold visual still plays exactly one contact sound"), MockAudio.PlayAtLocationCalls, 2);
+	TestTrue(TEXT("Cold visual keeps the same locked contact"), MockAudio.LastLocation.Equals(LockedPoint, 0.1));
+	Presentation->EndAttackPresentation();
+	Actor->SetActorLocation(FVector(5000, 0, 120));
+	Presentation->BeginAttackPresentation(SkillArchTestAttackA);
+	Presentation->PlayCue(SkillArchTestCueLocked);
+	TestEqual(TEXT("No surface suppresses cold-visual contact audio"), MockAudio.PlayAtLocationCalls, 2);
+	Presentation->EndAttackPresentation();
 	Project_J::Audio::UnregisterBudgetService(Scope.GI, &MockAudio);
 	return true;
 }

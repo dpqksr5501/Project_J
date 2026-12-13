@@ -63,6 +63,8 @@ flowchart TD
 
 Cloth 실험은 D3D12 1280×720 Epic, producer 200개·표시 파츠 2,000개·Nanite 1,400개 조건이며 **실제 원격 연결은 0개**입니다. 원격 표현 199개에만 예산을 적용했고, 60FPS를 달성한 결과는 아닙니다. GPU 시간은 이동 6.40 → 9.97 ms·공격 9.61 → 10.16 ms로 증가했으며 초기 일괄 생성 지연도 남았습니다. 이후 별도 스모크의 이동 61.78/62.51 ms·공격 96.51/80.11 ms는 교대 평균에 포함하지 않았습니다.
 
+[2026-12-13 밀집 전투 점검](Docs/Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)에 채택한 서버·클라이언트 변경과 미검증 범위를 정리했습니다. 온라인 구성은 SQL 036까지 적용하고 프로토콜 22의 서버와 클라이언트를 함께 사용합니다. 설치본에서 단일 전장 정원은 127명입니다.
+
 **200개 캐릭터 시험은 200명 동시 접속 검증이 아닙니다.** Frame 경과시간·CPU 구간·worker 누적 시간·GPU 시간·FPS를 구분하며, Mover 전환 자체의 성능 증감도 별도 미측정입니다. LOD·Niagara·PSO와 검증 조건은 [성능 목차](Docs/Performance/README.md), [벤치마크·CSV/JSON](Docs/Benchmarks/SystemsModernization.md), [원자료 보관소](Archives/Validation/README.md)에 있습니다.
 
 ## 개발 상태

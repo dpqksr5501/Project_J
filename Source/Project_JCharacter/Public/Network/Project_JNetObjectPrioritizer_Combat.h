@@ -31,6 +31,8 @@ public:
 
 	/** Resolves the production Iris prioritizer tier name for TargetActor (single source of truth). */
 	static FName ResolveIrisPrioritizerName(const AActor* TargetActor);
+	/** Distance-ranking weights are distinct from the Iris send-priority multipliers. */
+	static float ResolveCrowdWeight(const AActor* TargetActor);
 
 	/**
 	 * Applies the resolved Iris prioritizer tier to TargetActor on an authoritative Iris server.

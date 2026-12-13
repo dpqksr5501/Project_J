@@ -1,0 +1,46 @@
+# Run both on a development host or select one service on each of two hosts.
+# A stable service/channel owns exactly one local outbox. Do not scale a service.
+x-worker: &worker
+  image: ${PROJECT_J_SERVER_IMAGE:?Provide a versioned LinuxServer image}
+  init: false
+  restart: unless-stopped
+  stop_grace_period: 120s
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  command:
+    - ${PROJECT_J_REGION_MAP:?Provide the cooked map path}
+    - -ProjectJHosted
+    - -ProjectJRegionWorker
+    - -ProjectJChatRelay
+    - -ProjectJOnlineOutboxPath=/app/Project_J/Saved/RegionOutbox.sqlite
+    - -nullrhi
+    - -nosound
+    - -useperfthreads
+    - -Port=7777
+    - -ProjectJMetricsPort=9100
+    - -ProjectJMetricsBindAddress=0.0.0.0
+    - -ProjectJDrainOnSigterm
+x-runtime: &runtime
+  PROJECT_J_GATEWAY_URL: ${PROJECT_J_GATEWAY_URL:?Provide the HTTPS Nakama origin}
+  PROJECT_J_NAKAMA_HTTP_KEY: ${PROJECT_J_NAKAMA_HTTP_KEY:?Inject the runtime key}
+  PROJECT_J_HANDOVER_SHARED_KEY: ${PROJECT_J_HANDOVER_SHARED_KEY:?Inject the handover key}
+services:
+  west:
+    <<: *worker
+    ports: ["8111:7777/udp", "127.0.0.1:9111:9100"]
+    volumes: ["west_saved:/app/Project_J/Saved"]
+    environment:
+      <<: *runtime
+      PROJECT_J_CHANNEL: "11"
+      PROJECT_J_ENDPOINT: ${PROJECT_J_WEST_HOST:?Provide the west host}:8111
+  east:
+    <<: *worker
+    ports: ["8112:7777/udp", "127.0.0.1:9112:9100"]
+    volumes: ["east_saved:/app/Project_J/Saved"]
+    environment:
+      <<: *runtime
+      PROJECT_J_CHANNEL: "12"
+      PROJECT_J_ENDPOINT: ${PROJECT_J_EAST_HOST:?Provide the east host}:8112
+volumes:
+  west_saved:
+  east_saved:

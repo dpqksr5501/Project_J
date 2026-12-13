@@ -544,7 +544,25 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (IsPrimaryMeshAnimInstance()) ApplyOptimizationPolicy(BuildOptimizationPolicy());
 	FProject_JAnimThreadSafeData Data;
 	Data.DeltaTime = DeltaSeconds;
-	FillPlayerThreadSafeData(Data);
+	// Read this command once. Publish values, never pointers into Mover's
+	// mutable input history, to the combat layers and the locomotion graph.
+	const auto& Inputs = Mover->GetLastInputCmd().InputCollection;
+	const auto* Input = Inputs.FindDataByType<FCharacterDefaultInputs>();
+	const bool bHasInput = Input != nullptr;
+	const auto* Intent = Inputs.FindDataByType<FProject_JMoverInputs>();
+	const FVector Move = Input ? Input->GetMoveInput_WorldSpace() : FVector::ZeroVector;
+	const FVector Facing = Input ? Input->GetOrientationIntentDir_WorldSpace() : FVector::ZeroVector;
+	const FRotator AimRotation = Input ? Input->ControlRotation : Pawn->GetBaseAimRotation();
+	const uint8 InputDirection = Intent ? FMath::Min<uint8>(Intent->MovementDirection, 5) : 0;
+	const bool bWalk = Intent && Intent->bWalk;
+	const auto* PhysicalLife = Mover->GetSyncState().SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
+	const auto* ComparisonPawn = Cast<AProject_JMoverPawn>(Pawn);
+	const bool bStrafe = PhysicalLife ? PhysicalLife->bStrafe : Intent ? Intent->bStrafe : ComparisonPawn && ComparisonPawn->WantsStrafe();
+	const bool bSprint = PhysicalLife ? PhysicalLife->bSprint : Intent ? Intent->bSprint : ComparisonPawn && ComparisonPawn->WantsSprint();
+	const bool bHasLife = PhysicalLife != nullptr;
+	const bool bJumpEpisode = PhysicalLife && PhysicalLife->bJumpEpisode;
+	Data.PlayerLocomotionAir.Episode = PhysicalLife ? PhysicalLife->AirSequence : 0;
+	if (OwningPlayerCharacter) FillPlayerThreadSafeData(Data, AimRotation);
 	FillMountThreadSafeData(Data);
 	FillMontageThreadSafeData(Data);
 	Data.bIsLocallyControlled = Pawn->IsLocallyControlled();
@@ -554,26 +572,19 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Data.Air.bIsFalling = Mover->IsFalling();
 	Data.Movement.bHasGameplayRootMotion = Mover->HasFeaturesWithTag(Mover_AnimRootMotion_Montage,false);
 	Data.Movement.bMovementDashTravel = Mover->GetSyncState().LayeredMoves.FindActiveMove<FProject_JMontageDashMove>() != nullptr;
-	const auto* Input = Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>();
-	const auto* Intent = Mover->GetLastInputCmd().InputCollection.FindDataByType<FProject_JMoverInputs>();
-	const auto* PhysicalLife=Mover->GetSyncState().SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
-	const auto* ComparisonPawn = Cast<AProject_JMoverPawn>(Pawn);
-	const bool bStrafe = PhysicalLife?PhysicalLife->bStrafe:Intent ? Intent->bStrafe : ComparisonPawn && ComparisonPawn->WantsStrafe();
-	const bool bSprint = PhysicalLife?PhysicalLife->bSprint:Intent ? Intent->bSprint : ComparisonPawn && ComparisonPawn->WantsSprint();
 	const auto* Settings = Mover->FindSharedSettings<UCommonLegacyMovementSettings>();
-	const FVector Move = Input ? Input->GetMoveInput_WorldSpace() : FVector::ZeroVector;
 	Data.Input.bHasMoveInput = !Move.IsNearlyZero();
 	UpdateActionLocomotionHandoff(Data);
 	UpdateAttackRecoveryPresentation(Data);
-	GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().SetAttackRecoveryFrame(AttackRecoveryFrame);
-	Data.Input.MovementDirection = Move.IsNearlyZero()?0.f:FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,Move.Rotation().Yaw);
+	auto& Proxy = GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>();
+	Proxy.SetAttackRecoveryFrame(AttackRecoveryFrame);
+	const double ActorYaw = Pawn->GetActorRotation().Yaw;
+	Data.Input.MovementDirection = Data.Input.bHasMoveInput ? FMath::FindDeltaAngleDegrees(ActorYaw,Move.Rotation().Yaw) : 0.f;
 	Data.Movement.Acceleration = Move.GetSafeNormal() * (Settings ? Settings->Acceleration : 4000.f);
-	Data.Movement.RelativeVelocityDirection = FMath::UnwindDegrees(Data.Movement.Velocity.Rotation().Yaw - Pawn->GetActorRotation().Yaw);
-	Data.LocomotionContext.DesiredFacingYaw = Input && !Input->GetOrientationIntentDir_WorldSpace().IsNearlyZero() ?
-		Input->GetOrientationIntentDir_WorldSpace().Rotation().Yaw : Pawn->GetActorRotation().Yaw;
-	if(bStrafe && Input) Data.LocomotionContext.DesiredFacingYaw=Input->ControlRotation.Yaw;
+	Data.Movement.RelativeVelocityDirection = FMath::UnwindDegrees(Data.Movement.Velocity.Rotation().Yaw - ActorYaw);
+	Data.LocomotionContext.DesiredFacingYaw = bStrafe && bHasInput ? AimRotation.Yaw : Facing.IsNearlyZero() ? ActorYaw : Facing.Rotation().Yaw;
 	Data.LocomotionContext.RotationMode = bStrafe ? EProject_JLocomotionRotationMode::Strafe : EProject_JLocomotionRotationMode::OrientToMovement;
-	Data.LocomotionContext.GaitIntent = Intent && Intent->bWalk && !bSprint ? EProject_JLocomotionGaitIntent::Walk : EProject_JLocomotionGaitIntent::Run;
+	Data.LocomotionContext.GaitIntent = bWalk && !bSprint ? EProject_JLocomotionGaitIntent::Walk : EProject_JLocomotionGaitIntent::Run;
 	Data.Ground.bWantsSprint = bSprint;
 	if (const auto* ProjectMover=Cast<UProject_JMoverComponent>(Mover))
 	{
@@ -590,21 +601,23 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 		}
 	}
-	if (const auto* Life=Mover->GetSyncState().SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>()) Data.Air.bIsJumping=Life->bJumpEpisode && Data.Air.bIsInAir;
+	if (bHasLife) Data.Air.bIsJumping = bJumpEpisode && Data.Air.bIsInAir;
+	Data.PlayerLocomotionAir.Query.bFallOff = bHasLife ? !bJumpEpisode : !Data.Air.bIsJumping;
 	FProject_JPreparedAnimTrajectory Prepared;
 	bool bPreparedTrajectory = false;
 	if (!IsDedicatedServerAnimationContext())
 	{
+		Proxy.ReuseTrajectoryStorage(Data.Movement.Trajectory);
 		if (!MoverPredictor)
 		{
 			MoverPredictor = NewObject<UMoverTrajectoryPredictor>(this);
 			MoverPredictor->Setup(Mover);
 		}
 		TScriptInterface<IPoseSearchTrajectoryPredictorInterface> Predictor(MoverPredictor);
-		const bool bSettledTranslation=(Move.IsNearlyZero() && Data.Movement.GroundSpeed<1.f) ||
-			(!Move.IsNearlyZero() && Settings && FMath::Abs(Data.Movement.GroundSpeed-Settings->MaxSpeed)<1.f &&
+		const bool bSettledTranslation=(!Data.Input.bHasMoveInput && Data.Movement.GroundSpeed<1.f) ||
+			(Data.Input.bHasMoveInput && Settings && FMath::Abs(Data.Movement.GroundSpeed-Settings->MaxSpeed)<1.f &&
 			FVector::DotProduct(Move.GetSafeNormal2D(),Data.Movement.Velocity.GetSafeNormal2D())>.999f);
-		const bool bSettledFacing=FMath::Abs(FMath::FindDeltaAngleDegrees(Pawn->GetActorRotation().Yaw,Data.LocomotionContext.DesiredFacingYaw))<1.f;
+		const bool bSettledFacing=FMath::Abs(FMath::FindDeltaAngleDegrees(ActorYaw,Data.LocomotionContext.DesiredFacingYaw))<1.f;
 		const bool bBudgetEligible=bSettledTranslation && bSettledFacing && !ProjectJ::Animation::IsLocalPlayerAvatar(Pawn) && !Data.Air.bIsInAir &&
 			!Data.Combat.bIsAttacking && !Data.Combat.bIsDodging && !Data.Combat.bIsHitReacting &&
 			!IsAnyMontagePlaying() && !NeedsFullRateVisualUpdate() &&
@@ -651,8 +664,7 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	BuildProjectAirFrame(Data);
 	ThreadSafeData = Data;
-	PublishPlayerLocomotionSourceFrame(Data);
- auto& Proxy=GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>();
+	if (Settings) PublishPlayerLocomotionSourceFrame(Data, Move, AimRotation, InputDirection);
  if(bPreparedTrajectory) Proxy.QueueGameThreadData(MoveTemp(Data),MoveTemp(Prepared));
  else Proxy.QueueGameThreadData(MoveTemp(Data));
 }
@@ -711,22 +723,20 @@ FTransformTrajectory UProject_JPlayerAnimInstance::GetFoundationTrajectory() con
 	return GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData().Movement.Trajectory;
 }
 
-void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FProject_JAnimThreadSafeData& Data)
+void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FProject_JAnimThreadSafeData& Data,
+	const FVector& Move, const FRotator& AimRotation, uint8 InputDirection)
 {
 	auto* Pawn = TryGetPawnOwner();
-	if (!Pawn) return;
-	const auto* Mover = Project_J::Movement::FindMover(Pawn);
-	const auto* Settings = Mover ? Mover->FindSharedSettings<UCommonLegacyMovementSettings>() : nullptr;
-	if (!Mover || !Settings) return;
+	const auto* Mover = LocomotionSource.Get();
+	if (!Pawn || Pawn != OwningPawn || !Mover || Mover->GetOwner() != Pawn) return;
 	if (bWasPhysicallyInAir && !Data.Air.bIsInAir) LastLandVelocity = CastChecked<AProject_JMoverPawn>(Pawn)->GetLastLandingVelocity();
  PlayerCharacterProperties.ActorTransform = Pawn->GetActorTransform();
  PlayerCharacterProperties.Velocity = Data.Movement.Velocity;
- const auto* Command=Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>();
- PlayerCharacterProperties.InputAcceleration=Command?Command->GetMoveInput_WorldSpace():FVector::ZeroVector;
+ PlayerCharacterProperties.InputAcceleration=Move;
  // Preserve the sample's zero-valued legacy acceleration fields.
  PlayerCharacterProperties.CurrentMaxAcceleration=0.;
  PlayerCharacterProperties.OrientationIntent=FRotator(0.f,Data.LocomotionContext.DesiredFacingYaw,0.f);
- PlayerCharacterProperties.AimingRotation=Command?Command->ControlRotation:Pawn->GetBaseAimRotation();
+ PlayerCharacterProperties.AimingRotation=AimRotation;
  PlayerCharacterProperties.LandVelocity=LastLandVelocity;
  FHitResult Floor;Mover->TryGetFloorCheckHitResult(Floor);
  PlayerCharacterProperties.GroundNormal=Floor.bBlockingHit?Floor.ImpactNormal:FVector::UpVector;
@@ -736,8 +746,7 @@ void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FPro
  PlayerCharacterProperties.Stance=EProject_JPlayerStance::Stand;
  const bool bStrafe=Data.LocomotionContext.RotationMode==EProject_JLocomotionRotationMode::Strafe;
  PlayerCharacterProperties.RotationMode=bStrafe?EProject_JPlayerRotationMode::Strafe:EProject_JPlayerRotationMode::OrientToMovement;
- const auto* Intent=Mover->GetLastInputCmd().InputCollection.FindDataByType<FProject_JMoverInputs>();
- const uint8 Direction=bStrafe && !Data.Ground.bWantsSprint && Intent?FMath::Min<uint8>(Intent->MovementDirection,5):0;
+ const uint8 Direction=bStrafe && !Data.Ground.bWantsSprint ? InputDirection : 0;
  PlayerCharacterProperties.MovementDirection=static_cast<EProject_JPlayerMovementDirection>(Direction);
  PlayerCharacterProperties.Gait=Data.Ground.bWantsSprint?EProject_JLocomotionGaitIntent::Sprint:Data.LocomotionContext.GaitIntent==EProject_JLocomotionGaitIntent::Walk?EProject_JLocomotionGaitIntent::Walk:EProject_JLocomotionGaitIntent::Run;
  PlayerCharacterProperties.InputState.WantsToSprint=Data.Ground.bWantsSprint;

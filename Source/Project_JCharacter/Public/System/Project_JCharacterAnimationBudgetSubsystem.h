@@ -29,6 +29,14 @@ private:
 	void RefreshMontageViews();
 	uint64 MontageViewsFrame = MAX_uint64;
 	TArray<FConvexVolume, TInlineAllocator<2>> MontageViews;
+	struct FCameraScale
+	{
+		FMatrix ViewProjection;
+		double VerticalScale;
+	};
+	TArray<FCameraScale, TInlineAllocator<2>> CameraScales;
+	float RemotePressureDebt = 0.f;
+	bool bRemotePressure = false;
 	void OnPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds);
 	void RestoreAllocatorIfUnused();
 	void OnWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);

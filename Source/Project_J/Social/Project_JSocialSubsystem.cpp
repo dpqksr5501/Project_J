@@ -1,4 +1,7 @@
 #include "Social/Project_JSocialSubsystem.h"
+#include "Backend/Project_JOnlineWorldSubsystem.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 #include "Game/Project_JPlayerState.h"
 #include "Project_JAttributeSet.h"
@@ -6,6 +9,13 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJSocial, Log, All);
+
+bool UProject_JSocialSubsystem::UsesOnlineParties() const
+{
+	if (!bOnlinePartyAuthority && FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineParty"))
+		&& UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld())) bOnlinePartyAuthority = true;
+	return bOnlinePartyAuthority;
+}
 
 void UProject_JSocialSubsystem::BindPlayerState(AProject_JPlayerState* PlayerState)
 {
@@ -16,6 +26,7 @@ void UProject_JSocialSubsystem::BindPlayerState(AProject_JPlayerState* PlayerSta
 	}
 
 	const auto Previous = OnlinePlayers.FindRef(CharacterId);
+	if (Previous.Get() != PlayerState && UsesOnlineParties()) DetachOnlineParty(CharacterId);
 	if (Previous.IsValid() && Previous.Get() != PlayerState)
 	{
 		Previous->bSocialSessionRevoked = true;
@@ -45,6 +56,11 @@ void UProject_JSocialSubsystem::UnbindPlayerState(AProject_JPlayerState* PlayerS
 	{
 		const FName PreviousParty = CharacterParties.FindRef(CharacterId);
 		OnlinePlayers.Remove(CharacterId);
+		if (UsesOnlineParties())
+		{
+			CharacterParties.Remove(CharacterId);
+			ConfirmedPartyRevisions.Remove(CharacterId);
+		}
 		PlayerState->bSocialSessionRevoked = true;
 		PlayerState->StopPartySummaryObservation();
 		PlayerState->SetSocialState(NAME_None, NAME_None, FGuid(), FGuid());
@@ -55,6 +71,7 @@ void UProject_JSocialSubsystem::UnbindPlayerState(AProject_JPlayerState* PlayerS
 
 FProject_JSocialOperationResult UProject_JSocialSubsystem::CreateParty(AProject_JPlayerState* Leader)
 {
+	if (UsesOnlineParties()) return FProject_JSocialOperationResult::Failed(EProject_JSocialOperationFailure::OnlineAuthority);
 	const auto Result = CreateGroup(Leader, TEXT("Party"), FMath::Clamp(MaxPartyMembers, 2, ProjectJMaxPartyRosterMembers), Parties, CharacterParties, PartyIds);
 	if (Result.bSucceeded) ReconcilePartyRoster(Result.GroupId);
 	return Result;
@@ -64,6 +81,7 @@ FProject_JSocialOperationResult UProject_JSocialSubsystem::JoinParty(
 	AProject_JPlayerState* Player,
 	FName PartyId)
 {
+	if (UsesOnlineParties()) return FProject_JSocialOperationResult::Failed(EProject_JSocialOperationFailure::OnlineAuthority);
 	const auto Result = JoinGroup(Player, PartyId, FMath::Clamp(MaxPartyMembers, 2, ProjectJMaxPartyRosterMembers), Parties, CharacterParties);
 	if (Result.bSucceeded) ReconcilePartyRoster(Result.GroupId);
 	return Result;
@@ -71,6 +89,7 @@ FProject_JSocialOperationResult UProject_JSocialSubsystem::JoinParty(
 
 FProject_JSocialOperationResult UProject_JSocialSubsystem::LeaveParty(AProject_JPlayerState* Player)
 {
+	if (UsesOnlineParties()) return FProject_JSocialOperationResult::Failed(EProject_JSocialOperationFailure::OnlineAuthority);
 	const auto Result = LeaveGroup(Player, Parties, CharacterParties);
 	if (Result.bSucceeded)
 	{
@@ -110,6 +129,7 @@ bool UProject_JSocialSubsystem::RestoreMembership(
 	}
 
 	const FName PreviousParty = CharacterParties.FindRef(CharacterId);
+	if (UsesOnlineParties() && PartyId != PreviousParty) return false;
 	if (!CanRestoreGroupMembership(
 			CharacterId,
 			PartyId,
@@ -445,6 +465,7 @@ bool UProject_JSocialSubsystem::GetGroupSnapshot(EProject_JSocialGroupKind Kind,
 
 bool UProject_JSocialSubsystem::RestoreGroupSnapshot(EProject_JSocialGroupKind Kind, const FProject_JSocialGroupSnapshot& Snapshot)
 {
+	if (Kind == EProject_JSocialGroupKind::Party && UsesOnlineParties()) return false;
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_SocialRestoreSnapshot);
 	check(IsInGameThread());
 	if (bEnding || (Kind != EProject_JSocialGroupKind::Party && Kind != EProject_JSocialGroupKind::Guild)) return false;
@@ -539,6 +560,7 @@ FProject_JPartyMemberSummary UProject_JSocialSubsystem::BuildPartyMemberSummary(
     FProject_JPartyMemberSummary Result;
     Result.CharacterId = Group.Members[Order]; Result.PartyId = Group.GroupId;
     Result.Order = static_cast<uint8>(Order); Result.bLeader = Result.CharacterId == Group.LeaderCharacterId;
+    if (CharacterParties.FindRef(Result.CharacterId) != Group.GroupId) return Result;
     if (auto* Player = ResolveOnlineMember(Result.CharacterId))
     {
         Result.bAvailableHere = true;

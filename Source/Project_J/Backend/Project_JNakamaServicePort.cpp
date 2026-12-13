@@ -2,11 +2,15 @@
 #include "Backend/Project_JGatewaySubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Misc/Base64.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 void UProject_JNakamaServicePortSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	Collection.InitializeDependency<UProject_JGatewaySubsystem>();
+	if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJHosted")))
+		RuntimeMode = EProject_JBackendRuntimeMode::DedicatedExternal;
 	bInitialized = true;
 }
 

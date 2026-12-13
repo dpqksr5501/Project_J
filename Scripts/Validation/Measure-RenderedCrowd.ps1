@@ -8,8 +8,22 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$
  [ValidateRange(1,16384)][int]$ResolutionX=1280,[ValidateRange(1,16384)][int]$ResolutionY=720,[switch]$ForceResolution,[switch]$PlayerPoseReadiness,[switch]$LeaderBoundsProof,[switch]$SharedPhysicsBoundsProof,
  [ValidateSet('Original','Constrained','NoBodyCollision','ReducedBodyCollision','Skinned','PhysicsProxy')][string]$CloakTrial,[switch]$CloakGroundAttack,
  [ValidateSet('Original','Reduced')][string]$HairTrial,[ValidateRange(0,65536)][int]$MemoryReserveMiB=0,
- [ValidateSet(0,10,15,20,30)][int]$CloakHz=0,[switch]$CloakVideo,[switch]$StaggerCloakTicks)
+ [ValidateSet(0,10,15,20,30)][int]$CloakHz=0,[switch]$CloakVideo,[switch]$StaggerCloakTicks,
+ [ValidateRange(0,200)][int]$Attackers=$Count, [ValidateRange(0,1000)][int]$AttackSpreadMs=0, [switch]$WithAudio, [switch]$RemoteVariants, [switch]$GroundCombat, [switch]$ValidatePSO)
 $ErrorActionPreference='Stop'
+if ($ValidatePSO -and !$Executable) { throw 'PSO validation requires a supported non-Editor Development Game.' }
+if ($GroundCombat -and ($Attackers -ne $Count -or $AttackSpreadMs -or $CloakGroundAttack -or $CloakTrial -or !$LocalPlayer)) {
+ throw 'GroundCombat requires all standalone players to attack simultaneously with ordinary assets.'
+}
+$attackTrial = $GroundCombat -or $PSBoundParameters.ContainsKey('Attackers') -or $AttackSpreadMs -gt 0
+if ($RemoteVariants -and (!$LocomotionMetrics -or $CrowdLayout -eq 'Default' -or $NPCCombatCount -or
+    $AmbientNPCCount -or $CloakTrial -or $HairTrial -or $MixedFXResources -or $CanonicalProof -or $SecondaryMotionBudgetExperiment)) {
+ throw 'RemoteVariants uses the standalone Development player layout with LocomotionMetrics and ordinary authored assets.'
+}
+if ($attackTrial -and ($CrowdLocomotion -eq 'OTM' -or $CrowdLayout -eq 'Default' -or $Attackers -gt $Count -or ($AttackSpreadMs -and $Attackers -lt 2) -or
+    $CanonicalProof -or $AmbientNPCCount -or $NPCCombatCount -or $MixedFXResources -or $CloakTrial -or $HairTrial)) {
+ throw 'Attack trials require an explicit player layout without NPC, cloak, hair, mixed FX or canonical trials. Spread needs at least two casters.'
+}
 if($CrowdLayout -ne 'Default' -and ($Count -notin 50,100,200 -or !$Movement -or !$LocalPlayer -or $CloseView)){
  throw 'Explicit crowd layouts require 50, 100 or 200 characters, Movement and LocalPlayer.'
 }
@@ -22,6 +36,10 @@ if(([bool]$AmbientNPCMode -ne ($AmbientNPCCount -gt 0)) -or ($AmbientNPCCount -g
 if($AmbientNPCOnly -and ($AmbientNPCMode -ne 'Independent' -or $AmbientNPCCount -notin 50,100,200 -or $CrowdLayout -eq 'Default')){
  throw 'Ambient NPC only needs a dense or dispersed layout and 50, 100 or 200 independent NPCs.'
 }
+# Ambient-only mode retains one real owner to drive the camera and attack.
+# Validate these two populations independently, including in the saved manifest.
+$playerCount=if($AmbientNPCOnly){1}else{$Count}
+if($AmbientNPCOnly){$Attackers=1}
 if($AmbientNPCBaseline -and !$AmbientNPCOnly){throw 'The ambient NPC baseline needs the NPC-only fixture.'}
 if($AmbientNPCUAF -and (!$AmbientNPCOnly -or $AmbientNPCBaseline -or $Executable)){throw 'The UAFMass comparison needs the paired NPC-only Editor fixture.'}
 if($NPCAuthoredPath -and !$NPCCombatCount){throw 'Authored NPC path requires the actual NPC combat cohort.'}
@@ -64,6 +82,13 @@ $exe = if ($Executable) { (Resolve-Path -LiteralPath $Executable).Path } else { 
 $arguments=@('/Engine/Maps/Entry?game=/Script/Engine.GameModeBase','-game','-unattended','-nop4','-nosplash','-nosound','-NoDDCCleanup','-NoLiveCoding',
  '-RenderOffscreen','-windowed',"-ResX=$ResolutionX","-ResY=$ResolutionY",'-ProjectJRenderedCrowdFixture',"-ProjectJRenderedCrowdOutput=$out","-ABSLOG=$out/Run.log",
  "-ExecCmds=t.MaxFPS 0,r.VSync 0,$ConsoleCommands", '-statnamedevents', "-UserDir=$out/User/", '-SaveToUserDir',"-ProjectJRenderedCrowdCount=$Count")
+if ($attackTrial) { $arguments += @("-ProjectJRenderedAttackers=$Attackers","-ProjectJRenderedAttackSpreadMs=$AttackSpreadMs") }
+if ($RemoteVariants) { $arguments += '-ProjectJRenderedRemoteVariants' }
+if ($ValidatePSO) {
+ $arguments = @($arguments | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_.TrimEnd(',') + ',r.PSOPrecaching,r.PSOPrecache.Validation' } else { $_ } })
+ $arguments += '-ini:Engine:[SystemSettings]:r.PSOPrecache.Validation=2'
+}
+if ($WithAudio) { $arguments = @($arguments | Where-Object { $_ -ne '-nosound' }) }
 if ($Movement) { $arguments += '-ProjectJRenderedCrowdMovement' }
 if ($ForceResolution) { $arguments += '-ForceRes' } # Native GameEngine option bypasses desktop-area clamping for this viewport.
 if ($NaniteMode -ge 0) { $arguments += "-ProjectJRenderedCrowdNanite=$NaniteMode" }
@@ -78,6 +103,7 @@ if (!$Executable) { $arguments = @("$root/Project_J.uproject") + $arguments }
 if ($DisableEditorPython -and !$Executable) { $arguments += '-DisablePython' }
 if ($LocalPlayer) { $arguments += '-ProjectJRenderedCrowdLocalPlayer' }
 if ($CloakTrial) { $arguments += "-ProjectJRenderedCloakTrial=$CloakTrial" }
+if ($GroundCombat) { $arguments += '-ProjectJRenderedGroundCombat' }
 if ($CloakGroundAttack) { $arguments += '-ProjectJRenderedCloakGroundAttack' }
 if ($CloakHz) { $arguments += "-ProjectJRenderedCloakHz=$CloakHz" }
 if ($StaggerCloakTicks) { $arguments += '-ProjectJRenderedStaggerCloakCadence' }
@@ -150,7 +176,7 @@ $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -Literal
  screenshotEncoding=if($NPCCombatCount -gt 0){'Engine ImageWriteQueue; same requested frame; one inflight immutable BGRA buffer; five future-confirmed PNG writes'}else{'Engine default synchronous screenshot encoding'};
  mixedFXResources=[bool]$MixedFXResources;syntheticFXResourceOwners=if($MixedFXResources){132}else{0};fxResourceScope='Separately counted synthetic cosmetic resource cohort; shared normal creation budget and unchanged saved NS/NET, camera/body/NPC quality. Active/culled is not rendered particles, GPU increment or mandatory-warning proof.';
  forceResolutionRequested=[bool]$ForceResolution;
- actors=$Count;movement=[bool]$Movement;leaderBoundsProof=[bool]$LeaderBoundsProof;sharedPhysicsBoundsProof=[bool]$SharedPhysicsBoundsProof;secondaryMotionBudgetExperiment=[bool]$SecondaryMotionBudgetExperiment;canonicalProof=[bool]$CanonicalProof;trajectoryMetrics=[bool]$TrajectoryMetrics;npcMetrics=[bool]$NPCMetrics;playerPoseReadiness=[bool]$PlayerPoseReadiness;npcMetricsScope='Opt-in read-only NPC snapshots at the existing frame sampler; batch compute/Core delivery totals are wall elapsed, not summed CPU or worker wait.';canonicalFixedDeltaSeconds=if($CanonicalProof){1.0/60.0}else{$null};consoleCommands=$ConsoleCommands;naniteMode=$NaniteMode;weaponVisibility=$WeaponVisibility;expectedWeaponMesh=$ExpectedWeaponMesh;editorPythonDisabled=[bool]($DisableEditorPython -and !$Executable);sourceProvenance=(Get-ProjectJSourceProvenance -ProjectRoot $root -RuntimePaths @($exe));localPlayer=[bool]$LocalPlayer;connections=0;nullRHI=$false;offscreenViewport=$true;resolution="${ResolutionX}x${ResolutionY}";requestedResolution=[ordered]@{x=$ResolutionX;y=$ResolutionY};resolutionScope='Command-line request; phase2/phase3 PNG dimensions must be checked separately before claiming observed viewport output size.';fpsCap=0;vsync=0;trace=[bool]$Trace;packaged=[bool]$Executable;executable=$exe;executableSHA256=(Get-FileHash -LiteralPath $exe).Hash;arguments=$arguments;artifacts=$hashes}|
+ actors=$playerCount;requestedLayoutCount=$Count;validatePSO=[bool]$ValidatePSO;attackers=$Attackers;attackSpreadMs=$AttackSpreadMs;audioRequested=[bool]$WithAudio;groundCombat=[bool]$GroundCombat;standaloneRemoteVariants=[bool]$RemoteVariants;movement=[bool]$Movement;leaderBoundsProof=[bool]$LeaderBoundsProof;sharedPhysicsBoundsProof=[bool]$SharedPhysicsBoundsProof;secondaryMotionBudgetExperiment=[bool]$SecondaryMotionBudgetExperiment;canonicalProof=[bool]$CanonicalProof;trajectoryMetrics=[bool]$TrajectoryMetrics;npcMetrics=[bool]$NPCMetrics;playerPoseReadiness=[bool]$PlayerPoseReadiness;npcMetricsScope='Opt-in read-only NPC snapshots at the existing frame sampler; batch compute/Core delivery totals are wall elapsed, not summed CPU or worker wait.';canonicalFixedDeltaSeconds=if($CanonicalProof){1.0/60.0}else{$null};consoleCommands=$ConsoleCommands;naniteMode=$NaniteMode;weaponVisibility=$WeaponVisibility;expectedWeaponMesh=$ExpectedWeaponMesh;editorPythonDisabled=[bool]($DisableEditorPython -and !$Executable);sourceProvenance=(Get-ProjectJSourceProvenance -ProjectRoot $root -RuntimePaths @($exe));localPlayer=[bool]$LocalPlayer;connections=0;nullRHI=$false;offscreenViewport=$true;resolution="${ResolutionX}x${ResolutionY}";requestedResolution=[ordered]@{x=$ResolutionX;y=$ResolutionY};resolutionScope='Command-line request; phase2/phase3 PNG dimensions must be checked separately before claiming observed viewport output size.';fpsCap=0;vsync=0;trace=[bool]$Trace;packaged=[bool]$Executable;executable=$exe;executableSHA256=(Get-FileHash -LiteralPath $exe).Hash;arguments=$arguments;artifacts=$hashes}|
  ConvertTo-Json -Depth 8|Set-Content "$out/manifest.json" -Encoding utf8
 $quoted=($arguments|ForEach-Object{'"'+$_+'"'}) -join ' '
 $p=Start-Process $exe -WorkingDirectory (Split-Path -Parent $exe) -ArgumentList $quoted -WindowStyle Hidden -PassThru
@@ -168,6 +194,9 @@ if($null -eq $p.ExitCode){throw "Rendered crowd exit code unavailable: $out"}
 if($p.ExitCode -ne 0 -or !(Test-Path "$out/result.txt")){throw "Rendered crowd process failed: $out"}
 $result=Get-Content "$out/result.txt" -Raw
 if($result -notmatch 'success=1' -or !(Test-Path "$out/phase2.png") -or !(Test-Path "$out/phase3.png")){throw "Rendered crowd assertions/captures failed: $result"}
+if ($attackTrial -and !(Select-String -LiteralPath "$out/Run.log" -Pattern "PROJECT_J_RENDERED_ATTACK inputs=$Attackers observed=$Attackers spread_ms=$AttackSpreadMs$" -Quiet)) {
+ throw "Missing requested attack cohort evidence in $out/Run.log"
+}
 if($LocomotionMetrics -and !(Test-Path "$out/pose_age.csv")){throw 'Missing per-character pose-age data.'}
 if($AmbientNPCCount -and !(Test-Path "$out/ambient_npc_pose.csv")){throw 'Missing ambient NPC pose sharing data.'}
 if($AmbientNPCOnly){
@@ -188,7 +217,7 @@ if($AmbientNPCOnly){
  }
 }
 if ($CloakTrial -and !(Select-String -LiteralPath "$out/Run.log" -SimpleMatch "PROJECT_J_CLOAK_TRIAL mode=$CloakTrial actors=$Count" -Quiet)) { throw "Missing cloak trial activation in $out/Run.log" }
-if ($CloakGroundAttack -and !(Select-String -LiteralPath "$out/Run.log" -Pattern "PROJECT_J_CLOAK_GROUND_ATTACK actors=$Count all_grounded_frames=[1-9][0-9]* airborne_frames=0$" -Quiet)) { throw "Missing grounded attack proof in $out/Run.log" }
+if (($CloakGroundAttack -or $GroundCombat) -and !(Select-String -LiteralPath "$out/Run.log" -Pattern "PROJECT_J_CLOAK_GROUND_ATTACK actors=$Count all_grounded_frames=[1-9][0-9]* airborne_frames=0$" -Quiet)) { throw "Missing grounded attack proof in $out/Run.log" }
 if ($CloakHz -and !(Test-Path -LiteralPath "$out/cloth-cadence.csv")) { throw "Missing native tick evidence in $out" }
 if ($HairTrial -and !(Select-String -LiteralPath "$out/Run.log" -SimpleMatch "PROJECT_J_HAIR_TRIAL mode=$HairTrial actors=$Count" -Quiet)) { throw "Missing hair trial activation in $out/Run.log" }
 if ($MemoryReserveMiB -and !(Select-String -LiteralPath "$out/Run.log" -SimpleMatch "PROJECT_J_RENDERED_MEMORY_RESERVE reserve_mib=$MemoryReserveMiB" -Quiet)) { throw "Missing physical/commit reserve evidence in $out/Run.log" }
@@ -308,18 +337,43 @@ if ($NaniteMode -ge 0) {
  if(!$expectedModularParts -or !$measured.Count -or @($measured|Where-Object { [int]$_.nanite_candidates -le 0 -or [int]$_.modular_parts -ne $expectedModularParts -or [int]$_.cloth_parts -ne $Count -or [int]$_.cloth_tick_parts -ne $Count }).Count){throw 'Nanite comparison lost the authored modular/cloth workload.'}
  if(@($measured|Where-Object { [int]$_.nanite_parts -ne $(if($NaniteMode){[int]$_.nanite_candidates}else{0}) }).Count){throw 'Saved Nanite settings did not select the expected actual render path.'}
 }
+if ($RemoteVariants) {
+ $ready=@($rows | Where-Object { [int]$_.phase -in 2,3,4,5,6 -and [double]$_.phase_game_s -ge 2 })
+ if (!$ready.Count -or @($ready | Where-Object { [int]$_.remote_cloth_variants -ne ($Count-1) -or [int]$_.cloth_parts -ne $Count }).Count) {
+  throw 'Not all remote garments reached the authored variant. Inspect frames.csv and pose_routes.csv before interpreting this run.'
+ }
+}
+if ($AmbientNPCOnly -and (!$rows.Count -or @($rows|Where-Object {$_.actors -cne '1' -or [int]$_.montages -gt 1}).Count)){
+ throw 'Ambient-only fixture lost its single authored observer.'
+}
 $attackPhase=if($Movement){5}else{3}
 if($CrowdLocomotion -eq 'OTM'){
  if(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase}).Count -or @($rows|Where-Object {[int]$_.montages -ne 0}).Count){throw 'Noncombat OTM workload entered a montage or missed its recovery phase.'}
-} elseif(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase -and [int]$_.montages -eq $Count}).Count){
- throw 'No observed simultaneous authored R montages.'
+} elseif(!@($rows|Where-Object {[int]$_.phase -eq $attackPhase -and [int]$_.montages -eq $Attackers}).Count){
+ throw "No observed cohort of $Attackers authored attack montages."
+}
+if($attackTrial){
+ $casts=@($rows|Where-Object {[int]$_.phase -eq 5})
+ if(!$casts.Count -or [int]$casts[-1].attack_inputs -ne $Attackers -or
+    @($casts|Where-Object {[int]$_.actors -ne $Count -or [int]$_.montages -gt $Attackers}).Count) {
+  throw 'The observed player or montage count differs from the requested workload.'
+ }
 }
 if($Movement){
  $return=@($rows|Where-Object {[int]$_.phase -eq 6})
  if(!$return.Count -or @($return|Where-Object {$(if($_.PSObject.Properties.Name -contains 'phase_game_s'){[double]$_.phase_game_s -ge 1}else{[double]$_.elapsed_s -ge ([double]$return[0].elapsed_s+1)}) -and [int]$_.montages -ne 0}).Count){throw 'Attack montages did not drain on return to locomotion.'}
  $work=@(Import-Csv "$out/workload.csv")
- $playerCount=if($AmbientNPCOnly){1}else{$Count}
  if($work.Count -ne $playerCount -or @($work|Where-Object {[double]$_.travel_cm -le 100 -or [int]$_.reversals -lt 1 -or [int]$_.landings -lt 1}).Count){throw 'Moving/pivot/jump workload was not exercised for every participant.'}
+}
+if ($ValidatePSO) {
+ if ($result -notmatch '(?m)^cooked=1\r?$' -or
+     !(Select-String -LiteralPath "$out/Run.log" -Pattern 'r\.PSOPrecaching\s*=\s*"?1"?\s+LastSetBy:' -Quiet) -or
+     !(Select-String -LiteralPath "$out/Run.log" -Pattern 'r\.PSOPrecache\.Validation\s*=\s*"?2"?\s+LastSetBy:' -Quiet)) {
+  throw 'Cooked runtime and PSO precache/validation CVar evidence required.'
+ }
+ [ordered]@{validation=2;missLogMarkers=@(Select-String -LiteralPath "$out/Run.log" -SimpleMatch 'PSO PRECACHING MISS:').Count
+    scope='Whole run log markers only. No inference about distinct PSOs, Too Late count, warm cache or stalls.'} |
+  ConvertTo-Json | Set-Content "$out/pso-observation.json" -Encoding utf8
 }
 [ordered]@{success=$true;exitCode=$p.ExitCode;frames=$rows.Count;scope='Real offscreen viewport/RHI and actual constructed bodies (pose route recorded in pose_routes.csv); simplified camera/light scene; no remote clients. GPU counters may be delayed. Captures affect frame timing.'}|
  ConvertTo-Json|Set-Content "$out/verification.json" -Encoding utf8

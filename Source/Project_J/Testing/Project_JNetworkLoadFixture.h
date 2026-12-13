@@ -232,6 +232,9 @@ private:
 	void UpdateRenderedCrowd();
 	void StartRenderedStage(int32 InStage);
 	void CleanupRenderedCrowd();
+#if !UE_BUILD_SHIPPING
+	TSharedPtr<struct FProjectJPublicMotionProbe> PublicMotionProbe;
+#endif
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JPlayerCharacter>> RenderedPlayers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AAIController>> RenderedControllers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AProject_JPlayerState>> RenderedStates;

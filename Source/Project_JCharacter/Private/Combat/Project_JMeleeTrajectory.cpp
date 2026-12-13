@@ -2,6 +2,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/Skeleton.h"
 #include "Components/Project_JCombatHitValidationComponent.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 namespace
 {
@@ -62,14 +63,17 @@ bool FProject_JMeleeTrajectory::BuildWorldSegments(float PreviousMontageTime,flo
     const FTransform& PreviousRoot,const FTransform& CurrentRoot,const FTransform& MeshToRoot,
     TArray<FProject_JAuthoritativeTraceSegment>& OutSegments, float SlashReachCm) const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_BuildMeleeSegments);
     OutSegments.Reset();
     if (!bEnabled || !GetValidationFailure().IsEmpty() || !FMath::IsFinite(PreviousMontageTime) || !FMath::IsFinite(CurrentMontageTime) ||
         !FMath::IsFinite(From) || !FMath::IsFinite(To) || CurrentMontageTime<=PreviousMontageTime || From<PreviousMontageTime || To>CurrentMontageTime ||
         From<WindowStart || To>WindowEnd || To<=From || !ValidUniformTransform(PreviousRoot) || !ValidUniformTransform(CurrentRoot) || !ValidUniformTransform(MeshToRoot) ||
         !PreviousRoot.GetScale3D().Equals(CurrentRoot.GetScale3D(),UE_KINDA_SMALL_NUMBER)) return false;
+    // Ascending requests can reuse the lower-bound cursor. At an exact key we
+    // still sample the preceding interval, including both blade direction checks.
+    int32 Index=1;
     const auto WorldPoint=[&](float Time,FVector& Out)
     {
-        int32 Index=1;
         while (Index<Keys.Num() && Keys[Index].MontageTime<Time) ++Index;
         if (!Keys.IsValidIndex(Index)) return false;
         const auto& A=Keys[Index-1]; const auto& B=Keys[Index];
@@ -92,7 +96,11 @@ bool FProject_JMeleeTrajectory::BuildWorldSegments(float PreviousMontageTime,flo
     };
     FVector Previous;
     if (!WorldPoint(From,Previous)) return false;
-    OutSegments.Reserve(Keys.Num()-1);
+    int32 FirstInterior = Index;
+    if (Keys[FirstInterior].MontageTime == From) ++FirstInterior;
+    int32 EndInterior = FirstInterior;
+    while (EndInterior < Keys.Num() && Keys[EndInterior].MontageTime < To) ++EndInterior;
+    OutSegments.Reserve(EndInterior - FirstInterior + 1);
     const auto Append=[&](float Time)
     {
         FVector Point;
@@ -100,8 +108,8 @@ bool FProject_JMeleeTrajectory::BuildWorldSegments(float PreviousMontageTime,flo
         FProject_JAuthoritativeTraceSegment Segment; Segment.TraceStart=Previous; Segment.TraceEnd=Point;
         OutSegments.Add(Segment); Previous=Point; return true;
     };
-    for (const auto& Key:Keys)
-        if (Key.MontageTime>From && Key.MontageTime<To && !Append(Key.MontageTime)) { OutSegments.Reset(); return false; }
+    for (int32 Interior = FirstInterior; Interior < EndInterior; ++Interior)
+        if (!Append(Keys[Interior].MontageTime)) { OutSegments.Reset(); return false; }
     if (!Append(To) || OutSegments.Num()>MaxKeys-1) { OutSegments.Reset(); return false; }
     return true;
 }

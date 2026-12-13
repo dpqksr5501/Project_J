@@ -108,6 +108,9 @@ class UAbilitySystemComponent;
 
 namespace Project_J::Combat
 {
+	// Relationship only. Never authorizes damage or consults a region hold,
+	// so the boundary service can use it before granting one.
+	PROJECT_JCHARACTER_API bool AreFriendlyCombatParticipants(const AActor* Source, const AActor* Target);
 	PROJECT_JCHARACTER_API bool CanAffectCombatTarget(const AActor* Source, const AActor* Target, const UAbilitySystemComponent* TargetASC);
 	inline double GetCircleHalfHeight(double Radius) { return FMath::Max(150.0, Radius); }
 	inline bool ClosestAreaPoint(const FProject_JHitQuerySpec& Spec, const FVector& Center, FVector& Out)

@@ -1,4 +1,7 @@
 #include "Testing/Project_JOnlineLoginFixture.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Network/Project_JRegionBoundarySubsystem.h"
+#include "Components/BoxComponent.h"
 
 #include "Backend/Project_JOnlineWorldSubsystem.h"
 #include "Backend/Project_JServerDrainSubsystem.h"
@@ -17,6 +20,7 @@
 #include "UnrealClient.h"
 #include "EngineUtils.h"
 #include "Game/Project_JPlayerState.h"
+#include "Social/Project_JSocialSubsystem.h"
 #include "Game/Project_JQuestComponent.h"
 #include "Gathering/Project_JGatheringNode.h"
 #include "GameFramework/Character.h"
@@ -25,16 +29,55 @@
 #include "Inventory/Project_JItemDefinition.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Movement/Project_JMoverComponent.h"
 #include "Project_JPlayerCharacter.h"
 #include "Project_JAttributeSet.h"
 #include "Project_JNPCCharacter.h"
 #include "UI/Project_JPlayerHUDWidget.h"
 #include "World/Project_JWorldEncounter.h"
 #include "World/Project_JWorldPortal.h"
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "AssetCompilingManager.h"
+#include "UObject/UObjectGlobals.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJOnlineLoginFixture, Log, All);
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+// Client success may be reported from an RPC, a ticker after disconnect,
+// or a map transition. The last world can already be gone. Let the normal
+// editor pump finish package callbacks and dependent animation compilation
+// before shutdown starts flushing packages. Never turn an error into success.
+static void FinishOnlineFixtureClient(FString IdleMarker = TEXT("ONLINE_FIXTURE_CLIENT_IDLE"))
+{
+	const double Deadline = FPlatformTime::Seconds() + 45.;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+		[Marker = MoveTemp(IdleMarker), Deadline, IdleFrame = MAX_uint64](float) mutable
+	{
+		if (IsEngineExitRequested()) return false;
+		if (FPlatformTime::Seconds() >= Deadline)
+		{
+			UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("ONLINE_FIXTURE_LOADER_TIMEOUT %s"), *Marker);
+			FPlatformMisc::RequestExitWithStatus(false, 24);
+			return false;
+		}
+		if (IsAsyncLoading() || FAssetCompilingManager::Get().GetNumRemainingAssets() != 0)
+		{
+			IdleFrame = MAX_uint64;
+			return true;
+		}
+		// Completion delegates can enqueue another package later in this frame.
+		if (IdleFrame == MAX_uint64 || IdleFrame == GFrameCounter)
+		{
+			IdleFrame = GFrameCounter;
+			return true;
+		}
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("%s"), *Marker);
+		FPlatformMisc::RequestExit(false);
+		return false;
+	}));
+}
+
 static const FName OnlineDungeonFixtureId(TEXT("LocalOnlineDungeon"));
 static const FName DungeonAdvancementIds[] = {TEXT("DungeonAdvancementOne"), TEXT("DungeonAdvancementTwo"), TEXT("DungeonAdvancementReplace")};
 static const FName OnlineQuestFixtureId(TEXT("Native.OnlineReward"));
@@ -42,6 +85,46 @@ static const FName PriorQuestFixtureId(TEXT("native.quest.ownerhistory"));
 static const FName OnlineQuestFixtureEvent(TEXT("Native.OnlineReward.Event"));
 static constexpr int32 DrainFixtureChannel = 4;
 static constexpr int32 ChatFixtureChannel = 5;
+
+static bool IsRegionBoundaryFixture()
+{
+	return FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture")) &&
+		FParse::Param(FCommandLine::Get(), TEXT("ProjectJBoundaryFixture"));
+}
+
+static bool IsBoundaryContinuityFixture()
+{
+	return IsRegionBoundaryFixture() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJBoundaryContinuityFixture"));
+}
+
+static bool IsRollingRegionFixture()
+{
+	return IsBoundaryContinuityFixture() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRollingRegionFixture"));
+}
+
+static void InstallBoundaryFloor(UWorld* World)
+{
+	// Entry has no geometry. A shared height is necessary for a sustained
+	// crossing: the production excursion limit includes vertical travel.
+	if (!IsBoundaryContinuityFixture() || !World) return;
+	for (TActorIterator<AActor> It(World); It; ++It)
+		if (It->ActorHasTag(TEXT("ProjectJBoundaryFloor"))) return;
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	auto* Floor = World->SpawnActor<AActor>(Params);
+	if (!Floor) return;
+	Floor->Tags.Add(TEXT("ProjectJBoundaryFloor"));
+	auto* Box = NewObject<UBoxComponent>(Floor);
+	Floor->SetRootComponent(Box);
+	Floor->AddInstanceComponent(Box);
+	Box->SetMobility(EComponentMobility::Static);
+	Box->SetRelativeLocation(FVector(0., 0., 4700.));
+	Box->SetBoxExtent(FVector(10000., 5000., 100.));
+	Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	Box->SetCollisionObjectType(ECC_WorldStatic);
+	Box->SetCollisionResponseToAllChannels(ECR_Block);
+	Box->RegisterComponent();
+}
 
 static bool IsOnlineChatFixture()
 {
@@ -71,6 +154,7 @@ void AProject_JOnlineLoginFixture::BeginPlay()
 	if (GetNetMode() == NM_DedicatedServer)
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("ProjectJPublicVisits="), RemainingPublicVisits);
+		InstallBoundaryFloor(GetWorld());
 		bDungeonSource = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonSource"));
 		bDungeonDestination = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonDestination"));
 		bVerifyDungeonAdvancement = (bDungeonSource || bDungeonDestination)
@@ -108,7 +192,7 @@ void AProject_JOnlineLoginFixture::BeginPlay()
 	FTimerHandle Timeout;
 	// The chat runner supervises startup and exercise separately. Keep its
 	// process watchdog beyond both wall-time windows on a loaded local host.
-	const float TimeoutSeconds = IsOnlineChatFixture() ? 240.f : 65.f;
+	const float TimeoutSeconds = (IsOnlineChatFixture() || IsRollingRegionFixture()) ? 240.f : IsRegionBoundaryFixture() ? 140.f : 65.f;
 	GetWorldTimerManager().SetTimer(Timeout, [] { FPlatformMisc::RequestExitWithStatus(false, 7); }, TimeoutSeconds, false);
 	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_FIXTURE_READY"));
 #endif
@@ -389,6 +473,12 @@ void AProject_JOnlineLoginFixture::Logout(AController* Exiting)
 #endif
 	Super::Logout(Exiting);
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	// The source has already revoked its local session before absolute travel.
+	if (IsRegionBoundaryFixture() && RemainingPublicVisits > 0)
+	{
+		if (--RemainingPublicVisits == 0) FPlatformMisc::RequestExit(false);
+		return;
+	}
 	if (bVerified && RemainingPublicVisits > 0)
 	{
 		if (--RemainingPublicVisits == 0) FPlatformMisc::RequestExit(false);
@@ -414,7 +504,7 @@ void AProject_JOnlineLoginFixtureController::ClientFinishOnlineDungeon_Implement
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	if (!FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture"))) return;
 	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_DUNGEON_CLIENT_FINISHED"));
-	FPlatformMisc::RequestExit(false);
+	FinishOnlineFixtureClient();
 #endif
 }
 
@@ -429,7 +519,7 @@ void AProject_JOnlineLoginFixtureController::BeginPlay()
 	{
 		FPlatformMisc::RequestExitWithStatus(false, 7);
 		return false;
-	}), IsOnlineChatFixture() ? 240.f : 58.f);
+	}), IsOnlineChatFixture() ? 240.f : IsRollingRegionFixture() ? 170.f : IsRegionBoundaryFixture() ? 90.f : 58.f);
 	auto* Online = GetGameInstance()->GetSubsystem<UProject_JOnlineWorldSubsystem>();
 	const FString Access = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_TEST_LOGIN_ACCESS"));
 	FString FixtureZone = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineAuthoredSandbox"))
@@ -451,7 +541,7 @@ void AProject_JOnlineLoginFixtureController::BeginPlay()
 			auto* PC = World ? GI->GetFirstLocalPlayerController(World) : nullptr;
 			if (!PC || World->GetNetMode() != NM_Client || !PC->GetPawn() || World->GetMapName() != Zones[Hop]) return true;
 			UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("PUBLIC_REGION_POSSESSED hop=%d zone=%s"), Hop + 1, *Zones[Hop]);
-			if (++Hop == Zones.Num()) { FPlatformMisc::RequestExit(false); return false; }
+			if (++Hop == Zones.Num()) { FinishOnlineFixtureClient(); return false; }
 			if (GI->GetSubsystem<UProject_JOnlineWorldSubsystem>()->ConnectCharacter(PC, Access, LoginCharacter, Zones[Hop], 1)) return true;
 			FPlatformMisc::RequestExitWithStatus(false, 4);
 			return false;
@@ -486,11 +576,186 @@ void AProject_JOnlineLoginFixtureController::ObserveConnection(bool bDispatched)
 	if (!bDispatched) FPlatformMisc::RequestExitWithStatus(false, 4);
 }
 
+void AProject_JOnlineLoginFixtureController::ServerProbeRegionBoundary_Implementation()
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	if (!IsRegionBoundaryFixture() || bBoundaryProbed || GetNetMode() != NM_DedicatedServer) return;
+	bBoundaryProbed = true;
+	auto* Mode = GetWorld()->GetAuthGameMode<AProject_JGameMode>();
+	const int64 Epoch = Mode ? Mode->GetOnlineEpoch(GetPlayerState<AProject_JPlayerState>()) : 0;
+	APawn* Avatar = GetPawn();
+	const int32 Channel = Mode ? Mode->GetOnlineChannelId() : 0;
+	// The moving boundary ends at X=-100. Returning from X=100 to -350
+	// is exactly the inclusive 250 cm shallow grant and does not issue a
+	// ticket. Cross strictly beyond that interval to exercise handover.
+	const double TransferX = IsRollingRegionFixture() ? 500. : IsBoundaryContinuityFixture() ? 350. : 125.;
+	const double InitialX = IsRollingRegionFixture() ? -3000. : -200.;
+	const double EastX = IsRollingRegionFixture() ? 1400. : TransferX;
+	// An occupied cut must fence the old writer before destination login.
+	const int64 EastEpoch = IsRollingRegionFixture() ? 3 : 2;
+	if (!Avatar || (Epoch != 1 && Epoch != EastEpoch && Epoch != EastEpoch + 1) ||
+		Channel != (Epoch == EastEpoch ? 2 : 1) ||
+		!FMath::IsNearlyEqual(Avatar->GetActorLocation().X, Epoch == 1 ? InitialX : Epoch == EastEpoch ? EastX : -TransferX, 5.))
+	{
+		UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("BOUNDARY_ARRIVAL_INVALID channel=%d epoch=%lld"), Channel, Epoch);
+		FPlatformMisc::RequestExitWithStatus(false, 19);
+		return;
+	}
+	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("BOUNDARY_ARRIVAL channel=%d epoch=%lld x=%.1f"),
+		Channel, Epoch, Avatar->GetActorLocation().X);
+	if (Epoch == EastEpoch + 1) { ClientFinishRegionBoundary(); return; }
+	if (IsRollingRegionFixture() && Epoch == 1)
+	{
+		// Exercise the real measured tick window on the donor. Only a test
+		// process opts in. Bound both scene query work and lifetime, and
+		// never write a governor sample, a tier or a heartbeat here.
+		if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRegionPressureFixture")))
+		{
+			const double Until = FPlatformTime::Seconds() + 145.;
+			const auto Work = MakeShared<FTimerHandle>();
+			const TWeakObjectPtr<APawn> Source(Avatar);
+			GetWorldTimerManager().SetTimer(*Work, FTimerDelegate::CreateWeakLambda(this, [this, Until, Work, Source]()
+			{
+				if (!Source.IsValid() || GetPawn() != Source.Get() || FPlatformTime::Seconds() >= Until)
+				{
+					GetWorldTimerManager().ClearTimer(*Work);
+					return;
+				}
+				TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RegionFixture_SceneQueries);
+				const double Limit = FPlatformTime::Seconds() + .008;
+				const FVector Origin = GetPawn()->GetActorLocation();
+				for (int32 Index = 0; Index < 16384; ++Index)
+				{
+					if (!(Index & 63) && FPlatformTime::Seconds() >= Limit) break;
+					const FVector Offset((Index & 127) * 10. - 640., (Index >> 7) * 10. - 640., 0.);
+					const FVector P = Origin + Offset;
+					GetWorld()->LineTraceTestByChannel(P + FVector(0., 0., 120.), P - FVector(0., 0., 240.), ECC_Visibility);
+				}
+			}), .033f, FTimerManagerTimerParameters{.bLoop=true, .bMaxOncePerFrame=true});
+		}
+		// Inject only server-observed motion. No layout commands, acknowledgments
+		// or handover APIs here. All three identities must survive the old edge.
+		const TWeakObjectPtr<APawn> Initial(Avatar);
+		const TWeakObjectPtr<UNetConnection> Link(GetNetConnection());
+		const double Deadline = FPlatformTime::Seconds() + 45.;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
+			[this, Initial, Link, Deadline, X = InitialX, EastX](float) mutable
+		{
+			auto* Server = GetWorld() ? GetWorld()->GetAuthGameMode<AProject_JGameMode>() : nullptr;
+			auto* Pawn = Initial.Get();
+			auto* Movement = Pawn ? Pawn->FindComponentByClass<UProject_JMoverComponent>() : nullptr;
+			const auto Fail = [X, Pawn, Server]()
+			{
+				UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("ROLLING_REGION_WALK_FAILED desired=%.1f actual=%.1f lease=%d pending=%d"),
+					X, Pawn ? Pawn->GetActorLocation().X : 0., Server && Server->HasOnlineChannelLease(), Server && Server->IsRegionCutPending());
+				FPlatformMisc::RequestExitWithStatus(false, 19);
+				return false;
+			};
+			if (!Movement || GetPawn() != Pawn || !Link.IsValid() || GetNetConnection() != Link.Get() ||
+				!Server || Server->GetOnlineChannelId() != 1 || Server->GetOnlineEpoch(GetPlayerState<AProject_JPlayerState>()) != 1 ||
+				!FMath::IsNearlyEqual(Pawn->GetActorLocation().X, X, 1.) || FPlatformTime::Seconds() > Deadline) return Fail();
+			if (X >= EastX)
+			{
+				UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ROLLING_REGION_WALK_OK channel=1 epoch=1 x=%.1f"), X);
+				return false;
+			}
+			X = FMath::Min(EastX, X + 16.);
+			FVector Target = Pawn->GetActorLocation();
+			Target.X = X;
+			if (!Server->OwnsEncounterLocation(Target) || !Movement->ApplyAuthorityHandoverTransform(
+				FTransform(Pawn->GetActorQuat(), Target))) return Fail();
+			return true;
+		}), .1f);
+		return;
+	}
+	if (IsRollingRegionFixture() && Epoch == EastEpoch)
+	{
+		auto* Movement = Avatar->FindComponentByClass<UProject_JMoverComponent>();
+		FVector Inside = Avatar->GetActorLocation();
+		Inside.X = 100.;
+		if (!Movement || !Movement->ApplyAuthorityHandoverTransform(FTransform(Avatar->GetActorQuat(), Inside)))
+		{
+			FPlatformMisc::RequestExitWithStatus(false, 19);
+			return;
+		}
+	}
+	if (IsBoundaryContinuityFixture())
+	{
+		const auto InitialPawn = TWeakObjectPtr<APawn>(Avatar);
+		const auto InitialConnection = TWeakObjectPtr<UNetConnection>(GetNetConnection());
+		const auto Deadline = FPlatformTime::Seconds() + 12.;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
+			[this, InitialPawn, InitialConnection, Deadline, Channel, Epoch, TransferX, EnteredAt = 0.](float) mutable
+		{
+			auto* Current = InitialPawn.Get();
+			auto* Server = GetWorld() ? GetWorld()->GetAuthGameMode<AProject_JGameMode>() : nullptr;
+			auto* PS = GetPlayerState<AProject_JPlayerState>();
+			const auto Fail = []()
+			{
+				UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("BOUNDARY_CONTINUITY_FAILED"));
+				FPlatformMisc::RequestExitWithStatus(false, 19);
+				return false;
+			};
+			const double Now = FPlatformTime::Seconds();
+			if (Now >= Deadline || !Server || !Current || GetPawn() != Current || !PS ||
+				!InitialConnection.IsValid() || InitialConnection.Get() != GetNetConnection() ||
+				Server->GetOnlineChannelId() != Channel || Server->GetOnlineEpoch(PS) != Epoch) return Fail();
+			auto* Movement = Current->FindComponentByClass<UProject_JMoverComponent>();
+			if (!Movement) return Fail();
+			FVector Target = Current->GetActorLocation();
+			const double Side = Channel == 1 ? 1. : -1.;
+			if (EnteredAt == 0.)
+			{
+				auto* Bridge = GetWorld()->GetSubsystem<UProject_JRegionBoundarySubsystem>();
+				Target.X = Side * 125.;
+				if (!Bridge || !Bridge->CanStayConnected(Target, Current->GetActorLocation(),
+					PS->GetCharacterId().Value, Epoch)) return true;
+				if (!Movement->ApplyAuthorityHandoverTransform(FTransform(Current->GetActorQuat(), Target))) return Fail();
+				EnteredAt = Now;
+				return true;
+			}
+			if (!FMath::IsNearlyEqual(Target.X, Side * 125., .04)) return Fail();
+			// Stay beyond the edge longer than one grant's entire lifetime.
+			if (Now - EnteredAt < 1.1) return true;
+			UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("BOUNDARY_CONTINUITY channel=%d epoch=%lld x=%.1f held_s=%.3f"),
+				Channel, Epoch, Target.X, Now - EnteredAt);
+			Target.X = Side * TransferX;
+			if (!Movement->ApplyAuthorityHandoverTransform(FTransform(Current->GetActorQuat(), Target))) return Fail();
+			return false;
+		}), .1f);
+		return;
+	}
+	// Only inject the physical crossing. Production sampling, reservation,
+	// revocation, client travel, redemption and respawn must do the rest.
+	auto* Mover = Avatar->FindComponentByClass<UProject_JMoverComponent>();
+	FVector Crossing = Avatar->GetActorLocation();
+	Crossing.X = Channel == 1 ? 125. : -125.;
+	if (!Mover || !Mover->ApplyAuthorityHandoverTransform(FTransform(Avatar->GetActorQuat(), Crossing)))
+		FPlatformMisc::RequestExitWithStatus(false, 19);
+#endif
+}
+
+void AProject_JOnlineLoginFixtureController::ClientFinishRegionBoundary_Implementation()
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	if (!IsRegionBoundaryFixture()) return;
+	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("BOUNDARY_ROUND_TRIP_COMPLETE"));
+	FinishOnlineFixtureClient(TEXT("BOUNDARY_CLIENT_IDLE"));
+#endif
+}
+
 void AProject_JOnlineLoginFixtureController::AcknowledgePossession(APawn* InPawn)
 {
 	Super::AcknowledgePossession(InPawn);
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	if (!InPawn || GetNetMode() != NM_Client || !FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture"))) return;
+	if (IsRegionBoundaryFixture())
+	{
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("BOUNDARY_POSSESSED"));
+		InstallBoundaryFloor(GetWorld());
+		ServerProbeRegionBoundary();
+		return;
+	}
 	if (IsOnlineChatFixture())
 	{
 		auto* Bridge = FindComponentByClass<UProject_JMMOClientBridgeComponent>();
@@ -503,6 +768,7 @@ void AProject_JOnlineLoginFixtureController::AcknowledgePossession(APawn* InPawn
 		}
 		bChatFixtureReceiver = OwnCharacter != ChatFixtureSender;
 		Bridge->OnChatMessageReceived.AddUniqueDynamic(this, &ThisClass::ObserveChatFixture);
+		Bridge->OnMarketPage.AddUniqueDynamic(this, &ThisClass::ObserveMarket);
 		Bridge->OnMMOActionResult.AddUniqueDynamic(this, &ThisClass::ObserveAction);
 		ServerReportOnlineChatFixture(TEXT("Ready"));
 		return;
@@ -517,7 +783,7 @@ void AProject_JOnlineLoginFixtureController::AcknowledgePossession(APawn* InPawn
 		{
 			if (const auto* Live = Peer.Get(); Live && Live->GetConnectionState() != USOCK_Closed) return true;
 			UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_DRAIN_CLIENT_DISCONNECTED"));
-			FPlatformMisc::RequestExit(false);
+			FinishOnlineFixtureClient(TEXT("ONLINE_DRAIN_CLIENT_IDLE"));
 			return false;
 		}), 0.05f);
 		return;
@@ -572,6 +838,11 @@ void AProject_JOnlineLoginFixtureController::ObserveAction(FName Action, bool bS
 		{
 			UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("ONLINE_CHAT_ACTION_FAILED %s %s"), *Action.ToString(), *Reason.ToString());
 			FPlatformMisc::RequestExitWithStatus(false, 18);
+		}
+		else if (!bChatFixtureReceiver && Action == TEXT("AuctionBuy"))
+		{
+			UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_MARKET_UI_PURCHASED"));
+			FinishOnlineFixtureClient();
 		}
 		else if (bChatFixtureReceiver && (Action == TEXT("Block") || Action == TEXT("Unblock")))
 		{
@@ -663,6 +934,32 @@ void AProject_JOnlineLoginFixture::AdvanceOnlineChatFixture(AProject_JOnlineLogi
 	}
 	else if (ChatReceiver.Get() == &Player && Event == TEXT("AfterReceived") && ChatFixturePhase == TEXT("After"))
 	{
+		ChatFixturePhase = TEXT("Whisper");
+		ChatReceiver->ClientAdvanceOnlineChatFixture(TEXT("Whisper"));
+	}
+	else if (ChatSender.Get() == &Player && Event == TEXT("WhisperReceived") && ChatFixturePhase == TEXT("Whisper"))
+	{
+		auto* Social = GetGameInstance()->GetSubsystem<UProject_JSocialSubsystem>();
+		auto* Receiver = ChatReceiver->GetPlayerState<AProject_JPlayerState>();
+		if (!Social || !Receiver) { FPlatformMisc::RequestExitWithStatus(false, 18); return; }
+		const auto Party = Social->CreateParty(State);
+		const auto Guild = Social->CreateGuild(State);
+		if (!Party.bSucceeded || !Guild.bSucceeded || !Social->JoinParty(Receiver, Party.GroupId).bSucceeded ||
+			!Social->JoinGuild(Receiver, Guild.GroupId).bSucceeded)
+		{
+			FPlatformMisc::RequestExitWithStatus(false, 18);
+			return;
+		}
+		ChatFixturePhase = TEXT("Party");
+		ChatSender->ClientAdvanceOnlineChatFixture(TEXT("Party"));
+	}
+	else if (ChatReceiver.Get() == &Player && Event == TEXT("PartyReceived") && ChatFixturePhase == TEXT("Party"))
+	{
+		ChatFixturePhase = TEXT("Guild");
+		ChatSender->ClientAdvanceOnlineChatFixture(TEXT("Guild"));
+	}
+	else if (ChatReceiver.Get() == &Player && Event == TEXT("GuildReceived") && ChatFixturePhase == TEXT("Guild"))
+	{
 		ChatFixturePhase = TEXT("Complete");
 		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_SAME_WORLD_COMPLETE"));
 		ChatSender->ClientAdvanceOnlineChatFixture(TEXT("Finish"));
@@ -677,7 +974,33 @@ void AProject_JOnlineLoginFixtureController::ClientAdvanceOnlineChatFixture_Impl
 	if (!IsOnlineChatFixture() || GetNetMode() != NM_Client || !IsLocalController()) return;
 	auto* Bridge = FindComponentByClass<UProject_JMMOClientBridgeComponent>();
 	if (!Bridge || !ChatFixtureSender.IsValid()) { FPlatformMisc::RequestExitWithStatus(false, 18); return; }
-	if (Step == TEXT("Finish")) FPlatformMisc::RequestExit(false);
+	if (Step == TEXT("Finish"))
+	{
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_INDEXED_ROUTES commerce=%d"), Bridge->bOnlineCommerceAvailable);
+		if (!bChatFixtureReceiver && FParse::Param(FCommandLine::Get(), TEXT("ProjectJMarketFixture")))
+		{
+			TArray<UUserWidget*> Widgets;
+			UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Widgets, UProject_JPlayerHUDWidget::StaticClass(), true);
+			for (auto* Widget : Widgets)
+			{
+				auto* Screen = Cast<UProject_JPlayerHUDWidget>(Widget);
+				if (!Screen || Screen->GetOwningPlayer() != this || !Bridge->bMarketAvailable) continue;
+				TestHUD = Screen;
+				Screen->ExecuteCommand(TEXT("Market"));
+				return;
+			}
+			FPlatformMisc::RequestExitWithStatus(false, 18);
+			return;
+		}
+		if (Bridge->bOnlineCommerceAvailable) FinishOnlineFixtureClient();
+		else FPlatformMisc::RequestExitWithStatus(false, 18);
+	}
+	else if (bChatFixtureReceiver && Step == TEXT("Whisper"))
+		Bridge->ServerSendChatMessage(ChatFixtureSender, EProject_JChatChannel::Whisper, Step.ToString());
+	else if (!bChatFixtureReceiver && Step == TEXT("Party"))
+		Bridge->ServerSendChatMessage({}, EProject_JChatChannel::Party, Step.ToString());
+	else if (!bChatFixtureReceiver && Step == TEXT("Guild"))
+		Bridge->ServerSendChatMessage({}, EProject_JChatChannel::Guild, Step.ToString());
 	else if (bChatFixtureReceiver && Step == TEXT("CheckMuted"))
 	{
 		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_MUTED_CHECKPOINT"));
@@ -690,9 +1013,39 @@ void AProject_JOnlineLoginFixtureController::ClientAdvanceOnlineChatFixture_Impl
 #endif
 }
 
+void AProject_JOnlineLoginFixtureController::ObserveMarket(FGuid, const TArray<FProject_JMarketEntry>& Entries, bool bMore, bool bSuccess)
+{
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	if (!IsOnlineChatFixture() || !FParse::Param(FCommandLine::Get(), TEXT("ProjectJMarketFixture")) || bChatFixtureReceiver) return;
+	FGuid Expected;
+	if (!bSuccess || bMore || Entries.Num() != 1 || Entries[0].Price != 10 || Entries[0].bOwn ||
+		!FGuid::Parse(FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_TEST_LISTING")), Expected) || Expected != Entries[0].Id)
+	{
+		FPlatformMisc::RequestExitWithStatus(false, 18);
+		return;
+	}
+	GetWorldTimerManager().SetTimerForNextTick([Widget = TestHUD]
+	{
+		if (auto* Screen = Widget.Get())
+		{
+			Screen->ExecuteCommand(TEXT("MarketPick.0"));
+			Screen->ExecuteCommand(TEXT("MarketConfirm"));
+		}
+	});
+#endif
+}
+
 void AProject_JOnlineLoginFixtureController::ObserveChatFixture(FGuid SenderId, EProject_JChatChannel Channel, const FString& Message)
 {
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+	if (Channel == EProject_JChatChannel::Whisper && Message == TEXT("RelaySmoke"))
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_RELAY_RECEIVED"));
+	if (!bChatFixtureReceiver && SenderId != ChatFixtureSender && Channel == EProject_JChatChannel::Whisper && Message == TEXT("Whisper"))
+		ServerReportOnlineChatFixture(TEXT("WhisperReceived"));
+	if (bChatFixtureReceiver && SenderId == ChatFixtureSender && Channel == EProject_JChatChannel::Party && Message == TEXT("Party"))
+		ServerReportOnlineChatFixture(TEXT("PartyReceived"));
+	if (bChatFixtureReceiver && SenderId == ChatFixtureSender && Channel == EProject_JChatChannel::Guild && Message == TEXT("Guild"))
+		ServerReportOnlineChatFixture(TEXT("GuildReceived"));
 	if (SenderId != ChatFixtureSender || Channel != EProject_JChatChannel::World) return;
 	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_WORLD_RECEIVED %s"), *Message);
 	if (!bChatFixtureReceiver)
@@ -732,7 +1085,9 @@ void AProject_JOnlineLoginFixtureController::VerifyInventory()
 		if (!VerifyQuestReward()) return;
 		GetWorldTimerManager().ClearTimer(Probe);
 		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_FIXTURE_INVENTORY_REPLICATED"));
-		FPlatformMisc::RequestExit(false);
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+		FinishOnlineFixtureClient();
+#endif
 	}
 }
 

@@ -1,0 +1,21 @@
+[
+  {
+    "op": "test",
+    "path": "/spec/template/spec/template/spec/containers/0/name",
+    "value": "project-j-server"
+  },
+  {
+    "op": "add",
+    "path": "/spec/template/spec/template/spec/containers/0/env/-",
+    "value": {
+      "name": "PROJECT_J_DUNGEON_TICKET_KEY",
+      "valueFrom": {
+        "secretKeyRef": {
+          "name": "project-j-secrets",
+          "key": "dungeon-ticket-key",
+          "optional": false
+        }
+      }
+    }
+  }
+]

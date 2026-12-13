@@ -69,6 +69,9 @@ class PROJECT_J_API UProject_JSkillButton : public UUserWidget
 	bool bAcceptsPress = true;
 	bool bShowingIconFallback = false;
 	FProject_JUIIconRequest IconRequest;
+	void PresentContent(const FProject_JQuickSlotState& State, const FText* OverrideTooltip);
+	friend class UProject_JPlayerHUDWidget;
+	friend class FProjectJStatusHUDDeltaTest;
 	friend class FProjectJUIIconRequestLifetimeTest;
 	friend class FProjectJSkillButtonOriginTest;
 	friend class FProjectJUISkillSnapshotTest;
@@ -250,7 +253,10 @@ class PROJECT_J_API UProject_JPlayerHUDWidget : public UUserWidget
 	UPROPERTY() TObjectPtr<UWrapBox> StatusEffectBox;
 	UPROPERTY() TObjectPtr<UTextBlock> StatusOverflow;
 	UPROPERTY() TArray<TObjectPtr<UProject_JSkillButton>> StatusIcons;
-	TArray<FActiveGameplayEffectHandle> StatusHandles;
+	// Only the displayed prefix owns a projection. Overflow rows need only a count.
+	TArray<FProject_JStatusEffectState> PresentedStatuses;
+	int32 PresentedStatusCount = INDEX_NONE;
+	friend class FProjectJStatusHUDDeltaTest;
 	UPROPERTY() TObjectPtr<UVerticalBox> TargetBox;
 	UPROPERTY() TObjectPtr<UTextBlock> TargetLabel;
 	UPROPERTY() TObjectPtr<UProgressBar> TargetHealth;
@@ -280,6 +286,26 @@ class PROJECT_J_API UProject_JPlayerHUDWidget : public UUserWidget
 	UFUNCTION() void ShowDungeonEntrance(AProject_JWorldPortal* Portal, FName DungeonId);
 	UFUNCTION() void HandleDungeonAction(FName Action, bool bSuccess, FName Reason);
 	TArray<FGuid> DisplayedMail;
+	void BuildMarketWindow();
+	void ExecuteMarketCommand(FName Command);
+	void ReadMarket(bool bNext);
+	void ReleaseMarket();
+	UFUNCTION() void ShowMarketPage(FGuid Request, const TArray<FProject_JMarketEntry>& Rows, bool bMore, bool bSuccess);
+	UFUNCTION() void HandleMarketAction(FName Action, bool bSuccess, FName Reason);
+	UPROPERTY() TObjectPtr<UEditableTextBox> MarketSearch;
+	UPROPERTY() TObjectPtr<UEditableTextBox> MarketPrice;
+	UPROPERTY() TObjectPtr<UScrollBox> MarketList;
+	UPROPERTY() TObjectPtr<UTextBlock> MarketStatus;
+	UPROPERTY() TObjectPtr<UProject_JUICommandButton> MarketConfirm;
+	TWeakObjectPtr<UProject_JMMOClientBridgeComponent> MarketBridge;
+	TArray<FProject_JMarketEntry> MarketRows;
+	EProject_JMarketTab MarketTab = EProject_JMarketTab::Auction;
+	FGuid MarketRequest;
+	FName PendingMarketAction;
+	FString MarketFilter;
+	int32 MarketSelection = INDEX_NONE;
+	int64 ConfirmedPrice = 0;
+	bool bMoreMarketRows = false;
 	FGuid NextMailPage;
 	UFUNCTION() void ShowMailInbox(const TArray<FProject_JInboxEntry>& Entries, FGuid Next, bool bSucceeded);
 	UFUNCTION() void HandleMailAction(FName Action, bool bSucceeded, FName Reason);

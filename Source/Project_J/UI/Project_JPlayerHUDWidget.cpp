@@ -272,6 +272,7 @@ void UProject_JPlayerHUDWidget::BuildDefaultScreen()
 	BagActions->AddChildToHorizontalBox(Command(TEXT("MergeSelected"), NSLOCTEXT("ProjectJUI", "MergeSelected", "합치기")));
 	BagActions->AddChildToHorizontalBox(Command(TEXT("CancelMerge"), NSLOCTEXT("ProjectJUI", "CancelMerge", "선택 취소")));
 	BagActions->AddChildToHorizontalBox(Command(TEXT("Mail"), NSLOCTEXT("ProjectJUI", "MailWindowButton", "우편")));
+	Bag->BodyBox->AddChildToVerticalBox(Command(TEXT("Market"), NSLOCTEXT("ProjectJUI","OpenMarket","거래소 · 길드 창고")));
 	BagActions->SetToolTipText(NSLOCTEXT("ProjectJUI", "BagKeyboard", "방향키: 선택 · Enter: 사용/장착 · Shift+Enter: 분할 · Ctrl+M: 합치기 · Ctrl+F: 검색 · Tab: 버튼 이동"));
 	InventoryList = WidgetTree->ConstructWidget<UProject_JInventoryTileView>(UProject_JInventoryTileView::StaticClass(),
 																			 TEXT("InventoryList"));
@@ -405,6 +406,9 @@ void UProject_JPlayerHUDWidget::NativeConstruct()
 {
     bQuestPresentationRetired = false;
 	Super::NativeConstruct();
+	// Child icon requests are cancelled on destruction. Infinite effects may
+	// never publish another model event after a widget is reconstructed.
+	if (auto* Owner = ScreenOwner.Get()) Owner->RestoreStatusEffects(this);
 	if (GetWorld() && BossBox)
 	{
 		for (TActorIterator<AProject_JBlackveinMine> It(GetWorld()); It; ++It)
@@ -429,6 +433,8 @@ void UProject_JPlayerHUDWidget::NativeConstruct()
 }
 void UProject_JPlayerHUDWidget::NativeDestruct()
 {
+	PresentedStatuses.Reset();
+	PresentedStatusCount = INDEX_NONE;
 	if (auto* Bridge = DungeonBridge.Get())
 	{
 		Bridge->OnDungeonEntrance.RemoveAll(this);
@@ -444,6 +450,7 @@ void UProject_JPlayerHUDWidget::NativeDestruct()
 		Bridge->OnMMOActionResult.RemoveAll(this);
 	}
 	MailBridge.Reset();
+	ReleaseMarket();
     bQuestPresentationRetired = true;
     ClearQuestPresentation();
 	if (ScreenOwner.IsValid()) ScreenOwner->ReleaseCraftingScreen(this);
@@ -1000,6 +1007,7 @@ void UProject_JPlayerHUDWidget::ToggleWindow(FName Id)
 }
 void UProject_JPlayerHUDWidget::CloseWindow(FName Id)
 {
+	if (Id == TEXT("Market")) ReleaseMarket();
 	if (Id == TEXT("Bag")) MergeSource = nullptr;
 	if (Id == TEXT("Keys")) CapturingKey = INDEX_NONE;
 	if (Id == TEXT("Split")) SplitSource = nullptr;
@@ -1214,6 +1222,7 @@ void UProject_JPlayerHUDWidget::ExecuteCommand(FName Command)
 {
 	if (ExecuteDungeonCommand(Command)) return;
 	const FString Value = Command.ToString();
+	if (Value.StartsWith(TEXT("Market"))) { ExecuteMarketCommand(Command); return; }
 	if (Command == TEXT("Mail") || Command == TEXT("MailRefresh") || Command == TEXT("MailNext") || Value.StartsWith(TEXT("MailClaim.")))
 	{
 		if (Command == TEXT("Mail"))
@@ -1761,12 +1770,9 @@ void UProject_JPlayerHUDWidget::PresentStatusEffects(const TArray<FProject_JStat
 {
 	if (!StatusEffectBox) return;
 	const int32 ActiveCount = FMath::Min(12, States.Num());
-	TArray<FActiveGameplayEffectHandle> Handles;
-	Handles.Reserve(ActiveCount);
-	for (int32 I = 0; I < ActiveCount; ++I) Handles.Add(States[I].Handle);
-	if (Handles != StatusHandles)
+	const int32 PreviousCount = PresentedStatuses.Num();
+	if (ActiveCount != PreviousCount || PresentedStatusCount == INDEX_NONE)
 	{
-		StatusHandles = Handles;
 		// Reuse pooled status icon widgets instead of destroying and recreating UWidgets on every buff tick.
 		while (StatusIcons.Num() < ActiveCount)
 		{
@@ -1786,30 +1792,61 @@ void UProject_JPlayerHUDWidget::PresentStatusEffects(const TArray<FProject_JStat
 		}
 		for (int32 I = 0; I < StatusIcons.Num(); ++I)
 		{
-			StatusIcons[I]->SetVisibility(I < ActiveCount ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+			if (I >= ActiveCount)
+			{
+				// A pooled hidden button must not pin the previous buff's texture or pending request.
+				StatusIcons[I]->SetIcon({});
+			}
+			const auto RowVisibility = I < ActiveCount ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+			if (StatusIcons[I]->GetVisibility() != RowVisibility) StatusIcons[I]->SetVisibility(RowVisibility);
 		}
+		PresentedStatuses.SetNum(ActiveCount, EAllowShrinking::No);
+		StatusEffectBox->SetVisibility(States.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	}
 	for (int32 I = 0; I < ActiveCount; ++I)
 	{
 		const auto &Effect = States[I];
+		auto& Previous = PresentedStatuses[I];
+		auto* Button = StatusIcons[I].Get();
+		const float Fraction = Effect.Duration > 0 ? FMath::Clamp(Effect.Remaining / Effect.Duration, 0.f, 1.f) : 0.f;
+		// The bar follows exact clock updates. Text only changes at displayed
+		// second boundaries, or when the underlying row/metadata changes.
+		if (I < PreviousCount && Previous.Handle == Effect.Handle && Previous.Duration == Effect.Duration
+			&& Previous.StackCount == Effect.StackCount && Previous.bDebuff == Effect.bDebuff
+			&& Previous.Name.IdenticalTo(Effect.Name) && Previous.Description.IdenticalTo(Effect.Description)
+			&& Previous.Icon == Effect.Icon && Button->IconRequest.GetPath() == Effect.Icon.ToSoftObjectPath()
+			&& FMath::CeilToInt(Previous.Remaining) == FMath::CeilToInt(Effect.Remaining))
+		{
+			if (Previous.Remaining != Effect.Remaining)
+			{
+				Previous.Remaining = Effect.Remaining;
+				if (Button->CooldownBar) Button->CooldownBar->SetPercent(Fraction);
+			}
+			continue;
+		}
+		Previous = Effect;
 		FProject_JQuickSlotState State;
 		State.Binding.Kind = EProject_JQuickSlotKind::Skill;
 		State.Name = Effect.Name;
 		State.Icon = Effect.Icon;
 		State.KeyHint = FText::Format(NSLOCTEXT("ProjectJUI", "EffectKindAndStacks", "{0}{1}"), FText::FromString(Effect.bDebuff ? TEXT("−") : TEXT("+")), Effect.StackCount > 1 ? FText::AsNumber(Effect.StackCount) : FText::GetEmpty());
 		State.Cooldown = FMath::Max(0.f, Effect.Remaining);
-		State.CooldownFraction = Effect.Duration > 0 ? FMath::Clamp(Effect.Remaining / Effect.Duration, 0.f, 1.f) : 0;
+		State.CooldownFraction = Fraction;
 		State.bAvailable = true;
-		StatusIcons[I]->Present(State);
-		StatusIcons[I]->SetColorAndOpacity(Effect.bDebuff ? FLinearColor(1.f, .7f, .7f) : FLinearColor(.85f, 1.f, .9f));
-		StatusIcons[I]->SetToolTipText(FText::Format(NSLOCTEXT("ProjectJUI", "EffectTooltip", "{0} · {1}\n{2}\n중첩 {3} · {4}"),
+		const FText Tooltip = FText::Format(NSLOCTEXT("ProjectJUI", "EffectTooltip", "{0} · {1}\n{2}\n중첩 {3} · {4}"),
 			Effect.Name, Effect.bDebuff ? NSLOCTEXT("ProjectJUI", "Debuff", "약화") : NSLOCTEXT("ProjectJUI", "Buff", "강화"), Effect.Description,
 			FText::AsNumber(Effect.StackCount), Effect.Duration > 0
 			? FText::Format(NSLOCTEXT("ProjectJUI", "EffectTime", "남은 시간 {0}초"), FText::AsNumber(FMath::CeilToInt(Effect.Remaining)))
-			: NSLOCTEXT("ProjectJUI", "EffectInfinite", "지속 효과")));
+			: NSLOCTEXT("ProjectJUI", "EffectInfinite", "지속 효과"));
+		const auto Tint = Effect.bDebuff ? FLinearColor(1.f, .7f, .7f) : FLinearColor(.85f, 1.f, .9f);
+		Button->PresentContent(State, &Tooltip);
+		Button->SetColorAndOpacity(Tint);
 	}
-	if (StatusOverflow) StatusOverflow->SetText(States.Num() > 12 ? FText::Format(NSLOCTEXT("ProjectJUI", "EffectOverflow", "+{0}"), FText::AsNumber(States.Num()-12)) : FText::GetEmpty());
-	StatusEffectBox->SetVisibility(States.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (StatusOverflow && PresentedStatusCount != States.Num())
+	{
+		StatusOverflow->SetText(States.Num() > 12 ? FText::Format(NSLOCTEXT("ProjectJUI", "EffectOverflow", "+{0}"), FText::AsNumber(States.Num()-12)) : FText::GetEmpty());
+	}
+	PresentedStatusCount = States.Num();
 }
 void UProject_JPlayerHUDWidget::RefreshBossHealth()
 {

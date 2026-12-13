@@ -132,6 +132,8 @@ public:
 	bool ProcessAuthorityHit(AActor* HitActor, int32 TargetLimit = MAX_int32, const FHitResult* PhysicalHit = nullptr);
 
 	FGameplayTag GetActiveAttackNodeTag() const { return ActiveAttackNodeTag; }
+	/** Only the owner of a live socket request may narrow it to montage timing. */
+	bool CanAdvanceWithoutMeleeBones(const USkeletalMeshComponent& Mesh, float DeltaSeconds) const;
 	const UProject_JAttackDefinition* GetActiveAttackDefinition() const { return ActiveAttackDefinition.Get(); }
 	/** Actual BeginAttackNode clock on this role; End reports ordinal zero. */
 	double GetActiveAttackStartTimestamp() const { return ActiveAttackStartTimestamp; }

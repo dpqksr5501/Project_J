@@ -12,6 +12,7 @@
 #include "Components/Project_JEquipmentManagerComponent.h"
 #include "Components/Project_JInventoryComponent.h"
 #include "Dom/JsonObject.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
@@ -22,6 +23,8 @@
 #include "Game/Project_JPlayerController.h"
 #include "Gameplay/Project_JLootSubsystem.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
+#include "UObject/Package.h"
 #include "HAL/IConsoleManager.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
@@ -1389,6 +1392,59 @@ bool UProject_JOnlineWorldSubsystem::ConnectTravel(APlayerController* Controller
 	return HasOnlineClientSession() && RequestLogin(Controller, OnlineAccessToken, OnlineCharacter, Zone.ToString(), Channel, TravelUrl);
 }
 
+void UProject_JOnlineWorldSubsystem::ReleaseRegionClass()
+{
+	if (GEngine && RegionTravelFailure.IsValid()) GEngine->OnTravelFailure().Remove(RegionTravelFailure);
+	if (GEngine && RegionNetworkFailure.IsValid()) GEngine->OnNetworkFailure().Remove(RegionNetworkFailure);
+	RegionTravelFailure.Reset();
+	RegionNetworkFailure.Reset();
+	PendingRegionClass = nullptr;
+}
+
+bool UProject_JOnlineWorldSubsystem::ConnectReservedRegion(APlayerController* Controller, FGuid Character, FGuid Ticket, const FString& Endpoint, UClass* AvatarClass)
+{
+	if (!IsValid(Controller) || !Controller->IsLocalController() || Controller->GetNetMode() != NM_Client
+		|| !HasOnlineClientSession() || Character != OnlineCharacter || !Ticket.IsValid()
+		|| PendingLogin.IsValid() || !QueueSlot.IsEmpty() || Endpoint.IsEmpty() || Endpoint.Len() > 256) return false;
+	for (const TCHAR Ch : Endpoint)
+	{
+		if (!FChar::IsAlnum(Ch) && Ch != '.' && Ch != '-' && Ch != ':' && Ch != '[' && Ch != ']') return false;
+	}
+	const FURL Target(nullptr, *Endpoint, TRAVEL_Absolute);
+	if (!Target.Valid || Target.Host.IsEmpty() || Target.Port <= 0 || Target.Port > 65535) return false;
+	// A second login request would replace the reservation and lose the arrival coordinates.
+	CancelPendingLogin();
+	PendingLogin = Ticket;
+	PendingEndpoint = Endpoint;
+	// ClientTravel collects the departing world. Keep only an already loaded
+	// top-level content class across that GC, never a level or PIE package.
+	if (GEngine && IsValid(AvatarClass) && AvatarClass->IsChildOf(APawn::StaticClass()) && !AvatarClass->HasAnyFlags(RF_Transient)
+		&& AvatarClass->GetOuter() == AvatarClass->GetOutermost() && AvatarClass->GetOutermost()->GetName().StartsWith(TEXT("/Game/"))
+		&& !AvatarClass->GetOutermost()->HasAnyPackageFlags(PKG_ContainsMap | PKG_PlayInEditor)
+		&& !AvatarClass->HasAnyClassFlags(CLASS_NewerVersionExists | CLASS_Deprecated))
+	{
+		PendingRegionClass = AvatarClass;
+		RegionTravelFailure = GEngine->OnTravelFailure().AddWeakLambda(this,
+			[this](UWorld* World, ETravelFailure::Type, const FString&)
+			{
+				if (World && World->GetGameInstance() == GetGameInstance()) ReleaseRegionClass();
+			});
+		RegionNetworkFailure = GEngine->OnNetworkFailure().AddWeakLambda(this,
+			[this](UWorld* World, UNetDriver* Driver, ENetworkFailure::Type, const FString&)
+			{
+				if (Driver && Driver->NetDriverName == NAME_PendingNetDriver && !World && GEngine)
+				{
+					const FWorldContext* Context = GEngine->GetWorldContextFromPendingNetGameNetDriver(Driver);
+					if (Context && Context->OwningGameInstance == GetGameInstance()) ReleaseRegionClass();
+				}
+				else if (World && World->GetGameInstance() == GetGameInstance() &&
+					(!Driver || Driver == World->GetNetDriver() || Driver->NetDriverName == NAME_PendingNetDriver)) ReleaseRegionClass();
+			});
+	}
+	Controller->ClientTravel(Endpoint, TRAVEL_Absolute);
+	return true;
+}
+
 namespace
 {
 FHttpRequestRef MakeLoginRequest(const FString& BaseUrl, const FString& Token, FGuid Character,
@@ -1414,6 +1470,7 @@ FHttpRequestRef MakeLoginRequest(const FString& BaseUrl, const FString& Token, F
 
 void UProject_JOnlineWorldSubsystem::CancelPendingLogin()
 {
+	ReleaseRegionClass();
 	++ConnectGeneration;
 	FTSTicker::GetCoreTicker().RemoveTicker(LoginPoll);
 	LoginPoll.Reset();
@@ -1536,6 +1593,8 @@ void UProject_JOnlineWorldSubsystem::SendPendingLogin(APlayerController* Player)
 	if (auto* ProjectPlayer = Cast<AProject_JPlayerController>(Player))
 	{
 		const FGuid Ticket = PendingLogin;
+		if (PendingRegionClass) ProjectPlayer->RetainArrivalClass(PendingRegionClass.Get());
+		ReleaseRegionClass();
 		PendingLogin.Invalidate();
 		PendingEndpoint.Reset();
 		ProjectPlayer->ServerSubmitOnlineLogin(Ticket);

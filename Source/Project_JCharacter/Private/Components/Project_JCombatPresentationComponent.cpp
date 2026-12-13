@@ -1,5 +1,7 @@
 #include "Components/Project_JCombatPresentationComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Audio/Project_JCombatAudioBridge.h"
+#include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Optimization/Project_JServerLoadGovernorSubsystem.h"
 
 #include "Combat/Project_JCombatPresentationSet.h"
@@ -107,6 +109,18 @@ namespace ProjectJCombatPresentationDebug
 			if ((OwnerPawn && OwnerPawn->IsLocallyViewed()) || (IsValid(Instigator) && Instigator->IsLocallyViewed())) { return true; }
 		}
 		return false;
+	}
+
+	// A locally simulated AI controller is not a local player's camera.
+	// Reuse the avatar/rider contract for players. NPCs retain their own
+	// authored immediate presentation and local-controller policy.
+	static bool HasLocalPresentationOwner(const APawn* Pawn)
+	{
+		if (const auto* Player = Cast<AProject_JPlayerCharacter>(Pawn))
+		{
+			return ProjectJ::Animation::IsLocalPlayerAvatar(Player);
+		}
+		return Pawn && Pawn->IsLocallyControlled();
 	}
 
 	static void StopComponent(UNiagaraComponent* Component, bool bImmediate, bool bFinishInPlace = false)
@@ -515,14 +529,14 @@ bool UProject_JCombatPresentationComponent::ShouldBudgetRemoteSpawn(const FProje
 	// Preview/editor worlds have no game-world budget. Preserve their immediate authoring path.
 	return !ActiveWarningCues.HasTagExact(Cue.CueTag) && Cue.bUseRemoteSpawnBudget
 		&& World && (World->WorldType == EWorldType::Game || World->WorldType == EWorldType::PIE)
-		&& IsValid(Owner) && !(Pawn && Pawn->IsLocallyControlled())
+		&& IsValid(Owner) && !ProjectJCombatPresentationDebug::HasLocalPresentationOwner(Pawn)
 		&& !ProjectJCombatPresentationDebug::IsLocallyViewedEffect(Owner->GetRootComponent());
 }
 
 float UProject_JCombatPresentationComponent::GetCueOpacityMultiplier(FGameplayTag CueTag) const
 {
 	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
-	if (!Player || ActiveWarningCues.HasTagExact(CueTag) ||
+	if (!Player || ActiveWarningCues.HasTagExact(CueTag) || ProjectJ::Animation::IsLocalPlayerAvatar(Player) ||
 		ProjectJCombatPresentationDebug::IsLocallyViewedEffect(Player->GetRootComponent())) return 1.f;
 	return FMath::Clamp(ProjectJCombatPresentationDebug::CVarOtherPlayerOpacityScale.GetValueOnGameThread(), 0.f, 1.f);
 }
@@ -594,18 +608,22 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	const FSoftObjectPath SystemPath = CueValues.PayloadPath();
 	const bool bMeshBurst = bHasVisual && CueValues.NiagaraSystem.IsNull();
 	if (bMeshBurst && (CueValues.bLooping || CueValues.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World)) { return; }
+	// Resolve a ground strike at most once, including when only its sound is resident.
+	// A replicated miss is authoritative and must not fall back to the caster.
+	const bool bGround = CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World
+		&& CueValues.GroundPlacement != EProject_JCombatGroundPlacement::None;
+	FProject_JCombatCueGroundContact Contact;
+	if (bGround)
+	{
+		Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
+			? *GroundContact : ResolveCueGroundContact(CueValues);
+		if (Contact.State != FProject_JCombatCueGroundContact::HasSurface) { return; }
+	}
 	// Sound-only cues play through the budgeted audio bridge without occupying Niagara/mesh slots.
 	if (!bHasVisual)
 	{
 		FVector AudioLoc = (CueValues.RelativeTransform * GetOwner()->GetActorTransform()).GetLocation();
-		if (CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World
-			&& CueValues.GroundPlacement != EProject_JCombatGroundPlacement::None)
-		{
-			const FProject_JCombatCueGroundContact Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
-				? *GroundContact : ResolveCueGroundContact(CueValues);
-			if (Contact.State != FProject_JCombatCueGroundContact::HasSurface) { return; }
-			AudioLoc = Contact.Point;
-		}
+		if (bGround) { AudioLoc = Contact.Point; }
 		if (!CueValues.bLooping) { StartedCueTags.AddTag(CueTag); }
 		USceneComponent* AudioAttach = nullptr;
 		if (const AProject_JBaseCharacter* Character = Cast<AProject_JBaseCharacter>(GetOwner()))
@@ -668,7 +686,8 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 			// Still play one-shot audio (or warm it) if the visual asset was cold on first cast.
 			if (CueValues.HasAudioPayload() && CanAcceptPresentation())
 			{
-				const FVector AudioLoc = (CueValues.RelativeTransform * PinnedOwner->GetActorTransform()).GetLocation();
+				FVector AudioLoc = (CueValues.RelativeTransform * PinnedOwner->GetActorTransform()).GetLocation();
+				if (bGround) { AudioLoc = Contact.Point; }
 				PlayCueAudio(CueValues, nullptr, AudioLoc);
 			}
 		}
@@ -684,6 +703,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	EnsureVisualAsset(SystemPath, true, bMeshBurst); // Cue demand may replace an unused warm lease.
 	if (bRemoteBudget && !bBudgetGranted)
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_RemoteAdmission);
 		if (CueValues.bLooping)
 		{
 			PendingLoopingCues.FindChecked(CueTag).bReadyForBudget = true;
@@ -740,6 +760,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	// Attached cues retain Niagara's dynamic linkage when the view target changes.
 	const bool bForceLocalPlayerEffect = CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World
 		&& ProjectJCombatPresentationDebug::IsLocallyViewedEffect(PinnedOwner->GetRootComponent());
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_NiagaraAttempt);
 	FFXSystemSpawnParameters SpawnParams;
 	SpawnParams.WorldContextObject = PinnedWorld.Get();
 	SpawnParams.SystemTemplate = PinnedSystem.Get();
@@ -751,11 +772,8 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	if (CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World)
 	{
 		FTransform SpawnTransform = CueValues.RelativeTransform * PinnedOwner->GetActorTransform();
-		if (CueValues.GroundPlacement != EProject_JCombatGroundPlacement::None)
+		if (bGround)
 		{
-			const FProject_JCombatCueGroundContact Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
-				? *GroundContact : ResolveCueGroundContact(CueValues);
-			if (Contact.State != FProject_JCombatCueGroundContact::HasSurface) { return; }
 			SpawnTransform.SetLocation(Contact.Point);
 			const FVector Heading = FRotator(0., FRotator::DecompressAxisFromShort(Contact.HeadingYaw), 0.).Vector();
 			SpawnTransform.SetRotation(CueValues.GroundPathLengthCm > 0.f ? Heading.ToOrientationQuat() :
@@ -923,6 +941,9 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 
 namespace
 {
+	TAutoConsoleVariable<int32> CVarGPUWorldBursts(TEXT("ProjectJ.Combat.Presentation.GPUWorldBursts"), 0,
+		TEXT("Group distant, admitted player mesh bursts by cell and exact material parameters."));
+
 	UStaticMeshComponent* MakeWorldBurst(AActor* Owner)
 	{
 		auto* Burst = NewObject<UStaticMeshComponent>(Owner, NAME_None, RF_Transient);
@@ -955,7 +976,7 @@ void UProject_JCombatPresentationComponent::ShowWorldBurst(const FProject_JComba
 	int32 Slot = 0;
 	const auto Active = [this](int32 Index)
 	{
-		return IsValid(WorldBursts[Index]) && WorldBursts[Index]->IsRegistered();
+		return BurstGroups[Index].IsValid() || (IsValid(WorldBursts[Index]) && WorldBursts[Index]->IsRegistered());
 	};
 	if (Active(0) || Active(1))
 	{
@@ -973,23 +994,45 @@ void UProject_JCombatPresentationComponent::ShowWorldBurst(const FProject_JComba
 		}
 	}
 	LatestWorldBurst = Slot;
-	auto& WorldBurst = WorldBursts[Slot];
-	if (!IsValid(WorldBurst)) { WorldBurst = MakeWorldBurst(GetOwner()); }
 	const float Duration = FMath::Clamp(Cue.BurstSeconds, .05f, 1.f);
-	WorldBurst->SetStaticMesh(Mesh);
 	FTransform Released = Stroke * Frame;
-	if (Cue.SampledBladeLengthCm > 0.f && ProjectJCombatPresentationDebug::IsWithinLocalViewDistance(GetWorld(), Released.GetLocation(), 1500.f))
+	const float Opacity = GetCueOpacityMultiplier(Cue.CueTag);
+	const bool bTryGroup = CVarGPUWorldBursts.GetValueOnGameThread() != 0 && GetNetMode() == NM_Client &&
+		GetOwner()->IsA<AProject_JPlayerCharacter>() && GetOwner()->GetLocalRole() == ROLE_SimulatedProxy &&
+		ShouldBudgetRemoteSpawn(Cue);
+	const bool bNear = (Cue.SampledBladeLengthCm > 0.f || bTryGroup) &&
+		ProjectJCombatPresentationDebug::IsWithinLocalViewDistance(GetWorld(), Released.GetLocation(), 1500.f);
+	if (Cue.SampledBladeLengthCm > 0.f && bNear)
 		Released.AddToTranslation(FVector(0,0,ProjectJGroundPath::BladeClearance(*GetOwner(), *Mesh, Released)));
-	WorldBurst->SetWorldTransform(Released);
-	WorldBurst->SetCustomPrimitiveDataVector3(0, FVector(GetWorld()->GetTimeSeconds(), Duration, GetCueOpacityMultiplier(Cue.CueTag)));
-	WorldBurst->SetVisibility(true);
-	if (!WorldBurst->IsRegistered()) { WorldBurst->RegisterComponent(); }
+	if (BurstInstances[Slot].IsValid()) HideWorldBurst(Slot);
+	auto* Budget = bTryGroup && !bNear ? GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>() : nullptr;
+	auto& WorldBurst = WorldBursts[Slot];
+	if (Budget && Budget->TryInstanceBurst(Mesh, Released, Duration, Opacity, BurstGroups[Slot], BurstInstances[Slot]))
+	{
+		if (IsValid(WorldBurst) && WorldBurst->IsRegistered()) WorldBurst->UnregisterComponent();
+	}
+	else
+	{
+		if (!IsValid(WorldBurst)) WorldBurst = MakeWorldBurst(GetOwner());
+		WorldBurst->SetStaticMesh(Mesh);
+		WorldBurst->SetWorldTransform(Released);
+		WorldBurst->SetCustomPrimitiveDataVector3(0, FVector(GetWorld()->GetTimeSeconds(), Duration, Opacity));
+		WorldBurst->SetVisibility(true);
+		if (!WorldBurst->IsRegistered()) WorldBurst->RegisterComponent();
+	}
 	GetWorld()->GetTimerManager().SetTimer(WorldBurstExpiry[Slot],
 		FTimerDelegate::CreateUObject(this, &ThisClass::HideWorldBurst, Slot), Duration, false);
 }
 
 void UProject_JCombatPresentationComponent::HideWorldBurst(int32 Slot)
 {
+	if (BurstInstances[Slot].IsValid())
+	{
+		if (auto* Budget = GetWorld() ? GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>() : nullptr)
+			Budget->ReleaseBurst(BurstGroups[Slot], BurstInstances[Slot]);
+		BurstInstances[Slot] = {};
+		BurstGroups[Slot].Reset();
+	}
 	auto& WorldBurst = WorldBursts[Slot];
 	if (IsValid(WorldBurst))
 	{
@@ -1182,6 +1225,7 @@ uint32 UProject_JCombatPresentationComponent::ResetVisualAssetLeases()
 	for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(WorldBursts); ++Slot)
 	{
 		if (GetWorld()) { GetWorld()->GetTimerManager().ClearTimer(WorldBurstExpiry[Slot]); }
+		if (BurstInstances[Slot].IsValid()) HideWorldBurst(Slot);
 		if (IsValid(WorldBursts[Slot])) { WorldBursts[Slot]->DestroyComponent(); }
 		WorldBursts[Slot] = nullptr;
 	}
@@ -1278,6 +1322,20 @@ void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 	const bool bPreloadAudio = Project_J::Audio::FindBudgetService(GetOwner()) != nullptr;
 	if (!bPreloadVisuals && !bPreloadAudio) { return; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_Prefetch);
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	const bool bRemote = Player && !Player->IsLocallyViewed() &&
+		!ProjectJ::Animation::IsLocalPlayerAvatar(Player);
+	auto* Assets = bRemote ? GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>() : nullptr;
+	TSet<FSoftObjectPath, DefaultKeyFuncs<FSoftObjectPath>, TInlineSetAllocator<16>> Visited;
+	const auto Warm = [&](const FSoftObjectPath& Path, bool bMesh, bool bAudio)
+	{
+		// Several attacks often resolve to the same payload. Deduplicate even
+		// when admission declines it. Live cues still acquire their own lease.
+		bool bSeen = false;
+		Visited.Add(Path, &bSeen);
+		if (!bSeen && (!Assets || Assets->AllowRemotePrefetch(Path)))
+			EnsureVisualAsset(Path, false, bMesh, bAudio);
+	};
 	FPresentationSets Sets;
 	GatherPresentationSets(Sets);
 	int32 Profiles = 0, Cues = 0;
@@ -1303,11 +1361,11 @@ void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 				SeenCues.AddTag(Cue.CueTag);
 				if (bPreloadVisuals && !Cue.PayloadPath().IsNull())
 				{
-					EnsureVisualAsset(Cue.PayloadPath(), false, Cue.NiagaraSystem.IsNull());
+					Warm(Cue.PayloadPath(), Cue.NiagaraSystem.IsNull(), false);
 				}
 				if (bPreloadAudio && !Cue.Sound.IsNull() && VisualAssetLeases.Num() < MaxVisualAssetPaths)
 				{
-					EnsureVisualAsset(Cue.SoundPath(), false, false, true);
+					Warm(Cue.SoundPath(), false, true);
 				}
 			}
 		}
@@ -1323,7 +1381,7 @@ void UProject_JCombatPresentationComponent::OnVisualAssetReady(const FSoftObject
 		// Precache the shared material before the local player's short first swing.
 		auto& WorldBurst = WorldBursts[0];
 		const auto* Pawn = Cast<APawn>(GetOwner());
-		if (Pawn && Pawn->IsLocallyControlled() && !IsValid(WorldBurst))
+		if (!IsValid(WorldBurst) && ProjectJCombatPresentationDebug::HasLocalPresentationOwner(Pawn))
 		{
 			WorldBurst = MakeWorldBurst(GetOwner());
 			WorldBurst->SetStaticMesh(Mesh);

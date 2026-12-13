@@ -34,6 +34,10 @@ public:
 	/** Refresh cached controller/component metadata only for the current owner/avatar. */
 	bool RefreshActorInfoForCurrentActor(AActor* Requester);
 	UProject_JAbilitySystemComponent();
+	/** Preserve GAS cue dispatch. The target is server-local context for a synchronous, single-impact multicast only. */
+	static void ExecuteImpactCue(UAbilitySystemComponent& Source, AActor* Target, FGameplayTag Tag, const FGameplayCueParameters& Params);
+	virtual void Call_InvokeGameplayCueExecuted_WithParams(FGameplayTag Tag, FPredictionKey Key, FGameplayCueParameters Params) override;
+	AActor* GetForwardedImpactTarget() const { return ForwardedImpactTarget.Get(); }
 	virtual void InitAbilityActorInfo(AActor* InOwnerActor,AActor* InAvatarActor) override;
 	virtual void ClearActorInfo() override;
 	void ProtectAvatarHealthLoss(const AActor* Avatar, double UntilWorldSeconds);
@@ -146,6 +150,14 @@ private:
 	bool HasClientPayloadAlias(FGameplayAbilitySpecHandle Handle, int16 Current, uint64 ExceptSerial = 0, bool bIncludeReservations = true) const;
 	TArray<FClientPayloadExecution> ClientPayloadExecutions;
 	FClientActivationReservation* ActiveClientActivationReservation = nullptr;
+	struct FImpactDispatch
+	{
+		FGameplayTag Tag;
+		const FGameplayCueParameters& Params;
+		TWeakObjectPtr<AActor> Target;
+	};
+	const FImpactDispatch* PendingImpact = nullptr;
+	TWeakObjectPtr<AActor> ForwardedImpactTarget;
 	uint64 NextClientPayloadSerial = 0;
 	bool bRetiringClientPayloads = false;
 	bool CanAcceptClientSessionCommand();

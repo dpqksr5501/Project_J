@@ -193,7 +193,10 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyTick(USkeletalMeshComponent* Mesh
 		State->ConsumedMontageTime = FMath::Max(State->ConsumedMontageTime, EventReference.GetCurrentAnimationTime());
 		return;
 	}
-	const FTraceState Execution = *State;
+	// Only the identity survives callbacks. Never keep the map entry or copy its trajectory.
+	const auto WindowValidation = State->Validation;
+	const uint64 WindowToken = State->WindowToken;
+	const uint64 SpatialRevision = State->SpatialRevision;
 	const int32 InstanceID = EventReference.GetNotifyInstanceID();
 	float EffectiveTraceRadius = TraceRadius;
 	if (AttackDefinition)
@@ -221,10 +224,7 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyTick(USkeletalMeshComponent* Mesh
 	// Shared native policy preserves the former Kismet results and metadata.
 	// Query storage stays local because event delivery below may reenter this notify.
 	const FCollisionQueryParams Params = Project_J::Combat::MakeMeleeSweepParams(OwnerActor);
-	{
-		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_MeleeSweep);
-		Project_J::Combat::SweepMeleeSphere(*World, Params, TraceStart, TraceEnd, EffectiveTraceRadius, OutHits);
-	}
+	Project_J::Combat::SweepMeleeSphere(*World, Params, TraceStart, TraceEnd, EffectiveTraceRadius, OutHits);
 	LogAuthorityMeleeSweep(*OwnerActor, 0, EffectiveTraceRadius, TraceStart, TraceEnd, OutHits);
 
 	for (const FHitResult& Hit : OutHits)
@@ -235,10 +235,10 @@ void UProject_JAnimNotifyState_MeleeHit::NotifyTick(USkeletalMeshComponent* Mesh
 		const auto* CurrentStates = TraceStates.Find(MeshComp);
 		const auto* Current = CurrentStates ? CurrentStates->Find(InstanceID) : nullptr;
 		if (!IsValid(OwnerActor) || OwnerActor->IsActorBeingDestroyed() || !IsValid(MeshComp) ||
-			MeshComp->GetOwner() != OwnerActor || !Current || Current->WindowToken != Execution.WindowToken ||
-			Current->Validation != Execution.Validation || (Execution.WindowToken &&
-			(!Execution.Validation.IsValid() || !Execution.Validation->IsHitWindowCurrent(Execution.WindowToken) ||
-			Execution.Validation->GetSpatialRevision() != Execution.SpatialRevision))) break;
+			MeshComp->GetOwner() != OwnerActor || !Current || Current->WindowToken != WindowToken ||
+			Current->Validation != WindowValidation || (WindowToken &&
+			(!WindowValidation.IsValid() || !WindowValidation->IsHitWindowCurrent(WindowToken) ||
+			WindowValidation->GetSpatialRevision() != SpatialRevision))) break;
 		if (AActor* HitActor = Hit.GetActor())
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_MeleeDispatch);
@@ -323,13 +323,13 @@ void UProject_JAnimNotifyState_MeleeHit::TickAuthoredPath(USkeletalMeshComponent
     TArray<FContact, TInlineAllocator<8>> Contacts;
     TArray<FHitResult> Hits;
     Hits.Reserve(16);
-    TSet<TWeakObjectPtr<const AActor>> SeenActors;
+    using FVictim = TWeakObjectPtr<const AActor>;
+    TSet<FVictim, DefaultKeyFuncs<FVictim>, TInlineSetAllocator<8>> SeenActors;
     const FCollisionQueryParams Params=Project_J::Combat::MakeMeleeSweepParams(Owner);
     for (int32 I=0;I<Segments.Num();++I)
     {
         if (!IsCurrent()) return;
-        { TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_MeleeSweep);
-          Project_J::Combat::SweepMeleeSphere(*World,Params,Segments[I].TraceStart,Segments[I].TraceEnd,Radius,Hits); }
+        Project_J::Combat::SweepMeleeSphere(*World,Params,Segments[I].TraceStart,Segments[I].TraceEnd,Radius,Hits);
         LogAuthorityMeleeSweep(*Owner, I, Radius, Segments[I].TraceStart, Segments[I].TraceEnd, Hits);
         if (!IsCurrent()) return;
         for (const auto& Hit:Hits)

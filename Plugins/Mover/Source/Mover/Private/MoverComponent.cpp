@@ -2481,33 +2481,17 @@ bool IsNativeFlyingSampleFinite(const FTrajectorySampleInfo& Sample)
 
 // Shared by synchronous prediction and the owning native Flying calculation.
 void WritePredictionSample(FTrajectorySampleInfo& Sample, const FVector& Location,
-    const FRotator& Orientation, const FVector& Velocity, FRotator& PriorOrientation,
+    const FRotator& Orientation, const FQuat& Facing, const FVector& Velocity, FRotator& PriorOrientation,
     FVector& PriorVelocity, const FMoverTimeStep& Step, float SecondsPerSample)
 {
     Sample.Transform.SetTranslationAndScale3D(Location, FVector::OneVector);
-    Sample.Transform.SetRotation(Orientation.Quaternion());
+    Sample.Transform.SetRotation(Facing);
     Sample.LinearVelocity = Velocity;
     Sample.InstantaneousAcceleration = (Velocity - PriorVelocity) / SecondsPerSample;
     Sample.AngularVelocity = (Orientation - PriorOrientation) * (1.f / SecondsPerSample);
     Sample.SimTimeMs = Step.BaseSimTimeMs;
     PriorOrientation = Orientation;
     PriorVelocity = Velocity;
-}
-
-bool ComputeNativeFlyingMove(FFreeMoveParams& Params, bool bUsesSyncFacing, bool bRemainVertical,
-    const FVector& Velocity, const FRotator& Orientation, const FMoverTimeStep& Step, FProposedMove& OutMove)
-{
-    Params.PriorVelocity = Velocity;
-    Params.PriorOrientation = Orientation;
-    Params.DeltaSeconds = Step.StepMs * 0.001f;
-    if (Params.PriorVelocity.ContainsNaN() || Params.PriorOrientation.ContainsNaN()) return false;
-    if (bUsesSyncFacing)
-    {
-        Params.OrientationIntent = UMovementUtils::ApplyGravityToOrientationIntent(
-            Params.PriorOrientation, Params.WorldToGravityQuat, bRemainVertical);
-    }
-    OutMove = UAirMovementUtils::ComputeControlledFreeMove(Params);
-    return true;
 }
 
 void AdvancePredictionValues(const FVector& Location, const FRotator& Orientation,
@@ -2539,6 +2523,10 @@ bool UE::MoverUtils::ComputeNativeFlyingTrajectory(const FMoverNativeFlyingTraje
     FVector PriorVelocity = Velocity;
     FRotator PriorOrientation = Orientation;
     FMoverTimeStep Step = Prediction.FirstStep;
+    Params.DeltaSeconds = Step.StepMs * 0.001f;
+    bool bVelocitySettled = false;
+    bool bFacingSettled = false;
+    FQuat Facing = FQuat::Identity;
     OutSamples.SetNumUninitialized(Prediction.NumPredictionSamples);
     for (int32 Index = 0; Index < OutSamples.Num(); ++Index)
     {
@@ -2547,25 +2535,36 @@ bool UE::MoverUtils::ComputeNativeFlyingTrajectory(const FMoverNativeFlyingTraje
             OutSamples.Reset();
             return false;
         }
-        WritePredictionSample(OutSamples[Index], Location, Orientation, Velocity,
+        if (!bFacingSettled) Facing = Orientation.Quaternion();
+        WritePredictionSample(OutSamples[Index], Location, Orientation, Facing, Velocity,
             PriorOrientation, PriorVelocity, Step, Prediction.SecondsPerSample);
-        FProposedMove Move;
-        if (!ComputeNativeFlyingMove(Params, Prediction.bUsesSyncFacing, Prediction.bRemainVertical,
-            Velocity, Orientation, Step, Move))
+        if (Index + 1 == OutSamples.Num()) break;
+
+        // The native no-base query holds input, gravity, tuning and step size fixed.
+        // Its linear and angular recurrences are independent. Only an exact fixed
+        // point (including signed zero) can skip that recurrence for this query.
+        // Never extrapolate position or time: preserve every accumulated addition.
+        if (!bVelocitySettled)
         {
-            OutSamples.Reset();
-            return false;
+            Params.PriorVelocity = Velocity;
+            const FVector Next = UAirMovementUtils::ComputeControlledFreeVelocity(Params);
+            bVelocitySettled = FMemory::Memcmp(&Velocity, &Next, sizeof(FVector)) == 0;
+            Velocity = Next;
         }
-        // No-base SetTransforms_WorldSpace stores these rotator/vector values
-        // directly; do not add a quaternion roundtrip or componentwise Euler step.
-        FVector NextLocation;
-        FRotator NextOrientation;
-        AdvancePredictionValues(Location, Orientation, Move, Prediction.SecondsPerSample, NextLocation, NextOrientation);
-        Location = NextLocation;
-        Orientation = NextOrientation;
-        Velocity = Move.LinearVelocity;
+        if (!bFacingSettled)
+        {
+            if (Prediction.bUsesSyncFacing)
+                Params.OrientationIntent = UMovementUtils::ApplyGravityToOrientationIntent(
+                    Orientation, Params.WorldToGravityQuat, Prediction.bRemainVertical);
+            const FVector Angular = UMovementUtils::ComputeAngularVelocityDegrees(Orientation,
+                Params.OrientationIntent, Params.DeltaSeconds, Params.TurningRate);
+            const FRotator Next = UMovementUtils::ApplyAngularVelocityToQuat(
+                Facing, Angular, Prediction.SecondsPerSample).Rotator();
+            bFacingSettled = FMemory::Memcmp(&Orientation, &Next, sizeof(FRotator)) == 0;
+            Orientation = Next;
+        }
+        Location = Location + (Velocity * Prediction.SecondsPerSample);
         Step.BaseSimTimeMs += Step.StepMs;
-        ++Step.ServerFrame;
     }
     // Validate each final sample once, after its optional visual transform.
     // The final advance is not an output sample, matching the native query.
@@ -2733,7 +2732,7 @@ TArray<FTrajectorySampleInfo> UMoverComponent::GetPredictedTrajectory(FMoverPred
 				const FVector SampleLocation = StepSyncState->GetLocation_WorldSpace();
 				const FRotator SampleOrientation = StepSyncState->GetOrientation_WorldSpace();
 				const FVector SampleVelocity = StepSyncState->GetVelocity_WorldSpace();
-                WritePredictionSample(Sample, SampleLocation, SampleOrientation, SampleVelocity,
+                WritePredictionSample(Sample, SampleLocation, SampleOrientation, SampleOrientation.Quaternion(), SampleVelocity,
                     PriorOrientation, PriorVelocity, FutureTimeStep, PredictionParams.SecondsPerSample);
 
 				// Generate next move from current step state

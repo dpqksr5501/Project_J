@@ -27,4 +27,6 @@ public:
 
 	/** Returns the server-authoritative Character GUID for cross-module combat/threat/integrity tracking. */
 	virtual FGuid GetAuthoritativeCharacterGuid() const { return FGuid(); }
+	/** Server-only. A retiring avatar cannot deal or receive a late effect. */
+	virtual bool IsCombatSessionCurrent(const class AActor* Participant) const { return true; }
 };

@@ -183,6 +183,10 @@ bool FProjectJPhase3SocialTest::RunTest(const FString&)
 	TestFalse(TEXT("Whisper requires an addressee"), Social->AdmitChatMessage(Member, {}, EProject_JChatChannel::Whisper, TEXT("hello"), 20.0));
 	TestTrue(TEXT("First world chat allowed"), Social->AdmitChatMessage(Member, FGuid(), EProject_JChatChannel::World, TEXT("LFG"), 100.0));
 	TestFalse(TEXT("World chat within 10s rate-limited"), Social->AdmitChatMessage(Member, FGuid(), EProject_JChatChannel::World, TEXT("LFG2"), 105.0));
+	TestTrue(TEXT("Party channel independent"), Social->AdmitChatMessage(Member, {}, EProject_JChatChannel::Party, TEXT("Hi"), 106.0));
+	TestTrue(TEXT("World cooldown expires at boundary"), Social->AdmitChatMessage(Member, {}, EProject_JChatChannel::World, TEXT("Again"), 110.0));
+	TestTrue(TEXT("Advance rolling expiry window"), Social->AdmitChatMessage(Member, {}, EProject_JChatChannel::Party, TEXT("Hi"), 116.0));
+	TestFalse(TEXT("Retiring another stamp preserves world cooldown"), Social->AdmitChatMessage(Member, {}, EProject_JChatChannel::World, TEXT("Early"), 116.0));
 
 	GI->Shutdown();
 	return true;

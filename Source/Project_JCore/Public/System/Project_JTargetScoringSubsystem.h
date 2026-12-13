@@ -63,6 +63,7 @@ private:
 	void StopQueries();
 	FDelegateHandle TearDownHandle;
 	bool bAcceptingQueries = false;
+	bool bDispatching = false;
 	FGuid WorldEpoch;
 	uint64 LaunchedTaskCount = 0;
 	TArray<TSharedPtr<FProjectJTargetScoringJob>> Jobs;

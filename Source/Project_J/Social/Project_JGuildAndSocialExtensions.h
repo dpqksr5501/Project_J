@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Deque.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Project_JGuildAndSocialExtensions.generated.h"
 
@@ -120,6 +121,10 @@ private:
 	TMap<FGuid, TSet<FGuid>> PendingFriendRequests; // Target -> Requesters
 	TMap<FGuid, TSet<FGuid>> Friends;
 	TMap<FGuid, TSet<FGuid>> BlockedLists;
-	TMap<TPair<FGuid, EProject_JChatChannel>, double> LastChatSendTimes;
+	using FChatKey = TPair<FGuid, EProject_JChatChannel>;
+	TMap<FChatKey, double> LastChatSendTimes;
+	// Keep at most one maximum cooldown window of admitted messages, across reconnects.
+	struct FChatStamp { FChatKey Key; double Time; };
+	TDeque<FChatStamp> ChatHistory;
 	TMap<FGuid, FProject_JPresenceInfo> PresenceMap;
 };

@@ -81,7 +81,12 @@ TSharedRef<SWidget> UProject_JSkillButton::RebuildWidget()
 	}
 	return Super::RebuildWidget();
 }
-void UProject_JSkillButton::Present(const FProject_JQuickSlotState &State)
+void UProject_JSkillButton::Present(const FProject_JQuickSlotState& State)
+{
+	PresentContent(State, nullptr);
+}
+
+void UProject_JSkillButton::PresentContent(const FProject_JQuickSlotState &State, const FText* OverrideTooltip)
 {
 	bAvailable = State.bAvailable;
 	SetIcon(State.Icon);
@@ -106,7 +111,8 @@ void UProject_JSkillButton::Present(const FProject_JQuickSlotState &State)
 		CooldownBar->SetVisibility(State.Cooldown > 0 ? ESlateVisibility::HitTestInvisible
 													  : ESlateVisibility::Collapsed);
 	}
-	SetToolTipText(State.Binding.Kind == EProject_JQuickSlotKind::Empty
+	if (OverrideTooltip) SetToolTipText(*OverrideTooltip);
+	else SetToolTipText(State.Binding.Kind == EProject_JQuickSlotKind::Empty
 					   ? NSLOCTEXT("ProjectJUI", "QuickEmpty", "빈 퀵슬롯 · 잠금 해제 후 드래그하여 등록")
 					   : FText::Format(NSLOCTEXT("ProjectJUI", "QuickTooltip",
 												 "{0} · 키 {1}\n잠금 해제 후 드래그: 이동 · 우클릭: 해제"),
@@ -141,7 +147,8 @@ void UProject_JSkillButton::ReleasePressedSkill()
 void UProject_JSkillButton::SetIcon(TSoftObjectPtr<UTexture2D> Icon)
 {
 	const FSoftObjectPath Desired = Icon.ToSoftObjectPath();
-	if (!IconRequest.Select(Desired)) { return; }
+	// NativeDestruct resets the request independently from the retained UImage brush.
+	if (!IconRequest.Select(Desired) && (!Desired.IsNull() || !SkillIcon || !SkillIcon->GetBrush().GetResourceObject())) { return; }
 	if (SkillIcon)
 	{
 		SkillIcon->SetBrushFromTexture(nullptr);

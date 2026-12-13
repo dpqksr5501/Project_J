@@ -4,6 +4,7 @@
 #include "GameplayEffectUIData_TextOnly.h"
 #include "Engine/World.h"
 #include "UObject/StrongObjectPtr.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 void UProject_JStatusEffectModel::Bind(UAbilitySystemComponent *Source)
 {
@@ -22,7 +23,7 @@ void UProject_JStatusEffectModel::Bind(UAbilitySystemComponent *Source)
 		AddedHandle = Source->OnActiveGameplayEffectAddedDelegateToSelf.AddWeakLambda(this,
 			[this, WeakSource, Revision](UAbilitySystemComponent *, const FGameplayEffectSpec &, FActiveGameplayEffectHandle Handle)
 			{
-				if (BindingRevision == Revision && ASC == WeakSource && ObserveEffect(Handle)) RefreshObservedEffects();
+				if (BindingRevision == Revision && ASC == WeakSource && ObserveEffect(Handle)) RefreshValues(Handle);
 			});
 		RemovedHandle = Source->OnAnyGameplayEffectRemovedDelegate().AddWeakLambda(this,
 			[this, WeakSource, Revision](const FActiveGameplayEffect& Effect)
@@ -79,7 +80,7 @@ bool UProject_JStatusEffectModel::ObserveEffect(FActiveGameplayEffectHandle Hand
 	const TWeakObjectPtr<UAbilitySystemComponent> WeakSource(Source);
 	const auto RefreshCurrent = [this, WeakSource, Revision](FActiveGameplayEffectHandle Changed)
 	{
-		if (BindingRevision == Revision && ASC == WeakSource && ObservedEffects.Contains(Changed)) RefreshObservedEffects();
+		if (BindingRevision == Revision && ASC == WeakSource && ObservedEffects.Contains(Changed)) RefreshValues(Changed);
 	};
 	FEffectBindings Bindings;
 	if (auto* Delegate = Source->OnGameplayEffectStackChangeDelegate(Handle))
@@ -112,8 +113,62 @@ void UProject_JStatusEffectModel::Refresh()
 	RefreshObservedEffects();
 }
 
+void UProject_JStatusEffectModel::RefreshCountdown()
+{
+	RefreshValues({});
+}
+
+void UProject_JStatusEffectModel::RefreshValues(FActiveGameplayEffectHandle Changed)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_StatusEffects_Values);
+	if (bRetiring || HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed)) return;
+	auto* Source = ASC.Get();
+	auto* World = Source ? Source->GetWorld() : nullptr;
+	// New or previously inhibited effects may enter the sorted view.
+	if (!World || (Changed.IsValid() && !States.ContainsByPredicate([Changed](const auto& State) { return State.Handle == Changed; })))
+	{
+		RefreshObservedEffects();
+		return;
+	}
+
+	// Static text, icons and order are refreshed by membership or explicit metadata
+	// refresh. Native stack/time events also update all visible clocks synchronously.
+	const float Now = World->GetTimeSeconds();
+	bool bChanged = false;
+	bool bCountdown = false;
+	for (auto& State : States)
+	{
+		if (State.Duration <= 0.f && State.Handle != Changed) continue;
+		const auto* Active = Source->GetActiveGameplayEffect(State.Handle);
+		if (!Active || !Active->Spec.Def || Active->bIsInhibited || Active->GetDuration() != State.Duration)
+		{
+			RefreshObservedEffects();
+			return;
+		}
+		const float Remaining = State.Duration > 0.f ? FMath::Max(0.f, Active->GetTimeRemaining(Now)) : -1.f;
+		if (!FMath::IsFinite(Remaining) || (State.Duration > 0.f && Remaining <= 0.f))
+		{
+			RefreshObservedEffects();
+			return;
+		}
+		const int32 Stack = FMath::Max(1, Active->Spec.GetStackCount());
+		bChanged |= State.Remaining != Remaining || State.StackCount != Stack;
+		State.Remaining = Remaining;
+		State.StackCount = Stack;
+		bCountdown |= State.Duration > 0.f;
+	}
+	// Re-arm only from the timer itself. A burst of stack events cannot push out its deadline.
+	if (!Changed.IsValid() && bCountdown) World->GetTimerManager().SetTimer(Timer, this, &ThisClass::RefreshCountdown, .25f, false);
+	if (bChanged)
+	{
+		TStrongObjectPtr<UProject_JStatusEffectModel> CallbackOwner(this);
+		OnChanged.Broadcast();
+	}
+}
+
 void UProject_JStatusEffectModel::RefreshObservedEffects()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_StatusEffects_Rebuild);
 	if (bRetiring || HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed)) return;
 	// An OnChanged listener may release the last external reference and run GC.
 	TStrongObjectPtr<UProject_JStatusEffectModel> CallbackOwner(this);
@@ -162,7 +217,7 @@ void UProject_JStatusEffectModel::RefreshObservedEffects()
 		});
 		// Infinite/inhibited statuses are event-driven. Only visible countdowns
 		// need periodic updates; the UI never applies, removes or expires a GAS effect.
-		if (bCountdown) ASC->GetWorld()->GetTimerManager().SetTimer(Timer, this, &ThisClass::RefreshObservedEffects, .25f, false);
+		if (bCountdown) ASC->GetWorld()->GetTimerManager().SetTimer(Timer, this, &ThisClass::RefreshCountdown, .25f, false);
 		else ASC->GetWorld()->GetTimerManager().ClearTimer(Timer);
 	}
 	bool bChanged = Previous.Num() != States.Num();

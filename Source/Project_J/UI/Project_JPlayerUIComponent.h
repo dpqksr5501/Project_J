@@ -43,6 +43,7 @@ class PROJECT_J_API UProject_JPlayerUIComponent : public UActorComponent
 	UProject_JCraftingJobsComponent* GetCraftingJobsComponent() const;
 	void RequestCraftingJobAction(UProject_JCraftingJobsComponent* ExpectedSource, FGuid ExpectedCharacterId, uint64 ExpectedGeneration, FGuid JobId, EProject_JCraftingJobAction Action);
 	void ReleaseCraftingScreen(const UProject_JPlayerHUDWidget* ExpectedScreen);
+	void RestoreStatusEffects(const UProject_JPlayerHUDWidget* ExpectedScreen);
 	void BindMenuInput(class UInputComponent *Input);
 	UFUNCTION(BlueprintCallable) void ToggleMenu();
 	UFUNCTION(BlueprintCallable) void SetMenuOpen(bool bOpen);
@@ -99,6 +100,7 @@ class PROJECT_J_API UProject_JPlayerUIComponent : public UActorComponent
 	friend class FProjectJAudit2SharedSkillHoldTest;
 	friend class FProjectJSkillButtonOriginTest;
 	friend class FProjectJUISkillSnapshotTest;
+	friend class FProjectJStatusHUDDeltaTest;
 	friend class FProjectJUIQuestProjectionTest;
 	friend class UProject_JSkillButton;
 	void PressSkillWithReceipt(int32 Index, uint64* OutReceipt);

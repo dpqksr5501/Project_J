@@ -48,6 +48,7 @@ private:
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	virtual void BeginPlay() override;
 	virtual void PlayerTick(float DeltaTime) override;
+	bool HasRenderedPreStrikeCoverage() const;
 	void MarkRenderedStrike();
 	TSharedPtr<FProject_JRenderedBossSample> RenderedBossSample;
 	TArray<FProject_JCohortHealthObservation> BossHealthObservations;
@@ -96,6 +97,9 @@ private:
 		int32 Lane = 0;
 		int32 Received = 0;
 		TArray<double> SentAt;
+		TWeakObjectPtr<UNetConnection> BurstConnection;
+		TArray<uint32> BurstOutBytes;
+		uint32 PeakOutRate = 0;
 		int32 BossStrikeIndex = INDEX_NONE;
 		bool bAcknowledgedHealth = false;
 		bool bReleaseSent = false;
@@ -116,6 +120,11 @@ private:
 		int32 Closed;
 	};
 	bool AdvanceMeasuredCombat(const UNetDriver& Driver, int32 Ready, double Now);
+	bool SampleBurstConnections(double Now, bool bFinal);
+	TArray<double> BurstSampleTimes;
+	int32 BurstWindowStart = 0;
+	int32 BurstWindows = 0;
+	double LongestBurstWindow = 0.;
 	bool PrepareBossCombat();
 	int32 CountBossCombatAimedParticipants() const;
 	bool CheckBossMulticastAudience(const UNetDriver& Driver) const;
@@ -145,6 +154,7 @@ private:
 	FString SplitHostPeer;
 	FString SplitHostRunId;
 	bool bSplitHost = false;
+	bool bVerifiedParentIds = false;
 	ECombatPhase CombatPhase = ECombatPhase::Waiting;
 	double PhaseStarted = 0.;
 	double NextBossPrepare = 0.;

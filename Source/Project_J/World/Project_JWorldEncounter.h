@@ -69,6 +69,7 @@ public:
     UPROPERTY(BlueprintAssignable, Category="Encounter") FProject_JEncounterResolved OnResolved;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     bool IsScheduleOpen(FDateTime NowUtc) const;
+    bool CanRelinquishRegionOrigin() const;
     /** Current authority-owned spawn. Pawn ownership itself may move to its AI controller. */
     UFUNCTION(BlueprintPure, BlueprintAuthorityOnly, Category="Encounter")
     AProject_JNPCCharacter* GetActiveNPC() const;
@@ -81,9 +82,15 @@ protected:
     virtual void EndPlay(EEndPlayReason::Type Reason) override;
 private:
     friend class UProject_JWorldEventRegistry;
+    friend class FProjectJBoundaryEncounterTest;
     friend class FProjectJFieldBossRewardEligibilityTest;
     friend class FProjectJBossRewardSettlementTest;
-    bool HasActivationDemand(bool& bKnown) const;
+    bool HasActivationDemand(bool& bKnown, bool* bBoundaryOnly = nullptr) const;
+    bool HasBoundaryObserver(double Radius) const;
+    bool bBoundaryOnlySpawn = false;
+    // Contiguous prefix of retired speculative spawns with no local participants.
+    // Never reset the replicated spawn serial to make an origin transferable.
+    int32 UnusedBoundaryRevision = 0;
     int64 DailyOccurrence(FDateTime NowUtc) const;
     FString DailyClaimPath(int64 Slot) const;
     bool ClaimDailyOccurrence(int64 Slot);

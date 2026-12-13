@@ -122,7 +122,8 @@ private:
 		bool IsCurrent() const;
 		bool bSupportsSkinnedCapeMotion = false;
 		bool Bind(class UProject_JModularMeshComponent* Component);
-		bool Apply(bool bReduce);
+		int32 ActiveLocalIterationCap = 0;
+		bool Apply(bool bReduce, int32 LocalIterationCap = 0);
 		void Restore(UActorComponent* Coordinator = nullptr);
 	};
 	TArray<FClothMesh> ClothMeshes;
@@ -144,7 +145,7 @@ private:
 	TArray<FVisualMesh> RenderParts;
 	TWeakObjectPtr<class USkeletalMeshComponent> VisualSource;
 	FProjectJAnimationUpdateSchedule VisualSchedule;
-	float VisualInterval = 0, AccumulatedVisualDelta = 0, DiscoveryElapsed = .5f;
+	float VisualInterval = 0, AccumulatedVisualDelta = 0, DiscoveryElapsed = -1.f;
 	double VisualWakeUntil = 0, DowngradeSince = -1, AuthoredReturnUntil = 0;
 	bool bEvaluateVisuals = true, bVisualHidden = false, bVisualWakeActive = false;
 	bool bSawAuthoredPresentation = false;

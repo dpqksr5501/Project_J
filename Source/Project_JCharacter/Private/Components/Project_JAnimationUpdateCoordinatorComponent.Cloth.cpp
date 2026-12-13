@@ -15,7 +15,11 @@
 namespace
 {
 TAutoConsoleVariable<int32> ClothBudgetEnabled(TEXT("ProjectJ.ClothBudget.Enabled"),1,
-    TEXT("Instance-only cosmetic cloth quality budget. 0 restores authored settings; local players always retain them."));
+    TEXT("Instance-only cosmetic cloth quality budget. 0 restores authored settings."));
+
+TAutoConsoleVariable<int32> LocalClothIterationCap(TEXT("ProjectJ.ClothBudget.LocalMaxIterations"),0,
+    TEXT("Optional local garment solver ceiling on slow frames. Never below authored base iterations. "
+         "0 keeps authored maximum. Does not change substeps, CCD, collision or task dependencies."), ECVF_Scalability);
 
 TAutoConsoleVariable<int32> ClothExecutionVertices(TEXT("ProjectJ.ClothBudget.ExecutionVertexCap"),0,
     TEXT("Opt-in cosmetic cloth geometry admission budget. 0 disables the vertex budget (default); not CPU milliseconds."),
@@ -103,14 +107,16 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Bind(UProject_JM
     return true;
 }
 
-bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bReduce)
+bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bReduce, int32 LocalIterationCap)
 {
     if(!IsCurrent()) return false;
-    if(bReduced==bReduce && (!bReduce || bAppliedDiscrete==Mesh->bAllowDiscreteRemoteClothCollision)) return true;
+    if(bReduce) LocalIterationCap=0;
+    if(bReduced==bReduce && ActiveLocalIterationCap==LocalIterationCap &&
+        (!bReduce || bAppliedDiscrete==Mesh->bAllowDiscreteRemoteClothCollision)) return true;
     // Validate the entire command batch before modifying any instance. Templates
     // remain read-only; interactor commands synchronize at the engine's safe point.
     for(const auto& Binding:Bindings) if(!HasValidConfig(Binding.Asset.Get())) return false;
-    TSet<UClothingSimulationInteractor*> Updated;
+    TArray<UClothingSimulationInteractor*,TInlineAllocator<2>> Updated;
     for(const auto& Binding:Bindings)
     {
         const auto* Cloth=Binding.Asset.Get(); auto* Simulation=Binding.Simulation.Get();
@@ -119,17 +125,20 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bRedu
         if(!Updated.Contains(Simulation))
         {
             const int32 Iterations=bReduce?FMath::Min(2,Shared->IterationCount):Shared->IterationCount;
-            const int32 Maximum=bReduce?FMath::Min(4,Shared->MaxIterationCount):Shared->MaxIterationCount;
-            Simulation->SetNumIterations(Iterations);
+            const int32 Maximum=bReduce?FMath::Min(4,Shared->MaxIterationCount):
+                (LocalIterationCap>0?FMath::Clamp(LocalIterationCap,Iterations,Shared->MaxIterationCount):Shared->MaxIterationCount);
+            if(bReduced!=bReduce) Simulation->SetNumIterations(Iterations);
             Simulation->SetMaxNumIterations(Maximum);
-            Simulation->SetNumSubsteps(bReduce?1:Shared->SubdivisionCount);
+            if(bReduced!=bReduce) Simulation->SetNumSubsteps(bReduce?1:Shared->SubdivisionCount);
             Updated.Add(Simulation);
         }
+        if(!bReduced && !bReduce) continue;
         auto* Interactor=CastChecked<UChaosClothingInteractor>(Simulation->GetClothingInteractor(Cloth->GetFName()));
         const bool bCCD=Config->bUseCCD && !(bReduce && Mesh->bAllowDiscreteRemoteClothCollision);
         Interactor->SetCollision(Config->CollisionThickness,Config->FrictionCoefficient,bCCD,Config->SelfCollisionThickness);
     }
     bReduced=bReduce;
+    ActiveLocalIterationCap=LocalIterationCap;
     bAppliedDiscrete=bReduce && Mesh->bAllowDiscreteRemoteClothCollision;
     return true;
 }
@@ -139,7 +148,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Restore(UActorCo
     ReleaseExecution();
     // An asset or simulation replacement owns a new configuration. Never write
     // the previous garment's defaults into that new simulation.
-    if(bReduced && IsCurrent()) Apply(false);
+    if((bReduced || ActiveLocalIterationCap>0) && IsCurrent()) Apply(false);
+    ActiveLocalIterationCap=0;
     if(bAddedCoordinatorPrerequisite && Coordinator && Mesh.IsValid()) Mesh->RemoveTickPrerequisiteComponent(Coordinator);
     Bindings.Reset(); Mesh.Reset(); Asset.Reset(); bReduced=bAppliedDiscrete=false;
     MaxLODPhysicsVertices.Reset();
@@ -216,7 +226,17 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreClothBudget()
 }
 void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_JBudgetedSkeletalMeshComponent* Source,bool bLocal,float DeltaTime)
 {
-    const bool bReduce=!bLocal && Source->bAllowProjectBudget && ClothBudgetEnabled.GetValueOnGameThread()!=0 && !Source->HasFullClothQualityGrant();
+    // The last garment can disappear when a remote skinned variant arrives.
+    // Do not evaluate admission/protection or inherit a prior downgrade delay.
+    if (ClothMeshes.IsEmpty())
+    {
+        ClothDowngradeSince=-1;
+        Source->SetSkinnedCapeWeight(0.f);
+        return;
+    }
+    const bool bBudget=Source->bAllowProjectBudget && ClothBudgetEnabled.GetValueOnGameThread()!=0;
+    const int32 LocalCap=bBudget && bLocal?FMath::Max(0,LocalClothIterationCap.GetValueOnGameThread()):0;
+    const bool bReduce=!bLocal && bBudget && !Source->HasFullClothQualityGrant();
     const double Now=GetWorld()->GetTimeSeconds();
     if(bReduce && ClothDowngradeSince<0) ClothDowngradeSince=Now;
     if(!bReduce) ClothDowngradeSince=-1;
@@ -228,7 +248,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         { Entry.Restore(this);ClothMeshes.RemoveAtSwap(Index);continue; }
         // Full quality upgrades immediately, including possession and rollback.
         // Cosmetic downgrades wait briefly without adding another timer or tick.
-        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce);
+        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce,LocalCap);
+        else if(Entry.ActiveLocalIterationCap>0) Entry.Apply(false);
     }
     RefreshClothExecution(Source,DeltaTime);
 }

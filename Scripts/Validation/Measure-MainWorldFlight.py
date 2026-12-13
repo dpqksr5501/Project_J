@@ -35,7 +35,10 @@ if ground:
     assert math.isfinite(ground_speed) and ground_speed > 600.0
 speed_clamp = "-ProjectJFlightSpeedClamp" in command_line.split()
 capture = "-ProjectJFlightNoCapture" not in command_line.split()
-duration = 27.0 if route == "Baseline" else 32.0
+cycles = int(option("ProjectJFlightCycles", "1"))
+assert 1 <= cycles <= 60 and (cycles == 1 or (not ground and not capture)), "Repeated passes require uncaptured flight"
+cycle_seconds = 27.0 if route == "Baseline" else 32.0
+duration = cycles * cycle_seconds
 checkpoints = (3, 14, 25) if route == "Baseline" else (5, 10, 12, 25)
 output = Path(unreal.Paths.project_dir()) / "Saved/Validation/Continuation_20261014" / match.group(1)
 output.mkdir(parents=True, exist_ok=True)
@@ -56,7 +59,7 @@ mount = None
 partition = None
 start = None
 mounted_at = None
-deadline = time.monotonic() + 150.0
+deadline = time.monotonic() + 150.0 + (cycles - 1) * cycle_seconds * 2.5
 last_sample = None
 last_position = None
 last_frame_wall_time = None
@@ -66,7 +69,7 @@ path_distance = 0.0
 captures = set()
 result = {"passed": False, "map": map_package.rsplit("/", 1)[-1], "map_package": map_package,
           "mount_class": mount_class.get_path_name(), "changes_saved": False, "flight_enabled_only_in_pie": not ground,
-          "route": route, "local_speed_clamp": speed_clamp, "samples": []}
+          "route": route, "cycles": cycles, "local_speed_clamp": speed_clamp, "samples": []}
 if ground:
     result["ground_profile"] = {"gallop_cm_s": ground_speed, "bridge_cm": [bridge_start, bridge_end],
                                 "turnaround_cm": turnaround}
@@ -129,6 +132,24 @@ def summarize():
     result["distance_cm"] = round(math.dist(result["start_cm"], last_position), 1)
     result["path_distance_cm"] = round(path_distance, 1)
     result["incomplete_samples"] = sum(not sample["partition_complete"] for sample in samples)
+    # The endpoints are observations, not continuous streaming durations.
+    # Never treat an unfinished last burst as having recovered at shutdown.
+    bursts = []
+    pending = None
+    for sample in samples:
+        if not sample["partition_complete"]:
+            if pending is None:
+                pending = {"first_s": sample["time_s"], "first_phase": sample["phase"],
+                           "samples": 0, "observed_complete_s": None}
+                bursts.append(pending)
+            pending["samples"] += 1
+            pending["last_s"] = sample["time_s"]
+        elif pending is not None:
+            pending["observed_complete_s"] = sample["time_s"]
+            pending = None
+    result["partition_observations"] = bursts
+    result["last_partition_complete"] = samples[-1]["partition_complete"]
+    result["end_utc_ms"] = time.time_ns() // 1_000_000
     result["wall_frame_ms_by_phase"] = {
         phase: {"samples": len(values), "p50": percentile(values, 0.50), "p95": percentile(values, 0.95),
                 "p99": percentile(values, 0.99)} for phase, values in frame_ms_by_phase.items() if values
@@ -141,7 +162,20 @@ def summarize():
                                 and max(s["speed_cm_s"] for s in outbound) > 600.0
                                 and all(not s["flying"] for s in samples))
         return
-    result["passed"] = path_distance > 25000 and all(sample["flying"] for sample in samples)
+    result["cycle_observations"] = []
+    result["passed"] = path_distance > 25000 * cycles and all(sample["flying"] for sample in samples)
+    for cycle in range(1, cycles + 1):
+        group = [s for s in samples if s["cycle"] == cycle]
+        distance = sum(math.dist(x["position_cm"], y["position_cm"]) for x, y in zip(group, group[1:]))
+        ok = distance > 25000
+        if route == "ClimbTurnDive":
+            headings = [s["heading_deg"] for s in group if s["phase"] == "turn"]
+            turn = sum(abs((y - x + 180.0) % 360.0 - 180.0) for x, y in zip(headings, headings[1:]))
+            ok &= turn > 45.0 and any(s["phase"] == "climb" and s["vertical_speed_cm_s"] > 200.0 for s in group)
+            ok &= any(s["phase"] == "dive" and s["vertical_speed_cm_s"] < -200.0 for s in group)
+        result["cycle_observations"].append({"cycle": cycle, "samples": len(group), "movement_ok": ok,
+            "distance_cm": round(distance, 1), "incomplete": sum(not s["partition_complete"] for s in group)})
+        result["passed"] &= ok
     if route == "ClimbTurnDive":
         climb = [sample["vertical_speed_cm_s"] for sample in samples if sample["phase"] == "climb"]
         dive = [sample["vertical_speed_cm_s"] for sample in samples if sample["phase"] == "dive"]
@@ -154,6 +188,7 @@ def summarize():
 
 def finish(error=None):
     if error:
+        result["passed"] = False
         result["error"] = error
     report_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     unreal.unregister_slate_post_tick_callback(handle)
@@ -214,6 +249,11 @@ def tick(_delta):
                 return
             last_position = mount.get_actor_location().to_tuple()
             result["start_cm"] = list(last_position)
+            result["start_utc_ms"] = time.time_ns() // 1_000_000
+            result["actual_mount_class"] = mount.get_class().get_path_name()
+            result["pso_precaching"] = unreal.SystemLibrary.get_console_variable_int_value("r.PSOPrecaching")
+            # UE 5.9 PSOPrecacheFwd.h compiles detailed validation out of the Editor.
+            result["pso_validation"] = None
             start = last_sample = simulated
             last_frame_wall_time = time.perf_counter()
             return
@@ -222,7 +262,7 @@ def tick(_delta):
         if ground:
             phase = ground_controls(world, location)
         else:
-            phase, turn, pitch = controls(elapsed)
+            phase, turn, pitch = controls(elapsed % cycle_seconds if elapsed < duration else cycle_seconds)
             mount.set_mount_control_input(unreal.Vector2D(1.0, turn), pitch, False, False)
         frame_wall_time = time.perf_counter()
         upcoming_capture = capture and any(checkpoint <= elapsed and checkpoint not in captures for checkpoint in checkpoints)
@@ -235,7 +275,8 @@ def tick(_delta):
             position = location.to_tuple()
             frame_distance = math.dist(position, last_position)
             path_distance += frame_distance
-            result["samples"].append({"time_s": round(elapsed, 3), "position_cm": list(position),
+            result["samples"].append({"time_s": round(elapsed, 3), "utc_ms": time.time_ns() // 1_000_000,
+                "cycle": min(cycles, int(elapsed / cycle_seconds) + 1), "position_cm": list(position),
                 "phase": phase, "speed_cm_s": round(frame_distance / (simulated - last_sample), 1),
                 "vertical_speed_cm_s": round((position[2] - last_position[2]) / (simulated - last_sample), 1),
                 "heading_deg": round(math.degrees(math.atan2(position[1] - last_position[1], position[0] - last_position[0])), 1),

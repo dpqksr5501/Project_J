@@ -42,3 +42,6 @@ Docs/Performance/Reports/Data/Mover200_20261022/** -text whitespace=cr-at-eol
 Docs/Performance/Reports/Data/Weapon200_20261024/** -text
 Docs/Performance/Reports/Data/DirectRig200_20261025/** -text whitespace=cr-at-eol
 Docs/Performance/Reports/Data/ClothBudget200_20261025/** -text whitespace=cr-at-eol
+
+# Unified diff context uses a space before tabs and on otherwise empty lines.
+Scripts/Maintenance/UE5.9-IrisServerConnections.patch text eol=lf whitespace=-space-before-tab,-blank-at-eol

@@ -202,6 +202,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 	TInlineComponentArray<USkeletalMeshComponent*> Meshes(GetOwner());
 	for (auto* Mesh : Meshes)
 	{
+		if (auto* Part = Cast<UProject_JModularMeshComponent>(Mesh))
+			Part->RetryDeferredRemotePresentation();
 		DiscoverClothMesh(Mesh);
 		if(IsValid(Mesh) && Mesh->IsRegistered() && Mesh->GetOwner()==GetOwner() && Mesh->GetNumLODs()>1 &&
 			Mesh->LeaderPoseComponent.IsValid() && Mesh->LeaderPoseComponent->GetOwner()==GetOwner() &&
@@ -275,7 +277,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreVisualBudget()
 	RenderParts.Reset();
 	for (auto& Entry : Visuals) Entry.Restore(this, VisualSource.Get());
 	Visuals.Reset(); VisualSchedule = {}; AccumulatedVisualDelta = VisualInterval = 0;
-	bVisualHidden = bSawAuthoredPresentation = false; AuthoredReturnUntil = 0; DiscoveryElapsed = .5f;
+	bVisualHidden = bSawAuthoredPresentation = false; AuthoredReturnUntil = 0; DiscoveryElapsed = -1.f;
 	DowngradeSince = -1; bEvaluateVisuals = true;
 	if (bVisualWakeActive)
 	{
@@ -310,8 +312,11 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (bVisualWakeActive && Now >= VisualWakeUntil) { bVisualWakeActive = false; RefreshSourceRequirement(); }
-	DiscoveryElapsed += FMath::Max(0.f, DeltaTime);
-	if (DiscoveryElapsed >= .5f) { DiscoverVisualMeshes(); DiscoveryElapsed = 0; }
+	if (ProjectJ::Animation::AdvanceMeshDiscovery(DiscoveryElapsed, DeltaTime, Character->GetUniqueID()))
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_VisualMeshDiscovery);
+		DiscoverVisualMeshes();
+	}
 	const bool bLocal = ProjectJ::Animation::IsLocalPlayerAvatar(Character);
 	RefreshClothBudget(Source, bLocal, DeltaTime);
 	const bool bAuthored = Native->NeedsFullRateVisualUpdate();
@@ -338,7 +343,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 			if (auto* Anim = Mesh->GetPostProcessInstance()) Anim->ResetDynamics(ETeleportType::TeleportPhysics);
 		}
 	}
-	const float DesiredInterval = ProjectJ::Animation::ResolveVisualInterval(bProtected, bHidden,
+	// Protected/hidden cases never use distance or external tick rate.
+	const float DesiredInterval = (bProtected || bHidden) ? 0.f : ProjectJ::Animation::ResolveVisualInterval(false, false,
 		Source->GetAnimationDistanceTier(), Source->IsManagedByBudget() && Source->GetExternalTickRate() > 1);
 	// Upgrade immediately; downgrade only after a short quiet period. The schedule
 	// phases periodic evaluation per owner so a 200-character arrival does not lockstep.

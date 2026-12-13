@@ -3,7 +3,10 @@
 #include "Backend/Project_JOnlineWorldSubsystem.h"
 #include "Backend/Project_JServerDrainSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
 #include "Engine/World.h"
+#include "Game/Project_JGameMode.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Network/Project_JCrowdDensityNetObjectFilter.h"
@@ -168,6 +171,23 @@ FString UProject_JServerMetricsSubsystem::RenderPrometheusMetricsText() const
 	Out += TEXT("# HELP projectj_server_drain_state Server drain state.\n");
 	Out += TEXT("# TYPE projectj_server_drain_state gauge\n");
 	Out += FString::Printf(TEXT("projectj_server_drain_state %d\n"), DrainState);
+	const UWorld* World = GI ? GI->GetWorld() : nullptr;
+	const auto* Mode = World ? World->GetAuthGameMode<AProject_JGameMode>() : nullptr;
+	const auto Saves = Mode ? Mode->GetRegionCheckpointStats() : AProject_JGameMode::FRegionCheckpointStats{};
+	Out += TEXT("# TYPE projectj_region_checkpoint_pending gauge\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_pending %d\n"), Saves.Pending);
+	Out += TEXT("# TYPE projectj_region_checkpoint_oldest_pending_seconds gauge\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_oldest_pending_seconds %.3f\n"), Saves.OldestPendingSeconds);
+	Out += TEXT("# TYPE projectj_region_checkpoint_last_confirmed_timestamp_seconds gauge\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_last_confirmed_timestamp_seconds %lld\n"), Saves.LastConfirmedUnixSeconds);
+	Out += TEXT("# TYPE projectj_region_checkpoint_confirmed_total counter\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_confirmed_total %lld\n"), Saves.Confirmed);
+	Out += TEXT("# TYPE projectj_region_checkpoint_failed_attempts_total counter\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_failed_attempts_total %lld\n"), Saves.FailedAttempts);
+	Out += TEXT("# TYPE projectj_region_checkpoint_abandoned_total counter\n");
+	Out += FString::Printf(TEXT("projectj_region_checkpoint_abandoned_total %lld\n"), Saves.Abandoned);
+	Out += TEXT("# TYPE projectj_server_channel_lease_valid gauge\n");
+	Out += FString::Printf(TEXT("projectj_server_channel_lease_valid %d\n"), Mode && Mode->HasOnlineChannelLease() ? 1 : 0);
 
 	Out += TEXT("# HELP projectj_iris_crowd_tracked_objects Iris crowd tracked objects.\n");
 	Out += TEXT("# TYPE projectj_iris_crowd_tracked_objects gauge\n");
@@ -185,6 +205,23 @@ FString UProject_JServerMetricsSubsystem::RenderPrometheusMetricsText() const
 	Out += FString::Printf(TEXT("projectj_iris_crowd_exempt_pairs %lld\n"), CrowdSnap.LastPassExemptPairs);
 	Out += TEXT("# HELP projectj_iris_crowd_over_cap_pairs In-range non-exempt pairs excluded by Top-K in the last filter pass.\n# TYPE projectj_iris_crowd_over_cap_pairs gauge\n");
 	Out += FString::Printf(TEXT("projectj_iris_crowd_over_cap_pairs %lld\n"), CrowdSnap.LastPassOverCapPairs);
+	Out += FString::Printf(TEXT("# TYPE projectj_iris_crowd_visited_pairs gauge\nprojectj_iris_crowd_visited_pairs %lld\n"), CrowdSnap.LastPassVisitedPairs);
+	Out += FString::Printf(TEXT("# TYPE projectj_iris_impact_selections_total counter\nprojectj_iris_impact_selections_total %lld\n"), CrowdSnap.ImpactSelections);
+	Out += FString::Printf(TEXT("# TYPE projectj_iris_impact_selected_recipients_total counter\nprojectj_iris_impact_selected_recipients_total %lld\n"), CrowdSnap.ImpactRecipients);
+	Out += FString::Printf(TEXT("# TYPE projectj_iris_impact_optional_skipped_total counter\nprojectj_iris_impact_optional_skipped_total %lld\n"), CrowdSnap.ImpactOptionalSkipped);
+
+	// Pay for the distribution only on scrape. Never use connection IDs as
+	// metric labels or infer delivered bytes from a serializer attempt.
+	TArray<int32, TInlineAllocator<256>> Rates;
+	const auto* Driver = GI && GI->GetWorld() ? GI->GetWorld()->GetNetDriver() : nullptr;
+	if (Driver)
+		for (const UNetConnection* Connection : Driver->ClientConnections)
+			if (IsValid(Connection) && Connection->GetConnectionState() == USOCK_Open)
+				Rates.Add(FMath::Max(0, Connection->OutBytesPerSecond));
+	Rates.Sort();
+	Out += TEXT("# HELP projectj_connection_out_bytes_per_second Previous native stats interval across open connections.\n# TYPE projectj_connection_out_bytes_per_second gauge\n");
+	Out += FString::Printf(TEXT("projectj_connection_out_bytes_per_second{quantile=\"0.95\"} %d\nprojectj_connection_out_bytes_per_second{quantile=\"1\"} %d\n"),
+		Rates.IsEmpty() ? 0 : Rates[(Rates.Num() * 95 - 1) / 100], Rates.IsEmpty() ? 0 : Rates.Last());
 
 	Out += TEXT("# HELP projectj_outbox_pending Outbox pending.\n");
 	Out += TEXT("# TYPE projectj_outbox_pending gauge\n");

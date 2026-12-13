@@ -71,7 +71,8 @@ void AProject_JNPCCharacter::BeginPlay()
 		EnableThreatObservation();
 	}
 #if PROJECT_J_WITH_AMBIENT_MASS
-	if (bEnableAmbientCrowdPresentation && !AmbientCrowdProvider.IsNull())
+	// Replicated combat capabilities may arrive after BeginPlay. Registration is not admission.
+	if ((bEnableAmbientCrowdPresentation || GetNetMode() == NM_Client) && !AmbientCrowdProvider.IsNull())
 		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->RegisterNPC(*this);
 #endif
 }
@@ -428,7 +429,7 @@ void AProject_JNPCCharacter::StopCombatActions()
 void AProject_JNPCCharacter::EndPlay(EEndPlayReason::Type Reason)
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
-	if (bEnableAmbientCrowdPresentation)
+	if (GetWorld())
 		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->UnregisterNPC(*this);
 #endif
 	if (AttributeSet && HealthLossHandle.IsValid())

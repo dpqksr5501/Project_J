@@ -9,8 +9,6 @@
 #include "Chooser.h"
 #include "ChooserTypes.h"
 #include "Project_JPlayerCharacter.h"
-#include "Movement/Project_JMoverPawn.h"
-#include "Movement/Project_JMoverLifecycle.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "Engine/World.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -51,10 +49,6 @@ void UProject_JPlayerAnimInstance::BuildProjectAirFrame(FProject_JAnimThreadSafe
  auto& Frame=Data.PlayerLocomotionAir;
  Frame.Chooser=AirAnimationChooser;
  Frame.Seconds=GetWorld()?GetWorld()->GetTimeSeconds():0.;
- const auto* Pawn=Cast<AProject_JMoverPawn>(OwningPawn);
- const auto* Life=Pawn?Pawn->GetMover()->GetSyncState().SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>():nullptr;
- Frame.Episode=Life?Life->AirSequence:0;
- Frame.Query.bFallOff=Life?!Life->bJumpEpisode:!Data.Air.bIsJumping;
  Frame.Query.RotationMode=Data.LocomotionContext.RotationMode;
  Frame.Query.Gait=Data.Ground.bWantsSprint ? EProject_JLocomotionGaitIntent::Sprint : Data.LocomotionContext.GaitIntent;
  EProject_JStateControllerFootSelectionReason Reason;

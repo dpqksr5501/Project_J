@@ -11,7 +11,7 @@ services:
     environment:
       POSTGRES_DB: project_j
       POSTGRES_USER: project_j
-      POSTGRES_PASSWORD: project_j_dev_password
+      POSTGRES_PASSWORD: &local_pg_password project_j_dev_password
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -22,6 +22,28 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Return expired escrow even when no world workers or players are online.
+  auction_expiry:
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: project_j
+      PGUSER: project_j
+      PGPASSWORD: *local_pg_password
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=10000 -c lock_timeout=2000"
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        while true; do
+          psql -X -v ON_ERROR_STOP=1 -c 'SELECT pj_expire_auctions(256)' >/dev/null
+          sleep 30
+        done
 
   pgbouncer:
     image: edoburu/pgbouncer:v1.23.1-p0

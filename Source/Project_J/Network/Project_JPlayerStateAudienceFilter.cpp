@@ -1,4 +1,5 @@
 #include "Network/Project_JPlayerStateAudienceFilter.h"
+#include "Network/Project_JCrowdDensityNetObjectFilter.h"
 #include "Game/Project_JPlayerState.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Engine/NetDriver.h"
@@ -169,6 +170,7 @@ void UProject_JPlayerStateAudienceFilter::OnDeinit()
 		World->RemoveOnActorPreSpawnInitialization(RetiringHandle);
 	WitnessWorld.Reset();
 	Entries.Empty(); PawnCreations.Empty(); OwnerObjects.Empty(); FallbackObjects.Empty();
+	CrowdFilter.Reset(); CrowdStateByPawn.Empty();
 	RuntimeGridPolicy.Reset();
 	System.Reset();
 	Super::OnDeinit();
@@ -242,14 +244,24 @@ bool UProject_JPlayerStateAudienceFilter::PrivateBootstrap(const APawn* Pawn, UE
 }
 
 bool UProject_JPlayerStateAudienceFilter::ReadSource(APawn* Pawn, UEngineReplicationBridge* Bridge,
-	UE::Net::FNetRefHandle& OutHandle, uint32& OutIndex, FVector& OutPosition, float& OutRadius) const
+	UE::Net::FNetRefHandle& OutHandle, uint32& OutIndex, FVector& OutPosition, float& OutRadius, bool& bOutCrowd) const
 {
+	bOutCrowd = false;
 	if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed() || !Pawn->HasAuthority() || !Pawn->GetIsReplicated() ||
 		UE::Net::FReplicationSystemUtil::GetActorReplicationBridge(Pawn) != Bridge) return false;
 	OutHandle = Bridge->GetReplicatedRefHandle(Pawn);
 	if (!OutHandle.IsCompleteHandle() || Bridge->GetReplicatedObject(OutHandle) != Pawn) return false;
 	OutIndex = GetObjectIndex(OutHandle);
 	if (!OutIndex) return false;
+	if (auto* Crowd = CrowdFilter.Get(); Crowd && Crowd->TracksActor(OutIndex, Pawn))
+	{
+		// Diagnostics only. The actual scope includes distant social exemptions
+		// and cannot be inferred from the transform or the Iris location cache.
+		bOutCrowd = true;
+		OutPosition = Pawn->GetActorLocation();
+		OutRadius = FMath::Sqrt(Pawn->GetNetCullDistanceSquared());
+		return true;
+	}
 	auto* Spatial = System->GetFilter(Bridge->GetDefaultSpatialFilterName());
 	const auto Members = Spatial->GetFilteredObjects();
 	if (OutIndex >= Members.GetNumBits() || !Members.IsBitSet(OutIndex)) return false;
@@ -333,20 +345,23 @@ void UProject_JPlayerStateAudienceFilter::RefreshEntry(uint32 Index, FEntry& Ent
 	}
 	UE::Net::FNetRefHandle PawnHandle, AvatarHandle;
 	FVector PawnPosition, AvatarPosition; float PawnRadius = 0, AvatarRadius = 0;
-	const bool bComplete = ReadSource(Pawn, Bridge, PawnHandle, Entry.View.PawnIndex, PawnPosition, PawnRadius) &&
-		ReadSource(Avatar, Bridge, AvatarHandle, Entry.View.AvatarIndex, AvatarPosition, AvatarRadius);
+	bool bPawnCrowd = false, bAvatarCrowd = false;
+	const bool bComplete = ReadSource(Pawn, Bridge, PawnHandle, Entry.View.PawnIndex, PawnPosition, PawnRadius, bPawnCrowd) &&
+		ReadSource(Avatar, Bridge, AvatarHandle, Entry.View.AvatarIndex, AvatarPosition, AvatarRadius, bAvatarCrowd) &&
+		bPawnCrowd == bAvatarCrowd;
 	if (!Entry.bEstablished)
 	{
 		const bool bRegistered = Bridge->GetReplicatedRefHandle(Pawn).IsValid() || Bridge->GetReplicatedRefHandle(Avatar).IsValid();
 		if (bComplete && bFreshLease && bReciprocal && Avatar == Pawn)
 		{
 			Entry.bEstablished = true; Entry.Pawn = Pawn; Entry.Avatar = Avatar;
+			Entry.bEstablishedCrowd = bPawnCrowd;
 			Entry.PawnHandle = PawnHandle; Entry.AvatarHandle = AvatarHandle;
 			PawnCreations.Remove(Pawn); ++Stats.ConsumedPawnCreations;
 		}
 		else if (bRegistered) Entry.LatchedReasons |= UnknownHistory;
 	}
-	else if (!bComplete || Entry.Pawn.Get() != Pawn || Entry.Avatar.Get() != Avatar ||
+	else if (!bComplete || Entry.bEstablishedCrowd != bPawnCrowd || Entry.Pawn.Get() != Pawn || Entry.Avatar.Get() != Avatar ||
 		!UE::Net::FNetRefHandle::FullCompare(Entry.PawnHandle, PawnHandle) ||
 		!UE::Net::FNetRefHandle::FullCompare(Entry.AvatarHandle, AvatarHandle)) Entry.LatchedReasons |= RetiredSource;
 	Reasons |= Entry.LatchedReasons;
@@ -364,6 +379,7 @@ void UProject_JPlayerStateAudienceFilter::RefreshEntry(uint32 Index, FEntry& Ent
 	}
 	Entry.View.FallbackReasons = Reasons;
 	Entry.View.bSpatial = Reasons == 0;
+	Entry.View.bCrowd = Entry.View.bSpatial && bPawnCrowd;
 }
 
 void UProject_JPlayerStateAudienceFilter::PreFilter(FNetObjectPreFilteringParams& Params)
@@ -373,6 +389,9 @@ void UProject_JPlayerStateAudienceFilter::PreFilter(FNetObjectPreFilteringParams
 	++Stats.PreFilterPasses; Stats.SpatialBindings = 0; Stats.FallbackBindings = 0;
 	for (auto& Pair : OwnerObjects) Pair.Value.Reset();
 	FallbackObjects.Reset();
+	CrowdStateByPawn.Reset();
+	CrowdFilter = System.IsValid() ? Cast<UProject_JCrowdDensityNetObjectFilter>(
+		System->GetFilter(UProject_JCrowdDensityNetObjectFilter::FilterName_CrowdDensity)) : nullptr;
 	bCurrentPolicyMatches = PolicyMatches(System.IsValid() ? Cast<UEngineReplicationBridge>(System->GetReplicationBridge()) : nullptr);
 	auto* Bridge = System.IsValid() ? Cast<UEngineReplicationBridge>(System->GetReplicationBridge()) : nullptr;
 	for (auto& Pair : Entries)
@@ -383,6 +402,11 @@ void UProject_JPlayerStateAudienceFilter::PreFilter(FNetObjectPreFilteringParams
 		if (Entry.View.OwnerConnectionId) OwnerObjects.FindOrAdd(Entry.View.OwnerConnectionId).Add(Index);
 		if (Entry.View.FallbackReasons) { FallbackObjects.Add(Index); ++Stats.FallbackBindings; }
 		else ++Stats.SpatialBindings;
+		if (Entry.View.bCrowd)
+		{
+			CrowdStateByPawn.Add(Entry.View.PawnIndex, Index);
+			continue;
+		}
 		if (auto* Info = GetFilteringInfo(Index))
 			UpdateCellInfoForObject(static_cast<const FObjectLocationInfo&>(*Info), nullptr);
 	}
@@ -410,7 +434,24 @@ void UProject_JPlayerStateAudienceFilter::RemoveConnection(uint32 ConnectionId)
 
 void UProject_JPlayerStateAudienceFilter::Filter(FNetObjectFilteringParams& Params)
 {
-	Super::Filter(Params);
+	const bool bHasGrid = Stats.SpatialBindings > uint32(CrowdStateByPawn.Num());
+	if (bHasGrid) Super::Filter(Params);
+	else Params.OutAllowedObjects.ClearAllBits();
+	if (!CrowdStateByPawn.IsEmpty())
+	{
+		// Iris runs all PreFilter callbacks before per-connection filtering.
+		// The first consumer computes the selection once. Both roots therefore
+		// enter Iris scope hysteresis with identical input from their fresh lease.
+		auto* Crowd = CrowdFilter.Get();
+		const auto* Allowed = Crowd ? Crowd->GetPassSelection(Params) : nullptr;
+		if (bHasGrid || !Allowed)
+			for (const auto& Pair : CrowdStateByPawn)
+				Params.OutAllowedObjects.SetBitValue(Pair.Value, !Allowed);
+		if (Allowed)
+			for (uint32 PawnIndex : *Allowed)
+				if (const uint32* StateIndex = CrowdStateByPawn.Find(PawnIndex))
+					Params.OutAllowedObjects.SetBit(*StateIndex);
+	}
 	// No dense PS x connection scan. Sparse grid history stays owned by Iris.
 	for (uint32 Index : FallbackObjects) Params.OutAllowedObjects.SetBit(Index);
 	if (const auto* Owned = OwnerObjects.Find(Params.ConnectionId))

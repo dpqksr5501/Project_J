@@ -73,9 +73,8 @@ void AProject_JResidentNPC::RefreshLookTarget()
 	const double Range = FMath::Min(GreetingRadius, 1000.0f);
 	const FVector Origin = GetPawnViewLocation();
 	const FVector Forward = GetActorForwardVector();
-	const auto IsWithinGreeting = [&](const APawn& Pawn, double Radius, double FacingDot)
+	const auto IsWithinGreeting = [&](const FVector& Offset, double Radius, double FacingDot)
 	{
-		const FVector Offset = Pawn.GetPawnViewLocation() - Origin;
 		return Offset.SizeSquared() <= FMath::Square(Radius)
 			&& FVector::DotProduct(Forward, Offset.GetSafeNormal2D()) >= FacingDot;
 	};
@@ -87,7 +86,7 @@ void AProject_JResidentNPC::RefreshLookTarget()
 	};
 
 	// Keep the incumbent through small movement so two players cannot bounce the gaze between them.
-	if (APawn* Current = LookTarget.Get(); IsValid(Current) && IsWithinGreeting(*Current, Range * ReleaseRangeScale, RetainFacingDot)
+	if (APawn* Current = LookTarget.Get(); IsValid(Current) && IsWithinGreeting(Current->GetPawnViewLocation() - Origin, Range * ReleaseRangeScale, RetainFacingDot)
 		&& IsCandidate(Current) && CanSee(*Current))
 	{
 		ScheduleLookRefresh(ActiveGreetingInterval);
@@ -103,12 +102,14 @@ void AProject_JResidentNPC::RefreshLookTarget()
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		APawn* Pawn = Cast<APawn>(Overlap.GetActor());
-		if (!IsValid(Pawn) || Pawn == LookTarget || !IsWithinGreeting(*Pawn, Range, AcquireFacingDot) || !IsCandidate(Pawn)
-			|| Nearest.ContainsByPredicate([Pawn](const FCandidate& Entry) { return Entry.Pawn == Pawn; }))
-		{
-			continue;
-		}
-		const double DistanceSquared = FVector::DistSquared(Origin, Pawn->GetPawnViewLocation());
+		if (!IsValid(Pawn) || Pawn == LookTarget ||
+			Nearest.ContainsByPredicate([Pawn](const FCandidate& Entry) { return Entry.Pawn == Pawn; })) continue;
+		const FVector Offset = Pawn->GetPawnViewLocation() - Origin;
+		const double DistanceSquared = Offset.SizeSquared();
+		// Equal distances retain original overlap order. A full shortlist can
+		// only get closer, so farther actors cannot displace its last entry.
+		if ((Nearest.Num() == MaxSightChecks && DistanceSquared >= Nearest.Last().DistanceSquared)
+			|| !IsWithinGreeting(Offset, Range, AcquireFacingDot) || !IsCandidate(Pawn)) continue;
 		int32 Index = 0;
 		while (Index < Nearest.Num() && Nearest[Index].DistanceSquared <= DistanceSquared) ++Index;
 		if (Index >= MaxSightChecks) continue;
