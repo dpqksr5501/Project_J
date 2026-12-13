@@ -25,6 +25,12 @@
 
 namespace Project_J::Anim
 {
+	static bool CanReuseRemoteFrame(const UWorld& World)
+	{
+		const float Delta = World.GetDeltaSeconds();
+		return Delta > 0.f && Delta <= 1.f / 12.f;
+	}
+
 	static TAutoConsoleVariable<int32> CVarServerMeleeWindow(
 		TEXT("ProjectJ.Animation.ServerMeleeWindow"), 1,
 		TEXT("Evaluate live server melee bones around contact. Keep the montage clock throughout."));
@@ -220,16 +226,16 @@ void UProject_JBudgetedSkeletalMeshComponent::OnMontageStarted(UAnimMontage*)
 
 bool UProject_JBudgetedSkeletalMeshComponent::HasRemoteQualityGrant()
 {
-	// The same priority/party and emergency checks apply even when
-	// screen-pressure expansion is off. Never relax a gameplay demand.
-	return RemotePrimaryTick == GFrameCounter && RemoteEvaluationGrant == GFrameCounter &&
-		(bRemoteVisualQuality || UProject_JPlayerGPUOutfitSubsystem::CoordinatesRemotePoses()) && CanBudgetRemotePose();
+	// The world already protected local views, party and focus. Revalidate the
+	// live request here, including any new gameplay or root-motion consumer.
+	return RemotePrimaryTick == GFrameCounter && CanBudgetRemotePose() && Project_J::Anim::CanReuseRemoteFrame(*GetWorld());
 }
 
 bool UProject_JBudgetedSkeletalMeshComponent::CanBudgetRemotePose()
 {
 	if (RemoteEvaluationGrant != GFrameCounter || !HasRemoteVisualPoseDemand() || !bAllowProjectBudget ||
-		!bMontageUpdateRequirement || bManaged || bEnding || !IsRegistered() || bEnableUpdateRateOptimizations ||
+		!bMontageUpdateRequirement || bManaged || bEnding || !IsRegistered() || bPauseAnims || bNoSkeletonUpdate ||
+		bEnableUpdateRateOptimizations ||
 		IsUsingExternalTickRateControl() || IsRunningParallelEvaluation() || IsSimulatingPhysics() ||
 		LastRemotePoseDispatch == GFrameCounter || RequiredRootMotionFrame == GFrameCounter || LeaderPoseComponent.IsValid())
 		return false;
@@ -237,7 +243,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanBudgetRemotePose()
 	const auto* Coordinator = GetCachedAnimationUpdateCoordinator();
 	const auto* Anim = GetAnimInstance();
 	const auto* World = GetWorld();
-	return World && World->GetNetMode() == NM_Client && World->GetDeltaSeconds() <= 1.f / 12.f &&
+	return World && World->GetNetMode() == NM_Client &&
 		Player && Player->GetLocalRole() == ROLE_SimulatedProxy && Player->GetMesh() == this &&
 		!ProjectJ::Animation::IsClothExecutionProtected(Player) && Coordinator &&
 		!Coordinator->HasUrgentRemoteAnimationUpdate() && Anim && Anim->IsAnyMontagePlaying() &&
@@ -251,9 +257,9 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 		LastRemotePoseDispatch + 1 != GFrameCounter || LastRemoteEvaluation == MAX_uint64 ||
 		LastRemoteEvaluation + 1 != GFrameCounter || !((GFrameCounter + GetTypeHash(FObjectKey(this))) & 1u) ||
 		RemoteClockFrame == GFrameCounter || (!bHiddenInGame && IsVisible()) || bRecentlyRendered ||
-		DeltaSeconds <= 0 || DeltaSeconds > 1.f / 15.f || bNoSkeletonUpdate || bPauseAnims ||
+		DeltaSeconds <= 0 || DeltaSeconds > 1.f / 15.f ||
 		LastRemoteLOD != GetPredictedLODLevel() || !AreBoneTransformsValid() || !CanBudgetRemotePose() ||
-		!ShouldTickAnimation() || IsPlayingRootMotionFromEverything() ||
+		!Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) || !ShouldTickAnimation() || IsPlayingRootMotionFromEverything() ||
 		VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones) return false;
 
 	// UE's montage-only tick skips graph state notifies and resets marker sync.
@@ -314,10 +320,14 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 
 void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorComponentTickFunction* TickFunction)
 {
+	TGuardValue<bool> PrepareEvaluation(bPreparingUpdateOnly, false);
 	// Keep UpdateAnimation (including montage time, notifies and root motion)
 	// on its ordinary clock. Only the visual pose evaluation is rate limited.
 	// This call happens after TickPose, so re-check demands from its callbacks.
-	if (!TickFunction || TickFunction != &PrimaryComponentTick || !IsInGameThread() || !CanBudgetRemotePose())
+	// UE may still refresh bones when TickPose did not advance this frame.
+	// Never make that refresh the predecessor for a hold or interpolation.
+	if (TickFunction != &PrimaryComponentTick || !IsInGameThread() || !CanBudgetRemotePose() ||
+		!PoseTickedThisFrame() || !ShouldTickAnimation())
 	{
 		Super::RefreshBoneTransforms(TickFunction);
 		return;
@@ -331,7 +341,10 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 	const int32 CurrentLOD = GetPredictedLODLevel();
 	const auto* Action = GetAnimInstance()->GetActiveMontageInstance();
 	const int32 InstanceId = Action ? Action->GetInstanceID() : INDEX_NONE;
-	const bool bWarm = InstanceId != INDEX_NONE && InstanceId == RemoteMontageId &&
+	// A long frame must evaluate. Record that evaluation as a valid predecessor
+	// for the next short frame instead of forcing two crowd-wide refreshes.
+	const bool bWarm = Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) &&
+		InstanceId != INDEX_NONE && InstanceId == RemoteMontageId &&
 		LastRemotePoseDispatch != MAX_uint64 && LastRemotePoseDispatch + 1 == GFrameCounter &&
 		LastRemoteLOD == CurrentLOD && LastRemoteEvaluation != MAX_uint64;
 	const bool bReusePose = bWarm && LastRemoteEvaluation + 1 == GFrameCounter &&
@@ -346,11 +359,11 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 		// rebuilding bones, followers or the interpolation curve cache.
 		// Only a completed TickPose authorizes reuse. The engine handles both a
 		// synchronous graph update and pending main/post-process graph work.
-		if (bReusePose && PoseTickedThisFrame() && ShouldTickAnimation() && AreBoneTransformsValid() &&
-			!IsPlayingRootMotionFromEverything() && !bPauseAnims && !bNoSkeletonUpdate)
+		if (bReusePose && AreBoneTransformsValid() && !IsPlayingRootMotionFromEverything())
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RemoteCombatPoseHold);
 			RemoteHoldFrame = GFrameCounter;
+			bPreparingUpdateOnly = true;
 			Super::DispatchParallelTickPose(TickFunction);
 			return;
 		}

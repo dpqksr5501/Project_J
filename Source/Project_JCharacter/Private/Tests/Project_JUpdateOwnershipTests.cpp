@@ -4,6 +4,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
+#include "Animation/Project_JCharacterAnimInstance.h"
 #include "Combat/Project_JServerSideRewindComponent.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -15,6 +16,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/PlayerState.h"
+#include "Misc/ScopedCVar.h"
 #include "Misc/ScopeExit.h"
 #include "Mount/Project_JMountMoverComponent.h"
 #include "Project_JSpellbladeCharacter.h"
@@ -48,6 +50,11 @@ struct FUpdateOwnershipWorld
 	}
 };
 constexpr auto UpdateTestFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter;
+#if WITH_EDITOR
+constexpr auto RemoteTimingName = TEXT("Project_J.Anim.RemoteProxyMontageTimingOnly");
+constexpr auto EarlyLeaderName = TEXT("Project_J.Anim.EarlyRenderedLeaders");
+constexpr auto RemoteHoldName = TEXT("ProjectJ.AnimationBudget.RemotePoseHold");
+#endif
 }
 
 #if WITH_EDITOR
@@ -70,13 +77,9 @@ bool FProjectJRemoteMontageTimingTest::RunTest(const FString&)
 	auto* Anim = Mesh->GetAnimInstance();
 	auto* Coordinator = Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
 	auto* Budget = World->GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>();
-	auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("Project_J.Anim.RemoteProxyMontageTimingOnly"));
 	if (!TestNotNull(TEXT("Authored master animation instance"), Anim) ||
-		!TestNotNull(TEXT("Animation coordinator"), Coordinator) || !TestNotNull(TEXT("Animation budget subsystem"), Budget) ||
-		!TestNotNull(TEXT("Montage timing switch"), CVar)) return false;
-	const int32 PreviousCVar = CVar->GetInt();
-	ON_SCOPE_EXIT { CVar->Set(PreviousCVar, ECVF_SetByConsole); };
-	CVar->Set(1, ECVF_SetByConsole);
+		!TestNotNull(TEXT("Animation coordinator"), Coordinator) || !TestNotNull(TEXT("Animation budget subsystem"), Budget)) return false;
+	const FScopedCVar<int32> Timing(RemoteTimingName, 1);
 	using enum EVisibilityBasedAnimTickOption;
 	Budget->SetEnabledOverride(false);
 	AddInfo(FString::Printf(TEXT("Saved Spellblade source policy=%d visible=%d hidden=%d"), int32(Mesh->VisibilityBasedAnimTickOption),
@@ -116,10 +119,11 @@ bool FProjectJRemoteMontageTimingTest::RunTest(const FString&)
 	Mesh->SetHiddenInGame(false);
 	Budget->Refresh();
 	TestEqual(TEXT("Returning to direct visibility restores montage timing"), Mesh->VisibilityBasedAnimTickOption, OnlyTickMontagesWhenNotRendered);
-	CVar->Set(0, ECVF_SetByConsole);
-	Budget->Refresh();
-	TestEqual(TEXT("Live switch disable restores full protected pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
-	CVar->Set(1, ECVF_SetByConsole);
+	{
+		const FScopedCVar<int32> DisableTiming(RemoteTimingName, 0, TEXT("DisableTiming"));
+		Budget->Refresh();
+		TestEqual(TEXT("Live switch disable restores full protected pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	}
 
 	Player->SetRole(ROLE_AutonomousProxy);
 	Budget->Refresh();
@@ -160,12 +164,10 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	auto* Anim = Mesh->GetAnimInstance();
 	auto* Budget = World->GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>();
 	auto* Coordinator = Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
-	auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("Project_J.Anim.RemoteProxyMontageTimingOnly"));
 	if (!TestNotNull(TEXT("Animation instance"), Anim) || !TestNotNull(TEXT("Budget subsystem"), Budget)
-		|| !TestNotNull(TEXT("Coordinator"), Coordinator) || !TestNotNull(TEXT("Feature switch"), CVar)) return false;
-	const int32 PreviousSwitch = CVar->GetInt();
-	ON_SCOPE_EXIT { CVar->Set(PreviousSwitch, ECVF_SetByConsole); };
-	CVar->Set(1, ECVF_SetByConsole);
+		|| !TestNotNull(TEXT("Coordinator"), Coordinator)) return false;
+	const FScopedCVar<int32> Timing(RemoteTimingName, 1);
+	const FScopedCVar<int32> Quality(TEXT("ProjectJ.AnimationQuality.SourcePolicy.Enabled"), 1);
 	Budget->SetEnabledOverride(false);
 	using enum EVisibilityBasedAnimTickOption;
 	TestTrue(TEXT("The actual saved leader is hidden"), Mesh->bHiddenInGame && !Mesh->IsVisible());
@@ -185,7 +187,7 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 		|| !TestTrue(TEXT("A real attack starts"), Anim->Montage_Play(Attack) > 0.f)) return false;
 	TestEqual(TEXT("Remote hidden leader observes the post-camera tick"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), TG_PostUpdateWork);
 
-	const auto Step = [&](bool bInView, bool bProvideView = true)
+	const auto Step = [&](bool bInView, bool bProvideView = true, float DeltaSeconds = 1.f / 60.f)
 	{
 		++GFrameCounter;
 		Budget->MontageViewsFrame = GFrameCounter;
@@ -198,7 +200,8 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 			Volume.Planes.Add(FPlane(1., 0., 0., bInView ? 1.e8 : -1.e8));
 			Volume.Init();
 		}
-		World->Tick(LEVELTICK_All, 1.f / 60.f);
+		World->Tick(LEVELTICK_All, DeltaSeconds);
+		TestFalse(TEXT("A later evaluation can prepare contacts"), Mesh->IsPreparingUpdateOnly());
 	};
 
 	Step(false, false);
@@ -221,18 +224,19 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	Follower->SetLastRenderTime(World->GetTimeSeconds());
 	Step(false);
 	TestEqual(TEXT("One recently drawn follower keeps full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
-	auto* Early = IConsoleManager::Get().FindConsoleVariable(TEXT("Project_J.Anim.EarlyRenderedLeaders"));
-	if (!TestNotNull(TEXT("Visible proxy scheduling switch"), Early)) return false;
-	const int32 SavedEarly = Early->GetInt();
-	ON_SCOPE_EXIT { Early->Set(SavedEarly, ECVF_SetByConsole); };
-	Early->Set(1, ECVF_SetByConsole);
+	const FScopedCVar<int32> Early(EarlyLeaderName, 1);
 	Budget->Refresh();
 	TestEqual(TEXT("A drawn follower no longer defers the full pose to the camera"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
-	auto* Hold = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.AnimationBudget.RemotePoseHold"));
+	auto* Hold = IConsoleManager::Get().FindConsoleVariable(RemoteHoldName);
 	if (!TestNotNull(TEXT("Visual hold policy"), Hold)) return false;
 	const int32 PreviousHold = Hold->GetInt();
-	ON_SCOPE_EXIT { Hold->Set(PreviousHold, ECVF_SetByConsole); };
-	Hold->Set(1, ECVF_SetByConsole);
+	const auto PreviousPriority = Hold->GetFlags() & ECVF_SetByMask;
+	ON_SCOPE_EXIT
+	{
+		TestEqual(TEXT("The test restores the pose hold value"), Hold->GetInt(), PreviousHold);
+		TestEqual(TEXT("The test preserves scalability priority"), Hold->GetFlags() & ECVF_SetByMask, PreviousPriority);
+	};
+	const FScopedCVar<int32> HoldPose(RemoteHoldName, 1);
 	// A proxy awaiting its replicated identity is deliberately protected.
 	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
 	Step(true);
@@ -245,12 +249,18 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	// unsafe reuse, dispatch native tasks, and keep the authored montage alive.
 	bool bHeldLast = false;
 	int32 Held = 0;
+	const auto* SourceAnim = Cast<UProject_JCharacterAnimInstance>(Anim);
+	if (!TestNotNull(TEXT("Native player quality policy"), SourceAnim)) return false;
 	for (int32 Index = 0; Index < 6; ++Index)
 	{
 		Follower->SetLastRenderTime(World->GetTimeSeconds());
 		Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
 		const float PreviousPosition = Anim->Montage_GetPosition(Attack);
+		Mesh->ObservedDistanceTier = 2.f;
 		Step(true);
+		const auto& Policy = SourceAnim->GetCurrentOptimizationPolicy();
+		TestTrue(TEXT("Remote distance grant keeps authored contacts without a GPU policy"),
+			Policy.Tier == EProject_JAnimBudgetTier::Far && Policy.bEnableFootIK && Policy.bEnableHandIK);
 		const bool bHeld = Mesh->HeldRemoteVisualPoseThisFrame();
 		TestFalse(TEXT("No cold or consecutive holds"), bHeld && (Index == 0 || bHeldLast));
 		TestFalse(TEXT("Holding never also requests interpolation"), Mesh->RequestedRemoteInterpolationThisFrame());
@@ -264,7 +274,24 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 			GFrameCounter, Mesh->LastRemotePoseDispatch, Mesh->LastRemoteEvaluation, Mesh->RequiredRootMotionFrame,
 			Mesh->bAllowProjectBudget, Coordinator->HasUrgentRemoteAnimationUpdate(), Mesh->HasRemoteVisualPoseDemand()));
 	}
-	Hold->Set(2, ECVF_SetByConsole);
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	Step(true, true, .10f);
+	TestFalse(TEXT("A long tick always evaluates"), Mesh->HeldRemoteVisualPoseThisFrame());
+	TestEqual(TEXT("Long tick seeds the next short tick"), Mesh->LastRemoteEvaluation, GFrameCounter);
+	// UE can refresh bones while the animation clock is paused. This does
+	// not supply a new pose for the first frame after resuming playback.
+	Mesh->bPauseAnims = true;
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	const float PausedAt = Anim->Montage_GetPosition(Attack);
+	Step(true);
+	Mesh->bPauseAnims = false;
+	TestEqual(TEXT("Pause preserves montage time"), Anim->Montage_GetPosition(Attack), PausedAt);
+	TestTrue(TEXT("A paused tick cannot seed pose reuse"), Mesh->LastRemoteEvaluation != GFrameCounter);
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	Step(true);
+	TestFalse(TEXT("Resume refreshes the pose immediately"), Mesh->HeldRemoteVisualPoseThisFrame());
+	TestTrue(TEXT("The montage resumes"), Anim->Montage_GetPosition(Attack) > PausedAt);
+	const FScopedCVar<int32> MontageClock(RemoteHoldName, 2, TEXT("MontageClock"));
 	Mesh->SetLastRenderTime(-100.f);
 	bool bLastClock = false;
 	for (int32 Index = 0; Index < 8; ++Index)
@@ -285,13 +312,15 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	Step(true);
 	TestFalse(TEXT("A fresh socket request prevents montage-only dispatch"), Mesh->AdvancedMontageOnlyThisFrame());
 	TestFalse(TEXT("Socket request supersedes a previously issued grant"), Mesh->HeldRemoteVisualPoseThisFrame());
+	TestTrue(TEXT("The socket reader restores gameplay quality"), SourceAnim->GetCurrentOptimizationPolicy().Tier == EProject_JAnimBudgetTier::Near);
 	Mesh->ReleaseAnimationUpdate(Follower);
 	Step(true);
 	TestFalse(TEXT("Expired grant cannot suppress a fresh evaluation"), Mesh->HeldRemoteVisualPoseThisFrame());
-	Early->Set(0, ECVF_SetByConsole);
-	Budget->Refresh();
-	TestEqual(TEXT("Switch restores the post-camera path"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), TG_PostUpdateWork);
-	Early->Set(1, ECVF_SetByConsole);
+	{
+		const FScopedCVar<int32> DisableEarly(EarlyLeaderName, 0, TEXT("DisableEarly"));
+		Budget->Refresh();
+		TestEqual(TEXT("Switch restores the post-camera path"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), TG_PostUpdateWork);
+	}
 	Follower->SetLastRenderTime(-100.f);
 	Step(false);
 	Coordinator->RequestUrgentRemoteAnimationUpdate(.5f);

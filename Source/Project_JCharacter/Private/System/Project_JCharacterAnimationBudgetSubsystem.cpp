@@ -302,7 +302,6 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		Mesh->RefreshMontageUpdateRequirement();
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
 		Mesh->RemoteEvaluationGrant = MAX_uint64;
-		Mesh->bRemoteVisualQuality = false;
 		if (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand() && Mesh->ObservedDistanceTier.IsSet()
 			&& !PriorityViews.IsEmpty())
 		{
@@ -406,7 +405,6 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (auto* Source = Entry.Get())
 			{
 				Source->RemoteEvaluationGrant = GFrameCounter + 1;
-				Source->bRemoteVisualQuality = bScreenPolicy;
 			}
 	}
 	// Default significance above restores last frame's candidates. Regular

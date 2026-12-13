@@ -1,5 +1,7 @@
 # MMO 재설계 감사 대조 결과와 실행 계획
 
+**2026-12-14 후속 검증** · [원격 애니메이션과 이동 수신](ProjectJ_MMO_CPU_2026-12-14.md)에 클라이언트 작업 생략, 전용 서버의 차분 기준 최소 간격 변경, 3·4패킷 비교와 원복 결과를 기록했다. 아래 시험 기록은 당시 설정을 기준으로 읽는다.
+
 2026-12-13 · Windows · UE 5.9 Editor Development · `main` / `b481d17b` + 당시 로컬 변경 포함
 
 [감사 원문](../Planning/ProjectJ_MMO_Redesign_Audit_2026-12-13.md) · [최초 30개 과제](../Planning/ProjectJ_MMO_Architecture_Plan_2026-12-12.md) · [검증 설계](../Planning/ProjectJ_MMO_Validation_2026-12-12.md) · [이전 슬롯·장비 실측](ProjectJ_Crowd_Attack_Pose_2026-12-13.md)

@@ -37,11 +37,13 @@ bool FProjectJAnimationObserverRuntime::RunTest(const FString&)
     ProjectJ::Animation::FQualityObservation Remote;
     Remote.bVisualMontage = Remote.bHasOwner = Remote.bRecentlyRendered = Remote.bHasSignificance = true;
     Remote.Significance = 2.f;
-    auto FarAttack = ProjectJ::Animation::ResolveSourceQuality(Remote, {});
+    const auto FarAttack = ProjectJ::Animation::ResolveSourceQuality(Remote);
+    TestTrue(TEXT("The world distance tier applies to visual attacks"), FarAttack.Tier == EProject_JAnimBudgetTier::Far);
     TestTrue(TEXT("Remote action keeps grips and retargeting"), FarAttack.bEnableHandIK && FarAttack.bEnableRetargetIK && FarAttack.bEnableFollowerRetarget);
     TestTrue(TEXT("Even a far visual montage retains foot IK and the full body chain"), FarAttack.bEnableFootIK && FarAttack.RetargetLODThreshold == -1);
     Remote.bGameplayPose = true;
-    TestTrue(TEXT("Gameplay always wins"), ProjectJ::Animation::ResolveSourceQuality(Remote, {}).bEnableFootIK);
+    const auto Gameplay = ProjectJ::Animation::ResolveSourceQuality(Remote);
+    TestTrue(TEXT("Gameplay overrides the distant visual tier"), Gameplay.Tier == EProject_JAnimBudgetTier::Near && Gameplay.bEnableFootIK);
     int32 FirstFrame = 0, Periodic = 0, MaxInFrame = 0;
     float Discovery[200];
     for (int32 Index = 0; Index < 200; ++Index)

@@ -20,7 +20,6 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 	if (!SourceQualityPolicy.GetValueOnGameThread()) return FProject_JAnimOptimizationPolicy();
 	ProjectJ::Animation::FQualityObservation Input;
 	Input.bHasOwner = OwningCharacter != nullptr;
-	FProject_JAnimationBudgetSettings Settings;
 	if (OwningCharacter)
 	{
 		Input.bLocal = ProjectJ::Animation::IsLocalPlayerAvatar(OwningCharacter);
@@ -29,7 +28,7 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 			auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(OwningCharacter->GetMesh());
 			if (Mesh)
 			{
-				Input.bVisualMontage = Mesh->HasRemoteQualityGrant() && Mesh->GetAnimInstance() == this;
+				Input.bVisualMontage = Mesh->GetAnimInstance() == this && Mesh->HasRemoteQualityGrant();
 				Input.bGameplayPose = !Input.bVisualMontage && (Mesh->IsCombatCritical() || Mesh->HasAnimationUpdateRequirement());
 			}
 			if (!Input.bGameplayPose)
@@ -40,12 +39,10 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 					{ Input.bHasSignificance = true; Input.Significance = Mesh->GetAnimationDistanceTier(); }
 					else if (const auto* Base = Cast<AProject_JBaseCharacter>(OwningCharacter))
 					{ Input.bHasSignificance = true; Input.Significance = Base->GetSignificance(); }
-				if (!Input.bRecentlyRendered || (Input.bHasSignificance && !(Input.Significance <= 0.f)))
-					Settings = GetEffectiveAnimationBudgetSettings();
 			}
 		}
 	}
-	FProject_JAnimOptimizationPolicy Policy = ProjectJ::Animation::ResolveSourceQuality(Input, Settings);
+	FProject_JAnimOptimizationPolicy Policy = ProjectJ::Animation::ResolveSourceQuality(Input);
 	if (IsDedicatedServerAnimationContext())
 	{
 		// Headless dedicated servers never render cosmetic retarget bodies or visual IK.

@@ -42,6 +42,8 @@ public:
 	bool RequestedRemoteInterpolationThisFrame() const { return InterpolationFrame == GFrameCounter; }
 	bool HasRemoteQualityGrant();
 	bool HeldRemoteVisualPoseThisFrame() const { return RemoteHoldFrame == GFrameCounter; }
+	// Only during synchronous GT preparation. A later full refresh must query contacts again.
+	bool IsPreparingUpdateOnly() const { return bPreparingUpdateOnly; }
 	bool AdvancedMontageOnlyThisFrame() const { return RemoteClockFrame == GFrameCounter; }
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void FinalizeBoneTransform() override;
@@ -118,11 +120,11 @@ private:
 	bool bHiddenLeaderOffscreen = false;
 	// The world policy publishes a per-frame grant. A skipped policy pass
 	// cannot leave an actor eligible after possession or a camera cut.
-	bool bRemoteVisualQuality = false;
 	uint64 RemoteEvaluationGrant = MAX_uint64;
 	uint64 LastRemoteEvaluation = MAX_uint64;
 	uint64 InterpolationFrame = MAX_uint64;
 	uint64 RemoteHoldFrame = MAX_uint64;
+	bool bPreparingUpdateOnly = false;
 	uint64 RemoteClockFrame = MAX_uint64;
 	uint64 RemotePrimaryTick = MAX_uint64;
 	int32 RemoteMontageId = INDEX_NONE;

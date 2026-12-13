@@ -2,6 +2,7 @@
 #include "Animation/Project_JRetargetAnimInstance.h"
 #include "Animation/Project_JRetargetBodyProfile.h"
 #include "Animation/Project_JAnimNode_FootClearance.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JAnimNode_HandContactGoals.h"
 #include "Animation/AnimClassInterface.h"
 #include "AnimNodes/AnimNode_RetargetPoseFromMesh.h"
@@ -90,6 +91,11 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 void FProject_JRetargetAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* Instance)
 {
 	FAnimInstanceProxy::PreEvaluateAnimation(Instance);
+	// DispatchParallelTickPose runs PreEvaluateAnimation with bDoEvaluation=false.
+	// Contact planes are used only by the skeletal-control solve, never Update.
+	if (FootContactNodes.IsEmpty()) return;
+	const auto* Source = Cast<UProject_JBudgetedSkeletalMeshComponent>(Instance->GetSkelMeshComponent());
+	if (Source && Source->IsPreparingUpdateOnly()) return;
 	// Mover may tick animation early to extract motion. Contact admission, traces,
 	// and component-space planes must instead observe the completed movement frame.
 	// Publish values here before the worker starts; no world/UObject query in solve.

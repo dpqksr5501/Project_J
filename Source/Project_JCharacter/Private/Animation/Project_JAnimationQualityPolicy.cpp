@@ -111,8 +111,7 @@ float ResolveAnimationDistanceTier(double DistanceSquared, const FProject_JAnima
 	return 3.f; // Visible tier 3 still means Far, never actor hiding or network culling.
 }
 
-FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation& I,
-	const FProject_JAnimationBudgetSettings& S)
+FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation& I)
 {
 	FProject_JAnimOptimizationPolicy P;
 	if (!I.bHasOwner || (!I.bLocal && !I.bGameplayPose && !I.bRecentlyRendered))

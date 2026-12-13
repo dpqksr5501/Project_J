@@ -57,8 +57,7 @@ struct FQualityObservation
 	float Significance = 0.f;
 	bool bVisualMontage = false;
 };
-FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation& Input,
-	const FProject_JAnimationBudgetSettings& Settings);
+FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation& Input);
 struct FSecondaryMotionObservation
 {
 	bool bRouteAllows = true, bEnabled = true, bAssetOptIn = false, bLocal = false, bOptOut = false;
