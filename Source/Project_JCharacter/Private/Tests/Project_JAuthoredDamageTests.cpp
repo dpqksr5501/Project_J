@@ -10,6 +10,11 @@
 #include "Project_JAttributeSet.h"
 #include "Project_JGameplayTags.h"
 #include "GameplayEffect.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifyQueue.h"
+#include "Animation/Project_JAnimNotify_GroundStrike.h"
+#include "Components/BoxComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAuthoredDamageTest, "ProjectJ.Combat.AuthoredDamageContract",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -28,7 +33,16 @@ bool FProjectJAuthoredDamageTest::RunTest(const FString&)
         ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), 100);
         return Actor;
     };
-    auto* Attacker = MakeActor(FVector::ZeroVector); auto* Target = MakeActor(FVector(100, 0, 0));
+    auto* Floor = World->SpawnActor<AActor>();
+    auto* Surface = NewObject<UBoxComponent>(Floor);
+    Floor->SetRootComponent(Surface);
+    Surface->InitBoxExtent(FVector(1000, 1000, 25));
+    Surface->SetCollisionProfileName(TEXT("BlockAll"));
+    Surface->RegisterComponent();
+    Floor->SetActorLocation(FVector(0, 0, -25));
+    World->InitializeActorsForPlay(FURL());
+    auto* Attacker = MakeActor(FVector(0, 0, 100));
+    auto* Target = MakeActor(FVector(100, 0, 100));
     auto* Hit = NewObject<UProject_JCombatHitValidationComponent>(Attacker); Hit->RegisterComponent();
     const auto* Reference = LoadObject<UProject_JAttackDefinition>(nullptr,
         TEXT("/Game/DataAssetSets/AttackDefinition/GreatSword/DA_Attack_Greatsword_LMB1.DA_Attack_Greatsword_LMB1"));
@@ -51,9 +65,44 @@ bool FProjectJAuthoredDamageTest::RunTest(const FString&)
         // final attack must not pass merely because earlier hits reached zero.
         Target->CurrentASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), 100);
         const float Before = Target->CurrentASC->GetNumericAttribute(UProject_JAttributeSet::GetHealthAttribute());
-        Hit->BeginAttackNode(Definition->AttackTag, Definition); Hit->SetHitWindowOpen(true);
-        Hit->RecordAuthoritativeTrace(FVector(20, 0, 0), FVector(100, 0, 0));
-        TestTrue(FString::Printf(TEXT("%s server hit accepted"), Name), Hit->ProcessAuthorityHit(Target));
+        const bool bGround = Definition->GroundStrike.Placement != EProject_JCombatGroundPlacement::None;
+        Attacker->SetActorEnableCollision(bGround);
+        Target->SetActorEnableCollision(bGround);
+        Hit->BeginAttackNode(Definition->AttackTag, Definition);
+        Hit->SetHitWindowOpen(true);
+        Hit->RecordAuthoritativeTrace(FVector(20, 0, 100), Target->GetActorLocation());
+        if (bGround)
+        {
+            // A ground wave has exactly one damage owner. Exercise the actual
+            // montage notify against a pawn intersecting the first station.
+            TestFalse(TEXT("A terrain attack cannot also hit through the weapon"), Hit->ProcessAuthorityHit(Target));
+            const auto Contact = Hit->GetGroundContact();
+            TestTrue(TEXT("Ground release has a floor under the attacker"), Contact.State == FProject_JCombatCueGroundContact::HasSurface);
+            if (Definition->GroundStrike.PathLengthCm > 0.f)
+            {
+                TestNotNull(TEXT("Ground wave builds the supported path"), Hit->GetGroundPath());
+            }
+            auto* Montage = Definition->Montage.Get();
+            int32 Releases = 0;
+            if (Montage)
+            {
+                for (const auto& Event : Montage->Notifies)
+                {
+                    auto* Release = Cast<UProject_JAnimNotify_GroundStrike>(Event.Notify.Get());
+                    if (!Release || !Event.bTriggerOnDedicatedServer || (!Definition->MontageSectionName.IsNone() &&
+                        Montage->GetSectionName(Montage->GetSectionIndexFromPosition(Event.GetTime())) != Definition->MontageSectionName)) continue;
+                    ++Releases;
+                    const FAnimNotifyEventReference Ref(&Event, Montage);
+                    Release->Notify(Attacker->GetMesh(), Montage, Ref);
+                    Release->Notify(Attacker->GetMesh(), Montage, Ref);
+                }
+            }
+            TestEqual(FString::Printf(TEXT("%s has one server ground release"), Name), Releases, 1);
+        }
+        else
+        {
+            TestTrue(FString::Printf(TEXT("%s server hit accepted"), Name), Hit->ProcessAuthorityHit(Target));
+        }
         TestEqual(FString::Printf(TEXT("%s applies the existing authored health damage"), Name),
             Target->CurrentASC->GetNumericAttribute(UProject_JAttributeSet::GetHealthAttribute()), FMath::Max(0.f, Before + HealthDelta));
         TestFalse(TEXT("Damage does not grant persistent combat mode to the victim"), Target->CurrentASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_CombatMode));

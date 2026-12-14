@@ -1160,6 +1160,17 @@ bool FProjectJCanonicalMeleeCompatibleSkeletonTest::RunTest(const FString&)
     FProject_JMeleeTrajectory NPCRebuilt;FString NPCFailure;
     const bool NPCBuilt=Project_J::CanonicalMeleeAuthoring::BuildCandidate(*SavedNPC,*NPCMesh,NPCRebuilt,NPCFailure);
     if (!TestTrue(FString::Printf(TEXT("Same-skeleton NPC producer still succeeds: %s"),*NPCFailure),NPCBuilt)) return false;
+    const auto& Stored = SavedNPC->MeleeTrajectory;
+    const bool bFresh = Project_J::CanonicalMeleeAuthoring::ValidateCurrentSource(*SavedNPC,*NPCMesh,Stored,NPCFailure);
+    TestTrue(FString::Printf(TEXT("Saved NPC source is current: %s"), *NPCFailure), bFresh);
+    if (!bFresh || NPCRebuilt.SourceStamp != Stored.SourceStamp)
+    {
+        int32 Differences = 0;
+        for (int32 I=0; I<FMath::Min(Stored.Keys.Num(),NPCRebuilt.Keys.Num()); ++I)
+            if (!FProject_JMeleeTrajectoryKey::StaticStruct()->CompareScriptStruct(&Stored.Keys[I],&NPCRebuilt.Keys[I],PPF_None)) ++Differences;
+        AddInfo(FString::Printf(TEXT("NPC path stored=%s rebuilt=%s keys=%d/%d changed=%d mesh=%s"),
+            *Stored.SourceStamp,*NPCRebuilt.SourceStamp,Stored.Keys.Num(),NPCRebuilt.Keys.Num(),Differences,*NPCMesh->GetPathName()));
+    }
     TestTrue(TEXT("Same-skeleton NPC keys and complete source stamp stay identical to the existing saved path"),
         FProject_JMeleeTrajectory::StaticStruct()->CompareScriptStruct(&NPCRebuilt,&SavedNPC->MeleeTrajectory,PPF_None));
     const TStrongObjectPtr<UProject_JAttackDefinition> SelectedAttack(LoadObject<UProject_JAttackDefinition>(nullptr,

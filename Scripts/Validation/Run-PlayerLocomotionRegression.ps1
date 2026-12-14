@@ -13,7 +13,9 @@ $tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+Proj
 $tests+='+System.Core.Experimental.UnifiedError.CreateErrorMessage+Core.Logging.StructuredLogFormat'
 $tests+='+ProjectJ.Internal.Updates.UrgentAnimationWindow'
 $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundation.Network.RealtimeProtocolAdmission'
-$tests+='+ProjectJ.NPCGameplay.GroundRootMotion+ProjectJ.Integrated.NPCAttackContract'
+$attackContracts=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract',
+    'ProjectJ.NPCGameplay.CanonicalMeleeCompatibleSkeleton','ProjectJ.Combat.AuthoredDamageContract')
+$tests+='+'+($attackContracts -join '+')
 $serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.GovernorTierHold','ProjectJ.Server.CrowdAudienceGovernorTransitions200','ProjectJ.Server.IrisConnectionLimits')
 $tests+='+'+($serverTests -join '+')
 $ownershipTests=@('ProjectJ.Components.AnimationDemandComposition','ProjectJ.RuntimeOwnership.MontageBlendOutDrainsBeforeBudget')
@@ -41,7 +43,7 @@ if($report.failed -or $report.notRun -or $report.succeededWithWarnings -or $repo
 $required=@('ProjectJ.Mover.RepossessPreservesAttributes','ProjectJ.Mover.FlightSolverReplicationOrder','ProjectJ.Mover.PresentationQualityAdmission','ProjectJ.PlayerLocomotion.ConfirmedLandingWithoutSampling','ProjectJ.RuntimeOwnership.QuestRetirement')
 $required+=@('ProjectJ.PlayerLocomotion.StrafeDirectionPolicy','ProjectJ.PlayerLocomotion.StrafeInputFamily','ProjectJ.PlayerLocomotion.SourceBindingLifetime','ProjectJ.Animation.RetargetQualitySourceLifetime','ProjectJ.Presentation.StableGripTargetsAndAuthoredAlpha','ProjectJ.Combat.CanonicalBladeTrajectory','ProjectJ.SourceAudit3.MovementOwnerAndTimers')
 $required+=@('ProjectJ.Animation.Budget.ObserverRuntime','ProjectJ.Animation.RemoteMontageTiming','ProjectJ.Animation.HiddenLeaderMontageTiming','ProjectJ.SourceAudit3.BudgetAuthoringContract')
-$required+=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract')
+$required+=$attackContracts
 $required+=$serverTests
 $required+=$ownershipTests
 $required+='ProjectJ.Mover.RemoteFallingTrajectory'

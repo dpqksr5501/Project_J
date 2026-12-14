@@ -1,4 +1,4 @@
-#include "Tests/Project_JMoverFrameFixture.h"
+#include "Components/BoxComponent.h"
 // Included by the editor-only probe: exercise production combat beside optional
 // budgeted poses, without changing the production mesh class or authored assets.
 #include "AIController.h"
@@ -13,7 +13,7 @@
 #include "Components/Project_JSkillInputExecutionComponent.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Equipment/Project_JEquipmentItemDefinition.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/WorldSettings.h"
 #include "Misc/App.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JGameplayTags.h"
@@ -49,7 +49,8 @@ class FCombatComparison : public IAutomationLatentCommand
 	FDelegateHandle BoneHandle, HitHandle, ComboHandle, EffectHandle;
 	FGameplayTag HitTag;
 	FCombatResult Results[2];
-	FVector Origin = FVector(10000, 0, 1000);
+	const FVector Origin = FVector(10000, 0, 1000);
+	FVector AttackOrigin = FVector::ZeroVector;
 	double Deadline = 0;
 	bool bStarted = false, bExited = false;
 	float MontageLength = 0;
@@ -107,10 +108,20 @@ class FCombatComparison : public IAutomationLatentCommand
 		Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		Mesh->bEnableUpdateRateOptimizations = true;
 		CastChecked<UProject_JBudgetedSkeletalMeshComponent>(Mesh)->bBudgetTickWhenNotRendered = true;
-		Player->SetActorEnableCollision(false);
+		// A fabricated movement frame only lasts until the next simulation step.
+		// Give both Movers physical support and let the warm-up settle them.
+		auto* Floor = World->SpawnActor<AActor>();
+		if (!Floor) { return false; }
+		auto* Platform = NewObject<UBoxComponent>(Floor);
+		Floor->SetRootComponent(Platform);
+		Platform->InitBoxExtent(FVector(1000, 1000, 25));
+		Platform->SetCollisionProfileName(TEXT("BlockAll"));
+		const double FloorZ = Origin.Z - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 2.;
+		Platform->SetWorldLocation(FVector(Origin.X, Origin.Y, FloorZ - 25.));
+		Platform->RegisterComponent();
 		State->SetOwner(Controller); Controller->SetPlayerState(State.Get()); Player->SetPlayerState(State.Get());
 		Player->FinishSpawning(FTransform(FRotator::ZeroRotator, Origin)); Controller->Possess(Player.Get());
-		if (!ProjectJ::Tests::PublishMoverFrame(Player.Get(),MOVE_Flying)) return false;
+
 		ASC = Player->GetAbilitySystemComponent();
 		Presentation = Player->FindComponentByClass<UProject_JCombatPresentationComponent>();
 		Hit = Player->FindComponentByClass<UProject_JCombatHitValidationComponent>();
@@ -122,13 +133,15 @@ class FCombatComparison : public IAutomationLatentCommand
 		ASC->AddLooseGameplayTag(FProject_JGameplayTags::Get().State_CombatMode);
 		Player->FindComponentByClass<UProject_JWeaponPresentationComponent>()->AttachWeaponToDrawnSocket();
 		Params.bDeferConstruction = false;
-		Target = World->SpawnActor<AProject_JNPCCharacter>(AProject_JNPCCharacter::StaticClass(), Origin + FVector(100, 0, 0), FRotator::ZeroRotator, Params);
+		const FVector TargetOrigin(Origin.X + 100., Origin.Y, FloorZ + 182.);
+		Target = World->SpawnActor<AProject_JNPCCharacter>(AProject_JNPCCharacter::StaticClass(), TargetOrigin, FRotator::ZeroRotator, Params);
 		if (!Target.IsValid()) { return false; }
-		if (!ProjectJ::Tests::PublishMoverFrame(Target.Get(),MOVE_None)) return false;
+
 		// Broad nearby stationary target: validates notify -> authority GE dispatch, not weapon geometry precision.
 		Target->GetCapsuleComponent()->SetCapsuleSize(150, 180);
 		Target->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		Target->GetCapsuleComponent()->SetCollisionResponseToAllChannels(ECR_Overlap);
+		Target->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
 		TargetASC = Target->GetAbilitySystemComponent();
 		if (!TargetASC.IsValid()) { return false; }
 		EffectHandle = TargetASC->OnGameplayEffectAppliedDelegateToSelf.AddLambda([this](UAbilitySystemComponent*, const FGameplayEffectSpec& Spec, FActiveGameplayEffectHandle)
@@ -195,7 +208,10 @@ class FCombatComparison : public IAutomationLatentCommand
 			}
 		}
 		bStarted = true; AttackTick = Ticks;
-		Player->SetActorLocation(Origin, false, nullptr, ETeleportType::TeleportPhysics);
+		if (!Test->TestTrue(TEXT("Both Movers settled on the platform before attacking"),
+			FMath::Abs(Player->GetActorLocation().Z - Origin.Z) < 5. &&
+			FMath::Abs(Target->GetActorLocation().Z - Origin.Z - (180. - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight())) < 5.)) return false;
+		AttackOrigin = Player->GetActorLocation();
 		Input->HandleInputTagPressed(FProject_JGameplayTags::Get().InputTag_Weapon_LMB);
 		const auto* Attack = Hit->GetActiveAttackDefinition();
 		if (!Attack || !Attack->Montage || !Player->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying())
@@ -255,7 +271,7 @@ class FCombatComparison : public IAutomationLatentCommand
 		Test->TestEqual(TEXT("Budget pressure preserves confirmed hit count"), Results[1].AppliedEffects, Results[0].AppliedEffects);
 		Test->TestEqual(TEXT("Budget pressure preserves authored hit event count"), Results[1].HitEvents, Results[0].HitEvents);
 		Test->TestEqual(TEXT("Budget pressure preserves combo events"), Results[1].ComboWindows, Results[0].ComboWindows);
-		if (Exit != ECombatExit::UnequipBeforeHit) { Test->TestTrue(TEXT("Authored root motion produced nonzero movement"), Results[0].Displacement.Size() > 1.0); }
+		if (Exit != ECombatExit::UnequipBeforeHit) { Test->TestTrue(TEXT("Authored root motion produced horizontal movement"), Results[0].Displacement.Size2D() > 1.0); }
 		Test->TestTrue(TEXT("Budget pressure preserves movement within 1cm"), Results[1].Displacement.Equals(Results[0].Displacement, 1.0));
 		return true;
 	}
@@ -267,7 +283,7 @@ public:
 		if (!World && !Setup()) { Test->AddError(TEXT("Combat continuity fixture setup failed")); Cleanup(); return true; }
 		if (++Ticks > 900 || FPlatformTime::Seconds() > Deadline)
 		{ Test->AddError(TEXT("Combat continuity timed out")); Cleanup(); return true; }
-		if (Target.IsValid() && Player.IsValid()) { Target->SetActorLocation(Player->GetActorLocation() + FVector(100, 0, 0)); }
+
 		World->Tick(LEVELTICK_All, 1.0f / 60.0f);
 		if (!bStarted)
 		{
@@ -276,12 +292,12 @@ public:
 		}
 		if (bExited) { return Ticks - AttackTick > FMath::CeilToInt((MontageLength + 0.5f) * 60) ? EndCase() : false; }
 		++Results[Mode].CombatFrames;
-		Results[Mode].Displacement = Player->GetActorLocation() - Origin;
+		Results[Mode].Displacement = Player->GetActorLocation() - AttackOrigin;
 		Results[Mode].bSawTrail |= HasTrailState();
 		Results[Mode].bSawRenderedTrail |= ActiveCueCount() > 0;
 		// Interrupt after root motion has actually started, not just at the first
 		// notify frame (the authored anticipation portion is stationary).
-		if (Exit == ECombatExit::UnequipBeforeHit || (Exit != ECombatExit::Complete && Results[Mode].AppliedEffects > 0 && Results[Mode].bSawTrail && Results[Mode].Displacement.Size() > 10.0))
+		if (Exit == ECombatExit::UnequipBeforeHit || (Exit != ECombatExit::Complete && Results[Mode].AppliedEffects > 0 && Results[Mode].bSawTrail && Results[Mode].Displacement.Size2D() > 10.0))
 		{
 			if (Exit == ECombatExit::Cancel) { ASC->CancelAllAbilities(); }
 			else if (Exit == ECombatExit::Unequip || Exit == ECombatExit::UnequipBeforeHit)
