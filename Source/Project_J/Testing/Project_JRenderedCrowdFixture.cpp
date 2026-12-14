@@ -669,6 +669,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
 	int32 GameplayRequests = 0, RemoteVisualRequests = 0, EarlyVisualRequests = 0, TimingOnly = 0, Evaluated = 0, RemoteVariants = 0;
 	int32 CompactCandidates = 0, CompactSlots = 0, CompactForecasts = 0, CompactAudits = 0, CompactMismatches = 0, CompactLocal = 0;
+	int32 GroundGraphs = 0, BodyAnchors = 0, SharedWrists = 0, FootProjections = 0, MotionLocal = 0;
 	if (Phase == 5 && AttackSpreadMs && DispatchedAttackers < Attackers) DispatchCrowdAttack(PhaseAge);
 	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
@@ -984,6 +985,13 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 				CompactAudits += Result == ERoute::Matched || Result == ERoute::Mismatch;
 				CompactMismatches += Result == ERoute::Mismatch;
 				CompactLocal += Result != ERoute::Full && bWithLocalPlayer && Index == 0;
+				GroundGraphs += Anim->UsedGroundGraph();
+				const auto* Post = Cast<UProject_JRetargetAnimInstance>(Player->GetMesh()->GetPostProcessInstance());
+				const uint8 Work = Post && Post->GetGripPoseEvaluationFrame() == GFrameCounter ? Post->GetRemoteContactWork() : 0;
+				BodyAnchors += (Work & 1) != 0;
+				SharedWrists += (Work & 2) != 0;
+				FootProjections += (Work & 4) != 0;
+				MotionLocal += (Work || Anim->UsedGroundGraph()) && bWithLocalPlayer && Index == 0;
 			}
 			if (bMeasureLocomotion && Phase > 1 && (GFrameCounter % 6 == 0 || LastPhysicalModeChangeFrame[Index] == GFrameCounter))
 			{
@@ -1094,8 +1102,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
 		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
 	Rows.RemoveFromEnd(TEXT("\n"));
-	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
-		CompactAudits, CompactMismatches, CompactLocal);
+	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
+		CompactAudits, CompactMismatches, CompactLocal, GroundGraphs, BodyAnchors, SharedWrists, FootProjections, MotionLocal);
 	if (bMixedWideView && Phase == 5)
 	{
 		int32 OnScreenNPCs = 0;

@@ -37,6 +37,11 @@ void FProject_JRetargetAnimInstanceProxy::AddReferencedObjects(UAnimInstance* In
 void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, float DeltaSeconds)
 {
 	HandContacts = {};
+	Anchors.Reset();
+	ContactMode = 0;
+#if !UE_BUILD_SHIPPING
+	bPreparedFoot = bSharedWrist = false;
+#endif
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RetargetProfile_PreUpdate);
 		const bool bClassChanged = CachedClass.Get() != Instance->GetClass();
@@ -89,6 +94,16 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 			Entry.bApplied = bApply;
 		}
 	}
+	if (auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Instance->GetSkelMeshComponent()))
+		ContactMode = Mesh->GetRemoteMotionMode() & 6;
+	if ((ContactMode & 2) && bHasHandContactGoals)
+	{
+		const auto* Body = CastChecked<UProject_JRetargetAnimInstance>(Instance);
+		auto& Shared = Anchors.Emplace();
+		Shared.Calibration = Body->GetHandGripCalibration();
+		for (int32 Side = 0; Side < 2; ++Side)
+			Shared.Hands[Side] = Body->GetBodyHandContact(Side == 0, Shared.Calibration);
+	}
 	// Engine PreUpdate invokes the node's GT source capture and bound-curve lookup.
 	FAnimInstanceProxy::PreUpdate(Instance, DeltaSeconds);
 }
@@ -96,6 +111,9 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 void FProject_JRetargetAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* Instance)
 {
 	FAnimInstanceProxy::PreEvaluateAnimation(Instance);
+#if !UE_BUILD_SHIPPING
+	bPreparedFoot = false;
+#endif
 	// DispatchParallelTickPose runs PreEvaluateAnimation with bDoEvaluation=false.
 	// Contact planes are used only by the skeletal-control solve, never Update.
 	if (FootContactNodes.IsEmpty()) return;
@@ -110,6 +128,12 @@ void FProject_JRetargetAnimInstanceProxy::PreEvaluateAnimation(UAnimInstance* In
 		const auto& Properties = Interface->GetAnimNodeProperties();
 		for (int32 Index : FootContactNodes)
 			if (Properties.IsValidIndex(Index) && Properties[Index]->Struct == FProject_JAnimNode_FootClearance::StaticStruct())
-				Properties[Index]->ContainerPtrToValuePtr<FProject_JAnimNode_FootClearance>(Instance)->PrepareContact(Instance);
+			{
+				auto* Node = Properties[Index]->ContainerPtrToValuePtr<FProject_JAnimNode_FootClearance>(Instance);
+				Node->PrepareContact(Instance, ContactMode);
+#if !UE_BUILD_SHIPPING
+				bPreparedFoot |= (ContactMode & 2) && Node->HasPreparedSupport();
+#endif
+			}
 	}
 }

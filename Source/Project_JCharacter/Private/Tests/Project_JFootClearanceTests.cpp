@@ -17,6 +17,13 @@ bool FProjectJFootClearanceTest::RunTest(const FString&)
 	const FVector Normal=FVector(0,1,1).GetSafeNormal();const FPlane Slope(FVector(0,0,10),Normal);
 	Points={FVector(0,0,10)-Normal*2};
 	TestTrue(TEXT("Contact clearance is normal to the traced slope"),FMath::IsNearlyEqual(FProject_JAnimNode_FootClearance::RequiredLift(Points,Slope,.15f,10.f),2.15f,.0001f));
+	const FTransform Heel(FRotator(8,-40,13), FVector(10,20,15), FVector(1.2,.9,1.1));
+	const FTransform Toe(FRotator(-4,12,-6), FVector(2,-3,1), FVector(.9,.8,.7));
+	const FVector P(-2,3,8), Q(4,-5,1);
+	const double Reference = Slope.PlaneDot(Heel.TransformPosition(P)*.45 + Toe.TransformPosition(Q)*.54999);
+	const double Projected = FProject_JAnimNode_FootClearance::SupportProjection(Heel,Slope).PlaneDot(P)*.45
+		+ FProject_JAnimNode_FootClearance::SupportProjection(Toe,Slope).PlaneDot(Q)*.54999 - Slope.W;
+	TestTrue(TEXT("Multi-bone sole projection preserves distance on an offset slope"),FMath::IsNearlyEqual(Reference,Projected,1.e-8));
 	FProject_JAnimNode_FootClearance::FPreparedLeg Leg;
 	TArray<FProject_JFootSupportInfluence> Samples;
 	auto& First = Samples.AddDefaulted_GetRef();

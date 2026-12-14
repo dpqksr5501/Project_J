@@ -203,25 +203,80 @@ bool IsSteadyGroundStep(const FGroundPredictionState& Before, const FGroundPredi
         Before.Spring.IntermediateAngularVelocity == After.Spring.IntermediateAngularVelocity;
 }
 
+// A pose consumer only needs the two endpoints around each authored sample.
+// Keep the first timestamp and the original order for Mover's own resampler.
+// No integration step is dropped, even on a moving base.
+struct FGroundPoseBrackets
+{
+    TArray<FTrajectorySampleInfo>& Output;
+    const int32 Count;
+    const float Start;
+    const float Interval;
+    float Target;
+    int32 Remaining;
+    int32 Last = INDEX_NONE;
+    double PreviousTime = 0.;
+    FVector PreviousPosition = FVector::ZeroVector;
+    FQuat PreviousFacing = FQuat::Identity;
+
+    int32 Num() const { return Count; }
+
+    void Append(int32 Index, double Time, const FVector& Position, const FQuat& Facing)
+    {
+        auto& Sample = Output.AddDefaulted_GetRef();
+        Sample.SimTimeMs = Time;
+        Sample.Transform = FTransform(Facing, Position);
+        Last = Index;
+    }
+
+    void Emit(int32 Index, double Time, const FVector& Position, const FQuat& Facing)
+    {
+        if (Index == 0) Append(Index, Time, Position, Facing);
+        else if (Remaining > 0)
+        {
+            // Match UMoverTrajectoryPredictor::ResamplePredictionSamples, including
+            // float accumulation and its clamp to the last available bracket.
+            const float Upper = (Time - Output[0].SimTimeMs) * .001f + Start;
+            if (Target <= Upper || Index == Count - 1)
+            {
+                if (Last != Index - 1) Append(Index - 1, PreviousTime, PreviousPosition, PreviousFacing);
+                Append(Index, Time, Position, Facing);
+                do { Target += Interval; --Remaining; } while (Remaining > 0 && Target <= Upper);
+            }
+        }
+        PreviousTime = Time;
+        PreviousPosition = Position;
+        PreviousFacing = Facing;
+    }
+};
+
+template<typename TOutput>
 void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionState& State,
     FMoverTimeStep Step, float SecondsPerSample,
-    TArray<FTrajectorySampleInfo>& Samples)
+    TOutput& Samples)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Trajectory_NativeGroundLoop);
     FVector PriorVelocity = State.Velocity;
     FRotator PriorOrientation = State.Orientation;
     for (int32 Index = 0; Index < Samples.Num(); ++Index)
     {
-        FTrajectorySampleInfo& Sample = Samples[Index];
-        Sample.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
         const FQuat Facing = State.Orientation.Quaternion();
-        Sample.Transform.SetRotation(Facing);
-        Sample.LinearVelocity = State.Velocity;
-        Sample.InstantaneousAcceleration = (State.Velocity - PriorVelocity) / SecondsPerSample;
-        Sample.AngularVelocity = (State.Orientation - PriorOrientation) * (1.f / SecondsPerSample);
-        Sample.SimTimeMs = Step.BaseSimTimeMs;
-        PriorVelocity = State.Velocity;
-        PriorOrientation = State.Orientation;
+        if constexpr (std::is_same_v<TOutput, FGroundPoseBrackets>)
+        {
+            Samples.Emit(Index, Step.BaseSimTimeMs, State.Location, Facing);
+        }
+        else
+        {
+            FTrajectorySampleInfo& Sample = Samples[Index];
+            Sample.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
+            Sample.Transform.SetRotation(Facing);
+            Sample.LinearVelocity = State.Velocity;
+            Sample.InstantaneousAcceleration = (State.Velocity - PriorVelocity) / SecondsPerSample;
+            Sample.AngularVelocity = (State.Orientation - PriorOrientation) * (1.f / SecondsPerSample);
+            Sample.SimTimeMs = Step.BaseSimTimeMs;
+            PriorVelocity = State.Velocity;
+            PriorOrientation = State.Orientation;
+        }
 
         // The final state is private scratch. No consumer requests step N+1.
         if (Index + 1 == Samples.Num()) return;
@@ -293,13 +348,20 @@ void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionS
             // transition into steady motion may still have acceleration.
             for (int32 Tail = Index + 1; Tail < Samples.Num(); ++Tail)
             {
-                FTrajectorySampleInfo& Next = Samples[Tail];
-                Next.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
-                Next.Transform.SetRotation(Facing);
-                Next.LinearVelocity = State.Velocity;
-                Next.InstantaneousAcceleration = FVector::ZeroVector;
-                Next.AngularVelocity = FRotator::ZeroRotator;
-                Next.SimTimeMs = Step.BaseSimTimeMs;
+                if constexpr (std::is_same_v<TOutput, FGroundPoseBrackets>)
+                {
+                    Samples.Emit(Tail, Step.BaseSimTimeMs, State.Location, Facing);
+                }
+                else
+                {
+                    FTrajectorySampleInfo& Next = Samples[Tail];
+                    Next.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
+                    Next.Transform.SetRotation(Facing);
+                    Next.LinearVelocity = State.Velocity;
+                    Next.InstantaneousAcceleration = FVector::ZeroVector;
+                    Next.AngularVelocity = FRotator::ZeroRotator;
+                    Next.SimTimeMs = Step.BaseSimTimeMs;
+                }
                 State.Location += State.Velocity * SecondsPerSample;
                 Step.BaseSimTimeMs += Step.StepMs;
             }
@@ -323,6 +385,21 @@ void Project_J::Movement::ComputePreparedGroundTrajectory(const FProject_JGround
             Sample.Transform = Prediction.VisualRootTransform * Sample.Transform;
         }
     }
+}
+
+void Project_J::Movement::ComputeGroundPoseBrackets(const FProject_JGroundTrajectoryPrediction& Prediction,
+    float Start, float Interval, int32 Count, TArray<FTrajectorySampleInfo>& OutSamples)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Trajectory_GroundPoseBrackets);
+    OutSamples.Reset();
+    if (Prediction.NumPredictionSamples < 2 || Count <= 0 || Interval <= 0.f ||
+        !FMath::IsFinite(Start) || !FMath::IsFinite(Interval)) return;
+    FGroundPredictionParams Params = Prediction.Params;
+    FGroundPredictionState State = Prediction.State;
+    FGroundPoseBrackets Brackets{OutSamples, Prediction.NumPredictionSamples, Start, Interval, Start + Interval, Count};
+    ComputeGroundPrediction(Params, State, Prediction.FirstStep, Prediction.SecondsPerSample, Brackets);
+    if (Prediction.bUseVisualRoot)
+        for (auto& Sample : OutSamples) Sample.Transform = Prediction.VisualRootTransform * Sample.Transform;
 }
 
 bool UProject_JMoverComponent::TryPrepareGroundTrajectory(const FMoverPredictTrajectoryParams& Query,

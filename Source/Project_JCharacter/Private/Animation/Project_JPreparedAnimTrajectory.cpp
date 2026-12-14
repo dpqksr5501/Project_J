@@ -3,6 +3,7 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "MoverPoseSearchTrajectoryPredictor.h"
+#include "MoveLibrary/MovementUtils.h"
 #include "DefaultMovementSet/Modes/FlyingMode.h"
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "GameFramework/Pawn.h"
@@ -86,6 +87,11 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
             return false;
         }
     }
+    else if (GroundGraphMode & 1)
+    {
+        Project_J::Movement::ComputeGroundPoseBrackets(Prediction,
+            Data.Movement.Trajectory.Samples[HistorySamples].TimeInSeconds, PredictionInterval, PredictionSamples, Scratch);
+    }
     else Project_J::Movement::ComputePreparedGroundTrajectory(Prediction, Scratch);
     if (!ensureMsgf(UMoverTrajectoryPredictor::ResamplePredictionSamples(Scratch,
         Data.Movement.Trajectory, PredictionSamples, PredictionInterval, HistorySamples),
@@ -97,6 +103,25 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
         Data.Movement.FutureTrajectoryTurnAngle = 0.f;
         return false;
     }
+#if !UE_BUILD_SHIPPING
+    if ((GroundGraphMode & 5) == 5 && Kind == EKind::Ground)
+    {
+        auto Reference = Data.Movement.Trajectory;
+        TArray<FTrajectorySampleInfo> Full;
+        Project_J::Movement::ComputePreparedGroundTrajectory(Prediction, Full);
+        bool bMatched = UMoverTrajectoryPredictor::ResamplePredictionSamples(Full,
+            Reference, PredictionSamples, PredictionInterval, HistorySamples);
+        for (int32 Index = HistorySamples + 1; Index < Reference.Samples.Num(); ++Index)
+        {
+            const auto& A = Reference.Samples[Index];
+            const auto& B = Data.Movement.Trajectory.Samples[Index];
+            bMatched &= A.TimeInSeconds == B.TimeInSeconds && A.Position.Equals(B.Position, 1.e-6)
+                && A.Facing.Equals(B.Facing, 1.e-8);
+        }
+        if (!ensureAlwaysMsgf(bMatched, TEXT("Remote ground trajectory mismatch")))
+            Data.Movement.Trajectory = MoveTemp(Reference);
+    }
+#endif
     UpdateDerivedMovement(Data, ReferenceYawOverride);
     return true;
 }

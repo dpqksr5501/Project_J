@@ -309,7 +309,11 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SnapshotOwningCompWorldTransform = OwningComp->GetComponentTransform();
 	GripTargetSnapshotFrame = GFrameCounter;
 
-	const FProject_JHandGripCalibration Calibration = GetHandGripCalibration();
+	auto& BodyProxy = GetProxyOnGameThread<FProject_JRetargetAnimInstanceProxy>();
+	const auto* Shared = BodyProxy.Anchors.IsSet() ? &BodyProxy.Anchors.GetValue() : nullptr;
+	TOptional<FProject_JHandGripCalibration> LocalCalibration;
+	if (!Shared) LocalCalibration.Emplace(GetHandGripCalibration());
+	const auto& Calibration = Shared ? Shared->Calibration : LocalCalibration.GetValue();
 	SnapshotOffHandReachability = Calibration.OffHandReachability.IsValid()
 		? Calibration.OffHandReachability : FProject_JOffHandReachabilitySettings{};
 	SnapshotSecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
@@ -527,11 +531,23 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// The shared value conversion has exactly one owner. Solver inputs are WRIST
 	// targets; neither a graph node nor a downstream rig should convert them again.
 	{
-		auto ResolveWristTarget = [this, OwningComp, &Calibration, PrimaryHand = SnapshotPrimaryHandBoneName](bool bPrimary,
+		auto ResolveWristTarget = [this, OwningComp, &Calibration, &BodyProxy, Shared, PrimaryHand = SnapshotPrimaryHandBoneName](bool bPrimary,
 			const FTransform& BodyOffset, FTransform& InOutGripWorld, FTransform* InOutHandSpace)
 		{
 			const Project_J::Animation::FResolvedHandContact Contact =
-				GetBodyHandContact(bPrimary, Calibration);
+				Shared ? Shared->Hands[bPrimary ? 0 : 1] : GetBodyHandContact(bPrimary, Calibration);
+#if !UE_BUILD_SHIPPING
+			if (Shared)
+			{
+				BodyProxy.bSharedWrist = true;
+				if (BodyProxy.ContactMode & 4)
+				{
+					const auto Reference = GetBodyHandContact(bPrimary, GetHandGripCalibration());
+					ensureAlwaysMsgf(Contact.Hand == Reference.Hand && Contact.Status == Reference.Status &&
+						Contact.PalmInHand.Equals(Reference.PalmInHand), TEXT("Remote hand anchor mismatch"));
+				}
+			}
+#endif
 			if (!Contact.IsValid()) { return false; }
 			const FVector WristScale = Contact.Hand.IsNone() ? OwningComp->GetComponentScale()
 				: OwningComp->GetBoneTransform(Contact.Hand, RTS_World).GetScale3D();
@@ -657,4 +673,8 @@ void UProject_JRetargetAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();
 	GripPoseEvaluationFrame = GFrameCounter;
+#if !UE_BUILD_SHIPPING
+	const auto& BodyProxy = GetRetargetProxyOnGameThread();
+	RemoteContactWork = (BodyProxy.Anchors.IsSet() ? 1 : 0) | (BodyProxy.bSharedWrist ? 2 : 0) | (BodyProxy.bPreparedFoot ? 4 : 0);
+#endif
 }

@@ -1662,6 +1662,35 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
    auto WorkerFuture125=ComputeOwned125(Packet125);const auto Worker125=WorkerFuture125.Get();
    TestTrue(TEXT("Owned packet calculation actually executes on ThreadPool"),Worker125.bWorker);
    TestTrue(TEXT("Every owned worker transform/velocity/acceleration/angular/time matches synchronous query"),SameOwnedSamples125(Synchronous125,Worker125.Samples));
+   if (Worker125.Samples.Num() >= 2)
+   {
+    for (const float Interval : {.008f, .1f})
+    {
+     constexpr float Start = .037f;
+     TArray<FTrajectorySampleInfo> Brackets;
+     Project_J::Movement::ComputeGroundPoseBrackets(Packet125, Start, Interval, 15, Brackets);
+     if (!TestTrue(TEXT("Pose output contains bounded transform endpoints"), Brackets.Num() >= 2 && Brackets.Num() <= 31)) return false;
+     auto Upper = [](const TArray<FTrajectorySampleInfo>& Values, float Target)
+     {
+      int32 I = 1;
+      while (I < Values.Num()-1 && Target > float((Values[I].SimTimeMs-Values[0].SimTimeMs)*.001f + .037f)) ++I;
+      return I;
+     };
+     float Target = Start;
+     for (int32 Sample = 0; Sample < 15; ++Sample)
+     {
+      Target += Interval;
+      const int32 A = Upper(Worker125.Samples, Target), B = Upper(Brackets, Target);
+      for (int32 End = 0; End < 2; ++End)
+      {
+       const auto& Full = Worker125.Samples[A-End];
+       const auto& Pose = Brackets[B-End];
+       TestTrue(TEXT("Both resampling endpoints match full integration"), Full.SimTimeMs == Pose.SimTimeMs &&
+        Full.Transform.Equals(Pose.Transform, 1.e-6));
+      }
+     }
+    }
+   }
    TestEqual(TEXT("Owning packet retains requested sample cardinality"),Packet125.NumPredictionSamples,PacketQuery125.NumPredictionSamples);
    TestTrue(TEXT("Capture and worker leave actual gravity override unchanged"),Mover->GetGravityAcceleration().Equals(GravityBefore125,1.e-6));
    const auto ModeAfter125=ReadMode();for(int32 Field125=0;Field125<5;++Field125)

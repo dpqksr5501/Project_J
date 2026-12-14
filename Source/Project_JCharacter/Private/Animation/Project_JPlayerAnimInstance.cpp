@@ -1,4 +1,5 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Movement/Project_JMontageDashMove.h"
 #include "Movement/Project_JMontageLocomotionHandoff.h"
 #include "Animation/AnimMontage.h"
@@ -103,6 +104,8 @@ void UProject_JPlayerAnimInstance::BindLocomotionSource(UMoverComponent* Source)
  CompletedRecoveryOwnership = {};
  bRecoveryPresentationEnabled = false;
  LastLocomotionEvaluationFrame = MAX_uint64;
+ bGroundGraph = false;
+ FutureMotion.Reset();
  if (auto* Previous=LocomotionSource.Get()) Previous->OnBasedMovementApplied.RemoveAll(this);
  LocomotionSource=Source;
  // These values belong to one physical source, not to the retained AnimInstance.
@@ -507,6 +510,8 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_PlayerGTUpdate);
+	bGroundGraph = false;
+	FutureMotion.Reset();
 #if WITH_EDITOR
 	if (GroundPoseIndexStartup != EGroundPoseIndexStartup::Settled && GetWorld() && GetWorld()->IsGameWorld())
 		PrepareGroundPoseSearch();
@@ -638,6 +643,16 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_MoverTrajectoryGenerate);
 			const bool bCovered = PrepareRemotePose(DeltaSeconds, Data, Proxy);
 			bPreparedTrajectory = !bCovered && TryPrepareNativeTrajectory(DeltaSeconds,PredictionHz,Data,Prepared);
+			if (bPreparedTrajectory && Prepared.Kind == FProject_JPreparedAnimTrajectory::EKind::Ground &&
+				!Data.Movement.bHasGameplayRootMotion && !Data.Movement.bMovementDashTravel &&
+				!Data.Air.bIsInAir && !GetActiveMontageInstance())
+			{
+				if (auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(GetSkelMeshComponent()))
+				{
+					Prepared.GroundGraphMode = Mesh->GetRemoteMotionMode() & 5;
+					bGroundGraph = (Prepared.GroundGraphMode & 1) != 0;
+				}
+			}
 			if (!bCovered && !bPreparedTrajectory)
 			{
 				TScriptInterface<IPoseSearchTrajectoryPredictorInterface> Predictor(MoverPredictor);

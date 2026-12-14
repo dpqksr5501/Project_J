@@ -77,9 +77,15 @@ void UProject_JPlayerAnimInstance::UpdateNativeLocomotionLogic()
 		PlayerVelocity = PlayerCharacterProperties.Velocity;
 		PlayerTrajectoryCirclingTime = 0.;
 	}
-	UpdateNativeTrajectory();
+	// No graph node executes between these reads. Keep the BP entry points
+	// independent so a later root update cannot see a previous traversal.
+	TOptional<FTransform> Root;
+	if (bGroundGraph && PlayerOffsetRootBoneEnabled && CVarReuseLocomotionSamples.GetValueOnAnyThread() != 0)
+		Root.Emplace(ReadOffsetRootTransform());
+	const FTransform* Shared = Root.IsSet() ? &Root.GetValue() : nullptr;
+	UpdateTrajectoryWithRoot(Shared);
 	if (bNeedsLocomotionHistorySeed) SeedLocomotionHistory();
-	UpdateNativeEssentialValues();UpdateNativeStates();UpdateNativeAimOffset();UpdateNativeAdditiveLean();
+	UpdateEssentialValuesWithRoot(Shared);UpdateNativeStates();UpdateNativeAimOffset();UpdateNativeAdditiveLean();
 #if WITH_EDITOR
 	if (bGroundSelectionDeferred && GroundPoseIndexStartup == EGroundPoseIndexStartup::Settled)
 		SelectNativeStateAnimation(PlayerStateName, static_cast<uint8>(PlayerStateMachineState), false);
@@ -189,6 +195,9 @@ bool UProject_JPlayerAnimInstance::EvaluateIsMoving()
 	// Prediction can still contain the action's displacement after its montage
 	// and Mover feature retire. It cannot create a new input-free movement episode.
 	if ((IsActionControllingLocomotion() || !bGroundRecoveryEligible) && !Frame.Input.bHasMoveInput) return false;
+	// Only reuse the sample. The changing action and input predicates above
+	// are always evaluated live, including recovery and state transitions.
+	if (FutureMotion.IsSet()) return FutureMotion.GetValue();
 	const auto& Trajectory=PlayerTrajectory;
 	FVector Future; UPoseSearchTrajectoryLibrary::GetTransformTrajectoryVelocity(Trajectory,.9f,1.f,Future,true);
 	// Preserve the authored reachable return: the role switch in IsMoving was disconnected.
@@ -339,10 +348,21 @@ bool UProject_JPlayerAnimInstance::EvaluateIsPivoting()
 
 void UProject_JPlayerAnimInstance::UpdateNativeTrajectory()
 {
+	UpdateTrajectoryWithRoot(nullptr);
+}
+
+void UProject_JPlayerAnimInstance::UpdateTrajectoryWithRoot(const FTransform* Root)
+{
  // This traversal owns a stable proxy snapshot until its update completes.
  // Keep the BP-visible owned copy, without first allocating a return-value copy.
  const auto& Trajectory = GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData().Movement.Trajectory;
  PlayerTrajectory = Trajectory;
+	if (bGroundGraph)
+	{
+		FVector Future;
+		UPoseSearchTrajectoryLibrary::GetTransformTrajectoryVelocity(Trajectory,.9f,1.f,Future,true);
+		FutureMotion = !Future.Equals(FVector::ZeroVector,10.);
+	}
 	auto Velocity=[&](FVector& Value,float A,float B)
 	{
 		UPoseSearchTrajectoryLibrary::GetTransformTrajectoryVelocity(Trajectory,A,B,Value,false);
@@ -355,7 +375,7 @@ void UProject_JPlayerAnimInstance::UpdateNativeTrajectory()
 	if (CVarReuseLocomotionSamples.GetValueOnAnyThread() != 0)
 	{
 		PlayerFutureFacingDelta = AccumulateTrajectoryFacing(Trajectory, DefaultFacingSampleTimes,
-			ReadOffsetRootTransform().Rotator(), PlayerTrajectoryFutureFacing);
+			Root ? Root->Rotator() : ReadOffsetRootTransform().Rotator(), PlayerTrajectoryFutureFacing);
 	}
 	else
 	{
@@ -376,12 +396,17 @@ void UProject_JPlayerAnimInstance::UpdateNativeTrajectory()
 
 void UProject_JPlayerAnimInstance::UpdateNativeEssentialValues()
 {
+	UpdateEssentialValuesWithRoot(nullptr);
+}
+
+void UProject_JPlayerAnimInstance::UpdateEssentialValuesWithRoot(const FTransform* SharedRoot)
+{
 	const FTransform Character=PlayerCharacterProperties.ActorTransform;
 	PlayerCharacterTransformLastFrame = PlayerCharacterTransform;PlayerCharacterTransform = Character;
 	FTransform Root=Character;
 	if (PlayerOffsetRootBoneEnabled)
 	{
-		Root=ReadOffsetRootTransform();FRotator Rotation=Root.Rotator();Rotation.Yaw+=90.;Root=FTransform(Rotation,Root.GetLocation());
+		Root=SharedRoot ? *SharedRoot : ReadOffsetRootTransform();FRotator Rotation=Root.Rotator();Rotation.Yaw+=90.;Root=FTransform(Rotation,Root.GetLocation());
 	}
 	PlayerRootTransform = Root;
 	PlayerAccelerationLastFrame = PlayerAcceleration;

@@ -12,6 +12,7 @@ struct FProject_JPreparedAnimTrajectory
 {
     enum class EKind : uint8 { Ground, NativeFlying };
     EKind Kind = EKind::Ground;
+    uint8 GroundGraphMode = 0;
     FProject_JGroundTrajectoryPrediction Prediction;
     FMoverNativeFlyingTrajectory FlyingPrediction;
     uint64 SourceGeneration = 0;

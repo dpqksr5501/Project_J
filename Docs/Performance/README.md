@@ -1,5 +1,7 @@
 # 성능 설계·수집·결과
 
+**2026-12-14 · [원격 이동 그래프와 몸체·손발 계산](Reports/ProjectJ_MMO_Remote_Motion_2026-12-14.md)** · 발 보정 계산은 호출당 평균 9.08→7.70µs로 줄었다. 200명 혼합 전투와 전용 서버에서 전체 프레임 시간 개선이 확인되지 않아 `ProjectJ.AnimationBudget.RemoteMotion`은 기본 0을 유지한다.
+
 **2026-12-14 · [원격 전신 공격 경량 평가와 Neutral 지상 동작](Reports/ProjectJ_MMO_Remote_Animation_2026-12-14.md)** · 1080p에서 플레이어 200명과 전투 NPC 32기, 활성 Niagara가 동시에 관측된 구간을 분리했다. 효과 중간의 두 비교에서 중앙값이 5.5~12.0% 줄었다. 별도 전용 서버 기본 공격에서는 개선이 확인되지 않아 `ProjectJ.AnimationBudget.RemoteCompact` 기본값은 0이다.
 
 **2026-12-14 · [200명 그래픽 설정과 낙하 예측 교차 시험](Reports/ProjectJ_MMO_Client_Optimization_2026-12-14.md)** · 효과 품질에 로컬 의상 반복 상한을 연결했다. 원격 낙하 계산은 6쌍 모두 점프 초반 최장 프레임을 줄였지만, 초과분 기준과 수신 공백을 고려해 기본값을 껐다. 동시 공격의 GPU 전환 조건과 서버 송신 간격도 따로 검토했다.

@@ -44,6 +44,8 @@ public:
 	bool HasRemoteQualityGrant();
 	/** GT only. A compact forecast never grants a pose hold or a montage-only tick. */
 	int32 GetRemoteCompactMode();
+	/** Primary GT tick only. Does not change pose cadence, priority or montage ownership. */
+	int32 GetRemoteMotionMode();
 	bool HeldRemoteVisualPoseThisFrame() const { return RemoteHoldFrame == GFrameCounter; }
 	// Only during synchronous GT preparation. A later full refresh must query contacts again.
 	bool IsPreparingUpdateOnly() const { return bPreparingUpdateOnly; }
@@ -126,6 +128,8 @@ private:
 	uint64 RemoteEvaluationGrant = MAX_uint64;
 	uint64 RemoteCompactGrant = MAX_uint64;
 	int32 RemoteCompactMode = 0;
+	uint64 RemoteMotionGrant = MAX_uint64;
+	int32 RemoteMotionMode = 0;
 	uint64 LastRemoteEvaluation = MAX_uint64;
 	uint64 InterpolationFrame = MAX_uint64;
 	uint64 RemoteHoldFrame = MAX_uint64;

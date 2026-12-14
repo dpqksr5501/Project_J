@@ -49,4 +49,8 @@ namespace Project_J::Movement
  * prediction. No world/object lookup, blackboard write, scheduler or GT callback. */
 PROJECT_JCORE_API void ComputePreparedGroundTrajectory(const FProject_JGroundTrajectoryPrediction& Prediction,
     TArray<FTrajectorySampleInfo>& OutSamples);
+
+/** Only transform and time are populated. Consume with Mover's animation resampler. */
+PROJECT_JCORE_API void ComputeGroundPoseBrackets(const FProject_JGroundTrajectoryPrediction& Prediction,
+    float Start, float Interval, int32 Count, TArray<FTrajectorySampleInfo>& OutSamples);
 }

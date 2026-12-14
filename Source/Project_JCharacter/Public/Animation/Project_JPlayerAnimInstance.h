@@ -128,6 +128,7 @@ public:
  { check(IsInGameThread()); return LastLocomotionEvaluationFrame; }
 #if !UE_BUILD_SHIPPING
  EProjectJRemotePose GetCompactResult() const { return CompactResult; }
+ bool UsedGroundGraph() const { return bGroundGraph; }
  /** Explicit command-line diagnostics only; cumulative values avoid ticker/update ordering assumptions. */
  FProject_JTrajectoryDiagnosticCounters GetTrajectoryDiagnosticCounters() const
  { check(IsInGameThread()); return TrajectoryDiagnosticCounters; }
@@ -374,6 +375,10 @@ private:
  // A ground recovery belongs to uninterrupted locomotion or a physical fall,
  // never to displacement/history hidden by a full-body action.
  bool bGroundRecoveryEligible=true;
+ bool bGroundGraph = false;
+ TOptional<bool> FutureMotion;
+ void UpdateTrajectoryWithRoot(const FTransform* Root);
+ void UpdateEssentialValuesWithRoot(const FTransform* Root);
  // A covered base-state clock cannot mature a fresh idle break. This is
  // continuous presentation ownership, not a skill cooldown or movement clock.
  double GroundPresentationSeconds=TNumericLimits<double>::Max();

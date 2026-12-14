@@ -224,6 +224,30 @@ void UProject_JBudgetedSkeletalMeshComponent::OnMontageStarted(UAnimMontage*)
 	RefreshMontageUpdateRequirement();
 }
 
+int32 UProject_JBudgetedSkeletalMeshComponent::GetRemoteMotionMode()
+{
+	check(IsInGameThread());
+	if (RemoteMotionGrant != GFrameCounter || RemotePrimaryTick != GFrameCounter ||
+		!bAllowProjectBudget || bEnding || bCombatCritical || RequiredRootMotionFrame == GFrameCounter ||
+		!IsRegistered() || bPauseAnims || bNoSkeletonUpdate || IsSimulatingPhysics() || LeaderPoseComponent.IsValid()) return 0;
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	const auto* Coordinator = GetCachedAnimationUpdateCoordinator();
+	if (!Player || Player->GetMesh() != this || ProjectJ::Animation::IsClothExecutionProtected(Player) ||
+		!Coordinator || !Coordinator->IsVisualBudgetEnabled() || Coordinator->HasUrgentRemoteAnimationUpdate() ||
+		ComponentTags.Contains(TEXT("NoVisualBudget"))) return 0;
+	if (Player->GetNetMode() == NM_Client && Player->GetLocalRole() == ROLE_SimulatedProxy && !bGameplayPoseOverride)
+		return RemoteMotionMode;
+#if WITH_DEV_AUTOMATION_TESTS
+	if (Player->GetNetMode() == NM_Standalone && !ProjectJ::Animation::IsLocalPlayerAvatar(Player))
+	{
+		for (const auto& Request : UpdateRequirements)
+			if (Request.Key.Get() != this && !Cast<UProject_JCombatHitValidationComponent>(Request.Key.Get())) return 0;
+		return RemoteMotionMode;
+	}
+#endif
+	return 0;
+}
+
 int32 UProject_JBudgetedSkeletalMeshComponent::GetRemoteCompactMode()
 {
 	check(IsInGameThread());

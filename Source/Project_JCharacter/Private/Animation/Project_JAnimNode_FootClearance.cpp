@@ -43,8 +43,9 @@ void FProject_JAnimNode_FootClearance::FPreparedLeg::AppendPoint(const TArray<FP
 	}
 }
 
-void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Instance)
+void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Instance, uint8 Mode)
 {
+	ContactMode = Mode;
 	check(IsInGameThread());
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_FootClearance_Prepare);
 	// Keep point/influence storage between evaluations; copying an asset's
@@ -189,6 +190,15 @@ float FProject_JAnimNode_FootClearance::RequiredLift(TConstArrayView<FVector> Po
 	return FMath::Clamp(Lift,0.f,MaxLift);
 }
 
+FPlane FProject_JAnimNode_FootClearance::SupportProjection(const FTransform& Support, const FPlane& Plane)
+{
+	// N dot (R * (S * p) + T) in bone space. Subtract the surface's W
+	// once after blending, including for non-unit sums of authored weights.
+	const FVector Normal(Plane.X, Plane.Y, Plane.Z);
+	return FPlane(Support.GetRotation().UnrotateVector(Normal) * Support.GetScale3D(),
+		-FVector::DotProduct(Normal, Support.GetTranslation()));
+}
+
 void FProject_JAnimNode_FootClearance::EvaluateSkeletalControl_AnyThread(FComponentSpacePoseContext& Output,TArray<FBoneTransform>& Transforms)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_FootClearance_Solve);
@@ -203,14 +213,42 @@ void FProject_JAnimNode_FootClearance::EvaluateSkeletalControl_AnyThread(FCompon
 		{
 			SupportTransforms.Add(&Output.Pose.GetComponentSpaceTransform(Bone));
 		}
-		float Required = 0.f;
-		for(int32 P=0;P<Leg.PointCount;++P)
+		auto ReferenceLift = [&]()
 		{
-			FVector Position=FVector::ZeroVector;const auto& Point=Leg.Data.Points[P];
-			for(int32 I=0;I<Point.Influences.Num();++I)
-				Position+=SupportTransforms[Leg.InfluenceSlots[P][I]]->TransformPosition(Point.Influences[I].Position)*Point.Influences[I].Weight;
-			Required = AccumulateRequiredLift(Required, Position, Leg.Plane, Leg.Data.Clearance);
+			float Required = 0.f;
+			for(int32 P=0;P<Leg.PointCount;++P)
+			{
+				FVector Position=FVector::ZeroVector;const auto& Point=Leg.Data.Points[P];
+				for(int32 I=0;I<Point.Influences.Num();++I)
+					Position+=SupportTransforms[Leg.InfluenceSlots[P][I]]->TransformPosition(Point.Influences[I].Position)*Point.Influences[I].Weight;
+				Required = AccumulateRequiredLift(Required, Position, Leg.Plane, Leg.Data.Clearance);
+			}
+			return Required;
+		};
+		float Required = 0.f;
+		if (ContactMode & 2)
+		{
+			TArray<FPlane, TInlineAllocator<8>> Projection;
+			Projection.Reserve(SupportTransforms.Num());
+			for (const auto* Support : SupportTransforms) Projection.Add(SupportProjection(*Support, Leg.Plane));
+			for (int32 P = 0; P < Leg.PointCount; ++P)
+			{
+				double Height = 0.;
+				const auto& Influences = Leg.Data.Points[P].Influences;
+				for (int32 I = 0; I < Influences.Num(); ++I)
+					Height += Projection[Leg.InfluenceSlots[P][I]].PlaneDot(Influences[I].Position) * Influences[I].Weight;
+				Required = FMath::Max(Required, Leg.Data.Clearance - float(Height - Leg.Plane.W));
+			}
+#if !UE_BUILD_SHIPPING
+			if (ContactMode & 4)
+			{
+				const float Baseline = ReferenceLift();
+				if (!ensureAlwaysMsgf(FMath::IsNearlyEqual(Required, Baseline, .0001f), TEXT("Remote sole projection mismatch")))
+					Required = Baseline;
+			}
+#endif
 		}
+		else Required = ReferenceLift();
 		const float Lift = FMath::Clamp(Required, 0.f, Leg.Data.MaxLift);
 #if WITH_EDITOR
 		Leg.DebugRequiredLift=Required;

@@ -2,6 +2,7 @@
 
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/Project_JHandGripProfile.h"
+#include "Animation/Project_JHandContact.h"
 
 class UIKRetargeter;
 
@@ -23,6 +24,19 @@ struct FProject_JRetargetAnimInstanceProxy : FAnimInstanceProxy
 		EProject_JOffHandReachMode SecondaryReachMode = EProject_JOffHandReachMode::UseProfileDefault;
 	};
 	FHandContactUpdate HandContacts;
+	// Valid for this PreUpdate only. No component, profile or socket pointers
+	// survive publication. Graph goals and wrist conversion share the same anchors.
+	struct FBodyAnchors
+	{
+		FProject_JHandGripCalibration Calibration;
+		Project_J::Animation::FResolvedHandContact Hands[2];
+	};
+	TOptional<FBodyAnchors> Anchors;
+	uint8 ContactMode = 0;
+#if !UE_BUILD_SHIPPING
+	bool bPreparedFoot = false;
+	bool bSharedWrist = false;
+#endif
 	bool HasHandContactGoals() const { return bHasHandContactGoals; }
 
 	explicit FProject_JRetargetAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}

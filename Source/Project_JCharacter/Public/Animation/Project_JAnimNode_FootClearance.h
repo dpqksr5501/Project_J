@@ -14,7 +14,10 @@ public:
 	// The body's proxy prepares this immediately before evaluation, after movement.
 	// Ordinary PreUpdate can run early to extract animation for Mover/root motion.
 	virtual bool HasPreUpdate() const override { return false; }
-	void PrepareContact(const UAnimInstance* Instance);
+	void PrepareContact(const UAnimInstance* Instance, uint8 Mode);
+#if !UE_BUILD_SHIPPING
+	bool HasPreparedSupport() const { return Legs.ContainsByPredicate([](const auto& Leg) { return Leg.bValid; }); }
+#endif
 	virtual void Initialize_AnyThread(const FAnimationInitializeContext& Context) override;
 	virtual void InitializeBoneReferences(const FBoneContainer&) override {}
 	virtual bool IsValidToEvaluate(const USkeleton*, const FBoneContainer& Bones) override;
@@ -51,5 +54,7 @@ private:
 		float DebugRequiredLift = -1.f, DebugAppliedLift = -1.f;
 #endif
 	};
+	uint8 ContactMode = 0;
+	static FPlane SupportProjection(const FTransform& Support, const FPlane& Plane);
 	TArray<FPreparedLeg> Legs;
 };

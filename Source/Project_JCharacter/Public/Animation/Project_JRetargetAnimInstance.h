@@ -54,6 +54,12 @@ public:
 
 	uint64 GetGripTargetSnapshotFrame() const { return GripTargetSnapshotFrame; }
 	uint64 GetGripPoseEvaluationFrame() const { return GripPoseEvaluationFrame; }
+#if !UE_BUILD_SHIPPING
+	uint8 GetRemoteContactWork() const { return RemoteContactWork; }
+private:
+	uint8 RemoteContactWork = 0;
+public:
+#endif
 	/** Immutable GT snapshot consumed by the body graph's worker update. */
 	const FProject_JInputPoseContact& GetInputPoseContact(bool bPrimary) const
 	{ return bPrimary ? SnapshotRightInputPoseContact : SnapshotLeftInputPoseContact; }
