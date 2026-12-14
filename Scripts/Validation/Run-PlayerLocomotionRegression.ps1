@@ -24,11 +24,17 @@ $tests+='+ProjectJ.Animation+ProjectJ.Presentation+ProjectJ.Combat.Canonical+Pro
 $arguments=@("$root/Project_J.uproject",'-NullRHI','-unattended','-nosound','-NoLiveCoding','-nop4','-nosplash','-LogCmds=LogAutomationTest Log',
     "-ExecCmds=Automation RunTests $tests",'-TestExit=Automation Test Queue Empty',
     "-ReportExportPath=$out/Automation","-abslog=$out/Run.log")
+. "$PSScriptRoot/EditorFixtureHost.ps1"
+$arguments += (Get-ProjectJFixtureHost -Mode Automation).Arguments
 $quoted=($arguments | ForEach-Object { '"'+$_+'"' }) -join ' '
 $process=Start-Process -FilePath "$EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" -ArgumentList $quoted -WindowStyle Hidden -PassThru
 $nativeHandle=$process.Handle
 $process.WaitForExit()
 if($null -eq $process.ExitCode -or $process.ExitCode -ne 0){throw "Automation process failed; inspect $out/Run.log"}
+# Python discovery errors precede the requested tests and are not in the report.
+if (Select-String -LiteralPath "$out/Run.log" -Quiet -Pattern 'LogPythonScriptPluginTests: Error:|LogTextureGraph: Warning: serialize Var v-1: NOT FOUND for None|LogAutomationTest: Warning: Smoke tests took .*UnifiedError') {
+    throw "Editor startup regression. Inspect $out/Run.log"
+}
 $report=Get-Content -LiteralPath "$out/Automation/index.json" -Raw | ConvertFrom-Json
 if($report.failed -or $report.notRun -or $report.succeededWithWarnings -or $report.succeeded -lt 87){throw "Incomplete, warning-bearing or failed regression: $out"}
 $required=@('ProjectJ.Mover.RepossessPreservesAttributes','ProjectJ.Mover.FlightSolverReplicationOrder','ProjectJ.Mover.PresentationQualityAdmission','ProjectJ.PlayerLocomotion.ConfirmedLandingWithoutSampling','ProjectJ.RuntimeOwnership.QuestRetirement')
@@ -38,6 +44,7 @@ $required+=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAtt
 $required+=$serverTests
 $required+=$ownershipTests
 $required+='ProjectJ.Mover.RemoteFallingTrajectory'
+$required+='ProjectJ.Mover.TrajectoryHistory'
 $required+=@('ProjectJ.Foundation.Network.InterpolationViewLifetime','ProjectJ.Foundation.Network.RealtimeProtocolAdmission','ProjectJ.Mover.PreparedGroundPrediction','ProjectJ.Mover.SyncModeCodec','ProjectJ.Mover.InterpolatedInputOwnership','ProjectJ.NetworkPrediction.BlobDelta.BoundedWordCodec')
 foreach($name in $required){if(@($report.tests|Where-Object {$_.fullTestPath -eq $name -and $_.state -eq 'Success' -and $_.errors -eq 0 -and $_.warnings -eq 0}).Count -ne 1){throw "Required Mover regression missing/failed: $name"}}
 $report.tests | Select-Object fullTestPath,state

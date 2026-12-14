@@ -1,0 +1,44 @@
+--- a/Engine/Source/Runtime/Engine/Private/Materials/Material.cpp
++++ b/Engine/Source/Runtime/Engine/Private/Materials/Material.cpp
+@@ -4381,16 +4381,41 @@
+     if (const FLinkerLoad* Linker = Owner->GetLinker())
+     {
++		// Uncooked -server loads editor data, but the linker intentionally strips
++		// client-only exports. Require a complete accounting for this material.
++		int32 FilteredExpressions = 0;
++		bool bFailedExport = false;
+         for (const FObjectExport& Export : Linker->ExportMap)
+         {
++			if (Linker->FilterClientButNotServer && Export.OuterIndex.IsExport() &&
++				Linker->Exp(Export.OuterIndex).Object == Owner)
++			{
++				bFailedExport |= Export.bExportLoadFailed;
++				if (Export.bWasFiltered && Export.bNotForServer && Export.bNotAlwaysLoadedForEditorGame &&
++					Export.ClassIndex.IsImport() && !Export.Object)
++				{
++					// Resolve only resident classes. A missing class must still be reported.
++					const FString Path = Owner->GetLinker()->GetImportPathName(Export.ClassIndex);
++					const UClass* Type = FindObject<UClass>(nullptr, *Path);
++					if (Type && Type->IsChildOf(UMaterialExpression::StaticClass()))
++					{
++						++FilteredExpressions;
++					}
++				}
++			}
+             // bExportLoadFailed also covers other failures (outer, template, ...), so require an unresolved class import.
+             const bool bClassMissing = Export.ClassIndex.IsImport() && !Linker->Imp(Export.ClassIndex).XObject;
+             if (Export.bExportLoadFailed && bClassMissing && Export.OuterIndex.IsExport() && Linker->Exp(Export.OuterIndex).Object == Owner)
+             {
+ #if UE59_LINKER_GETCLASSNAME_NONCONST // 5.8's FLinkerLoad::GetClassName is not const (UE6 made it const)
+                 ClassNames.AddUnique(const_cast<FLinkerLoad*>(Linker)->GetClassName(Export.ThisIndex).ToString());
+ #else
+                 ClassNames.AddUnique(Linker->GetClassName(Export.ThisIndex).ToString());
+ #endif
+             }
+         }
++		if (!bFailedExport && NumDropped > 0 && NumDropped == FilteredExpressions &&
++			ClassNames.IsEmpty() && Owner->IsA<UMaterial>())
++		{
++			return;
++		}
+     }

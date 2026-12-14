@@ -11,6 +11,9 @@
 #include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 #include "UObject/Class.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -32,8 +35,22 @@ void AdvanceHistory(FTransformTrajectory& MoverTrajectory, float DeltaSeconds, c
     Sampling.NumPredictionSamples = PredictionSamples;
     Sampling.SecondsPerPredictionSample = PredictionInterval;
     UPoseSearchTrajectoryLibrary::InitTrajectorySamples(MoverTrajectory, Position, Facing, Sampling, DeltaSeconds);
-    UPoseSearchTrajectoryLibrary::UpdateHistory_TransformHistoryWithRotation(
-        MoverTrajectory, Position, Velocity, Facing, AngularVelocity, Sampling, DeltaSeconds);
+    // Pose Search owns the sample cadence and platform translation. Preserve
+    // the predictor's world-space angular correction without its experimental API.
+    const FQuat PreviousFacing = MoverTrajectory.Samples[HistorySamples].Facing;
+    UPoseSearchTrajectoryLibrary::UpdateHistory_TransformHistory(
+        MoverTrajectory, Position, Velocity, Sampling, DeltaSeconds);
+    const FQuat Intent = FQuat::MakeFromRotationVector(FMath::DegreesToRadians(AngularVelocity) * DeltaSeconds);
+    const FQuat BaseDelta = (Facing * PreviousFacing.Inverse() * Intent.Inverse()).GetNormalized();
+    if (BaseDelta != FQuat::Identity)
+    {
+        for (int32 Index = 0; Index < HistorySamples; ++Index)
+        {
+            auto& Sample = MoverTrajectory.Samples[Index];
+            Sample.Position = Position + BaseDelta.RotateVector(Sample.Position - Position);
+            Sample.Facing = (BaseDelta * Sample.Facing).GetNormalized();
+        }
+    }
     auto& CurrentSample = MoverTrajectory.Samples[HistorySamples];
     CurrentSample.TimeInSeconds = DeltaSeconds;
     CurrentSample.Position = Position;
@@ -46,6 +63,49 @@ bool HasCanonicalNativeParent(const UClass* Class)
     return Class == UProject_JPlayerAnimInstance::StaticClass();
 }
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJTrajectoryHistoryTest, "ProjectJ.Mover.TrajectoryHistory",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJTrajectoryHistoryTest::RunTest(const FString&)
+{
+    FTransformTrajectory History;
+    const FVector Pivot(400., -800., 20.);
+    const FVector Spin(0., 0., 90.);
+    const FQuat Turn = FQuat::MakeFromRotationVector(FMath::DegreesToRadians(Spin) * .05f);
+    AdvanceHistory(History, .05f, Pivot, FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
+    AdvanceHistory(History, .05f, Pivot, Turn, FVector::ZeroVector, Spin);
+    TestTrue(TEXT("Character intent does not rotate past samples"),
+        History.Samples[0].Facing.Equals(FQuat::Identity, 1.e-8));
+
+    // A null predictor gives the engine wrapper a fixed zero position and
+    // identity facing. Seed nontrivial history, then exercise both sides of
+    // the sampling interval and a rotating, translating base.
+    for (float Delta : {.008f, .016f, .04f, .025f})
+    {
+        History.Samples[HistorySamples].Position = Pivot;
+        History.Samples[HistorySamples].Facing = FRotator(12., 55., -7.).Quaternion();
+        History.Samples[2].Position = Pivot + FVector(10., 25., 100.);
+        FTransformTrajectory Expected = History, Output;
+        float Yaw = 0.f;
+        UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectoryWithPredictor(
+            TScriptInterface<IPoseSearchTrajectoryPredictorInterface>(), Delta, Expected, Yaw, Output,
+            HistoryInterval, HistorySamples, PredictionInterval, PredictionSamples);
+        AdvanceHistory(History, Delta, FVector::ZeroVector, FQuat::Identity, FVector::ZeroVector, FVector::ZeroVector);
+        for (int32 Index = 0; Index <= HistorySamples; ++Index)
+        {
+            const auto& A = History.Samples[Index];
+            const auto& B = Output.Samples[Index];
+            if (A.TimeInSeconds != B.TimeInSeconds || !A.Position.Equals(B.Position, 1.e-6) || !A.Facing.Equals(B.Facing, 1.e-8))
+            {
+                AddError(FString::Printf(TEXT("Predictor history mismatch at %d (dt=%f)"), Index, Delta));
+                return false;
+            }
+        }
+    }
+    return !HasAnyErrors();
+}
+#endif
 
 void FProject_JPreparedAnimTrajectory::UpdateDerivedMovement(
     FProject_JAnimThreadSafeData& Data, TOptional<float> ReferenceYawOverride)
