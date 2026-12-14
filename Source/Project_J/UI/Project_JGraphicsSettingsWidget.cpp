@@ -30,7 +30,7 @@ const FQualitySetting QualitySettings[] = {
 	{LOCTEXT("Lighting", "간접 조명"), &UGameUserSettings::GetGlobalIlluminationQuality, &UGameUserSettings::SetGlobalIlluminationQuality},
 	{LOCTEXT("Textures", "텍스처"), &UGameUserSettings::GetTextureQuality, &UGameUserSettings::SetTextureQuality},
 	{LOCTEXT("AA", "안티앨리어싱"), &UGameUserSettings::GetAntiAliasingQuality, &UGameUserSettings::SetAntiAliasingQuality},
-	{LOCTEXT("Effects", "효과 및 원격 망토"), &UGameUserSettings::GetVisualEffectQuality, &UGameUserSettings::SetVisualEffectQuality},
+	{LOCTEXT("Effects", "효과 · 망토 · 군중 동작"), &UGameUserSettings::GetVisualEffectQuality, &UGameUserSettings::SetVisualEffectQuality},
 	{LOCTEXT("View", "표시 거리"), &UGameUserSettings::GetViewDistanceQuality, &UGameUserSettings::SetViewDistanceQuality},
 	{LOCTEXT("Foliage", "초목"), &UGameUserSettings::GetFoliageQuality, &UGameUserSettings::SetFoliageQuality},
 	{LOCTEXT("Landscape", "지형"), &UGameUserSettings::GetLandscapeQuality, &UGameUserSettings::SetLandscapeQuality},

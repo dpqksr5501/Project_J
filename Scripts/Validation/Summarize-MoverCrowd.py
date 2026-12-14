@@ -17,6 +17,62 @@ def stats(values):
                 p95=values[math.ceil(.95*len(values))-1], p99=values[math.ceil(.99*len(values))-1])
 
 
+def jump_frame_costs(group, captures):
+    """Keep the full jump and two event windows separate from steady locomotion."""
+    windows = {'full': (0, math.inf), 'launch': (0, .75), 'landing_window': (1, 1.75)}
+    result = {}
+    # Preserve holes. A captured frame between two spikes breaks their streak.
+    timed = [(i, float(r['phase_game_s']), r) for i, r in enumerate(group) if i not in captures]
+    if any(not math.isfinite(t) or t < 0 for _, t, _ in timed):
+        raise ValueError('Invalid jump phase time')
+    for name, (start, end) in windows.items():
+        selected = [(i, r) for i, t, r in timed if start <= t < end]
+        if not selected:
+            result[name] = None
+            continue
+        deltas = []
+        longest = streak = over = 0
+        duration = longest_ms = excess = 0.
+        previous = -2
+        calls = intervals = 0
+        trajectory_ms = peak = 0.
+        for i, row in selected:
+            dt = float(row['frame_delta_ms'])
+            if dt < 0 or not math.isfinite(dt):
+                raise ValueError('Invalid jump frame time')
+            deltas.append(dt)
+            if i != previous + 1 or dt <= 1000 / 30:
+                streak, duration = 0, 0.
+            if dt > 1000 / 30:
+                over += 1
+                excess += dt - 1000 / 30
+                streak += 1
+                duration += dt
+                longest = max(longest, streak)
+                longest_ms = max(longest_ms, duration)
+            previous = i
+            if 'trajectory_interval_end_frame' not in row or row.get('trajectory_metrics_enabled') == '0':
+                continue
+            # The first observation may cover several engine frames. Keep its
+            # frame time, but never charge a multi-frame counter as one tick.
+            if int(row['trajectory_interval_end_frame']) - int(row['trajectory_interval_start_frame']) != 1:
+                continue
+            n = int(row['trajectory_gt_calls_interval']) - int(row['trajectory_local_calls_interval'])
+            ms = float(row['trajectory_gt_ms_interval']) - float(row['trajectory_local_ms_interval'])
+            if n < 0 or not math.isfinite(ms) or ms < 0:
+                raise ValueError('Invalid remote jump trajectory delta')
+            intervals += 1
+            calls += n
+            trajectory_ms += ms
+            peak = max(peak, ms)
+        result[name] = dict(frame_ms=stats(deltas), max_ms=max(deltas), over_30fps=over, excess_ms=excess,
+                            longest_streak=longest, longest_streak_ms=longest_ms,
+                            remote_trajectory=dict(intervals=intervals, calls=calls, peak_ms=peak,
+                                                   us_per_call=1000*trajectory_ms/calls if calls else None)
+                            if intervals else None)
+    return result
+
+
 def pose_freshness(path, count, frames=()):
     # Match actual wall sampling times by engine frame. A frame outside the
     # recording has no known age in ms; never substitute a target FPS.
@@ -460,6 +516,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         frame_times = [float(r['frame_delta_ms']) for r in measured]
         phases[name]['over_60fps_budget'] = sum(t > 1000 / 60 for t in frame_times)
         phases[name]['over_30fps_budget'] = sum(t > 1000 / 30 for t in frame_times)
+        if phase == 4 and network and 'phase_game_s' in group[0]:
+            phases[name]['event_windows'] = jump_frame_costs(group, captures)
         if phase == 5 and network and manifest.get('renderedClientCSV') is True:
             profiles = list((root / 'Client1User/Saved/Profiling/CSV').glob('*.csv'))
             if len(profiles) != 1:
@@ -939,6 +997,7 @@ if __name__ == '__main__':
         parser.error('--output is required for performance reports')
     result = dict(method='p50 median; p95/p99 nearest rank. Separate runs retain their variance. '
                          'Report first attack second separately. Exclude first 1s per phase, screenshot request frame and next 2 frames. '
+                         'Network jump event_windows include onset, excluding captures and the next 2 frames. '
                          'GroundCombat, active_including_onset and full_phase include the first second but still exclude captures. '
                          'full_phase includes recovery. Its any_remote subset requires at least one active remote observation. '
                          'Attack uses requested simultaneous montage count. Window includes inactive frames. Role and stress cap are per run. Network attack requires fully rendered simultaneous samples including onset.',

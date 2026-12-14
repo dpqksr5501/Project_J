@@ -1357,6 +1357,19 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 {
 	if (bFinished) return;
 	bFinished = true;
+	if (bNetworkObserver && bTrajectoryMetrics)
+	{
+		const auto Read = [](const TCHAR* Name)
+		{
+			const auto* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+			return Variable ? Variable->GetInt() : -1;
+		};
+		int32 Width = 0, Height = 0;
+		if (const auto* Observer = NetworkObserver.Get()) Observer->GetViewportSize(Width, Height);
+		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_RENDERED_POLICY fall_queries=%d local_base_cap=%d local_max_cap=%d width=%d height=%d"),
+			Read(TEXT("ProjectJ.Mover.PreparedFallCount")), Read(TEXT("ProjectJ.ClothBudget.LocalBaseIterationCap")),
+			Read(TEXT("ProjectJ.ClothBudget.LocalMaxIterations")), Width, Height);
+	}
 	if (MemoryReserveMiB > 0 && MinimumFreePhysical != MAX_uint64)
 	{
 		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_RENDERED_MEMORY_RESERVE reserve_mib=%d min_physical_mib=%llu min_commit_mib=%llu"),

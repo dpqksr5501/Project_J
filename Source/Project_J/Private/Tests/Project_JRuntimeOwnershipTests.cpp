@@ -54,6 +54,7 @@
 
 #include "Movement/Project_JGroundMovement.h"
 #include "MoveLibrary/FloorQueryUtils.h"
+#include "Misc/ScopedCVar.h"
 #include "MoveLibrary/MoverBlackboard.h"
 #include "UObject/StrongObjectPtr.h"
 #include "MoveLibrary/RollbackBlackboardLibrary.h"
@@ -922,6 +923,97 @@ bool FProjectJMoverPresentationQualityTest::RunTest(const FString&)
  TestEqual(TEXT("Mounted local rider keeps full prediction precision"),Anim->GetTrajectoryPredictionRate(),60);
  TestFalse(TEXT("Mounted local rider cannot enter ABA"),CastChecked<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh())->CanUseBudget());
  TestTrue(TEXT("Forced exit restores the local rider"),Mount->DismountRider(true));
+ return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRemoteFallingTrajectoryTest,"ProjectJ.Mover.RemoteFallingTrajectory",
+ EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProjectJRemoteFallingTrajectoryTest::RunTest(const FString&)
+{
+ using namespace ProjectJRuntimeOwnershipTests;
+ auto* World=UWorld::CreateWorld(EWorldType::Game,false); Begin(World); ON_SCOPE_EXIT { End(World); };
+ auto* State=World->SpawnActor<AProject_JPlayerState>();
+ auto* Controller=World->SpawnActor<AAIController>();
+ if(!State || !Controller) return false;
+ State->SetOwner(Controller); Controller->SetPlayerState(State);
+ auto* Avatar=SpawnAvatar(World,State);
+ if(!TestNotNull(TEXT("Native avatar"),Avatar)) return false;
+ Controller->Possess(Avatar);
+ auto* Mover=CastChecked<UProject_JMoverComponent>(Avatar->GetMover());
+ auto* Enabled=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Mover.PreparedFallingPrediction"));
+ auto* Count=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Mover.PreparedFallCount"));
+ auto* Fall=Cast<UProject_JFallingMode>(Mover->MovementModes.FindRef(DefaultModeNames::Falling).Get());
+ if(!TestNotNull(TEXT("Fall mode"),Fall) || !Enabled || !Count) return false;
+ const ENetRole Role=Avatar->GetLocalRole();
+ ON_SCOPE_EXIT { Avatar->SetRole(Role); };
+ FMoverPredictTrajectoryParams Query;
+ Query.NumPredictionSamples=92; Query.SecondsPerSample=1.f/60.f; Query.bUseVisualComponentRoot=true;
+ const auto Check=[&](const TCHAR* Label,bool ExpectNative,FVector Direction,FVector Look,FVector Velocity,
+                      bool HasInput=true,bool Strafe=false,EMoveInputType Type=EMoveInputType::DirectionalIntent)
+ {
+  FMoverTickStartData Start;
+  Start.SyncState=Mover->GetSyncState();
+  Start.SyncState.MovementMode=DefaultModeNames::Falling;
+  Start.SyncState.SyncStateCollection.FindOrAddMutableDataByType<FMoverDefaultSyncState>().SetTransforms_WorldSpace(
+   FVector(100,200,300),FRotator(12,179,7),Velocity,FVector(0,0,25),nullptr);
+  if(HasInput)
+  {
+   auto& Command=Start.InputCmd.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>();
+   Command.SetMoveInput(Type,Direction); Command.OrientationIntent=Look;
+   auto& Intent=Start.InputCmd.InputCollection.FindOrAddMutableDataByType<FProject_JMoverInputs>();
+   Intent.bStrafe=Strafe; Intent.RotationOffset=-27.5f;
+  }
+  FMoverTickEndData EndData; EndData.SyncState=Start.SyncState;
+  FMoverTimeStep Step; Step.ServerFrame=11; Step.BaseSimTimeMs=330.; Step.StepMs=1000.f/60.f;
+  Mover->OnPostSimulate(Step,Start,EndData); Mover->FinalizeFrame(&EndData.SyncState,&EndData.AuxState);
+  const auto Gravity=Mover->GetGravityAcceleration();
+  const int32 Before=Count->GetInt();
+  const auto Predict=[&](int32 Value)
+  {
+   const FScopedCVar<int32> UseNative(TEXT("ProjectJ.Mover.PreparedFallingPrediction"),Value,TEXT("CompareRemoteFall"));
+   return Mover->GetPredictedTrajectory(Query);
+  };
+  const auto Reference=Predict(0);
+  const auto Candidate=Predict(1);
+  TestEqual(FString::Printf(TEXT("%s admission"),Label),Count->GetInt()-Before,int32(ExpectNative));
+  TestTrue(TEXT("Gravity scope restored"),Mover->GetGravityAcceleration()==Gravity);
+  bool Same=Reference.Num()==Query.NumPredictionSamples && Candidate.Num()==Reference.Num();
+  for(int32 I=0; Same && I<Candidate.Num(); ++I)
+  {
+   const auto& A=Reference[I]; const auto& B=Candidate[I];
+   Same=A.Transform.Equals(B.Transform,1.e-6) && A.LinearVelocity.Equals(B.LinearVelocity,1.e-6) &&
+    A.InstantaneousAcceleration.Equals(B.InstantaneousAcceleration,1.e-6) && A.AngularVelocity.Equals(B.AngularVelocity,1.e-6) &&
+    A.SimTimeMs==B.SimTimeMs && !B.Transform.ContainsNaN() && !B.LinearVelocity.ContainsNaN();
+   if(!Same) AddError(FString::Printf(TEXT("%s first divergence at %d"),Label,I));
+  }
+  TestTrue(Label,Same);
+ };
+ Mover->SetGravityOverride(true,FVector(0,0,-980));
+ const FVector D(.5,-.45,.1),V(200,-30,450),Z=FVector::ZeroVector;
+ Check(TEXT("Authority"),false,D,D,V);
+ Avatar->SetRole(ROLE_SimulatedProxy);
+ Check(TEXT("Rise apex and fall"),true,D,D,V);
+ Check(TEXT("Terminal and strafe"),true,-D,D,FVector(1710,100,-2100),true,true);
+ Check(TEXT("Release and evolving yaw"),true,Z,Z,V,true,true);
+ Check(TEXT("No command"),true,Z,Z,V,false);
+ Check(TEXT("Explicit no movement"),true,Z,D,V,true,false,EMoveInputType::None);
+ Check(TEXT("Velocity input"),false,V,D,V,true,false,EMoveInputType::Velocity);
+ auto* Blackboard=Mover->GetSimBlackboard_Mutable();
+ if(!TestNotNull(TEXT("Floor cache"),Blackboard)) return false;
+ FFloorCheckResult Wall;
+ Wall.bBlockingHit=Wall.HitResult.bBlockingHit=true; Wall.bWalkableFloor=false;
+ Wall.HitResult.Normal=Wall.HitResult.ImpactNormal=FVector(-1,0,.3).GetSafeNormal();
+ Blackboard->Set(CommonBlackboard::LastFloorResult,Wall);
+ Check(TEXT("Into sloped wall"),true,D,Z,V,true,true);
+ FFloorCheckResult After;
+ TestTrue(TEXT("Wall cache preserved"),Blackboard->TryGet(CommonBlackboard::LastFloorResult,After) &&
+  After.HitResult.Normal.Equals(Wall.HitResult.Normal));
+ Query.bDisableGravity=true; Check(TEXT("Gravity scope"),true,D,Z,V); Query.bDisableGravity=false;
+ Query.bUseVisualComponentRoot=false; Check(TEXT("Movement space"),false,D,Z,V); Query.bUseVisualComponentRoot=true;
+ Query.OptionalInputCmds.AddDefaulted(); Check(TEXT("Input sequence"),false,D,D,V); Query.OptionalInputCmds.Reset();
+ Fall->bShouldClampTerminalVerticalSpeed=false; Check(TEXT("Soft terminal"),false,D,D,V);
+ Fall->bShouldClampTerminalVerticalSpeed=true;
+ Mover->SetGravityOverride(true,FVector(0,-700,-700)); Check(TEXT("Tilted gravity"),false,D,D,V);
  return true;
 }
 

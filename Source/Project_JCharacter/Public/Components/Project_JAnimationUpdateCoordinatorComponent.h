@@ -123,7 +123,8 @@ private:
 		bool bSupportsSkinnedCapeMotion = false;
 		bool Bind(class UProject_JModularMeshComponent* Component);
 		int32 ActiveLocalIterationCap = 0;
-		bool Apply(bool bReduce, int32 LocalIterationCap = 0);
+		int32 ActiveLocalBaseCap = 0;
+		bool Apply(bool bReduce, int32 LocalIterationCap = 0, int32 LocalBaseCap = 0);
 		void Restore(UActorComponent* Coordinator = nullptr);
 	};
 	TArray<FClothMesh> ClothMeshes;

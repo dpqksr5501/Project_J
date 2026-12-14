@@ -13,6 +13,28 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_jump_window_preserves_onset_and_capture_holes(self):
+        samples = [dict(phase_game_s=t, frame_delta_ms=dt) for t, dt in
+                   ((0, 50), (.1, 40), (.2, 1000), (.3, 60), (.75, 20), (1., 54), (1.75, 10))]
+        for i, row in enumerate(samples):
+            row.update(trajectory_interval_start_frame=i, trajectory_interval_end_frame=i+1,
+                       trajectory_local_calls_interval=1, trajectory_gt_calls_interval=5,
+                       trajectory_gt_ms_interval=1.25, trajectory_local_ms_interval=.25)
+        samples[0].update(trajectory_interval_end_frame=4, trajectory_gt_ms_interval=50)
+        actual = crowd['jump_frame_costs'](samples, {2})
+        launch = actual['launch']
+        self.assertEqual(launch['frame_ms']['samples'], 3)
+        self.assertEqual(launch['longest_streak'], 2)
+        self.assertEqual(launch['longest_streak_ms'], 90)
+        self.assertAlmostEqual(launch['excess_ms'], 50)
+        self.assertEqual(launch['remote_trajectory'], dict(intervals=2, calls=8, peak_ms=1, us_per_call=250))
+        self.assertEqual(actual['landing_window']['frame_ms']['samples'], 1)
+        self.assertEqual(actual['full']['over_30fps'], 4)
+        self.assertIsNone(crowd['jump_frame_costs'](samples, {5})['landing_window'])
+        samples[1]['trajectory_local_calls_interval'] = 6
+        with self.assertRaises(ValueError):
+            crowd['jump_frame_costs'](samples, set())
+
     def test_local_delivery_batch_and_observation_are_separate(self):
         flush = self.root/'delivery-flush.csv'
         decode = self.root/'delivery-decode.csv'

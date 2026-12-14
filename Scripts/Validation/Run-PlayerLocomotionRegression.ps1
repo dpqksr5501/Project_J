@@ -37,6 +37,7 @@ $required+=@('ProjectJ.Animation.Budget.ObserverRuntime','ProjectJ.Animation.Rem
 $required+=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract')
 $required+=$serverTests
 $required+=$ownershipTests
+$required+='ProjectJ.Mover.RemoteFallingTrajectory'
 $required+=@('ProjectJ.Foundation.Network.InterpolationViewLifetime','ProjectJ.Foundation.Network.RealtimeProtocolAdmission','ProjectJ.Mover.PreparedGroundPrediction','ProjectJ.Mover.SyncModeCodec','ProjectJ.Mover.InterpolatedInputOwnership','ProjectJ.NetworkPrediction.BlobDelta.BoundedWordCodec')
 foreach($name in $required){if(@($report.tests|Where-Object {$_.fullTestPath -eq $name -and $_.state -eq 'Success' -and $_.errors -eq 0 -and $_.warnings -eq 0}).Count -ne 1){throw "Required Mover regression missing/failed: $name"}}
 $report.tests | Select-Object fullTestPath,state

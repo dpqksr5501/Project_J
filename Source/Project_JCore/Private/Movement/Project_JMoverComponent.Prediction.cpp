@@ -17,6 +17,15 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> PreparedFallingPrediction(
+    // Keep opt-in until frame gains and remote delivery hold together under contention.
+    TEXT("ProjectJ.Mover.PreparedFallingPrediction"), 0,
+    TEXT("Use the native fixed-input visual forecast for unbased simulated proxies. 0 uses GenerateMove per sample."));
+#if !UE_BUILD_SHIPPING
+int32 PreparedFallCount = 0;
+FAutoConsoleVariableRef CVarPreparedFallCount(TEXT("ProjectJ.Mover.PreparedFallCount"), PreparedFallCount,
+    TEXT("Completed native visual falling queries."), ECVF_ReadOnly);
+#endif
 int32 PreparedGroundPrediction = 1;
 FAutoConsoleVariableRef CVarPreparedGroundPrediction(
     TEXT("ProjectJ.Mover.PreparedGroundPrediction"), PreparedGroundPrediction,
@@ -32,6 +41,107 @@ FAutoConsoleVariableRef CVarPreparedGroundCaptures(
     TEXT("ProjectJ.Mover.PreparedGroundCaptures"), PreparedGroundCaptures,
     TEXT("Read-only saturated GT admissions of owned ground packets. A captured packet may retire without worker consumption."), ECVF_ReadOnly);
 #endif
+
+// Only for visual-root forecasts of simulated proxies. The ordinary first
+// move resolves planar input, wall filtering, air control and tuning in the
+// real prediction context. The native mode reads no further world state that
+// can change during this synchronous, unbased, fixed-command forecast.
+bool PredictRemoteFall(UProject_JMoverComponent& Mover, const UProject_JFallingMode& Mode,
+    const FMoverSimContext& Context, const FMoverTickStartData& Start, FMoverTimeStep Step,
+    const FMoverPredictTrajectoryParams& Query, TArray<FTrajectorySampleInfo>& Samples)
+{
+    const AActor* Owner = Mover.GetOwner();
+    if (!Query.bUseVisualComponentRoot || !IsValid(Owner) || Owner->GetLocalRole() != ROLE_SimulatedProxy ||
+        Mode.GetClass() != UProject_JFallingMode::StaticClass() || Mode.GetOuter() != &Mover ||
+        !Mode.bShouldClampTerminalVerticalSpeed || Mover.GetUpDirection() != FVector::UpVector ||
+        Start.SyncState.MovementMode != DefaultModeNames::Falling || Start.SyncState.LayeredMoves.HasAnyMoves() ||
+        Start.SyncState.LayeredMoveInstances.HasAnyMoves() || Start.SyncState.MovementModifiers.HasAnyMoves() ||
+        Query.OptionalStartSyncState.IsSet() || Query.OptionalStartAuxState.IsSet() || Query.OptionalStartTime.IsSet() ||
+        !Query.OptionalInputCmds.IsEmpty() || Query.NumPredictionSamples != Samples.Num() || Samples.IsEmpty() ||
+        !FMath::IsFinite(Query.SecondsPerSample) || Query.SecondsPerSample <= FLT_EPSILON ||
+        !FMath::IsFinite(Step.StepMs) || Step.StepMs * .001f <= FLT_EPSILON || !FMath::IsFinite(Step.BaseSimTimeMs))
+        return false;
+
+    const auto* Sync = Start.SyncState.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
+    const auto* Input = Start.InputCmd.InputCollection.FindDataByType<FCharacterDefaultInputs>();
+    const auto* Intent = Start.InputCmd.InputCollection.FindDataByType<FProject_JMoverInputs>();
+    const auto* Settings = Mover.FindSharedSettings<UCommonLegacyMovementSettings>();
+    if (!Sync || !Settings || Sync->GetMovementBase() || !Sync->GetMovementBaseBoneName().IsNone() ||
+        Sync->GetScriptStruct() != FMoverDefaultSyncState::StaticStruct() ||
+        (Input && (Input->GetScriptStruct() != FCharacterDefaultInputs::StaticStruct() || Input->bUsingMovementBase ||
+         (Input->GetMoveInputType() != EMoveInputType::DirectionalIntent && Input->GetMoveInputType() != EMoveInputType::None))))
+        return false;
+
+    TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Trajectory_NativeFallLoop);
+    const float Dt = Step.StepMs * .001f;
+    const FVector GravityDelta = UMovementUtils::ComputeVelocityFromGravity(Mover.GetGravityAcceleration(), Dt);
+    const FQuat WorldToGravity = Mover.GetWorldToGravityTransform();
+    const bool bDirectional = Input && Input->GetMoveInputType() == EMoveInputType::DirectionalIntent;
+    const bool bFixedFacing = Input && !Input->OrientationIntent.IsNearlyZero();
+    const FRotator Target = bFixedFacing ? Input->GetOrientationIntentDir_WorldSpace().Rotation() : FRotator::ZeroRotator;
+    const float Offset = Input && Intent && Intent->bStrafe ? Intent->RotationOffset : 0.f;
+    const float TurnRate = Input ? Mode.AirTurningRate : Settings->TurningRate;
+    const float TerminalZ = Mode.TerminalVerticalSpeed;
+    const float PlaneLimit = Mode.TerminalMovementPlaneSpeed;
+    const float Brake = Mode.FallingDeceleration;
+    const float OverLimitBrake = Mode.OverTerminalSpeedFallingDeceleration;
+    const bool bVertical = Settings->bShouldRemainVertical;
+    if (GravityDelta.ContainsNaN() || WorldToGravity.ContainsNaN() || !WorldToGravity.IsNormalized() ||
+        Target.ContainsNaN() || !FMath::IsFinite(Offset) || !FMath::IsFinite(TerminalZ) || TerminalZ < 0.f ||
+        !FMath::IsFinite(PlaneLimit) || !FMath::IsFinite(TurnRate) || !FMath::IsFinite(Brake) ||
+        !FMath::IsFinite(OverLimitBrake)) return false;
+
+    FVector Location = Sync->GetLocation_WorldSpace();
+    FVector Velocity = Sync->GetVelocity_WorldSpace();
+    FRotator Facing = Sync->GetOrientation_WorldSpace();
+    FVector PreviousVelocity = Velocity;
+    FRotator PreviousFacing = Facing;
+    FProposedMove Move;
+    Mode.GenerateMove(Context, Start, Step, Move);
+    FComputeVelocityParams Air;
+    Air.MoveInputType = EMoveInputType::DirectionalIntent;
+    Air.MoveDirectionIntent = Air.MoveInput = Move.DirectionIntent;
+    Air.DeltaSeconds = Dt;
+    Air.MaxSpeed = Settings->MaxSpeed;
+    Air.Acceleration = Settings->Acceleration * Mode.AirControlPercentage;
+    Air.Friction = Mode.FallingLateralFriction;
+    Air.TurningBoost = Settings->TurningBoost;
+
+    for (int32 Index = 0; Index < Samples.Num(); ++Index)
+    {
+        FTrajectorySampleInfo& Sample = Samples[Index];
+        Sample.Transform.SetTranslationAndScale3D(Location, FVector::OneVector);
+        Sample.Transform.SetRotation(Facing.Quaternion());
+        Sample.LinearVelocity = Velocity;
+        Sample.InstantaneousAcceleration = (Velocity - PreviousVelocity) / Query.SecondsPerSample;
+        Sample.AngularVelocity = (Facing - PreviousFacing) * (1.f / Query.SecondsPerSample);
+        Sample.SimTimeMs = Step.BaseSimTimeMs;
+        if (Sample.Transform.ContainsNaN() || Velocity.ContainsNaN() || Sample.InstantaneousAcceleration.ContainsNaN() ||
+            Sample.AngularVelocity.ContainsNaN() || !FMath::IsFinite(Sample.SimTimeMs)) return false;
+        if (Index + 1 == Samples.Num()) break;
+        PreviousVelocity = Velocity;
+        PreviousFacing = Facing;
+        if (Index > 0)
+        {
+            // UProject_JFallingMode replaces the horizontal component. With
+            // world Z up, UFallingMode's clamped vertical is independent of it.
+            Air.InitialVelocity = FVector::VectorPlaneProject(Velocity, FVector::UpVector);
+            Air.Deceleration = Air.InitialVelocity.Size() >= PlaneLimit ? OverLimitBrake : Brake;
+            Move.LinearVelocity = bDirectional ? UMovementUtils::ComputeVelocity(Air) : FVector::ZeroVector;
+            const double Z = Velocity.Z + GravityDelta.Z;
+            Move.LinearVelocity.Z = FMath::Abs(Z) > TerminalZ ? FMath::Sign(Z) * TerminalZ : Z;
+            FRotator Desired = bFixedFacing ? Target : Facing;
+            Desired.Yaw += Offset;
+            Desired = UMovementUtils::ApplyGravityToOrientationIntent(Desired, WorldToGravity, bVertical);
+            Move.AngularVelocityDegrees = UMovementUtils::ComputeAngularVelocityDegrees(Facing, Desired, Dt, TurnRate);
+        }
+        Velocity = Move.LinearVelocity;
+        Location += Velocity * Query.SecondsPerSample;
+        Facing = UMovementUtils::ApplyAngularVelocityToRotator(Facing, Move.AngularVelocityDegrees, Query.SecondsPerSample);
+        Step.BaseSimTimeMs += Step.StepMs;
+    }
+    return true;
+}
 
 bool HasCanonicalNativeParent(const UClass* Class)
 {
@@ -256,6 +366,16 @@ bool UProject_JMoverComponent::TryGetPreparedPrediction(const UBaseMovementMode&
     const FMoverTimeStep& FirstStep, const FMoverPredictTrajectoryParams& PredictionParams,
     TArray<FTrajectorySampleInfo>& OutSamples)
 {
+    if (Mode.GetClass() == UProject_JFallingMode::StaticClass() && PreparedFallingPrediction.GetValueOnGameThread() != 0)
+    {
+        const bool bPrepared = PredictRemoteFall(*this, static_cast<const UProject_JFallingMode&>(Mode),
+            SimContext, StartState, FirstStep, PredictionParams, OutSamples);
+#if !UE_BUILD_SHIPPING
+        if (bPrepared && PreparedFallCount < MAX_int32)
+            CVarPreparedFallCount->Set(PreparedFallCount + 1, EConsoleVariableFlags(ECVF_SetByCode | ECVF_Set_SetOnly_Unsafe));
+#endif
+        return bPrepared;
+    }
     if (PreparedGroundPrediction <= 0) return false;
     if (const auto* Ground = Cast<UProject_JGroundWalkingMode>(&Mode))
     {

@@ -11,6 +11,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopedCVar.h"
 #include "Misc/ScopeExit.h"
 #include "HAL/IConsoleManager.h"
 #include "DynamicRHI.h"
@@ -153,6 +154,23 @@ bool FProjectJClothLifecycleTest::RunTest(const FString&)
     // crowd fixture records applied solver values after actual visible ticks.
     Coordinator->RefreshClothBudget(Source,true);
     TestEqual(TEXT("Local ownership immediately restores authored quality"),Coordinator->GetReducedClothCount(),0);
+    {
+        const FScopedCVar<int32> Base(TEXT("ProjectJ.ClothBudget.LocalBaseIterationCap"),4);
+        const FScopedCVar<int32> Max(TEXT("ProjectJ.ClothBudget.LocalMaxIterations"),6);
+        Coordinator->RefreshClothBudget(Source,true);
+        auto& Entry=Coordinator->ClothMeshes[0];
+        TestTrue(TEXT("Local solver caps leave collision and remote reduction alone"),
+            Entry.ActiveLocalBaseCap==4 && Entry.ActiveLocalIterationCap==6 && !Entry.bReduced && !Entry.bAppliedDiscrete);
+        Coordinator->ClothDowngradeSince=World->GetTimeSeconds()-.3;
+        Coordinator->RefreshClothBudget(Source,false);
+        TestTrue(TEXT("Remote ownership clears local limits"),Entry.bReduced && !Entry.ActiveLocalBaseCap && !Entry.ActiveLocalIterationCap);
+        Coordinator->RefreshClothBudget(Source,true);
+        TestTrue(TEXT("Possession reapplies the local profile immediately"),!Entry.bReduced && Entry.ActiveLocalBaseCap==4);
+        const FScopedCVar<int32> AuthoredBase(TEXT("ProjectJ.ClothBudget.LocalBaseIterationCap"),0);
+        const FScopedCVar<int32> AuthoredMax(TEXT("ProjectJ.ClothBudget.LocalMaxIterations"),0);
+        Coordinator->RefreshClothBudget(Source,true);
+        TestTrue(TEXT("Profile switch releases both caps"),!Entry.ActiveLocalBaseCap && !Entry.ActiveLocalIterationCap);
+    }
     auto* Original=Cape->GetSkeletalMeshAsset();
     Coordinator->ClothDowngradeSince=World->GetTimeSeconds()-.3;
     Coordinator->RefreshClothBudget(Source,false);

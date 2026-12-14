@@ -16,9 +16,14 @@ if ($GroundCombat -and ($Attackers -ne $Count -or $AttackSpreadMs -or $CloakGrou
  throw 'GroundCombat requires all standalone players to attack simultaneously with ordinary assets.'
 }
 $attackTrial = $GroundCombat -or $PSBoundParameters.ContainsKey('Attackers') -or $AttackSpreadMs -gt 0
-if ($RemoteVariants -and (!$LocomotionMetrics -or $CrowdLayout -eq 'Default' -or $NPCCombatCount -or
-    $AmbientNPCCount -or $CloakTrial -or $HairTrial -or $MixedFXResources -or $CanonicalProof -or $SecondaryMotionBudgetExperiment)) {
- throw 'RemoteVariants uses the standalone Development player layout with LocomotionMetrics and ordinary authored assets.'
+# Run the existing player-only variant request alongside the standard mixed
+# resource cohort. Keep both retirement checks and the remote garment census.
+$mixedVariantTrial = $MixedFXResources -and $NPCAuthoredPath -and $CrowdLayout -eq 'Dense' -and
+    $CrowdDistance -eq 'Near' -and $CrowdLocomotion -eq 'Strafe' -and !$Executable
+if ($RemoteVariants -and (!$LocomotionMetrics -or $CrowdLayout -eq 'Default' -or
+    (($NPCCombatCount -or $MixedFXResources) -and !$mixedVariantTrial) -or
+    $AmbientNPCCount -or $CloakTrial -or $HairTrial -or $CanonicalProof -or $SecondaryMotionBudgetExperiment)) {
+ throw 'RemoteVariants requires a measured player layout and ordinary assets. NPCs require the authored dense near mixed FX fixture.'
 }
 if ($attackTrial -and ($CrowdLocomotion -eq 'OTM' -or $CrowdLayout -eq 'Default' -or $Attackers -gt $Count -or ($AttackSpreadMs -and $Attackers -lt 2) -or
     $CanonicalProof -or $AmbientNPCCount -or $NPCCombatCount -or $MixedFXResources -or $CloakTrial -or $HairTrial)) {
