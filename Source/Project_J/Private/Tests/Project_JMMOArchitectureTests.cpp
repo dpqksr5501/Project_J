@@ -401,11 +401,13 @@ bool FProjectJGatewayBoundsTest::RunTest(const FString&)
 	TestEqual(TEXT("One completion per rejection"), Replies, 8);
 	TestTrue(TEXT("Preflight creates no HTTP requests"), Gateway->ActiveRequests.IsEmpty());
 	FProject_JGatewayResponseBuffer Buffer(4); ANSICHAR First[] = {'a','b'}, Second[] = {'c','d'}, Extra = 'e';
-	int64 Length = 2; Buffer.Receive(First, Length); Length = 2; Buffer.Receive(Second, Length);
+	using EChunk = FProject_JGatewayResponseBuffer::EChunk;
+	TestTrue(TEXT("Accept the first chunk"), Buffer.Receive(First, 2) == EChunk::Accepted);
+	TestTrue(TEXT("Accept the exact remaining budget"), Buffer.Receive(Second, 2) == EChunk::Accepted);
 	FString Body; TestTrue(TEXT("Exact-size streamed response is accepted"), Buffer.Read(Body));
 	TestEqual(TEXT("Chunked bytes combine once"), Body, FString(TEXT("abcd")));
-	Length = 1; Buffer.Receive(&Extra, Length);
-	TestEqual(TEXT("Excess chunk reports receive failure"), Length, int64(0));
+	TestTrue(TEXT("Overflow requests cancellation"), Buffer.Receive(&Extra, 1) == EChunk::Reject);
+	TestTrue(TEXT("Late bytes cannot rearm cancellation or reopen the stream"), Buffer.Receive(First, 2) == EChunk::Discarded);
 	TestFalse(TEXT("Partial business payload is never returned as success"), Buffer.Read(Body));
 	TestTrue(TEXT("Oversize body is discarded"), Body.IsEmpty());
 	Gateway->Deinitialize();

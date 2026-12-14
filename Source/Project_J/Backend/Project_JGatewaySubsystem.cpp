@@ -1,6 +1,7 @@
 #include "Backend/Project_JGatewaySubsystem.h"
 #include "Backend/Project_JGatewayResponseBuffer.h"
 #include "HttpModule.h"
+#include "HttpManager.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
 #include "TimerManager.h"
@@ -69,7 +70,8 @@ FProject_JBackendResponseEnvelope BuildResponseEnvelope(
 	FProject_JBackendResponseEnvelope Envelope;
 	Envelope.RequestContext = RequestContext;
 	Envelope.HttpStatusCode = ResponsePtr.IsValid() ? ResponsePtr->GetResponseCode() : 0;
-	Envelope.ResponseData = ResponsePtr.IsValid() ? ResponsePtr->GetContentAsString() : TEXT("Connection Failed");
+	// The bounded stream is the sole owner of response bytes.
+	if (!ResponsePtr.IsValid()) Envelope.ResponseData = TEXT("Connection Failed");
 	Envelope.bSucceeded = !bDispatchFailed && bConnectedSuccessfully && ResponsePtr.IsValid() && EHttpResponseCodes::IsOk(Envelope.HttpStatusCode);
 	Envelope.FailureKind = Envelope.bSucceeded
 		? EProject_JBackendFailureKind::None
@@ -137,8 +139,21 @@ TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> CreateGatewayRequest(
 	Request->SetContentAsString(Payload);
 	Request->SetDelegateThreadPolicy(EHttpRequestDelegateThreadPolicy::CompleteOnGameThread);
 	const auto Buffer = MakeShared<FProject_JGatewayResponseBuffer, ESPMode::ThreadSafe>(MaxResponseBytes);
+	const TWeakPtr<IHttpRequest, ESPMode::ThreadSafe> WeakRequest = Request;
+	auto& HttpManager = FHttpModule::Get().GetHttpManager();
 	if (!Request->SetResponseBodyReceiveStreamDelegateV2(FHttpRequestStreamDelegateV2::CreateLambda(
-		[Buffer](void* Data, int64& Length) { Buffer->Receive(Data, Length); }))) return nullptr;
+		[Buffer, WeakRequest, &HttpManager](void* Data, int64& Length)
+		{
+			if (Buffer->Receive(Data, Length) != FProject_JGatewayResponseBuffer::EChunk::Reject) return;
+			// The transport delivered this chunk. Reject its payload at the application
+			// boundary without reporting a failed socket write. Cancel outside Serialize:
+			// the HTTP stream lock is held and CancelRequest tears down that stream.
+			HttpManager.AddHttpThreadTask([WeakRequest]()
+			{
+				if (const auto Active = WeakRequest.Pin(); Active && Active->GetStatus() == EHttpRequestStatus::Processing)
+					Active->CancelRequest();
+			});
+		}))) return nullptr;
 
 	Request->OnProcessRequestComplete().BindLambda([RequestContext, OnEnvelope, Buffer](FHttpRequestPtr RequestPtr, FHttpResponsePtr ResponsePtr, bool bConnectedSuccessfully)
 	{

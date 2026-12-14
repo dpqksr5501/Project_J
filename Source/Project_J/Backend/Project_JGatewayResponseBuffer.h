@@ -8,17 +8,19 @@ class FProject_JGatewayResponseBuffer
 {
 public:
 	explicit FProject_JGatewayResponseBuffer(int32 InLimit) : Limit(FMath::Clamp(InLimit, 1, 16777216)) {}
-	void Receive(void* Data, int64& Length)
+	enum class EChunk { Accepted, Reject, Discarded };
+	EChunk Receive(const void* Data, int64 Length)
 	{
 		FScopeLock Guard(&Mutex);
-		if (bExceeded || Length < 0 || Length > Limit - Bytes.Num() || (Length > 0 && !Data))
+		if (bExceeded) return EChunk::Discarded;
+		if (Length < 0 || Length > Limit - Bytes.Num() || (Length > 0 && !Data))
 		{
 			bExceeded = true;
-			Length = 0;
-			Bytes.Reset();
-			return;
+			Bytes.Empty();
+			return EChunk::Reject;
 		}
 		if (Length > 0) Bytes.Append(static_cast<const uint8*>(Data), static_cast<int32>(Length));
+		return EChunk::Accepted;
 	}
 	bool Read(FString& Out) const
 	{

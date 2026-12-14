@@ -26,6 +26,7 @@ struct FGatewayHTTPState
 	TStrongObjectPtr<UProject_JGatewaySubsystem> Gateway;
 	TSharedPtr<FProject_JHttpHandoverTransport> Handover;
 	std::atomic<bool> Stop {false}, ServerDone {false};
+	std::atomic<bool> OversizedStreamCancelled {false};
 	int32 Completed = 0;
 	double Started = FPlatformTime::Seconds();
 };
@@ -46,6 +47,7 @@ public:
 			return true;
 		}
 		if (State->Completed != 5 || !State->ServerDone) return false;
+		Test->TestTrue(TEXT("Over-limit response closes before the peer completes the body"), State->OversizedStreamCancelled.load());
 		State->Gateway->Deinitialize();
 		return true;
 	}
@@ -150,19 +152,28 @@ bool FProjectJGatewayHTTPTest::RunTest(const FString&)
 					break;
 				}
 			}
-			const bool Large = RequestText.Contains(TEXT(" /large "));
+			const bool bHoldBody = RequestText.Contains(TEXT(" /partial "));
+			const bool Large = bHoldBody || RequestText.Contains(TEXT(" /large "));
 			const bool Error = RequestText.Contains(TEXT(" /error "));
 			const FString Body = Large ? FString::ChrN(2048, 'x') : TEXT("{\"ok\":true}");
 			const bool bRejectHandover = RequestText.StartsWith(TEXT("POST /handover ")) && !bHandoverAccepted;
 			const TCHAR* Status = bRejectHandover ? TEXT("403 Forbidden") : Error ? TEXT("503 Unavailable") : TEXT("200 OK");
 			const FString Response = FString::Printf(TEXT("HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"),
-				Status, Body.Len(), *Body);
+				Status, bHoldBody ? 8192 : Body.Len(), *Body);
 			FTCHARToUTF8 Wire(*Response); int32 Sent = 0;
 			while (Sent < Wire.Length() && FPlatformTime::Seconds() < ClientDeadline)
 			{
 				int32 Count = 0;
 				if (!Client->Send(reinterpret_cast<const uint8*>(Wire.Get()) + Sent, Wire.Length() - Sent, Count)) break;
 				Sent += Count;
+			}
+			// Send only the beginning of a larger body. The gateway must cancel
+			// independently of an EOF, the request timeout or the peer closing.
+			if (bHoldBody && Sent == Wire.Length() && Client->Wait(ESocketWaitConditions::WaitForRead, FTimespan::FromSeconds(2)))
+			{
+				uint8 Extra = 0;
+				int32 Read = 0;
+				State->OversizedStreamCancelled = !Client->Recv(&Extra, 1, Read) && Read == 0;
 			}
 			Client->Close(); Sockets->DestroySocket(Client);
 		}
@@ -174,7 +185,8 @@ bool FProjectJGatewayHTTPTest::RunTest(const FString&)
 	Mutation.IdempotencyKey = FProject_JIdempotencyKey::NewKey();
 	for (int32 Case = 0; Case < 4; ++Case)
 	{
-		Gateway->DispatchTrackedRequest(Case == 0 ? TEXT("small") : Case == 3 ? TEXT("error") : TEXT("large"), TEXT("{}"),
+		const TCHAR* Routes[] = {TEXT("small"), TEXT("large"), TEXT("partial"), TEXT("error")};
+		Gateway->DispatchTrackedRequest(Routes[Case], TEXT("{}"),
 			Case >= 2 ? Mutation : FProject_JBackendRequestContext(), [this, State, Case, Mutation, Tracker](const auto& Response)
 		{
 			TestTrue(TEXT("Actual transport completion runs on GT"), IsInGameThread());
