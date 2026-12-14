@@ -46,8 +46,9 @@ class PROJECT_JCHARACTER_API UProject_JPlayerAnimInstance : public UProject_JCha
 	void PrepareGroundPoseSearch();
 	TArray<TWeakObjectPtr<UPoseSearchDatabase>> PendingGroundPoseIndexes;
 	EGroundPoseIndexStartup GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
-	bool bGroundSelectionDeferred = false;
 #endif
+	// Both the game and editor may enter a state before the first Pose History update.
+	bool bGroundSelectionDeferred = false;
  friend struct FProject_JCharacterAnimInstanceProxy;
  friend struct FProject_JAnimNode_AttackRecovery;
  bool TryPrepareNativeTrajectory(float DeltaSeconds,int32 PredictionHz,FProject_JAnimThreadSafeData& Data,FProject_JPreparedAnimTrajectory& Out);

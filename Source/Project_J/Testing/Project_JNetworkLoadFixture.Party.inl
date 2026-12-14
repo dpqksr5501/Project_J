@@ -412,6 +412,15 @@ void AProject_JNetworkLoadGameMode::StartPartyStage(int32 Phase)
     {
         if (UProject_JCrowdDensityNetObjectFilter::IsCrowdDensityFilterEnabled() == PartyUsesGridReference())
         { Finish(false, TEXT("Party fixture requires the selected replication policy before actors spawn")); return; }
+        // The two authored avatars are the only crowd characters in this cohort.
+        // The other relevance probes are plain APawns. Verify a completed
+        // filter pass, not just the requested startup CVar.
+        const auto Crowd = UProject_JCrowdDensityNetObjectFilter::GetLatestStats(GetWorld());
+        UE_LOG(LogProjectJDNetwork, Display, TEXT("PartyCrowd tracked=%d cap=%d allowed=%lld exempt=%lld culled=%lld"),
+            Crowd.TrackedObjects, Crowd.EffectiveCap, Crowd.LastPassAllowedPairs,
+            Crowd.LastPassExemptPairs, Crowd.LastPassCulledPairs);
+        if (!PartyUsesGridReference() && (Crowd.TrackedObjects < 2 || Crowd.LastPassAllowedPairs < 2))
+        { Finish(false, TEXT("Crowd filter did not process the two replicated avatars")); return; }
         for (int32 Slot = 0; Slot < 2; ++Slot)
         {
             auto* Player = CastChecked<AProject_JPlayerCharacter>(Clients[Slot]->GetPawn());

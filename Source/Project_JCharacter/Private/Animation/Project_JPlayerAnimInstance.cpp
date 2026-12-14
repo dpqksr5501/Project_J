@@ -66,8 +66,8 @@ void UProject_JPlayerAnimInstance::NativeInitializeAnimation()
 #if WITH_EDITOR
  PendingGroundPoseIndexes.Reset();
  GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
- bGroundSelectionDeferred = false;
 #endif
+ bGroundSelectionDeferred = false;
  BindLocomotionSource(nullptr);
  // A retained anim instance must wait for this owner's first completed source
  // frame. Proxy reinitialization alone does not clear these graph admission flags.
@@ -81,8 +81,8 @@ void UProject_JPlayerAnimInstance::NativeUninitializeAnimation()
 #if WITH_EDITOR
  PendingGroundPoseIndexes.Empty();
  GroundPoseIndexStartup = EGroundPoseIndexStartup::Unrequested;
- bGroundSelectionDeferred = false;
 #endif
+ bGroundSelectionDeferred = false;
  OnMontageBlendingOut.RemoveDynamic(this, &ThisClass::OnAttackRecoveryMontageBlendingOut);
  BindLocomotionSource(nullptr);
  PlayerHasOwningActor = PlayerHasLocomotionSource = PlayerUseThreadSafeUpdateAnimation = false;

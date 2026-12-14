@@ -354,6 +354,7 @@ class IIndependentInterpolateService
 public:
 
 	virtual ~IIndependentInterpolateService() = default;
+	virtual bool HasInstances() const = 0;
 	virtual void Reconcile(const FVariableTickState* TickState) = 0;
 	virtual void FinalizeFrame(float DeltaTimeSeconds, const FVariableTickState* TickState) = 0;
 };
@@ -372,6 +373,8 @@ public:
 
 	TIndependentInterpolateService(TModelDataStore<ModelDef>* InDataStore)
 		: DataStore(InDataStore) { }
+
+	bool HasInstances() const final override { return Instances.Num() != 0; }
 
 	~TIndependentInterpolateService() override
 	{

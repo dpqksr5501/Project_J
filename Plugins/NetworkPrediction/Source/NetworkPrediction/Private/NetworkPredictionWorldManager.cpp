@@ -267,6 +267,14 @@ void UNetworkPredictionWorldManager::ReconcileSimulationsPostNetworkUpdate_Inter
 	bLockServices = false;
 	DeferredServiceConfigDelegate.Broadcast(this);
 	DeferredServiceConfigDelegate.Clear();
+
+	// A service may be empty when all remote actors leave relevance.
+	// A future receiver then starts from its own first server timestamp.
+	if (UE::Net::Private::RetireEmptyIndependentClock(VariableTickState.Interpolation.fTimeMS,
+		VariableTickState.Interpolation.LatestRecvTimeMS, Services.IndependentInterpolate.Array))
+	{
+		UE_LOG(LogNetworkPrediction, Verbose, TEXT("Last independent presentation proxy retired"));
+	}
 }
 
 void UNetworkPredictionWorldManager::BeginNewSimulationFrame(UWorld* InWorld, ELevelTick InLevelTick, float DeltaTimeSeconds)

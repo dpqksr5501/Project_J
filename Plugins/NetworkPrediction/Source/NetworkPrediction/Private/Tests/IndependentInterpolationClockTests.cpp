@@ -6,6 +6,30 @@
 using namespace UE::Net::Private;
 constexpr auto ClockFlags=EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter;
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIndependentClockReentry,"ProjectJ.NetworkPrediction.ClockLastProxyReentry",ClockFlags)
+bool FIndependentClockReentry::RunTest(const FString&)
+{
+	struct FModel { int32 Count; bool HasInstances() const { return Count > 0; } };
+	FModel First{0}, Second{1};
+	const FModel* Models[] = {&First, &Second};
+	float Time = 22223.f;
+	int32 Latest = 22224;
+	TestFalse(TEXT("An empty model cannot retire another model's stream"), RetireEmptyIndependentClock(Time, Latest, Models));
+	TestEqual(TEXT("A live hold keeps its endpoint"), Time, 22223.f);
+	TestEqual(TEXT("A live hold keeps the receive timestamp"), Latest, 22224);
+	float LiveTime = Time;
+	TestTrue(TEXT("A live 16s discontinuity remains a behind fault"),
+		AdvanceIndependentInterpolationClock(LiveTime, 39149, 100, 250, 33.f) == EIndependentClockResult::Behind);
+	Second.Count = 0;
+	TestTrue(TEXT("Retire when the final proxy leaves relevance"), RetireEmptyIndependentClock(Time, Latest, Models));
+	TestEqual(TEXT("A new proxy cannot consume old timestamps"), Latest, 0);
+	TestFalse(TEXT("Empty intervals do not repeatedly retire"), RetireEmptyIndependentClock(Time, Latest, Models));
+	TestTrue(TEXT("Re-entry after a gap starts at the current server epoch"),
+		AdvanceIndependentInterpolationClock(Time, 39149, 100, 250, 33.f) == EIndependentClockResult::Initialized);
+	TestEqual(TEXT("Existing target and step apply to the new epoch"), Time, 39082.f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FIndependentClockLateJoin,"ProjectJ.NetworkPrediction.ClockLateJoin",ClockFlags)
 bool FIndependentClockLateJoin::RunTest(const FString&)
 {

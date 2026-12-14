@@ -102,11 +102,17 @@ static bool IsRollingRegionFixture()
 	return IsBoundaryContinuityFixture() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRollingRegionFixture"));
 }
 
-static void InstallBoundaryFloor(UWorld* World)
+static bool UsesOnlineEntryFloor()
 {
-	// Entry has no geometry. A shared height is necessary for a sustained
-	// crossing: the production excursion limit includes vertical travel.
-	if (!IsBoundaryContinuityFixture() || !World) return;
+	return FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineChatFixture")) ||
+		FParse::Param(FCommandLine::Get(), TEXT("ProjectJVerifyOnlineQuest"));
+}
+
+static void InstallFixtureFloor(UWorld* World)
+{
+	// Entry has no geometry. Match both endpoints, including a spawn the
+	// engine resolves near the world origin when another start is occupied.
+	if (!World || (!IsBoundaryContinuityFixture() && !UsesOnlineEntryFloor())) return;
 	for (TActorIterator<AActor> It(World); It; ++It)
 		if (It->ActorHasTag(TEXT("ProjectJBoundaryFloor"))) return;
 	FActorSpawnParameters Params;
@@ -118,7 +124,7 @@ static void InstallBoundaryFloor(UWorld* World)
 	Floor->SetRootComponent(Box);
 	Floor->AddInstanceComponent(Box);
 	Box->SetMobility(EComponentMobility::Static);
-	Box->SetRelativeLocation(FVector(0., 0., 4700.));
+	Box->SetRelativeLocation(FVector(0., 0., IsBoundaryContinuityFixture() ? 4700. : -200.));
 	Box->SetBoxExtent(FVector(10000., 5000., 100.));
 	Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	Box->SetCollisionObjectType(ECC_WorldStatic);
@@ -154,7 +160,7 @@ void AProject_JOnlineLoginFixture::BeginPlay()
 	if (GetNetMode() == NM_DedicatedServer)
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("ProjectJPublicVisits="), RemainingPublicVisits);
-		InstallBoundaryFloor(GetWorld());
+		InstallFixtureFloor(GetWorld());
 		bDungeonSource = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonSource"));
 		bDungeonDestination = FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineDungeonDestination"));
 		bVerifyDungeonAdvancement = (bDungeonSource || bDungeonDestination)
@@ -188,7 +194,21 @@ void AProject_JOnlineLoginFixture::BeginPlay()
 			if (!DefaultPawnClass) { FPlatformMisc::RequestExitWithStatus(false, 6); return; }
 		}
 	}
-	if (!bAuthoredSandbox) GetWorld()->SpawnActor<APlayerStart>(FVector(0., 0., 5000.), FRotator::ZeroRotator);
+	if (!bAuthoredSandbox)
+	{
+		const double SpawnZ = UsesOnlineEntryFloor() ? 0. : 5000.;
+		const int32 Count = IsOnlineChatFixture() ? 2 : 1;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			const FVector Point((I - (Count - 1) * .5) * 400., 0., SpawnZ);
+			if (!GetWorld()->SpawnActor<APlayerStart>(Point, FRotator::ZeroRotator))
+			{
+				UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("Unable to create fixture start %d"), I);
+				FPlatformMisc::RequestExitWithStatus(false, 6);
+				return;
+			}
+		}
+	}
 	FTimerHandle Timeout;
 	// The chat runner supervises startup and exercise separately. Keep its
 	// process watchdog beyond both wall-time windows on a loaded local host.
@@ -749,10 +769,10 @@ void AProject_JOnlineLoginFixtureController::AcknowledgePossession(APawn* InPawn
 	Super::AcknowledgePossession(InPawn);
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	if (!InPawn || GetNetMode() != NM_Client || !FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture"))) return;
+	InstallFixtureFloor(GetWorld());
 	if (IsRegionBoundaryFixture())
 	{
 		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("BOUNDARY_POSSESSED"));
-		InstallBoundaryFloor(GetWorld());
 		ServerProbeRegionBoundary();
 		return;
 	}
@@ -789,6 +809,7 @@ void AProject_JOnlineLoginFixtureController::AcknowledgePossession(APawn* InPawn
 		return;
 	}
 	if (!FGuid::Parse(FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_TEST_LOGIN_ITEM")), ExpectedItem)) return;
+
 	if (auto* Bridge = FindComponentByClass<UProject_JMMOClientBridgeComponent>())
 	{
 		Bridge->OnMailInbox.AddUniqueDynamic(this, &ThisClass::ObserveMailbox);
@@ -934,6 +955,17 @@ void AProject_JOnlineLoginFixture::AdvanceOnlineChatFixture(AProject_JOnlineLogi
 	}
 	else if (ChatReceiver.Get() == &Player && Event == TEXT("AfterReceived") && ChatFixturePhase == TEXT("After"))
 	{
+		// Check before party/guild exemptions can make a missing peer reappear.
+		for (const auto* Peer : {ChatSender.Get(), ChatReceiver.Get()})
+		{
+			const APawn* Avatar = Peer->GetPawn();
+			if (!Avatar || FMath::Abs(Avatar->GetActorLocation().Z) > 20.)
+			{
+				UE_LOG(LogProjectJOnlineLoginFixture, Error, TEXT("An online peer left the shared Entry floor"));
+				FPlatformMisc::RequestExitWithStatus(false, 18);
+				return;
+			}
+		}
 		ChatFixturePhase = TEXT("Whisper");
 		ChatReceiver->ClientAdvanceOnlineChatFixture(TEXT("Whisper"));
 	}
@@ -1048,6 +1080,20 @@ void AProject_JOnlineLoginFixtureController::ObserveChatFixture(FGuid SenderId, 
 		ServerReportOnlineChatFixture(TEXT("GuildReceived"));
 	if (SenderId != ChatFixtureSender || Channel != EProject_JChatChannel::World) return;
 	UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_WORLD_RECEIVED %s"), *Message);
+	if (Message == TEXT("After"))
+	{
+		int32 Local = 0, Remote = 0;
+		for (TActorIterator<AProject_JPlayerCharacter> It(GetWorld()); It; ++It)
+		{
+			if (FMath::Abs(It->GetActorLocation().Z) <= 20.)
+			{
+				if (It->IsLocallyControlled()) ++Local;
+				else if (It->GetLocalRole() == ROLE_SimulatedProxy) ++Remote;
+			}
+		}
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_CHAT_GROUNDED local=%d remote=%d"), Local, Remote);
+		if (Local != 1 || Remote != 1) { FPlatformMisc::RequestExitWithStatus(false, 18); return; }
+	}
 	if (!bChatFixtureReceiver)
 	{
 		if (Message == TEXT("WhileBlocked")) ServerReportOnlineChatFixture(TEXT("MutedEcho"));
@@ -1071,6 +1117,7 @@ void AProject_JOnlineLoginFixtureController::VerifyInventory()
 	if (!bSplitRequested && Item.StackCount == 3)
 	{
 		bSplitRequested = true;
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_FIXTURE_SPLIT_REQUESTED"));
 		FProject_JBagRequest Request;
 		Request.Source = ExpectedItem;
 		Request.Count = 1;
@@ -1105,6 +1152,7 @@ bool AProject_JOnlineLoginFixtureController::VerifyQuestReward()
 		if (Entry && Entry->Count == 1)
 		{
 			bQuestClaimRequested = true;
+			UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_FIXTURE_QUEST_REQUESTED"));
 			Quest->RequestClaim(OnlineQuestFixtureId);
 		}
 		return false;
@@ -1118,6 +1166,7 @@ bool AProject_JOnlineLoginFixtureController::VerifyQuestReward()
 	if (!QuestHistoryRequest.IsValid())
 	{
 		QuestHistoryRequest = Quest->RequestCompletedPage(0);
+		UE_LOG(LogProjectJOnlineLoginFixture, Display, TEXT("ONLINE_FIXTURE_HISTORY_REQUESTED valid=%d"), QuestHistoryRequest.IsValid());
 		return false;
 	}
 	const auto Page = Quest->GetHistoryPage();

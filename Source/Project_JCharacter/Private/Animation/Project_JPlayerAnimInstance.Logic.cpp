@@ -10,6 +10,7 @@
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "PoseSearch/PoseSearchLibrary.h"
 #include "PoseSearch/PoseSearchHistoryCollectorAnimNodeLibrary.h"
+#include "PoseSearch/PoseSearchHistory.h"
 #include "Chooser.h"
 #include "StructUtils/InstancedStruct.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -86,10 +87,8 @@ void UProject_JPlayerAnimInstance::UpdateNativeLocomotionLogic()
 	UpdateTrajectoryWithRoot(Shared);
 	if (bNeedsLocomotionHistorySeed) SeedLocomotionHistory();
 	UpdateEssentialValuesWithRoot(Shared);UpdateNativeStates();UpdateNativeAimOffset();UpdateNativeAdditiveLean();
-#if WITH_EDITOR
-	if (bGroundSelectionDeferred && GroundPoseIndexStartup == EGroundPoseIndexStartup::Settled)
+	if (bGroundSelectionDeferred)
 		SelectNativeStateAnimation(PlayerStateName, static_cast<uint8>(PlayerStateMachineState), false);
-#endif
 }
 
 void UProject_JPlayerAnimInstance::SeedLocomotionHistory()
@@ -540,6 +539,7 @@ void UProject_JPlayerAnimInstance::SelectNativeStateAnimation(FName Name,uint8 S
  PlayerStateName=Name;PlayerStateMachineState=static_cast<EProject_JPlayerPlaybackState>(State);
  PlayerNotifyTransitionReTransition=PlayerNotifyTransitionToLoop=false;
  PlayerNoValidAnim=false;
+ bGroundSelectionDeferred = false;
 #if WITH_EDITOR
  bGroundSelectionDeferred = GroundAnimationChooser && GroundPoseIndexStartup != EGroundPoseIndexStartup::Settled &&
   GetWorld() && GetWorld()->IsGameWorld();
@@ -550,6 +550,16 @@ void UProject_JPlayerAnimInstance::SelectNativeStateAnimation(FName Name,uint8 S
  FChooserEvaluationContext Context;Context.AddObjectParam(this);Context.AddStructParam(Output);
  EAnimNodeReferenceConversionResult Result;
  auto History=UPoseSearchHistoryCollectorAnimNodeLibrary::GetPoseHistoryReference(UPoseSearchHistoryCollectorAnimNodeLibrary::ConvertToPoseHistoryNode(FindFoundationNode(TEXT("PoseHistory")),Result));
+ // The chooser reads the collector, not PlayerTrajectory. During initial
+ // relevance the graph can enter before the collector publishes its first
+ // Mover sample. Preserve the requested state until the graph owns a usable
+ // history. Dedicated authority intentionally has no predicted trajectory.
+ if (GroundAnimationChooser && History.PoseHistory && History.PoseHistory->GetTrajectory().Samples.IsEmpty() &&
+     (!PlayerHasLocomotionSource || !PlayerTrajectory.Samples.IsEmpty()))
+ {
+  bGroundSelectionDeferred = true;
+  return;
+ }
  Context.AddStructParam(History);UAnimationAsset* Selected=nullptr;
  if(GroundAnimationChooser)UChooserTable::EvaluateChooser(Context,GroundAnimationChooser,FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda([&](UObject* Object)
  {Selected=Cast<UAnimationAsset>(Object);return Selected?FObjectChooserBase::EIteratorStatus::Stop:FObjectChooserBase::EIteratorStatus::Failed;}));

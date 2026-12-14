@@ -83,7 +83,7 @@ Iris `net.AllowAsyncLoading` 변경은 채택하지 않았다. 101차에서 수�
 
 ```powershell
 pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName AirCompareA -Port 18771 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -RenderedEffectsQuality 1 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedGPUOutfit 0 -RenderedDeliveryTiming -RenderedNoScreenshots -RenderedHeight 1080 -RenderedMixedCombat -RenderedCrowdWork -1 -RenderedAirInput Original
-python -B Scripts/Validation/Summarize-MoverCrowd.py Saved/Validation/GroupD_20260910/AirCompareA --event-scopes
+python -B Scripts/Validation/Summarize-MoverCrowd.py Saved/Validation/GroupD_20260910/AirCompareA --event-scopes --output Saved/Validation/GroupD_20260910/AirCompareA/summary.json
 ```
 
 [중앙 보관 규칙](../../Maintenance/Local_Archive_Policy.md)에 따라 PerfDec88 추가 접속 분석, PerfDec97~108의 측정 CSV 101개, 논리 크기 454,941,205바이트를 02_Measurements에 등록했다. 101차는 실패한 서버 수집본만 포함한다. INDEX.csv의 oldPath·중앙 위치·크기·SHA-256과 Deduplicated.jsonl의 original·preserved·bytes·sha256을 대조한다. 원래 경로가 비어 있을 때만 해시가 일치하는 중앙 파일에서 같은 볼륨 하드링크를 복원하고 파일 동일성과 해시를 재검증한다.

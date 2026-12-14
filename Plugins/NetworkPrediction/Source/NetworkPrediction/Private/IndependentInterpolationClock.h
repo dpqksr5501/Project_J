@@ -6,6 +6,22 @@ namespace UE::Net::Private
 {
 enum class EIndependentClockResult : uint8 { Waiting, Running, Initialized, Behind, InvalidTime };
 
+/** The world keeps its per-model services after their final proxy leaves.
+ * Retire only the presentation clock, and only after deferred registrations.
+ * A stalled stream with any live proxy must retain its full history. */
+template<typename TServices>
+inline bool RetireEmptyIndependentClock(float& TimeMS, int32& LatestMS, const TServices& Services)
+{
+	if (LatestMS == 0 && TimeMS == 0.f) return false;
+	for (const auto& Service : Services)
+	{
+		if (Service && Service->HasInstances()) return false;
+	}
+	TimeMS = 0.f;
+	LatestMS = 0;
+	return true;
+}
+
 inline EIndependentClockResult AdvanceIndependentInterpolationClock(float& TimeMS, int32 LatestMS, int32 DesiredMS, int32 MaxMS, float DeltaMS)
 {
 	if (LatestMS <= DesiredMS) return EIndependentClockResult::Waiting;

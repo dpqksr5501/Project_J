@@ -29,7 +29,12 @@ if ($VerifyRegionBoundary -and (!$UnrealEditor -or $VerifyGameChat -or $VerifyGa
 }
 Add-Type -AssemblyName System.Net.Http
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
-$mcpAutoStartOff = '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
+. "$root/Scripts/Validation/EditorFixtureHost.ps1"
+# No trace is collected in this runner. Parallel servers must not race to launch UTS.
+$networkHost = (Get-ProjectJFixtureHost -Mode Network).Arguments + @('-NoTraceServer')
+# Independent Mover sends one ordered input per frame. An uncapped NullRHI
+# loop can starve inventory and quest RPCs on the same Iris connection.
+$clientPacing = '-ExecCmds=t.MaxFPS 120'
 . "$root/Scripts/Audit/Continuation-ScratchPaths.ps1"
 $context = Get-ContinuationScratchContext $root
 $scratch = (New-ContinuationScratchRun $context ('NativeBackend-' + [guid]::NewGuid().ToString('N'))).Root
@@ -293,10 +298,9 @@ function Invoke-UnrealClaim([string]$Character, [string]$Mail, [string]$Key) {
     try {
         $report = Join-Path $scratch 'UnrealReport'
         $arguments = @("$root/Project_J.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-            $mcpAutoStartOff,
             "-UserDir=$scratch/UnrealUser", "-ABSLOG=$scratch/Unreal.log", "-ReportExportPath=$report",
             "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
-            '-TestExit=Automation Test Queue Empty', '-ExecCmds=Automation RunTests ProjectJ.MMO.Integration.NakamaRealMailClaim; Quit')
+            '-TestExit=Automation Test Queue Empty', '-ExecCmds=Automation RunTests ProjectJ.MMO.Integration.NakamaRealMailClaim; Quit') + (Get-ProjectJFixtureHost -Mode Automation).Arguments
         $editor = Start-Process -FilePath $UnrealEditor -ArgumentList ($arguments | ForEach-Object { '"' + $_ + '"' }) -PassThru -WindowStyle Hidden
         $editor.WaitForExit()
         $result = Get-Content -Raw -LiteralPath (Join-Path $report 'index.json') | ConvertFrom-Json
@@ -385,11 +389,10 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
     $role = if ($Drain) { 'Drain' } else { 'Login' }
     $map = '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture'
     $common = @("$root/Project_J.uproject", $map, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff,
-        '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
+        '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture') + $networkHost
     if ($Drain) { $common += '-ProjectJOnlineDrainFixture' }
     else { $common += '-ProjectJVerifyOnlineQuest' }
-    $serverArgs = $common + @('-server', "-port=$port", "-UserDir=$scratch/${role}Server", "-ABSLOG=$scratch/${role}Server.log",
+    $serverArgs = $common + @('-server', '-useperfthreads', "-port=$port", "-UserDir=$scratch/${role}Server", "-ABSLOG=$scratch/${role}Server.log",
         "-ProjectJOnlineOutboxPath=$scratch/${role}Outbox.sqlite",
         "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
         '-ini:Game:[/Script/Project_J.Project_JNakamaServicePortSubsystem]:RuntimeMode=LocalDockerNakama',
@@ -417,7 +420,7 @@ function Invoke-GameLogin([string]$Character, [string]$AccessToken, [string]$Ite
         $queueHead = [guid]::NewGuid().ToString()
         Invoke-Postgres @('-c', "INSERT INTO pj_characters(character_id,account_id,char_name,class_id) SELECT '$queueHead',account_id,'Queue head probe','Test' FROM pj_characters WHERE character_id='$Character'; INSERT INTO pj_world_login_queue(account_id,character_id,zone_id) SELECT account_id,character_id,'Entry' FROM pj_characters WHERE character_id='$queueHead';") | Out-Null
     }
-    $clientArgs = $common + @('-game', "-UserDir=$scratch/${role}Client", "-ABSLOG=$scratch/${role}Client.log",
+    $clientArgs = $common + @('-game', $clientPacing, "-UserDir=$scratch/${role}Client", "-ABSLOG=$scratch/${role}Client.log",
         "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri")
     if ($RenderLoginClient -and !$Drain) {
         $clientArgs = @($clientArgs | Where-Object { $_ -ne '-NullRHI' }) +
@@ -504,9 +507,9 @@ INSERT INTO pj_currency_balances(owner_id,currency_code,balance) VALUES('$Sender
     $port = 17993
     $map = '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture'
     $common = @("$root/Project_J.uproject", $map, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1',
-        '-ProjectJOnlineLoginFixture', '-ProjectJOnlineChatFixture', '-ProjectJMarketFixture', '-ProjectJChatRelay', '-corelimit=2', '-ExecCmds=t.MaxFPS 30')
-    $serverArgs = $common + @('-server', "-port=$port", "-UserDir=$scratch/ChatServer", "-ABSLOG=$scratch/ChatServer.log",
+        '-multihome=127.0.0.1',
+        '-ProjectJOnlineLoginFixture', '-ProjectJOnlineChatFixture', '-ProjectJMarketFixture', '-ProjectJChatRelay', '-ExecCmds=t.MaxFPS 30') + $networkHost
+    $serverArgs = $common + @('-server', '-useperfthreads', "-port=$port", "-UserDir=$scratch/ChatServer", "-ABSLOG=$scratch/ChatServer.log",
         "-ProjectJChatSender=$Sender", "-ProjectJChatReceiver=$Receiver", "-ProjectJOnlineOutboxPath=$scratch/ChatOutbox.sqlite",
         '-ProjectJHosted')
     $children = @()
@@ -713,9 +716,8 @@ INSERT INTO pj_world_regions(zone_id,channel_id,min_x,min_y,max_x,max_y,spawn_x,
 "@
     Invoke-Postgres @('-c',$layout) | Out-Null
     $common = @("$root/Project_J.uproject", '/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture',
-        '-unattended','-nop4','-nosound','-NullRHI','-NoLiveCoding','-NoDDCCleanup','-DisablePython',
-        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',$mcpAutoStartOff,
-        '-ProjectJOnlineLoginFixture','-ProjectJBoundaryFixture','-multihome=127.0.0.1','-corelimit=2','-ExecCmds=t.MaxFPS 30')
+        '-unattended','-nop4','-nosound','-NullRHI','-NoLiveCoding','-NoDDCCleanup',
+        '-ProjectJOnlineLoginFixture','-ProjectJBoundaryFixture','-multihome=127.0.0.1','-ExecCmds=t.MaxFPS 30') + $networkHost
     if ($VerifyBoundaryContinuity) { $common += '-ProjectJBoundaryContinuityFixture' }
     if ($VerifyRollingRegion) {
         Invoke-Postgres @('-c',"INSERT INTO pj_region_corridors(zone_id,receiver,donor,axis,direction,limit_cm,step_cm) VALUES('Entry',1,2,'x',1,1800,2000);") | Out-Null
@@ -726,7 +728,7 @@ INSERT INTO pj_world_regions(zone_id,channel_id,min_x,min_y,max_x,max_y,spawn_x,
         foreach ($channel in 1..2) {
             $port = 17995 + $channel
             $visits = 3 - $channel
-            $serverArgs = $common + @('-ProjectJHosted','-ProjectJRegionWorker','-server',"-port=$port",
+            $serverArgs = $common + @('-ProjectJHosted','-ProjectJRegionWorker','-server', '-useperfthreads',"-port=$port",
                 "-ProjectJPublicVisits=$visits","-UserDir=$scratch/Boundary$channel","-ABSLOG=$scratch/Boundary$channel.log",
                 "-ProjectJOnlineOutboxPath=$scratch/Boundary$channel.sqlite")
             if ($VerifyOccupiedPressure -and $channel -eq 1) { $serverArgs += '-ProjectJRegionPressureFixture' }
@@ -793,7 +795,7 @@ INSERT INTO pj_region_sessions(character_id,zone_id,channel_id,worker,session_ep
                 Write-Host 'Live UE workers moved the shared edge to -100cm at generation 1.'
             }
         }
-        $clientArgs = $common + @('-game',"-UserDir=$scratch/BoundaryClient","-ABSLOG=$scratch/BoundaryClient.log",
+        $clientArgs = $common + @('-game', "-UserDir=$scratch/BoundaryClient","-ABSLOG=$scratch/BoundaryClient.log",
             "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri")
         $children += Start-ProcessWithEnv $UnrealEditor $clientArgs @{ PROJECT_J_TEST_LOGIN_CHARACTER=$traveler
             PROJECT_J_TEST_LOGIN_ACCESS=$AccessToken; PROJECT_J_NAKAMA_HTTP_KEY=$null; PGPASSWORD=$null }
@@ -890,8 +892,7 @@ function Invoke-PublicRegionTravel([string]$Character, [string]$AccessToken) {
         @{zone='L_RidgeRoute03';map='/Game/World/Validation/RidgeRoute03/L_RidgeRoute03';port=17995;visits=1}
     )
     $common = @("$root/Project_J.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-        '-DisablePython', '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff,
-        '-ProjectJOnlineLoginFixture', '-multihome=127.0.0.1')
+        '-ProjectJOnlineLoginFixture', '-multihome=127.0.0.1') + $networkHost
     function Start-PublicRole([string]$Role, [string[]]$Options, [hashtable]$Environment) {
         $arguments = $common + $Options + @("-UserDir=$scratch/Public$Role", "-ABSLOG=$scratch/Public$Role.log")
         return Start-ProcessWithEnv $UnrealEditor $arguments $Environment
@@ -903,7 +904,7 @@ function Invoke-PublicRegionTravel([string]$Character, [string]$AccessToken) {
     try {
         foreach ($region in $regions) {
             $servers += Start-PublicRole $region.zone @("$($region.map)?game=/Script/Project_J.Project_JOnlineLoginFixture",
-                '-server', "-port=$($region.port)", "-ProjectJPublicVisits=$($region.visits)", "-ProjectJOnlineOutboxPath=$scratch/$($region.zone).sqlite",
+                '-server', '-useperfthreads', "-port=$($region.port)", "-ProjectJPublicVisits=$($region.visits)", "-ProjectJOnlineOutboxPath=$scratch/$($region.zone).sqlite",
                 "-ini:Game:[/Script/Project_J.Project_JGameMode]:OnlineAdvertisedEndpoint=127.0.0.1:$($region.port)",
                 "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
                 '-ini:Game:[/Script/Project_J.Project_JNakamaServicePortSubsystem]:RuntimeMode=LocalDockerNakama') `
@@ -915,7 +916,7 @@ function Invoke-PublicRegionTravel([string]$Character, [string]$AccessToken) {
             Start-Sleep -Milliseconds 250
             $leases = Invoke-Postgres @('-c', "SELECT COUNT(*) FROM pj_world_channels WHERE (zone_id,endpoint) IN (('Test_MMO_Sandbox','127.0.0.1:17994'),('L_RidgeRoute03','127.0.0.1:17995')) AND NOT is_dungeon AND leased_until>NOW();")
         } until ($leases -eq '2')
-        $client = Start-PublicRole Client @('/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture', '-game',
+        $client = Start-PublicRole Client @('/Engine/Maps/Entry?game=/Script/Project_J.Project_JOnlineLoginFixture', '-game', $clientPacing,
             '-ProjectJPublicRoute=Test_MMO_Sandbox,L_RidgeRoute03,Test_MMO_Sandbox',
             "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri") `
             @{PROJECT_J_TEST_LOGIN_CHARACTER=$Character;PROJECT_J_TEST_LOGIN_ACCESS=$AccessToken;PROJECT_J_NAKAMA_HTTP_KEY=$null;PGPASSWORD=$null}
@@ -947,13 +948,13 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
     $destinationMap = if ($VerifyAuthoredSandbox) { "/Game/Maps/Test_MMO_Dungeon$fixtureMode" } else { $sourceMap }
     $dungeonId = if ($VerifyAuthoredSandbox) { 'Dungeon_Starter' } else { 'LocalOnlineDungeon' }
     $common = @("$root/Project_J.uproject",
-        '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup', '-DisablePython',
-        '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry', $mcpAutoStartOff, '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture')
+        '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
+        '-multihome=127.0.0.1', '-ProjectJOnlineLoginFixture') + $networkHost
     if ($VerifyDungeonAdvancement) { $common += '-ProjectJVerifyDungeonAdvancement' }
     if ($VerifyAuthoredSandbox) {
         $common += '-ProjectJOnlineAuthoredSandbox'
     }
-    $serverSettings = @('-server', "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
+    $serverSettings = @('-server', '-useperfthreads', "-ini:Game:[/Script/Project_J.Project_JGatewaySubsystem]:GatewayUrl=$uri",
         '-ini:Game:[/Script/Project_J.Project_JNakamaServicePortSubsystem]:RuntimeMode=LocalDockerNakama')
     function Start-DungeonRole([string]$Role, [string[]]$Arguments, [hashtable]$Environment) {
         $all = $common + @("-UserDir=$scratch/Dungeon$Role", "-ABSLOG=$scratch/Dungeon$Role.log") + $Arguments
@@ -985,7 +986,7 @@ function Invoke-OnlineDungeon([string]$Character, [string]$AccessToken) {
     $fieldRewardsBefore = [int](Invoke-Postgres @('-c', $fieldRewardQuery))
     $manaQuantityQuery = "SELECT COALESCE(sum(quantity),0) FROM pj_inventory_items WHERE owner_character_id='$Character' AND owner_scope='CHAR_INV' AND definition_id='ManaPotion';"
     if ($VerifyAuthoredSandbox) { $manaBefore = [long](Invoke-Postgres @('-c', $manaQuantityQuery)) }
-    $client = Start-DungeonRole Client @($sourceMap, '-game', "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri") `
+    $client = Start-DungeonRole Client @($sourceMap, '-game', $clientPacing, "-ini:Game:[/Script/Project_J.Project_JOnlineWorldSubsystem]:NakamaClientUrl=$uri") `
         @{ PROJECT_J_NAKAMA_HTTP_KEY = $null; PROJECT_J_DUNGEON_TICKET_KEY = $null; PGPASSWORD = $null
             PROJECT_J_TEST_LOGIN_CHARACTER = $Character; PROJECT_J_TEST_LOGIN_ACCESS = $AccessToken; PROJECT_J_TEST_LOGIN_ITEM = $null }
     $client.WaitForExit()
@@ -1380,6 +1381,16 @@ console:
         ($cancel.items | Where-Object id -eq $gearId).count -ne 1) { throw 'Craft cancel did not return the original item.' }
     if ($reconnected.commerce_version -ne 1) { throw 'Missing online commerce capability.' }
     Test-OnlineCommerce
+    # An exit code of zero can still contain a handled ensure or a stale Iris registry.
+    # Check the UE logs before writing the success artifact. Never print login payloads.
+    if ($UnrealEditor) {
+        $fault = 'Handled ensure|MaxPreQueueCount|Fatal error:|\]Log\w+: Error:|LogIris: Warning: .*BroadcastLoadedModulesUpdated|LogGameMode: Warning: .*without -useperfthreads|LogPoseSearch: Warning: .*has no trajectory'
+        foreach ($file in Get-ChildItem -LiteralPath $scratch -File -Filter '*.log') {
+            if ($file.Name -notmatch '^(Login|Drain|Dungeon|Boundary|Chat|Public|Unreal).*\.log$') { continue }
+            $first = Select-String -LiteralPath $file.FullName -Pattern $fault | Select-Object -First 1
+            if ($first) { throw "UE runtime check failed. See $($file.FullName) line $($first.LineNumber)" }
+        }
+    }
     [ordered]@{ passed = $true; onlineCommerce = $true; unrealServicePort = [bool]$UnrealEditor; persistedItem = $item.item_instance_id; persistedQuantity = 3; pendingMailRestored = $true
         restartReplay = $replay.status; duplicate = $duplicate.status; competingClaims = $competingStatuses
         authenticatedCharacterLogin = $true; sharedChannelAfterRestart = $true; returnReplayRejectedAfterRestart = $true
