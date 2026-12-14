@@ -140,8 +140,8 @@ private:
 
 	EProject_JServerLoadTier CurrentTier = EProject_JServerLoadTier::Green;
 	int32 ForcedTierOverride = -1;
-	double EscalateCandidateSince = -1.0;
-	double RecoverCandidateSince = -1.0;
+	EProject_JServerLoadTier PendingTier = EProject_JServerLoadTier::Green;
+	double CandidateSince = 0.0;
 
 	double LastTickMs = 0.0;
 	double EwmaTickMs = 0.0;

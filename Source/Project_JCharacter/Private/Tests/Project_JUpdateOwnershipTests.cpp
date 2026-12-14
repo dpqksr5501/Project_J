@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/App.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
@@ -206,6 +207,18 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 
 	Step(false, false);
 	TestEqual(TEXT("Missing view keeps full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	if (!FApp::CanEverRender())
+	{
+		// Exercise the game-only visibility decision without ticking a PIE
+		// world with different networking or modifying its authored mesh.
+		TGuardValue<decltype(World->WorldType)> Game(World->WorldType, EWorldType::Game);
+		constexpr auto HeadlessViews = TEXT("ProjectJ.AnimationBudget.HeadlessViews");
+		const FScopedCVar<int32> NoRenderer(HeadlessViews, 0);
+		TestTrue(TEXT("A headless game cannot display follower poses"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
+		const FScopedCVar<int32> DiagnosticCamera(HeadlessViews, 1);
+		TestFalse(TEXT("A pose diagnostic can retain the normal view checks"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
+	}
+	TestFalse(TEXT("An unknown PIE camera remains protected"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
 	const float Before = Anim->Montage_GetPosition(Attack);
 	Step(false);
 	TestEqual(TEXT("All authored visible parts offscreen allow montage timing"), Mesh->VisibilityBasedAnimTickOption, OnlyTickMontagesWhenNotRendered);
@@ -353,6 +366,21 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	TestFalse(TEXT("The fading instance drains"), Anim->IsAnyMontagePlaying());
 	TestEqual(TEXT("Ending the montage restores the saved bone policy"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	TestEqual(TEXT("Ending the montage restores the original tick group"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
+
+	// An independent clock reader can outlive the offscreen montage. Its
+	// timing request alone may not demote an authored full-pose baseline.
+	for (int32 Frame = 0; Frame < 20 && Coordinator->HasUrgentRemoteAnimationUpdate(); ++Frame) Step(false);
+	if (!TestTrue(TEXT("A second attack starts"), Anim->Montage_Play(Attack) > 0.f)) return false;
+	Step(false);
+	TestEqual(TEXT("Offscreen replay uses its own clock"), Mesh->VisibilityBasedAnimTickOption, OnlyTickMontagesWhenNotRendered);
+	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::MontageTiming);
+	Anim->Montage_Stop(0.f, Attack);
+	for (int32 Frame = 0; Frame < 3; ++Frame) Step(false);
+	TestFalse(TEXT("The montage releases its request"), Mesh->bMontageUpdateRequirement);
+	TestTrue(TEXT("The independent clock reader is still active"), Mesh->HasTimingOnlyDemand());
+	TestEqual(TEXT("The expired visibility decision no longer limits the reader"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	Mesh->ReleaseAnimationUpdate(Follower);
+	TestEqual(TEXT("Releasing the last reader preserves the baseline"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	return !HasAnyErrors();
 }
 

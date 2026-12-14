@@ -56,18 +56,18 @@ B01 산악룡의 출현 예약은 같은 월드와 채널이 공유하는 `Saved
 
 ### 2.1 `Source/Project_JServer.Target.cs` 구성
 - `Type = TargetType.Server;`
-- `bUsesSteam = false;`, `bUseLoggingInShipping = true;`
+- `bUseLoggingInShipping = true;`와 `bUseUnityBuild = false;`를 명시한다.
 - **제외 모듈**: `Project_JCharacterEditor`, Slate UI 렌더링 전용 의존성, 클라이언트 코스메틱 전용 플러그인.
-- **포함 모듈**: `Project_JCore`, `Project_JMMO`, `Project_JGAS`, `Project_JMount`, `Project_JCharacter`, `Project_JAnimationNodes`, `Project_J`.
+- [서버 타깃](../../../Source/Project_JServer.Target.cs)에 직접 등록한 모듈은 `Project_J`, `Project_JCore`, `Project_JMMO`, `Project_JGAS`, `Project_JMount`, `Project_JCharacter`다.
 
 ### 2.2 서버 런타임 스트리핑 전략 (목표 RSS ≤ 2.5GB / 200 CCU)
 | 대상 | 서버 필요 여부 | 스트리핑·최적화 방식 |
 |---|---|---|
-| 텍스처 / 머티리얼 / 라이트맵 / RVT / Niagara FX / 오디오 | **불필요** | Server Cook 시 `DefaultServerEngine.ini` + AssetManager `CookRule = NeverCook`(ClientOnly 라벨), `UProject_JVisualAssetSubsystem`에서 `IsRunningDedicatedServer()` 시 로드 요청 즉시 No-Op 반환(단 `-NullRHI` 에디터 자동화 테스트는 예외 유지). |
-| 플레이어 Chooser / PoseSearch DB | **불필요** | 서버는 `UProject_JMoverComponent` 물리 캡슐 + 몽타주 타임라인(히트 노티파이/루트모션)만 실행. `UProject_JPlayerAnimInstance`는 `IsRunningDedicatedServer()` 시 `VisibilityBasedAnimTickOption = OnlyTickMontagesWhenNotRendered` + PoseSearch 쿼리 스킵. |
-| 스켈레탈 메시 | **최소(본/소켓만)** | 공격 궤적은 이미 오프라인 베이킹(`AttackDefinition` 64키)을 사용하므로 대부분의 전투는 스켈레탈 본 평가가 불필요. 필수 본/소켓이 필요한 경우에만 `OnlyTickMontagesWhenNotRendered` 유지, LOD 0 버텍스/스킨 버퍼는 서버 Cook에서 스트리핑(`bStripSkeletalMeshRenderData`). |
+| 텍스처 / 머티리얼 / 라이트맵 / RVT / Niagara FX / 오디오 | 표시 전용 데이터 제외 목표 | [시각 에셋 서비스](../../../Source/Project_JCore/Private/System/Project_JVisualAssetSubsystem.cpp)는 전용 서버의 로드 요청을 건너뛴다. Cook 포함 여부는 AssetManager 규칙과 실제 패키지에서 별도로 확인한다. |
+| 플레이어 Chooser / PoseSearch DB | 사용 경로별 검증 | 이동 시뮬레이션과 전투에 필요한 애니메이션 갱신을 구분한다. 전용 서버에서 모든 그래프와 데이터가 제외된다고 가정하지 않는다. |
+| 스켈레탈 메시 | 판정 경로에 따라 필요 | [판정 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatHitValidationComponent.cpp)는 검증된 베이크 궤적이 있고 해당 공격의 소켓 접촉 노티파이가 없을 때 몽타주 시간만 요구한다. 실시간 소켓을 읽는 구간은 본 평가를 유지한다. |
 | World Partition 셀 | **물리/스폰/내비만** | 서버는 HLOD/Impostor/Foliage 시각 인스턴스를 로드하지 않고 `Grid_Main`/`Grid_Macro` 충돌·네비메시·`AProject_JWorldEncounter`·`AProject_JWorldPortal`만 활성화. |
-| Iris Replication | **필수** | `Config/DefaultServerEngine.ini`에서 `NetServerMaxTickRate=30`, `MaxInternetClientRate=100000`, Iris Dynamic Prioritizer 및 Spatial Grid 활성화. |
+| Iris Replication | 필수 | UE 5.9의 [전용 서버 설정](../../../Config/DedicatedServerEngine.ini)은 30Hz와 연결당 100,000 B/s를 설정한다. Mover 차분 복제에는 [공통 엔진 설정](../../../Config/DefaultEngine.ini)과 양측 프로토콜 27이 필요하다. |
 
 ---
 

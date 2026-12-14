@@ -31,7 +31,7 @@ public:
 	void RequestAnimationUpdate(UObject* Requester, EProject_JAnimationUpdateRequirement Requirement);
 	void ReleaseAnimationUpdate(UObject* Requester);
 	bool IsManagedByBudget() const { return bManaged; }
-	bool IsCombatCritical() const { return bCombatCritical || bGameplayPoseOverride || bRemoteVisualOverride || bMontageTimingOverride; }
+	bool IsCombatCritical() const { return bCombatCritical || HasPoseOrTimingDemand(); }
 	bool HasGameplayPoseDemand() const { return bGameplayPoseOverride; }
 	bool HasRemoteVisualPoseDemand() const { return bRemoteVisualOverride && !bGameplayPoseOverride && !bCombatCritical; }
 	bool HasTimingOnlyDemand() const { return bMontageTimingOverride && !bGameplayPoseOverride && !bRemoteVisualOverride && !bCombatCritical; }
@@ -138,7 +138,7 @@ private:
 	TOptional<ETickingGroup> HiddenLeaderSavedTickGroup;
 	TMap<TWeakObjectPtr<UObject>, EProject_JAnimationUpdateRequirement> UpdateRequirements;
 	bool bUpdateOverride = false, bGameplayPoseOverride = false, bMontageTimingOverride = false, bRemoteVisualOverride = false;
-	bool bVisibilityOverride = false, bNotifyOverride = false;
+	bool HasPoseOrTimingDemand() const { return bGameplayPoseOverride || bRemoteVisualOverride || bMontageTimingOverride; }
 	bool bMontageUpdateRequirement = false;
 	bool bOverrideSavedURO = false, bOverrideSavedSuppressNotifies = false;
 	EVisibilityBasedAnimTickOption OverrideSavedVisibility = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;

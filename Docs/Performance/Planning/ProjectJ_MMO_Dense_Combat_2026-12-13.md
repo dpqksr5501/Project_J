@@ -86,7 +86,7 @@
 
 ## 4. 연결 하나의 전송 예산
 
-[전용 서버 설정](../../../Config/DedicatedServerEngine.ini#L11)은 30Hz와 연결당 100,000 B/s다. 시험 시작값은 **서버→클라이언트 한 연결에 75,000 B/s, 30Hz에서 2,500 B/틱**으로 잡는다. 이 값은 부가 비용을 포함한 설계 상한이다. [과거 설정의 TotalNetBandwidth](../../../Config/DefaultServerEngine.ini#L19)는 전용 서버 전체 대역폭을 강제하지 않는다. 설치본 `Engine/Private/GameNetworkManager.cpp` 102~109행에서 전용 서버는 동적 조절을 건너뛴다.
+[전용 서버 설정](../../../Config/DedicatedServerEngine.ini#L11)은 30Hz와 연결당 100,000 B/s다. 시험 시작값은 **서버→클라이언트 한 연결에 75,000 B/s, 30Hz에서 2,500 B/틱**으로 잡는다. 이 값은 부가 비용을 포함한 설계 상한이다. 과거 설정 파일에 있던 `TotalNetBandwidth=20000000`은 전용 서버 전체 대역폭을 강제하지 않는다. 설치본 `Engine/Private/GameNetworkManager.cpp` 102~109행에서 전용 서버는 동적 조절을 건너뛴다.
 
 실제 한도는 **협상된 속도, 해당 틱에 쓸 수 있는 패킷·비트, 호스트의 실측 송신 여유를 연결별로 나눈 값, 설계 상한 중 가장 작은 값**이다. `Engine/Private/Net/Experimental/Iris/DataStreamChannel.cpp` 48·302~325행의 일반 Full 전송 기본 한도는 3패킷이며 실제 수는 남은 비트와 모드에 따라 바뀐다. 이전 기록의 `MaxPacket=1,024`도 관측값이다. 세 패킷을 매 틱 보장받는다고 가정하지 않는다. 남는 예산을 무제한 이월하지 않는다.
 

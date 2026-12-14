@@ -90,6 +90,26 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity'):
             lib['iris_attack_window'](self.root, series)
 
+    def test_server_waits_keep_last_frame_and_only_count_exclusive_gt_scopes(self):
+        log = self.root/'server.csv'
+        prefix = 'Exclusive/GameThread/EventWait'
+        header = ('EVENTS,FrameTime,Iris/AvgPendingObjectCount,Iris/AvgReplicatedRootObjectCount,'
+                  f'Iris/AvgDeltaCompressedObjectCount,{prefix},{prefix}/PrePhysics,Exclusive/RenderThread/EventWait\n')
+        rows = ('ProjectJAttackTick=1.1,10,60,12,10,1,,80\nProjectJAttackTick=1.2,10,60,12,10,1,2,80\n'
+                'ProjectJAttackTick=1.3,10,60,12,10,2,6,90\n')
+        def report(content):
+            log.write_text(content)
+            (self.root/'iris-csv-validation.json').write_text(json.dumps(
+                dict(capture=str(log), passed=True, sha256=hashlib.sha256(log.read_bytes()).hexdigest())))
+            return crowd['iris_attack_window'](self.root, [(1.,), (1.25,)])
+        metrics = report(header + rows)['server_phase_gt_event_wait_ms']
+        self.assertEqual((metrics['samples'], metrics['p50'], metrics['maximum'], metrics['peak_frame_index']), (3, 3, 8, 2))
+        self.assertEqual(metrics['by_scope'][prefix + '/PrePhysics']['maximum'], 6)
+        for bad in (header.replace('/PrePhysics', '') + rows, header + rows.replace('2,6,90', '2'),
+                    header + rows.replace('2,6,90', '2,-1,90'), header + rows.replace('2,6,90', '2,nan,90')):
+            with self.assertRaises(ValueError):
+                report(bad)
+
     def test_parallel_np_counters_need_both_thread_groups(self):
         log = self.root / 'server.csv'
         prefix = 'ProjectJNPBlobDelta/'
@@ -249,6 +269,20 @@ class ObserverEvidence(unittest.TestCase):
             writer.writeheader()
             writer.writerows(self.rows)
         return summarize(self.root, **options)
+
+    def test_headless_view_evidence_distinguishes_unverified_defaults(self):
+        check = self.verification['renderedValidation']
+        check['headlessViewsRequested'] = False
+        self.assertNotIn('observed_headless_views', self.report())
+        for requested in (True, False):
+            self.manifest['renderedHeadlessViewsRequested'] = requested
+            check['headlessViewsRequested'] = requested
+            for bad in (None, requested, int(not requested)):
+                check['headlessViewsObserved'] = bad
+                with self.assertRaisesRegex(ValueError, 'headless view policy'):
+                    self.report()
+            check['headlessViewsObserved'] = int(requested)
+            self.assertEqual(self.report()['observed_headless_views'], int(requested))
 
     def test_screen_budget_requires_effective_observer_evidence(self):
         check = crowd['screen_policy']
@@ -428,6 +462,19 @@ class ObserverEvidence(unittest.TestCase):
         self.assertEqual(attack['active_including_onset']['partial_overlap_frames'], 1)
         self.assertEqual(attack['full_phase']['samples'], 5)
         self.assertNotIn('any_remote', attack['full_phase'])
+
+    def test_first_overlap_does_not_slide_past_capture_or_count_partial_frames(self):
+        rows = [r for r in self.rows if r['phase'] == 5]
+        rows[0].update(montages=190, frame_delta_ms=120)
+        rows[1].update(frame_delta_ms=54)
+        rows[2].update(elapsed_s=20.6, montages=200, frame_delta_ms=42)
+        rows[3].update(elapsed_s=20.7, montages=200, frame_delta_ms=70)
+        entry = self.report()['phases']['attack']['active_including_onset']['first_overlap_200ms']
+        self.assertEqual(entry['samples'], 2)
+        self.assertEqual(entry['frame_ms']['p50'], 48)
+        rows[1]['capture_requested'] = 1
+        rows[4].update(montages=200, frame_delta_ms=25)
+        self.assertIsNone(self.report()['phases']['attack']['active_including_onset']['first_overlap_200ms'])
 
     def test_client_phase_includes_onset_partial_and_recovery_without_capture(self):
         for row in self.rows:

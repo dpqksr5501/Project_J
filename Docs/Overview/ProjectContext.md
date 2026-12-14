@@ -1,5 +1,7 @@
 # Project J 프로젝트 맥락
 
+**2026-12-14 · [GPU 이관 전 서버·애니메이션 점검](../Performance/Reports/ProjectJ_MMO_Attack_Entry_2026-12-14.md#gpu-이관-전-통합-점검)** · 전용 서버는 [DedicatedServerEngine.ini](../../Config/DedicatedServerEngine.ini)와 프로토콜 27을 사용한다. 서버는 부하가 유지된 단계까지만 전환한다. 무렌더 클라이언트의 불필요한 원격 포즈 평가를 줄이고, 공격 종료 시 남아 있는 요청에 맞춰 원래 포즈 정책을 복원한다. 서버 판정과 실제 화면, PIE의 카메라 검사는 유지한다.
+
 **2026-12-14 · [플레이어 애니메이션 경로와 CPU 병목](../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)** · 새 플레이어는 호환 골격의 마스터 ABP 직접 경로를 우선한다. 다른 골격을 위한 실시간 리타겟도 유지한다. 몸체 후처리 클래스 이름만으로 리타겟 실행을 판정하지 않는다.
 
 **2026-12-14 · [이동 입력 수명과 GPU 이관 전 검증](../Performance/Reports/ProjectJ_MMO_PreGPU_2026-12-14.md)** · 이동 입력은 각 프레임이 소유한다. 원격 애니메이션이 사용하는 상태와 실제 서버 판정의 경계, 같은 PC에서 확인한 전송 한계를 기록했다.

@@ -109,6 +109,8 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 		TestTrue(TEXT("Green admits ordinary optional effects"), Gov->TryAdmitOptionalCueBroadcast());
 	}
 	TestFalse(TEXT("Green still bounds simultaneous visual broadcasts"), Gov->TryAdmitOptionalCueBroadcast());
+	Gov->RecordTickSample(-1.0, 200, T);
+	TestFalse(TEXT("A rejected sample cannot replenish the same tick's quota"), Gov->TryAdmitOptionalCueBroadcast());
 	T += 0.033;
 	Gov->RecordTickSample(8.0, 200, T);
 	TestTrue(TEXT("The next tick allows fresh cues without a backlog"), Gov->TryAdmitOptionalCueBroadcast());
@@ -303,6 +305,51 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 		!ImpactRPC->HasAnyFunctionFlags(FUNC_NetReliable | FUNC_HasOutParms));
 
 	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJGovernorTierHoldTest, "ProjectJ.Server.GovernorTierHold", AAAServerTestFlags)
+bool FProjectJGovernorTierHoldTest::RunTest(const FString&)
+{
+	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
+	GI->AddToRoot();
+	GI->Init();
+	ON_SCOPE_EXIT
+	{
+		GI->Shutdown();
+		GI->RemoveFromRoot();
+	};
+	auto* Gov = GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>();
+	if (!TestNotNull(TEXT("Server load governor"), Gov)) return false;
+	using ETier = EProject_JServerLoadTier;
+	AddExpectedMessage(TEXT("ServerLoadGovernor escalated"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 3);
+	int32 Tick = 0;
+	const auto Feed = [&](double CostMs, int32 Count)
+	{
+		for (int32 I = 0; I < Count; ++I)
+			Gov->RecordTickSample(CostMs, 200, 100.0 + Tick++ / 30.0);
+	};
+
+	// At sample 61 the two-second hold expires, but p95 has only just
+	// crossed Red. The entire window supports Yellow, not a direct jump.
+	Feed(22., 57);
+	Feed(29., 4);
+	TestEqual(TEXT("Late Red cannot borrow Yellow's hold"), Gov->GetCurrentTier(), ETier::Yellow);
+	Feed(29., 62);
+	TestEqual(TEXT("Sustained Red still applies"), Gov->GetCurrentTier(), ETier::Red);
+
+	// With 128 samples, p95 changes after 122 lower samples. Time the
+	// second crossing to coincide with the eight-second recovery deadline.
+	Feed(19., 240);
+	Feed(10., 122);
+	TestEqual(TEXT("Late Green cannot skip the recovery hold"), Gov->GetCurrentTier(), ETier::Yellow);
+	Feed(10., 242);
+	TestEqual(TEXT("Sustained Green still applies"), Gov->GetCurrentTier(), ETier::Green);
+	Feed(29., 70);
+	TestEqual(TEXT("Continuous severe load can jump directly to Red"), Gov->GetCurrentTier(), ETier::Red);
+	Feed(10., 365);
+	TestEqual(TEXT("Continuous recovery can jump directly to Green"), Gov->GetCurrentTier(), ETier::Green);
+	TestEqual(TEXT("Exactly six transitions"), Gov->GetSnapshot().TierTransitionsTotal, int64(6));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCrowdAudienceTransitionTest, "ProjectJ.Server.CrowdAudienceGovernorTransitions200", AAAServerTestFlags)

@@ -511,7 +511,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 	{
 		const UWorld* World = GetWorld();
 		const AProject_JPlayerCharacter* RemotePlayer = Cast<AProject_JPlayerCharacter>(GetOwner());
-		const auto Baseline = bVisibilityOverride ? OverrideSavedVisibility : VisibilityBasedAnimTickOption;
+		const auto Baseline = HasPoseOrTimingDemand() ? OverrideSavedVisibility : VisibilityBasedAnimTickOption;
 		const bool bRemoteProxy = World && World->GetNetMode() == NM_Client
 			&& RemotePlayer && RemotePlayer->GetLocalRole() == ROLE_SimulatedProxy && !RemotePlayer->IsLocallyControlled()
 			&& RemotePlayer->GetMesh() == this && bAllowProjectBudget
@@ -658,8 +658,10 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 	}
 	const bool bFullPose = bNeedsGameplayPose || bNeedsRemoteVisual;
 	const bool bWasFullPose = bGameplayPoseOverride || bRemoteVisualOverride;
-	const bool bNeedsNotifies = bFullPose || bNeedsMontageTiming;
-	const bool bNeedsVisibility = bNeedsNotifies;
+	// Visibility and notify dispatch share one lifetime. Presentation alone
+	// still owns URO independently of both.
+	const bool bHadPoseOrTiming = HasPoseOrTimingDemand();
+	const bool bNeedsPoseOrTiming = bFullPose || bNeedsMontageTiming;
 	const bool bNeedsUpdate = !UpdateRequirements.IsEmpty();
 	if (bNeedsUpdate && !bUpdateOverride)
 	{
@@ -667,49 +669,42 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 		LeaveBudget();
 		bOverrideSavedURO = bEnableUpdateRateOptimizations;
 	}
-	if (bNeedsVisibility && !bVisibilityOverride)
+	if (bNeedsPoseOrTiming && !bHadPoseOrTiming)
 	{
 		OverrideSavedVisibility = VisibilityBasedAnimTickOption;
-	}
-	if (bNeedsNotifies && !bNotifyOverride)
-	{
 		bOverrideSavedSuppressNotifies = bSuppressNotifyEventDispatch;
 	}
+	using enum EVisibilityBasedAnimTickOption;
 	if (bFullPose)
 	{
-		VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		VisibilityBasedAnimTickOption = AlwaysTickPoseAndRefreshBones;
 	}
-	else if (bNeedsMontageTiming)
+	else
 	{
-		if (bWasFullPose && (VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones ||
-			(bAdvancingRemoteMontage && VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered)))
+		// A second timing reader may outlive the offscreen montage. Release
+		// that visibility constraint even when notify dispatch remains active.
+		// Preserve a newer explicit policy if it differs from our override.
+		const bool bClock = VisibilityBasedAnimTickOption == OnlyTickMontagesWhenNotRendered;
+		const bool bRestoreFull = bWasFullPose && (VisibilityBasedAnimTickOption == AlwaysTickPoseAndRefreshBones ||
+			(bAdvancingRemoteMontage && bClock));
+		const bool bRestoreClock = bMontageTimingOverride && bClock && (!bNeedsMontageTiming ||
+			(!bHiddenLeaderOffscreen && OverrideSavedVisibility != OnlyTickPoseWhenRendered));
+		if (bRestoreFull || bRestoreClock)
 		{
 			VisibilityBasedAnimTickOption = OverrideSavedVisibility;
 		}
-		if (VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered || bHiddenLeaderOffscreen)
+		if (bNeedsMontageTiming && (VisibilityBasedAnimTickOption == OnlyTickPoseWhenRendered || bHiddenLeaderOffscreen))
 		{
-			VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
+			VisibilityBasedAnimTickOption = OnlyTickMontagesWhenNotRendered;
 		}
 	}
-	else if (bVisibilityOverride)
-	{
-		// Respect newer explicit policies where the effective value differs.
-		if ((bWasFullPose && (VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones ||
-			(bAdvancingRemoteMontage && VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered)))
-			|| (bMontageTimingOverride && VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered))
-		{
-			VisibilityBasedAnimTickOption = OverrideSavedVisibility;
-		}
-	}
-	if (bNeedsNotifies) { bSuppressNotifyEventDispatch = false; }
-	else if (bNotifyOverride && !bSuppressNotifyEventDispatch) { bSuppressNotifyEventDispatch = bOverrideSavedSuppressNotifies; }
+	if (bNeedsPoseOrTiming) { bSuppressNotifyEventDispatch = false; }
+	else if (bHadPoseOrTiming && !bSuppressNotifyEventDispatch) { bSuppressNotifyEventDispatch = bOverrideSavedSuppressNotifies; }
 	if (bNeedsUpdate) { bEnableUpdateRateOptimizations = false; }
 	else if (bUpdateOverride && !bEnableUpdateRateOptimizations) { bEnableUpdateRateOptimizations = bOverrideSavedURO; }
 	bGameplayPoseOverride = bNeedsGameplayPose;
 	bRemoteVisualOverride = bNeedsRemoteVisual;
 	bMontageTimingOverride = bNeedsMontageTiming;
-	bVisibilityOverride = bNeedsVisibility;
-	bNotifyOverride = bNeedsNotifies;
 	bUpdateOverride = bNeedsUpdate;
 }
 

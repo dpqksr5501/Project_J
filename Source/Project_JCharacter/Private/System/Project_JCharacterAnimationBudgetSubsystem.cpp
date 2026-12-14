@@ -32,6 +32,8 @@ namespace
 {
 TAutoConsoleVariable<int32> CVarCharacterABA(TEXT("ProjectJ.AnimationBudget.Enabled"), 1,
 	TEXT("Use ABA for eligible non-local, non-combat Character meshes. Requires a.Budget.Enabled=1. 0 restores normal mesh ticking."));
+TAutoConsoleVariable<int32> CVarHeadlessViews(TEXT("ProjectJ.AnimationBudget.HeadlessViews"), 0,
+	TEXT("Treat NullRHI game cameras as visual consumers for pose diagnostics. Render-capable games and PIE always use their views."));
 TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
@@ -155,6 +157,11 @@ void UProject_JCharacterAnimationBudgetSubsystem::RefreshMontageViews()
 
 bool UProject_JCharacterAnimationBudgetSubsystem::IsOutsideEveryLocalView(const FBoxSphereBounds& Bounds)
 {
+	// A NullRHI game can still have a local player and a valid projection.
+	// It can never draw the followers. PIE and render-capable games with a
+	// temporarily missing view must retain the conservative camera check.
+	if (!FApp::CanEverRender() && GetWorld()->WorldType == EWorldType::Game &&
+		CVarHeadlessViews.GetValueOnGameThread() == 0) return true;
 	RefreshMontageViews();
 	// Extra room for animated extents, cloth and projection modifications around
 	// the ordinary view. Unknown or non-player rendering has no positive proof.

@@ -85,7 +85,16 @@ void UProject_JServerLoadGovernorSubsystem::OnWorldTickStart(UWorld* World, ELev
 	if (NetMode != NM_DedicatedServer && NetMode != NM_ListenServer) return;
 	SampledWorld = World;
 	TickStartedAt = FPlatformTime::Seconds();
-	SampledTickIntervalSeconds = TickIntervalWorld.Get() == World && LastWorldTickStartSeconds > 0.0
+	if (TickIntervalWorld.Get() != World)
+	{
+		// Keep the applied limit and cumulative telemetry across travel, but
+		// never let the old world's samples or loading time complete a hold.
+		PendingTier = CurrentTier;
+		TickRingHead = TickRingCount = 0;
+		LastWorldTickStartSeconds = 0.0;
+		OptionalCueBroadcasts = 0;
+	}
+	SampledTickIntervalSeconds = LastWorldTickStartSeconds > 0.0
 		? TickStartedAt - LastWorldTickStartSeconds : -1.0;
 	TickIntervalWorld = World;
 	LastWorldTickStartSeconds = TickStartedAt;
@@ -105,11 +114,11 @@ void UProject_JServerLoadGovernorSubsystem::RecordTickSample(double TickDuration
 	double TickIntervalSeconds)
 {
 	check(IsInGameThread());
-	OptionalCueBroadcasts = 0;
 	if (!FMath::IsFinite(TickDurationMs) || TickDurationMs < 0.0 || !FMath::IsFinite(NowSeconds))
 	{
 		return;
 	}
+	OptionalCueBroadcasts = 0;
 
 	if (TickIntervalSeconds >= 0.0 && FMath::IsFinite(TickIntervalSeconds))
 	{
@@ -216,46 +225,40 @@ void UProject_JServerLoadGovernorSubsystem::EvaluateTierTransitions(double NowSe
 		break;
 	}
 
-	if (TargetTier > CurrentTier)
+	if (TargetTier == CurrentTier)
 	{
-		RecoverCandidateSince = -1.0;
-		if (EscalateCandidateSince < 0.0)
-		{
-			EscalateCandidateSince = NowSeconds;
-		}
-		if (NowSeconds - EscalateCandidateSince >= EscalateHoldSeconds)
-		{
-			const EProject_JServerLoadTier OldTier = CurrentTier;
-			CurrentTier = TargetTier;
-			EscalateCandidateSince = -1.0;
-			++TierTransitionsTotal;
-			UE_LOG(LogProjectJServerGovernor, Warning,
-				TEXT("ServerLoadGovernor escalated %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d)"),
-				static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU);
-		}
+		PendingTier = CurrentTier;
+		return;
 	}
-	else if (TargetTier < CurrentTier)
+
+	// Hold the least severe step supported throughout this direction of
+	// travel. A late change cannot borrow the time needed to skip Yellow.
+	const bool bEscalating = TargetTier > CurrentTier;
+	if (PendingTier == CurrentTier || (PendingTier > CurrentTier) != bEscalating)
 	{
-		EscalateCandidateSince = -1.0;
-		if (RecoverCandidateSince < 0.0)
-		{
-			RecoverCandidateSince = NowSeconds;
-		}
-		if (NowSeconds - RecoverCandidateSince >= RecoverHoldSeconds)
-		{
-			const EProject_JServerLoadTier OldTier = CurrentTier;
-			CurrentTier = TargetTier;
-			RecoverCandidateSince = -1.0;
-			++TierTransitionsTotal;
-			UE_LOG(LogProjectJServerGovernor, Display,
-				TEXT("ServerLoadGovernor recovered %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d)"),
-				static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU);
-		}
+		PendingTier = TargetTier;
+		CandidateSince = NowSeconds;
+	}
+	else if (TargetTier == EProject_JServerLoadTier::Yellow)
+	{
+		PendingTier = TargetTier;
+	}
+	if (NowSeconds - CandidateSince < (bEscalating ? EscalateHoldSeconds : RecoverHoldSeconds)) return;
+
+	const EProject_JServerLoadTier OldTier = CurrentTier;
+	CurrentTier = PendingTier;
+	++TierTransitionsTotal;
+	if (bEscalating)
+	{
+		UE_LOG(LogProjectJServerGovernor, Warning,
+			TEXT("ServerLoadGovernor escalated %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d)"),
+			static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU);
 	}
 	else
 	{
-		EscalateCandidateSince = -1.0;
-		RecoverCandidateSince = -1.0;
+		UE_LOG(LogProjectJServerGovernor, Display,
+			TEXT("ServerLoadGovernor recovered %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d)"),
+			static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU);
 	}
 }
 

@@ -13,7 +13,10 @@ $tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+Proj
 $tests+='+System.Core.Experimental.UnifiedError.CreateErrorMessage+Core.Logging.StructuredLogFormat'
 $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundation.Network.RealtimeProtocolAdmission'
 $tests+='+ProjectJ.NPCGameplay.GroundRootMotion+ProjectJ.Integrated.NPCAttackContract'
-$tests+='+ProjectJ.Server.GovernorAndCrowdDensity500'
+$serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.GovernorTierHold','ProjectJ.Server.CrowdAudienceGovernorTransitions200','ProjectJ.Server.IrisConnectionLimits')
+$tests+='+'+($serverTests -join '+')
+$ownershipTests=@('ProjectJ.Components.AnimationDemandComposition','ProjectJ.RuntimeOwnership.MontageBlendOutDrainsBeforeBudget')
+$tests+='+'+($ownershipTests -join '+')
 $tests+='+ProjectJ.Architecture.Handover.PlayerCharacterSerialization+ProjectJ.AssetArchitecture.AuthoredCombatInterface+ProjectJ.Reaudit.AuthoredFollowerRole'
 $tests+='+ProjectJ.Modernization.EquipmentLoadLifecycle+ProjectJ.GroupA.EquipmentRetry+ProjectJ.Continuation.VisualAssetAdmissions'
 $tests+='+ProjectJ.RuntimeOwnership.QuestRetirement+ProjectJ.PlayerMaturity.Mount.+ProjectJ.Internal.Mount+ProjectJ.Maturity.Mount.LandingRecovery'
@@ -32,7 +35,8 @@ $required=@('ProjectJ.Mover.RepossessPreservesAttributes','ProjectJ.Mover.Flight
 $required+=@('ProjectJ.PlayerLocomotion.StrafeDirectionPolicy','ProjectJ.PlayerLocomotion.StrafeInputFamily','ProjectJ.PlayerLocomotion.SourceBindingLifetime','ProjectJ.Animation.RetargetQualitySourceLifetime','ProjectJ.Presentation.StableGripTargetsAndAuthoredAlpha','ProjectJ.Combat.CanonicalBladeTrajectory','ProjectJ.SourceAudit3.MovementOwnerAndTimers')
 $required+=@('ProjectJ.Animation.Budget.ObserverRuntime','ProjectJ.Animation.RemoteMontageTiming','ProjectJ.Animation.HiddenLeaderMontageTiming','ProjectJ.SourceAudit3.BudgetAuthoringContract')
 $required+=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract')
-$required+='ProjectJ.Server.GovernorAndCrowdDensity500'
+$required+=$serverTests
+$required+=$ownershipTests
 $required+=@('ProjectJ.Foundation.Network.InterpolationViewLifetime','ProjectJ.Foundation.Network.RealtimeProtocolAdmission','ProjectJ.Mover.PreparedGroundPrediction','ProjectJ.Mover.SyncModeCodec','ProjectJ.Mover.InterpolatedInputOwnership','ProjectJ.NetworkPrediction.BlobDelta.BoundedWordCodec')
 foreach($name in $required){if(@($report.tests|Where-Object {$_.fullTestPath -eq $name -and $_.state -eq 'Success' -and $_.errors -eq 0 -and $_.warnings -eq 0}).Count -ne 1){throw "Required Mover regression missing/failed: $name"}}
 $report.tests | Select-Object fullTestPath,state

@@ -435,6 +435,12 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
                 active = [r for r in active if int(r['rendered_actors']) == count]
                 if not active:
                     raise ValueError('No capture-safe fully visible simultaneous attack sample')
+                # Anchor to the first observed overlap, even if that frame is
+                # excluded for readback. Never slide a missed spike into view.
+                start = next(float(r['elapsed_s']) for r in group
+                             if int(r['montages']) == attackers and int(r['rendered_actors']) == count)
+                entry = [r for r in active if float(r['elapsed_s']) < start + .2]
+                attack_active['first_overlap_200ms'] = attack_frame_costs(entry) if entry else None
             measured = active if ground or network else [r for r in measured if int(r['montages']) == attackers]
         if not all(int(r['actors']) == count for r in group):
             raise ValueError('Crowd size changed')
@@ -581,6 +587,15 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
                   manifest=manifest, verification=verification)
     if network:
         result['observer_fps_limit'] = observer_fps
+        # Legacy runs only logged the requested override. Absence of the
+        # switch cannot establish the effective default on the NullRHI peer.
+        if 'renderedHeadlessViewsRequested' in manifest or 'headlessViewsObserved' in check:
+            requested = manifest.get('renderedHeadlessViewsRequested')
+            observed = check.get('headlessViewsObserved')
+            if (type(requested) is not bool or check.get('headlessViewsRequested') is not requested
+                    or type(observed) is not int or observed != int(requested)):
+                raise ValueError('Missing or inconsistent headless view policy')
+            result['observed_headless_views'] = observed
         policy = screen_policy(root, manifest)
         if policy is not None:
             result['observed_screen_budget'] = policy
@@ -772,6 +787,21 @@ def iris_attack_window(root, receipts):
     worst = max(gaps)
     result['server_phase_marker_gaps_ms'] = dict(
         stats(gaps), maximum=worst, peak_start_index=gaps.index(worst), first_intervals=gaps[:4])
+    # Per-frame exclusive waits are different from the time between two
+    # markers. Keep every marked server frame, including the last one.
+    prefix = 'Exclusive/GameThread/EventWait'
+    waits = [(i, name) for i, name in enumerate(header) if name == prefix or name.startswith(prefix + '/')]
+    if waits:
+        if (len(set(name for _, name in waits)) != len(waits)
+                or any(len(row) <= waits[-1][0] for _, row in ticks)):
+            raise ValueError('Ambiguous or truncated server wait counters')
+        columns_ms = {name: [float(row[i] or 0.) for _, row in ticks] for i, name in waits}
+        if any(min(values) < 0 for values in columns_ms.values()):
+            raise ValueError('Negative server wait counter')
+        totals_ms = [sum(row) for row in zip(*columns_ms.values())]
+        result['server_phase_gt_event_wait_ms'] = dict(
+            stats(totals_ms), maximum=max(totals_ms), peak_frame_index=totals_ms.index(max(totals_ms)),
+            by_scope={name: dict(stats(values), maximum=max(values)) for name, values in columns_ms.items()})
     if observed:
         totals = {}
         for key, group in columns.items():
