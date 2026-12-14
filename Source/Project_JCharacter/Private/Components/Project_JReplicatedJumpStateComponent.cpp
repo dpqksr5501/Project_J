@@ -57,7 +57,12 @@ void UProject_JReplicatedJumpStateComponent::RecordServerConfirmedJump(
 		}
 	}
 	JumpState.LaunchVelocity = LaunchVelocity;
-	MulticastConfirmedJump(JumpState);
+	// Dedicated servers publish the same confirmation through OnRep_JumpState.
+	// Avoid a second full payload when a crowd takes off in the same tick.
+	if (Owner->GetNetMode() != NM_DedicatedServer)
+	{
+		MulticastConfirmedJump(JumpState);
+	}
 	Owner->ForceNetUpdate();
 }
 
@@ -95,10 +100,15 @@ void UProject_JReplicatedJumpStateComponent::ApplyConfirmedJumpState(
 		return;
 	}
 
+	// An expired confirmation still consumes its sequence, but there is no
+	// jump start left to present at the higher update rate.
 	if (!LocomotionAnimStateComponent->HandleConfirmedRemoteJump(
 		ConfirmedState.Sequence,
 		ResolveServerStartAgeSeconds(ConfirmedState),
-		ConfirmedState.LaunchVelocity)) { return; }
+		ConfirmedState.LaunchVelocity) || !LocomotionAnimStateComponent->bIsJumping)
+	{
+		return;
+	}
 	const AProject_JPlayerCharacter* PlayerCharacter = Cast<AProject_JPlayerCharacter>(Owner);
 	const UProject_JLocomotionProfile* LocomotionProfile =
 		PlayerCharacter ? PlayerCharacter->GetLocomotionProfile() : nullptr;

@@ -15,6 +15,47 @@
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/Package.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJServerPartBounds,
+    "ProjectJ.PlayerLocomotion.DedicatedCosmeticBounds",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJServerPartBounds::RunTest(const FString&)
+{
+    auto* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
+    auto* Lower = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_lower.SK_Spellblade_lower"));
+    if (!TestNotNull(TEXT("Leader"), Body) || !TestNotNull(TEXT("Cosmetic part"), Lower)) return false;
+    auto* World = UWorld::CreateWorld(EWorldType::PIE, false);
+    GEngine->CreateNewWorldContext(EWorldType::PIE).SetCurrentWorld(World);
+    ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+    World->SetPlayInEditorInitialNetMode(NM_DedicatedServer);
+    auto* Owner = World->SpawnActor<AActor>();
+    auto* Source = NewObject<USkeletalMeshComponent>(Owner);
+    Owner->SetRootComponent(Source);
+    Source->SetSkeletalMeshAsset(Body);
+    Source->RegisterComponent();
+    auto* Part = NewObject<UProject_JModularMeshComponent>(Owner);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->bFollowAttachParentPose = true;
+    Part->SetSkeletalMeshAsset(Lower);
+    Part->SetupAttachment(Source);
+    Part->RegisterComponent();
+    // Distinguish reuse from two coincident native bounds.
+    const FVector Sentinel(9000., 8000., 7000.);
+    Source->Bounds = FBoxSphereBounds(Sentinel, FVector(10.), 18.);
+    Part->UpdateBounds();
+    TestTrue(TEXT("Dedicated visual leaf uses the current parent"), Part->Bounds.Origin.Equals(Sentinel));
+    TestFalse(TEXT("The authored bounds flag stays untouched"), !!Part->bUseAttachParentBound);
+    TestFalse(TEXT("A different space still computes native bounds"),
+        Part->CalcBounds(FTransform(FVector(500., 0., 0.))).Origin.Equals(Sentinel));
+    Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Part->UpdateBounds();
+    TestFalse(TEXT("Collision restores independent bounds"), Part->Bounds.Origin.Equals(Sentinel));
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+    Part->UpdateBounds();
+    TestFalse(TEXT("Detached part never retains the source bounds"), Part->Bounds.Origin.Equals(Sentinel));
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJModularAuthoredPose,
 	"ProjectJ.PlayerLocomotion.ModularAuthoredPoseLifecycle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

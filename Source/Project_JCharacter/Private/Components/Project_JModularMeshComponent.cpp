@@ -152,6 +152,24 @@ TAutoConsoleVariable<int32> CVarObserveClothExecution(TEXT("ProjectJ.ClothBudget
 
 FBoxSphereBounds UProject_JModularMeshComponent::CalcBounds(const FTransform& LocalToWorld) const
 {
+    // A dedicated server has no per-piece rendering. For a cosmetic leaf at
+    // its pose leader's transform use the already updated parent world bounds.
+    // Never cache this result or change bUseAttachParentBound: the next query
+    // may come from a different parent, collision mode or transform.
+    if (IsInGameThread() && bFollowAttachParentPose && IsRegistered() && IsNetMode(NM_DedicatedServer) &&
+        !GetIsReplicated() && BodyInstance.GetCollisionEnabled(false) == ECollisionEnabled::NoCollision &&
+        !GetPhysicsAsset() && GetAttachChildren().IsEmpty() && GetAttachSocketName().IsNone() &&
+        !bComponentUseFixedSkelBounds && !bIncludeComponentLocationIntoBounds && BoundsScale == 1.f)
+    {
+        const auto* Leader = LeaderPoseComponent.Get();
+        if (Leader && Leader == GetAttachParent() && Leader->IsRegistered() && Leader->GetOwner() == GetOwner() &&
+            LocalToWorld.Equals(Leader->GetComponentTransform()) && LocalToWorld.Equals(GetComponentTransform()) &&
+            Leader->Bounds.SphereRadius > 0. && !Leader->Bounds.ContainsNaN())
+        {
+            return Leader->Bounds;
+        }
+    }
+
     // Original native cache hits, including non-GT callers, never build a key.
     if(bCachedLocalBoundsUpToDate || bCachedWorldSpaceBoundsUpToDate) return Super::CalcBounds(LocalToWorld);
     if(!IsInGameThread() || IsGarbageCollecting() || CVarSharedPhysicsBounds.GetValueOnGameThread()<=0) return Super::CalcBounds(LocalToWorld);

@@ -77,6 +77,8 @@ class ObserverEvidence(unittest.TestCase):
         self.assertEqual(phase['samples'], 3)
         self.assertEqual(phase['peak_start_index'], 2)
         self.assertAlmostEqual(phase['maximum'], 1500.)
+        self.assertEqual(joined['server_phase_frame_ms']['samples'], 4)
+        self.assertEqual(joined['server_phase_frame_ms']['maximum'], 10)
         self.assertAlmostEqual(phase['first_intervals'][0], 1000.)
         self.assertEqual(joined['observer_gaps_ms']['p50'], 1000.)
         self.assertEqual(joined['np_attempt_totals'], {'DeltaAttemptCount': 16})
@@ -105,6 +107,12 @@ class ObserverEvidence(unittest.TestCase):
         metrics = report(header + rows)['server_phase_gt_event_wait_ms']
         self.assertEqual((metrics['samples'], metrics['p50'], metrics['maximum'], metrics['peak_frame_index']), (3, 3, 8, 2))
         self.assertEqual(metrics['by_scope'][prefix + '/PrePhysics']['maximum'], 6)
+        # The last marked frame is outside the receipt window, but still part of the phase.
+        phase = report(header + rows.replace('1.3,10,', '1.3,48,'))['server_phase_frame_ms']
+        self.assertEqual((phase['maximum'], phase['peak_frame_index']), (48, 2))
+        for bad in ('', '0', '-1', 'nan'):
+            with self.assertRaises(ValueError):
+                report(header + rows.replace('1.3,10,', f'1.3,{bad},'))
         for bad in (header.replace('/PrePhysics', '') + rows, header + rows.replace('2,6,90', '2'),
                     header + rows.replace('2,6,90', '2,-1,90'), header + rows.replace('2,6,90', '2,nan,90')):
             with self.assertRaises(ValueError):

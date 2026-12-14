@@ -12,15 +12,11 @@
 
 namespace
 {
-bool IsSequenceNewer(int32 Candidate, int32 LastApplied)
-{
-	return Candidate != LastApplied &&
-		static_cast<uint32>(Candidate - LastApplied) < 0x80000000u;
-}
+using ProjectJ::Animation::IsSequenceNewer;
 
 bool IsOrderBeforeOrEqual(int32 A, int32 B)
 {
-	return static_cast<int32>(static_cast<uint32>(A) - static_cast<uint32>(B)) <= 0;
+	return !IsSequenceNewer(A, B);
 }
 
 int32 WrapIncrement(int32& Counter)
@@ -109,7 +105,9 @@ void UProject_JReplicatedAnimEventComponent::DispatchLandingStarted(
 		return;
 	}
 	ApplyLandingStart(ImpactSpeed, bWasMoving, bWasSprinting, bWasHeavy);
-	ReplicateLatestState();
+	// The next update already carries the timestamped landing to remote proxies.
+	// Keep the multicast for local presentation on a listen server.
+	ReplicateLatestState(Owner->GetNetMode() != NM_DedicatedServer);
 }
 
 void UProject_JReplicatedAnimEventComponent::DispatchLandingCancelled()
@@ -228,11 +226,14 @@ void UProject_JReplicatedAnimEventComponent::ApplyLandingCancel()
 	ReplicatedAnimEvents.bLandingActive = false;
 }
 
-void UProject_JReplicatedAnimEventComponent::ReplicateLatestState()
+void UProject_JReplicatedAnimEventComponent::ReplicateLatestState(bool bMulticast)
 {
 	if (AActor* Owner = GetOwner())
 	{
-		MulticastAnimEventState(ReplicatedAnimEvents);
+		if (bMulticast)
+		{
+			MulticastAnimEventState(ReplicatedAnimEvents);
+		}
 		Owner->ForceNetUpdate();
 	}
 }
@@ -250,17 +251,16 @@ void UProject_JReplicatedAnimEventComponent::MulticastAnimEventState_Implementat
 	{
 		return;
 	}
-	ApplyReplicatedEvents(EventState, FProject_JReplicatedAnimEventState());
+	ApplyReplicatedEvents(EventState);
 }
 
-void UProject_JReplicatedAnimEventComponent::OnRep_ReplicatedAnimEvents(FProject_JReplicatedAnimEventState PreviousState)
+void UProject_JReplicatedAnimEventComponent::OnRep_ReplicatedAnimEvents()
 {
-	ApplyReplicatedEvents(ReplicatedAnimEvents, PreviousState);
+	ApplyReplicatedEvents(ReplicatedAnimEvents);
 }
 
 void UProject_JReplicatedAnimEventComponent::ApplyReplicatedEvents(
-	const FProject_JReplicatedAnimEventState& CurrentState,
-	const FProject_JReplicatedAnimEventState& PreviousState)
+	const FProject_JReplicatedAnimEventState& CurrentState)
 {
 	if (!LocomotionAnimStateComponent)
 	{
@@ -270,7 +270,6 @@ void UProject_JReplicatedAnimEventComponent::ApplyReplicatedEvents(
 	bool bMovePending = IsSequenceNewer(CurrentState.MoveSequence, LastAppliedMoveSequence);
 	bool bLandingPending = IsSequenceNewer(CurrentState.LandingRevision, LastAppliedLandingRevision);
 	bool bFallOffPending = IsSequenceNewer(CurrentState.FallOffStartCounter, LastAppliedFallOffCounter);
-	(void)PreviousState;
 
 	// Apply coalesced state in the authoritative server order. This prevents an old
 	// MoveStart from cancelling a newer landing when both arrive in one net update.

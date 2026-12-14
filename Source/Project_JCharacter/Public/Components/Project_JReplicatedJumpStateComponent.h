@@ -31,8 +31,8 @@ public:
 
 private:
 	/**
-	 * Low-latency visual notification. JumpState remains replicated as the
-	 * authoritative recovery path when this cosmetic RPC is dropped.
+	 * Optional fast notification for listen servers. Dedicated servers use
+	 * JumpState alone, also the recovery path if this cosmetic RPC is dropped.
 	 */
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastConfirmedJump(FProject_JReplicatedJumpState ConfirmedState);

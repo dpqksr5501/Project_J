@@ -787,6 +787,16 @@ def iris_attack_window(root, receipts):
     worst = max(gaps)
     result['server_phase_marker_gaps_ms'] = dict(
         stats(gaps), maximum=worst, peak_start_index=gaps.index(worst), first_intervals=gaps[:4])
+    # GameMode::Tick runs partway through the frame. Work moving across this
+    # boundary can stretch the marker interval without stretching FrameTime.
+    frame_index = header.index('FrameTime')
+    if any(len(row) <= frame_index for _, row in ticks):
+        raise ValueError('Truncated server frame time')
+    durations = [float(row[frame_index]) for _, row in ticks]
+    if min(durations) <= 0:
+        raise ValueError('Nonpositive server frame time')
+    result['server_phase_frame_ms'] = dict(
+        stats(durations), maximum=max(durations), peak_frame_index=durations.index(max(durations)))
     # Per-frame exclusive waits are different from the time between two
     # markers. Keep every marked server frame, including the last one.
     prefix = 'Exclusive/GameThread/EventWait'

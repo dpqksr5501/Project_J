@@ -49,10 +49,8 @@ private:
 	void ApplyMoveEvent(bool bIsMoving, bool bWasSprintingAtBoundary);
 	void ApplyLandingStart(float ImpactSpeed, bool bWasMoving, bool bWasSprinting, bool bWasHeavy);
 	void ApplyLandingCancel();
-	void ReplicateLatestState();
-	void ApplyReplicatedEvents(
-		const FProject_JReplicatedAnimEventState& CurrentState,
-		const FProject_JReplicatedAnimEventState& PreviousState);
+	void ReplicateLatestState(bool bMulticast = true);
+	void ApplyReplicatedEvents(const FProject_JReplicatedAnimEventState& CurrentState);
 	void ApplyRemoteMoveState(const FProject_JReplicatedAnimEventState& State);
 	void ApplyRemoteLandingState(const FProject_JReplicatedAnimEventState& State);
 	void ApplyRemoteFallOffState(const FProject_JReplicatedAnimEventState& State);
@@ -74,7 +72,7 @@ private:
 
 
 	UFUNCTION()
-	void OnRep_ReplicatedAnimEvents(FProject_JReplicatedAnimEventState PreviousState);
+	void OnRep_ReplicatedAnimEvents();
 
 	UPROPERTY(ReplicatedUsing = OnRep_ReplicatedAnimEvents)
 	FProject_JReplicatedAnimEventState ReplicatedAnimEvents;

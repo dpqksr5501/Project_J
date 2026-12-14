@@ -129,6 +129,14 @@ bool FProjectJPlayerLocomotionRemoteLandingOwnership::RunTest(const FString&)
     TestTrue(TEXT("Interpolation reaches ground"),ProjectJ::Tests::PublishMoverFrame(Player,MOVE_Walking));
     State->UpdateState(.016f);
     TestEqual(TEXT("Physical touchdown cannot create another remote landing writer"),State->LandingPresentationRevision,1);
+    // Jump and landing arrive through independent replicated components. A late
+    // initial snapshot may contain a jump whose presentation window has closed.
+    TestTrue(TEXT("Expired takeoff still consumes the new sequence"),
+        State->HandleConfirmedRemoteJump(1,State->ReplicatedJumpStartDuration,FVector(0,0,450)));
+    TestTrue(TEXT("Expired takeoff preserves the active landing"),State->bIsLanding);
+    TestFalse(TEXT("No jump start needs an urgent pose after expiry"),State->bIsJumping);
+    TestFalse(TEXT("A duplicate with a younger clock cannot replay the expired sequence"),
+        State->HandleConfirmedRemoteJump(1,0.f,FVector(0,0,450)));
     State->HandleReplicatedLandingCancelled(1);
     TestFalse(TEXT("Ordered cancellation releases the same landing"),State->bIsLanding);
     TestTrue(TEXT("Next physical air frame"),ProjectJ::Tests::PublishMoverFrame(Player,MOVE_Falling,FVector(0,0,-450)));
@@ -139,6 +147,15 @@ bool FProjectJPlayerLocomotionRemoteLandingOwnership::RunTest(const FString&)
     TestEqual(TEXT("Jump completion also cannot fabricate a remote landing"),State->LandingPresentationRevision,1);
     State->HandleReplicatedLandingStarted(2,0.f,450.f,false,false,false);
     TestEqual(TEXT("The new authority event opens exactly one next landing"),State->LandingPresentationRevision,2);
+    State->HandleReplicatedLandingCancelled(2);
+    State->HandleReplicatedLandingStarted(MAX_int32,0.f,450.f,false,false,false);
+    State->HandleReplicatedLandingCancelled(MAX_int32);
+    State->HandleReplicatedLandingStarted(MIN_int32,0.f,450.f,false,false,false);
+    TestTrue(TEXT("Landing survives the signed counter boundary"),State->bIsLanding);
+    State->HandleReplicatedLandingCancelled(MAX_int32);
+    TestTrue(TEXT("An older cancellation cannot close the wrapped landing"),State->bIsLanding);
+    State->HandleReplicatedLandingCancelled(MIN_int32);
+    TestFalse(TEXT("A matching cancellation closes the wrapped landing"),State->bIsLanding);
     return true;
 }
 

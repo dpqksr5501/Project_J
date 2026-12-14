@@ -1,4 +1,5 @@
 #include "Project_JLocomotionAnimStateComponent.h"
+#include "Animation/Project_JReplicatedAnimEventTypes.h"
 #include "Movement/Project_JMovementQueries.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
@@ -63,6 +64,13 @@ bool UProject_JLocomotionAnimStateComponent::HandleConfirmedRemoteJump(
 		return true;
 	}
 
+	// A late snapshot can arrive after the independent landing state. Its
+	// sequence is consumed, but reopening takeoff would clear the landing timers.
+	if (ConfirmedElapsedTime >= ReplicatedJumpStartDuration)
+	{
+		return true;
+	}
+
 	if (IsLandingStateActive())
 	{
 		FinishLanding();
@@ -73,12 +81,6 @@ bool UProject_JLocomotionAnimStateComponent::HandleConfirmedRemoteJump(
 	JumpStartElapsedTime = ConfirmedElapsedTime;
 	RemoteAirborneTime = 0.0f;
 	LastFallSpeed = FMath::Abs(LaunchVelocity.Z);
-
-	if (JumpStartElapsedTime >= ReplicatedJumpStartDuration)
-	{
-		CompleteJumpStart();
-		return true;
-	}
 
 	ScheduleJumpStartTimeout(
 		FMath::Max(0.05f, ReplicatedJumpStartDuration - JumpStartElapsedTime));
@@ -119,7 +121,7 @@ void UProject_JLocomotionAnimStateComponent::HandleReplicatedLandingStarted(
 	bool bWasHeavy)
 {
 	if (bMovementTagOwnershipEnding || IsBeingDestroyed()) return;
-	if (ShouldUseLocalInputState() || Sequence <= LastConfirmedRemoteLandingSequence)
+	if (ShouldUseLocalInputState() || !ProjectJ::Animation::IsSequenceNewer(Sequence, LastConfirmedRemoteLandingSequence))
 	{
 		return;
 	}
@@ -148,13 +150,14 @@ void UProject_JLocomotionAnimStateComponent::HandleReplicatedLandingCancelled(in
 {
 	if (bMovementTagOwnershipEnding || IsBeingDestroyed()) return;
 	if (ShouldUseLocalInputState() ||
-		Sequence < LastConfirmedRemoteLandingSequence ||
+		(Sequence != LastConfirmedRemoteLandingSequence &&
+		 !ProjectJ::Animation::IsSequenceNewer(Sequence, LastConfirmedRemoteLandingSequence)) ||
 		!IsLandingStateActive())
 	{
 		return;
 	}
 
-	LastConfirmedRemoteLandingSequence = FMath::Max(LastConfirmedRemoteLandingSequence, Sequence);
+	LastConfirmedRemoteLandingSequence = Sequence;
 	bLandWasMoving = true;
 
 	FinishLandingImmediately();

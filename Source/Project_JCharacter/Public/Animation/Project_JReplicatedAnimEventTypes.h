@@ -3,6 +3,17 @@
 #include "CoreMinimal.h"
 #include "Project_JReplicatedAnimEventTypes.generated.h"
 
+namespace ProjectJ::Animation
+{
+// Counters advance modulo 2^32. Subtract unsigned values so that crossing
+// MAX_int32 is defined and both replication and presentation agree on order.
+constexpr bool IsSequenceNewer(int32 Candidate, int32 LastApplied)
+{
+	const uint32 Distance = static_cast<uint32>(Candidate) - static_cast<uint32>(LastApplied);
+	return Distance != 0 && Distance < 0x80000000u;
+}
+}
+
 USTRUCT(BlueprintType)
 struct PROJECT_JCHARACTER_API FProject_JReplicatedAnimEventState
 {
