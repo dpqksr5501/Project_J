@@ -11,6 +11,7 @@ if(Test-Path -LiteralPath $out){throw 'Choose a new RunName to preserve previous
 New-Item -ItemType Directory -Path $out | Out-Null
 $tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+ProjectJ.Warnings+ProjectJ.Foley+ProjectJ.RuntimeOwnership.SprintMovePrediction+ProjectJ.RuntimeOwnership.AnimationProxyPinsQueuedAssets+ProjectJ.RuntimeOwnership.LocomotionTagLease+ProjectJ.SourceAudit2.RemoteJumpDeadline+ProjectJ.Integrated.NativeNavMovement+ProjectJ.Integrated.MovingTargetPursuit+ProjectJ.Retarget'
 $tests+='+System.Core.Experimental.UnifiedError.CreateErrorMessage+Core.Logging.StructuredLogFormat'
+$tests+='+ProjectJ.Internal.Updates.UrgentAnimationWindow'
 $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundation.Network.RealtimeProtocolAdmission'
 $tests+='+ProjectJ.NPCGameplay.GroundRootMotion+ProjectJ.Integrated.NPCAttackContract'
 $serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.GovernorTierHold','ProjectJ.Server.CrowdAudienceGovernorTransitions200','ProjectJ.Server.IrisConnectionLimits')
@@ -44,6 +45,7 @@ $required+=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAtt
 $required+=$serverTests
 $required+=$ownershipTests
 $required+='ProjectJ.Mover.RemoteFallingTrajectory'
+$required+='ProjectJ.Internal.Updates.UrgentAnimationWindow'
 $required+='ProjectJ.Mover.TrajectoryHistory'
 $required+=@('ProjectJ.Foundation.Network.InterpolationViewLifetime','ProjectJ.Foundation.Network.RealtimeProtocolAdmission','ProjectJ.Mover.PreparedGroundPrediction','ProjectJ.Mover.SyncModeCodec','ProjectJ.Mover.InterpolatedInputOwnership','ProjectJ.NetworkPrediction.BlobDelta.BoundedWordCodec')
 foreach($name in $required){if(@($report.tests|Where-Object {$_.fullTestPath -eq $name -and $_.state -eq 'Success' -and $_.errors -eq 0 -and $_.warnings -eq 0}).Count -ne 1){throw "Required Mover regression missing/failed: $name"}}

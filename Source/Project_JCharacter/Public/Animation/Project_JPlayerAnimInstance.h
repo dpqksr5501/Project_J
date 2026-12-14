@@ -132,9 +132,9 @@ public:
  /** Explicit command-line diagnostics only; cumulative values avoid ticker/update ordering assumptions. */
  FProject_JTrajectoryDiagnosticCounters GetTrajectoryDiagnosticCounters() const
  { check(IsInGameThread()); return TrajectoryDiagnosticCounters; }
+#endif
  EProject_JPlayerMovementMode GetLastLocomotionEvaluationMode() const
  { check(IsInGameThread()); return LastLocomotionEvaluationMode; }
-#endif
 	UFUNCTION(BlueprintPure, Category="Project J|Player Locomotion", meta=(BlueprintThreadSafe))
 	FTransformTrajectory GetFoundationTrajectory() const;
  UPROPERTY(EditDefaultsOnly, Category="Project J|Player Locomotion") TObjectPtr<UChooserTable> AirAnimationChooser;
@@ -366,8 +366,8 @@ private:
 #endif
 #if !UE_BUILD_SHIPPING
  FProject_JTrajectoryDiagnosticCounters TrajectoryDiagnosticCounters;
- EProject_JPlayerMovementMode LastLocomotionEvaluationMode = EProject_JPlayerMovementMode::OnGround;
 #endif
+ EProject_JPlayerMovementMode LastLocomotionEvaluationMode = EProject_JPlayerMovementMode::OnGround;
  float SampleSteeringTargetTime(const FAnimNodeReference& Node);
  TWeakObjectPtr<UAnimSequence> SteeringSampleSequence;
  float SteeringSamplePlayhead = 0.f;

@@ -483,6 +483,24 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'body handoffs'):
             self.report()
 
+    def test_air_wave_requires_unique_fresh_edges_per_remote(self):
+        path = self.root / 'pose_age.csv'
+        header = ('phase,actor,frame,observer_distance_tier,pose_age_frames,physical_air,'
+                  'evaluated_air,physical_mode_edge_age_frames\n')
+        rows = ''.join(f'{phase},{actor},{phase},1,0,0,0,2\n'
+                       for phase in range(2, 7) for actor in range(3))
+        def read(events):
+            path.write_text(header + rows + events)
+            return crowd['pose_freshness'](path, 3, require_air_edges=True)
+        pair = '4,1,10,1,0,1,1,0\n4,1,11,1,0,0,0,0\n'
+        other = pair.replace('4,1,', '4,2,')
+        self.assertEqual(read(pair + other)['fresh_remote_edges'], dict(takeoff=2, landing=2))
+        for bad in ('', pair, other.replace(',0,1,1,0', ',1,1,1,0'),
+                    other.replace(',0,1,1,0', ',0,1,0,0'), other + other,
+                    ''.join(reversed(other.splitlines(keepends=True)))):
+            with self.assertRaises(ValueError):
+                read(pair + bad)
+
     def test_connection_window_is_strictly_before_observation(self):
         group = [dict(gt_ms=i, frame_delta_ms=i+1) for i in range(1, 9)]
         path = self.root / 'connection.csv'
@@ -495,6 +513,7 @@ class ObserverEvidence(unittest.TestCase):
             return crowd['connection_window'](path, group)
         actual = read(prefix + block + ',500,700\n')
         self.assertEqual((actual['samples'], actual['max_frame_ms'], actual['max_gt_ms']), (2, 50, 35))
+        self.assertEqual((actual['startup_sample_frame_ms'], actual['startup_sample_gt_ms']), (9000, 9900))
         self.assertEqual((actual['requests'], actual['ready'], actual['unavailable']), ([1], [2], []))
         self.assertAlmostEqual(actual['excess_ms'], 50-1000/30)
         self.assertIsNone(read(block))
@@ -502,6 +521,8 @@ class ObserverEvidence(unittest.TestCase):
             read(prefix + block*2)
         with self.assertRaisesRegex(ValueError, 'Invalid connection'):
             read(prefix.replace(',16,20', ',nan,20') + block)
+        with self.assertRaisesRegex(ValueError, 'Invalid connection'):
+            read(prefix.replace(',9900,9000', ',9900,inf') + block)
 
     def test_event_scopes_exclude_readback_and_preserve_missing_counters(self):
         path = self.root / 'cpu.csv'

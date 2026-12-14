@@ -378,5 +378,6 @@ void UProject_JReplicatedAnimEventComponent::RequestUrgentRemoteAnimationUpdate(
 	const float Duration = Profile
 		? Profile->RemoteVisualPolicy.UrgentOneShotAnimationUpdateDuration
 		: 0.10f;
-	AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(Duration, bAirBoundary);
+	using EPose = UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose;
+	AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(Duration, bAirBoundary ? EPose::Landing : EPose::FullWindow);
 }

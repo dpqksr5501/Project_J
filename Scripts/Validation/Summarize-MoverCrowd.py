@@ -76,7 +76,9 @@ def jump_frame_costs(group, captures):
     return result
 
 
-def pose_freshness(path, count, frames=()):
+def pose_freshness(path, count, frames=(), *, require_air_edges=False):
+    takeoff = {}
+    landed = set()
     # Match actual wall sampling times by engine frame. A frame outside the
     # recording has no known age in ms; never substitute a target FPS.
     clocks = {}
@@ -101,6 +103,23 @@ def pose_freshness(path, count, frames=()):
             if not (2 <= phase <= 6 and 0 <= actor < count and frame >= 0 and -1 <= tier <= 3 and -1 <= age <= frame):
                 raise ValueError(f'Invalid pose sample in {path} at frame {frame}')
             coverage.add((phase, actor))
+            # The scripted network wave has one takeoff and one landing per proxy.
+            # Actor zero is the observer. Check completion, not just dispatch.
+            if require_air_edges and phase == 4 and actor:
+                mode = row.get('physical_air')
+                change_age = row.get('physical_mode_edge_age_frames', '')
+                if (not change_age.isdecimal() or mode not in ('0', '1') or
+                        mode != row.get('evaluated_air') or age < 0):
+                    raise ValueError(f'Invalid air pose for actor {actor} at frame {frame}')
+                if int(change_age) == 0:
+                    if age:
+                        raise ValueError(f'Stale first air pose for actor {actor} at frame {frame}')
+                    if mode == '1' and actor not in takeoff:
+                        takeoff[actor] = frame
+                    elif mode == '0' and takeoff.get(actor, frame) < frame and actor not in landed:
+                        landed.add(actor)
+                    else:
+                        raise ValueError(f'Unexpected air edge for actor {actor} at frame {frame}')
             bucket = by_tier.setdefault(tier, dict(ages=[], unevaluated=0, worst=None))
             clock = clocks.get(frame)
             if clocks and (not clock or clock[1] != phase):
@@ -135,8 +154,13 @@ def pose_freshness(path, count, frames=()):
     for state in by_state.values():
         for group in state.values():
             group['age_ms'] = stats(group['age_ms']) if group['age_ms'] else None
-    return dict(by_observer_distance_tier=by_tier, by_state_and_tier=by_state,
-                sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    result = dict(by_observer_distance_tier=by_tier, by_state_and_tier=by_state,
+                  sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    if require_air_edges:
+        if len(landed) != count-1:
+            raise ValueError(f'Missing remote air edges in {path}')
+        result['fresh_remote_edges'] = dict(takeoff=len(takeoff), landing=len(landed))
+    return result
 
 
 def cloth_schedule(path, frames, count):
@@ -373,11 +397,12 @@ def connection_window(path, rows):
     if len(prefix) <= 1:
         return None
     samples = prefix[1:]
-    if any(not math.isfinite(x) or x < 0 for row in samples for x in row[:2]):
+    if any(not math.isfinite(x) or x < 0 for row in prefix for x in row[:2]):
         raise ValueError('Invalid connection timings')
     def events(name):
         return [i for i, row in enumerate(prefix) if any(x.partition('##')[0] == name for x in row[2].split(';'))]
     return dict(samples=len(samples), max_frame_ms=max(r[0] for r in samples), max_gt_ms=max(r[1] for r in samples),
+                startup_sample_frame_ms=prefix[0][0], startup_sample_gt_ms=prefix[0][1],
                 excess_ms=sum(max(0., r[0]-1000/30) for r in samples),
                 requests=events('ProjectJ_SharedPlayerRequest'), ready=events('ProjectJ_SharedPlayerReady'),
                 unavailable=events('ProjectJ_SharedPlayerUnavailable'))
@@ -415,7 +440,7 @@ def event_scopes(path, group, captures, phase):
               'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
               'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly', 'ProjectJAirRecovery',
               'ProjectJSecondCombatClock', 'ProjectJFallWorker', 'ProjectJFallGT',
-              'ProjectJAirEntry', 'ProjectJAirReselectAttempt', 'ProjectJAirReselectBlend',
+              'ProjectJAirEntry', 'ProjectJAirReselectAttempt', 'ProjectJAirReselectBlend', 'ProjectJAirCompleted',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
     # Include capture holes in alignment, exclude them from the statistics.
@@ -808,8 +833,10 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
         result['mixed_combat'] = mixed_network_combat(frames_root, rows)
         if 'mixedFrames' in check and check['mixedFrames'] != result['mixed_combat']['frames']:
             raise ValueError('Observer and verification disagree about simultaneous mixed frames')
-    if manifest.get('locomotionMetrics') or work >= 0:
-        result['pose_freshness_all_samples'] = pose_freshness(frames_root/'pose_age.csv', count, rows)
+    air_trial = network and manifest.get('renderedAirInput', 'Default') != 'Default'
+    if manifest.get('locomotionMetrics') or work >= 0 or air_trial:
+        result['pose_freshness_all_samples'] = pose_freshness(
+            frames_root/'pose_age.csv', count, rows, require_air_edges=air_trial)
     if schedule:
         if not manifest.get('trace') or not manifest.get('standaloneRemoteVariants') or attackers != count:
             raise ValueError('Cloth schedule requires a traced standalone all-caster RemoteVariants run')

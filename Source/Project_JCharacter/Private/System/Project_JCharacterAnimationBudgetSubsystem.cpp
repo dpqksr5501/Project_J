@@ -25,6 +25,7 @@
 #include "UObject/UObjectIterator.h"
 #include "ProfilingDebugging/CountersTrace.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJCharacterABA, Log, All);
 
@@ -37,8 +38,10 @@ TAutoConsoleVariable<int32> CVarHeadlessViews(TEXT("ProjectJ.AnimationBudget.Hea
 TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
+TAutoConsoleVariable<int32> CVarCompleteAirPose(TEXT("ProjectJ.AnimationBudget.CompleteAirPose"), 1,
+	TEXT("Return distant visual proxies to the allocator after the requested air boundary is evaluated."));
 TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
-	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 reuse distant air poses, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
+	TEXT("Dense client views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 budget distant air boundaries, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -227,6 +230,10 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const int32 RemoteThreshold = CVarRemotePosePopulation.GetValueOnGameThread();
 	const bool bRemotePolicy = bEnabled && RemoteThreshold > 0 && Meshes.Num() >= RemoteThreshold &&
 		GetWorld() && GetWorld()->GetNetMode() == NM_Client;
+	// Air boundaries and fall prediction have no dependency on montage pose holding.
+	const bool bDenseClient = bEnabled && GetWorld() && GetWorld()->GetNetMode() == NM_Client &&
+		(bRemotePolicy || (RequestedWork & (16 | 128)) != 0);
+	const bool bFinishAir = Allocator && CVarCompleteAirPose.GetValueOnGameThread() != 0;
 	bool bCompactWorld = bRemotePolicy;
 #if WITH_DEV_AUTOMATION_TESTS
 	static const bool bRenderedVariants = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants"));
@@ -249,7 +256,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (!Location.ContainsNaN())
 			{
 				Views.Add(Location);
-				if (bUseNearPriority || bRemotePolicy || CompactMode > 0 || MotionMode)
+				if (bUseNearPriority || bDenseClient || CompactMode > 0 || MotionMode)
 				{
 					const APawn* ViewerPawn = Controller->GetPawn();
 					const auto* Scoring = ViewerPawn ? ViewerPawn->FindComponentByClass<UProject_JTargetScoringComponent>() : nullptr;
@@ -308,7 +315,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				if (FMath::IsFinite(Squared)) { NearestSquared = FMath::Min(NearestSquared, Squared); bHasFiniteDistance = true; }
 			}
 			const auto* Native = Cast<UProject_JCharacterAnimInstance>(Mesh->GetAnimInstance());
-			if (RequestedWork && bCompactWorld && VisiblePlayers < 112 && Native && Native->IsA<UProject_JPlayerAnimInstance>() &&
+			if (RequestedWork && (bDenseClient || bCompactWorld) && VisiblePlayers < 112 && Native && Native->IsA<UProject_JPlayerAnimInstance>() &&
 				Mesh->IsRegistered() && !Mesh->LeaderPoseComponent.IsValid())
 			{
 				RecentlyVisible = Native->WasOwnerVisualRecentlyRendered(.25f);
@@ -369,7 +376,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			!Mesh->HasRemoteVisualPoseDemand() && !Mesh->HasGameplayPoseDemand() && !Mesh->IsCombatCritical();
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
 		Mesh->RemoteEvaluationGrant = MAX_uint64;
-		if (bRemotePolicy && (bAir || Mesh->HasRemoteVisualPoseDemand()) && Mesh->ObservedDistanceTier.IsSet()
+		if (((bDenseClient && bAir) || (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand())) && Mesh->ObservedDistanceTier.IsSet()
 			&& !PriorityViews.IsEmpty())
 		{
 			const auto* Proxy = Cast<APawn>(Mesh->GetOwner());
@@ -396,7 +403,23 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				if (bAir)
 				{
 					if (bEligible && PriorityViews.Num() == Views.Num())
-						Mesh->AirEvaluationGrant = GFrameCounter + 1;
+					{
+						// A replicated event can precede the Mover edge. Neither a dispatch
+						// nor a completed pose for the previous mode satisfies that request.
+						const auto* Anim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
+						if (bFinishAir && Coordinator && Anim && Mesh->AirEvaluationFrame == GFrameCounter &&
+							!Mesh->IsRunningParallelEvaluation() && Mesh->UpdateRequirements.Num() == 1 &&
+							Anim->GetLastLocomotionEvaluationFrame() == GFrameCounter &&
+							Mesh->GetCurrentBoneTransformFrame() == uint32(GFrameCounter) && Mesh->AreBoneTransformsValid() &&
+							Mesh->UpdateRequirements.Contains(Coordinator) && !Mesh->IsPlayingRootMotionFromEverything() &&
+							!Anim->IsAnyMontagePlaying() && Anim->GetLastLocomotionEvaluationMode() ==
+								(Mesh->bEvaluatedAirborne ? EProject_JPlayerMovementMode::InAir : EProject_JPlayerMovementMode::OnGround) &&
+							Coordinator->CompleteAirPose(*Mesh, Mesh->bEvaluatedAirborne))
+						{
+							CSV_CUSTOM_STAT_GLOBAL(ProjectJAirCompleted, 1, ECsvCustomStatOp::Accumulate);
+						}
+						else Mesh->AirEvaluationGrant = GFrameCounter + 1;
+					}
 				}
 				else if (bEligible) RemotePoses.Add(Mesh);
 			}
@@ -472,7 +495,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			++Managed;
 		}
 	}
-	const bool bFreshView = bCompactWorld && !Views.IsEmpty() && DenseView(Work != 0, VisiblePlayers);
+	const bool bFreshView = (bDenseClient || bCompactWorld) && !Views.IsEmpty() && DenseView(Work != 0, VisiblePlayers);
 	CrowdWork = bFreshView ? RequestedWork : 0;
 	CrowdFrame = GFrameCounter + 1;
 	if (bRemotePolicy && RemotePoses.Num() >= RemoteThreshold)

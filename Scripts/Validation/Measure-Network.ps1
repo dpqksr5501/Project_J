@@ -387,6 +387,17 @@ if (!$Executable) {
     $fixtureHost = Get-ProjectJFixtureHost -Mode Network
     $disabledEditorToolsets = $fixtureHost.DisabledPlugins
     $common += $fixtureHost.Arguments
+    # EndCapture otherwise resolves symbol stacks and writes an unused second report
+    # on the GT during live interpolation. Preserve explicit asset-load diagnostics.
+    if (!$RenderedAssetLoadTrace -and ($RenderedClientCSV -or $IrisCSV)) {
+        $common += '-ini:Engine:[ConsoleVariables]:TrackAsyncLoadRequests.DumpAfterCsvProfiling=0'
+    }
+    # Per-run UserDir also redirects Intermediate. Read the editor's project registry
+    # cache while keeping config, saves, captures and logs isolated.
+    $cacheRoot = Join-Path $projectRoot 'Intermediate'
+    if (Test-Path -LiteralPath "$cacheRoot/CachedAssetRegistry" -PathType Container) {
+        $common += @("-AssetRegistryCacheRootFolder=$cacheRoot", '-NoAssetRegistryCacheWrite')
+    }
 }
 ConvertTo-Json -InputObject $disabledEditorToolsets | Set-Content -LiteralPath "$runRoot/disabled-editor-toolsets.json" -Encoding utf8
 # Start-Process needs quotes retained around arguments containing spaces.
@@ -520,7 +531,10 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
         if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
-        if ($RenderedSkipSharedPlayerStream) { $policy+=',ProjectJ.World.StreamSharedPlayer 0,ProjectJ.World.StreamSharedPlayer' }
+        if ($RenderedSkipSharedPlayerStream) {
+            $clientCommon+='-ini:Engine:[ConsoleVariables]:ProjectJ.World.StreamSharedPlayer=0'
+            $policy+=',ProjectJ.World.StreamSharedPlayer 0,ProjectJ.World.StreamSharedPlayer'
+        }
         if ($null -ne $airPattern -and $RenderedCrowdWork -lt 0) { $clientCommon+='-ProjectJRenderedCrowdLocomotionMetrics' }
         if ($RenderedFallPrediction -ge 0) { $policy+=",ProjectJ.Mover.PreparedFallingPrediction $RenderedFallPrediction,ProjectJ.Mover.PreparedFallingPrediction" }
         if ($RenderedCompact -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteCompact $RenderedCompact,ProjectJ.AnimationBudget.RemoteCompact" }

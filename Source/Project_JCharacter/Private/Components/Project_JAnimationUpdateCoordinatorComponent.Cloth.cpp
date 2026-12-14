@@ -21,10 +21,10 @@ TAutoConsoleVariable<int32> ClothBudgetEnabled(TEXT("ProjectJ.ClothBudget.Enable
 
 TAutoConsoleVariable<int32> LocalClothIterationCap(TEXT("ProjectJ.ClothBudget.LocalMaxIterations"),0,
     TEXT("Optional local garment solver ceiling on slow frames. Never below the effective base iterations. "
-         "0 keeps authored maximum. Does not change substeps, CCD, collision or task dependencies."), ECVF_Scalability);
+         "0 keeps authored maximum outside the independent dense CrowdWork solver policy."), ECVF_Scalability);
 
 TAutoConsoleVariable<int32> LocalClothBaseCap(TEXT("ProjectJ.ClothBudget.LocalBaseIterationCap"),0,
-    TEXT("Cap base iterations of budget-enabled cosmetic local garments. 0 restores authored iterations. ")
+    TEXT("Cap base iterations of budget-enabled cosmetic local garments. 0 uses authored iterations outside dense CrowdWork. ")
     TEXT("Independent of the remote reduction, collision, substeps and simulation lifetime."), ECVF_Scalability);
 
 TAutoConsoleVariable<int32> ClothExecutionVertices(TEXT("ProjectJ.ClothBudget.ExecutionVertexCap"),0,
@@ -279,12 +279,12 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
     const bool bBudget=Source->bAllowProjectBudget && ClothBudgetEnabled.GetValueOnGameThread()!=0;
     int32 LocalCap=bBudget && bLocal?FMath::Max(0,LocalClothIterationCap.GetValueOnGameThread()):0;
     int32 BaseCap=bBudget && bLocal?FMath::Max(0,LocalClothBaseCap.GetValueOnGameThread()):0;
-    const auto* Budget = LocalCap > 0 && IsVisualBudgetEnabled() ? Source->Service.Get() : nullptr;
+    const auto* Budget = bBudget && bLocal && IsVisualBudgetEnabled() ? Source->Service.Get() : nullptr;
     const uint16 Work = Budget ? Budget->GetCrowdWork() : 0;
     if (Work & 2)
     {
         // Reuse the tested low-effects solver envelope under crowd pressure.
-        LocalCap = FMath::Min(LocalCap, 6);
+        LocalCap = LocalCap ? FMath::Min(LocalCap, 6) : 6;
         BaseCap = BaseCap ? FMath::Min(BaseCap, 4) : 4;
     }
     const bool bReduce=!bLocal && bBudget && !Source->HasFullClothQualityGrant();

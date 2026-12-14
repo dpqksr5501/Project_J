@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
@@ -63,6 +64,9 @@ bool FProjectJMannyFoundation::RunTest(const FString&)
  if(!TestNotNull(TEXT("Control Rig initialization default contract"),DefaultRigProperty))return false;
  auto* ExpectedRig=LoadClass<UControlRig>(nullptr,TEXT("/Game/Animation_Logic/Rigs/CR_ProjectJ_Manny_FootPlacement.CR_ProjectJ_Manny_FootPlacement_C"));
  if(!TestNotNull(TEXT("Manny foot solver"),ExpectedRig))return false;
+ FString RigPath;
+ TestTrue(TEXT("Direct editor client prepares the shared rig"),GConfig->GetString(TEXT("ProjectJ.EditorNetworkStartup"),TEXT("SharedRig"),RigPath,GEngineIni));
+ TestEqual(TEXT("Startup rig matches the compiled foot graph"),RigPath,ExpectedRig->GetPathName());
  const auto CheckRig=[&](const FAnimNode_ControlRig& Node)
  {
   const auto* InitialFromMesh=FindFProperty<FBoolProperty>(FAnimNode_ControlRig::StaticStruct(),TEXT("bSetRefPoseFromSkeleton"));
@@ -129,6 +133,9 @@ bool FProjectJMannySearchSpace::RunTest(const FString&)
  if(!BP || !BP->GeneratedClass)return false;
  const auto* Defaults=CastChecked<UProject_JPlayerAnimInstance>(BP->GeneratedClass->GetDefaultObject());
  auto* Chooser=Defaults->GroundAnimationChooser.Get();if(!TestNotNull(TEXT("Project-owned ground chooser"),Chooser))return false;
+ FString ChooserPath;
+ TestTrue(TEXT("Direct editor client prepares the ground database owner"),GConfig->GetString(TEXT("ProjectJ.EditorNetworkStartup"),TEXT("GroundChooser"),ChooserPath,GEngineIni));
+ TestEqual(TEXT("Startup chooser matches the live graph"),ChooserPath,Chooser->GetPathName());
  TestTrue(TEXT("Runtime no longer mutates the sample's authoring chooser"),Chooser->GetPathName().StartsWith(TEXT("/Game/Animation_Logic/Chooser/CHT_ProjectJ_Ground")));
  TArray<UObject*> Owned;GetObjectsWithOuter(Chooser,Owned,EGetObjectsFlags::IncludeNestedObjects);
  Owned.Add(LoadObject<UPoseSearchDatabase>(nullptr,TEXT("/Game/Animation_Logic/PoseSearch/PSD_Player_IdleBranches.PSD_Player_IdleBranches")));int32 Count=0;

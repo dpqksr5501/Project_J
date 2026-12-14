@@ -122,8 +122,8 @@ void UProject_JPlayerAnimInstance::NativePostEvaluateAnimation()
 	if (PlayerHasLocomotionSource)
 	{
 		LastLocomotionEvaluationFrame = GFrameCounter;
-#if !UE_BUILD_SHIPPING
 		LastLocomotionEvaluationMode = PlayerMovementMode;
+#if !UE_BUILD_SHIPPING
 		CompactResult = GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().CompactResult;
 #endif
 	}

@@ -73,7 +73,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::SetComponentTickEnabled(bool
 }
 
 void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimationUpdate(
-	float DurationSeconds, bool bAirBoundary)
+	float DurationSeconds, EUrgentPose Pose)
 {
 	if (!IsRegistered() || !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f)
 	{
@@ -109,7 +109,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimation
 	// exact mesh policy that was active before the first overlapping request.
 	// A new edge requires a fresh pose even inside an existing window.
 	// Any concurrent non-air event keeps the original full-rate contract.
-	bOnlyAirEvents = bAirBoundary && (!bUrgentAnimationUpdateActive || bOnlyAirEvents);
+	if (!bUrgentAnimationUpdateActive || PendingPose != EUrgentPose::FullWindow) PendingPose = Pose;
 	bUrgentAnimationUpdateActive = true;
 	if (auto* Budgeted = Cast<UProject_JBudgetedSkeletalMeshComponent>(MeshComponent))
 	{
@@ -129,6 +129,15 @@ void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimation
 		&UProject_JAnimationUpdateCoordinatorComponent::RestoreRemoteAnimationUpdateRateOptimization,
 		UrgentUpdateDuration,
 		false);
+}
+
+bool UProject_JAnimationUpdateCoordinatorComponent::CompleteAirPose(const USkeletalMeshComponent& Mesh, bool bAirborne)
+{
+	if (!IsExclusiveAirUpdate() || OverriddenMesh.Get() != &Mesh ||
+		(PendingPose == EUrgentPose::Takeoff) != bAirborne) return false;
+
+	RestoreRemoteAnimationUpdateRateOptimization();
+	return true;
 }
 
 void UProject_JAnimationUpdateCoordinatorComponent::RestoreRemoteAnimationUpdateRateOptimization()
@@ -154,7 +163,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreRemoteAnimationUpdate
 	}
 
 	bUrgentAnimationUpdateActive = false;
-	bOnlyAirEvents = false;
+	PendingPose = EUrgentPose::FullWindow;
 	OverriddenMesh.Reset();
 }
 

@@ -550,10 +550,21 @@ bool FProjectJUrgentAnimationWindowTest::RunTest(const FString&)
 		Scope.World->GetTimerManager().GetTimerRemaining(Coordinator->RestoreAnimationUpdateRateTimer) >= 0.39f);
 	for (int32 Frame = 0; Frame < 8; ++Frame) { Scope.Step(0.1f); }
 	TestTrue(TEXT("The original mesh policy is restored on expiry"), Mesh->bEnableUpdateRateOptimizations);
-	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, true);
+	using EPose = UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose;
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, EPose::Takeoff);
+	TestFalse(TEXT("A ground sample cannot settle a takeoff"), Coordinator->CompleteAirPose(*Mesh, false));
+	TestTrue(TEXT("Takeoff releases only after an airborne sample"), Coordinator->CompleteAirPose(*Mesh, true));
+	TestTrue(TEXT("The original policy is returned and the timer retired"), Mesh->bEnableUpdateRateOptimizations &&
+		!Scope.World->GetTimerManager().IsTimerActive(Coordinator->RestoreAnimationUpdateRateTimer));
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, EPose::Takeoff);
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, EPose::Landing);
+	TestFalse(TEXT("The new landing supersedes takeoff"), Coordinator->CompleteAirPose(*Mesh, true));
+	TestTrue(TEXT("Ground settles the landing"), Coordinator->CompleteAirPose(*Mesh, false));
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, EPose::Landing);
 	TestTrue(TEXT("Air edge alone can request the reduced visual cadence"), Coordinator->IsExclusiveAirUpdate());
 	Coordinator->RequestUrgentRemoteAnimationUpdate(.05f);
-	Coordinator->RequestUrgentRemoteAnimationUpdate(.2f, true);
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.2f, EPose::Takeoff);
+	TestFalse(TEXT("A matching sample cannot end a mixed window"), Coordinator->CompleteAirPose(*Mesh, true));
 	TestFalse(TEXT("Overlapping presentation preserves full rate even after another edge"), Coordinator->IsExclusiveAirUpdate());
 	for (int32 Frame = 0; Frame < 4; ++Frame) Scope.Step(.1f);
 	TestFalse(TEXT("Expired window cannot authorize reuse"), Coordinator->IsExclusiveAirUpdate());

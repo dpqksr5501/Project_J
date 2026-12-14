@@ -50,8 +50,9 @@ public:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 
 	/** Extends the current urgent update window without changing replication. */
-	void RequestUrgentRemoteAnimationUpdate(float DurationSeconds, bool bAirBoundary = false);
-	bool IsExclusiveAirUpdate() const { return bUrgentAnimationUpdateActive && bOnlyAirEvents && !bVisualWakeActive; }
+	enum class EUrgentPose : uint8 { FullWindow, Takeoff, Landing };
+	void RequestUrgentRemoteAnimationUpdate(float DurationSeconds, EUrgentPose Pose = EUrgentPose::FullWindow);
+	bool IsExclusiveAirUpdate() const { return bUrgentAnimationUpdateActive && PendingPose != EUrgentPose::FullWindow && !bVisualWakeActive; }
 	bool HasUrgentRemoteAnimationUpdate() const { return bUrgentAnimationUpdateActive; }
 	/** Per-character rollback; local and gameplay-critical characters remain full rate. */
 	UPROPERTY(EditAnywhere, Category="Animation|Visual Budget") bool bAllowVisualBudget = true;
@@ -84,6 +85,8 @@ public:
 private:
 	void InvalidateOwnerMeshCoordinatorCaches() const;
 	friend class FProjectJUrgentAnimationWindowTest;
+	friend class UProject_JCharacterAnimationBudgetSubsystem;
+	bool CompleteAirPose(const USkeletalMeshComponent& Mesh, bool bAirborne);
 	friend class FProjectJClothAllocationTest;
 	friend class FProjectJClothLifecycleTest;
 	void RestoreRemoteAnimationUpdateRateOptimization();
@@ -159,6 +162,6 @@ private:
 	TWeakObjectPtr<class USkeletalMeshComponent> OverriddenMesh;
 	FTimerHandle RestoreAnimationUpdateRateTimer;
 	bool bUrgentAnimationUpdateActive = false;
-	bool bOnlyAirEvents = false;
+	EUrgentPose PendingPose = EUrgentPose::FullWindow;
 	bool bRestoreAnimationUpdateRateOptimization = false;
 };
