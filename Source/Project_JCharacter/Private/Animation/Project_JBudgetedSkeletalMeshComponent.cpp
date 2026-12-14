@@ -8,6 +8,8 @@
 #include "Animation/AnimMontage.h"
 #include "Project_JBaseCharacter.h"
 #include "Project_JPlayerCharacter.h"
+#include "Movement/Project_JMoverComponent.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "PoseSearch/PoseSearchAnimNotifies.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -227,6 +229,7 @@ void UProject_JBudgetedSkeletalMeshComponent::BindAnimationEvents()
 {
 	bCombatOverlap = false;
 	RemoteEvaluationGrant = LastRemoteEvaluation = LastRemotePoseDispatch = MAX_uint64;
+	AirEvaluationGrant = AirEvaluationFrame = MAX_uint64;
 	RemoteClockFrame = RemoteHoldFrame = InterpolationFrame = MAX_uint64;
 	RemoteMontageId = INDEX_NONE;
     RetireSharedPhysicsBounds();
@@ -440,10 +443,55 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 	Super::CompleteParallelAnimationEvaluation(bDoPostAnimEvaluation);
 }
 
+bool UProject_JBudgetedSkeletalMeshComponent::CanReuseAirPose()
+{
+	if (!bUpdateOverride || bManaged || IsCombatCritical() || UpdateRequirements.Num() != 1 ||
+		!Service.IsValid() || !(Service->GetCrowdWork() & 128) || !bAllowProjectBudget || bEnding ||
+		RemotePrimaryTick != GFrameCounter || RequiredRootMotionFrame == GFrameCounter ||
+		!PoseTickedThisFrame() || !ShouldTickAnimation() || bPauseAnims || bNoSkeletonUpdate ||
+		IsUsingExternalTickRateControl() || bEnableUpdateRateOptimizations || !IsRegistered() ||
+		IsSimulatingPhysics() || LeaderPoseComponent.IsValid() || IsPlayingRootMotionFromEverything() ||
+		ComponentTags.Contains(TEXT("NoVisualBudget"))) return false;
+	const auto* Coordinator = GetCachedAnimationUpdateCoordinator();
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	const auto* Anim = GetAnimInstance();
+	if (!Coordinator || !Coordinator->IsExclusiveAirUpdate() || !Coordinator->IsVisualBudgetEnabled() ||
+		!UpdateRequirements.Contains(Coordinator) || !Player || Player->GetMesh() != this ||
+		Player->GetLocalRole() != ROLE_SimulatedProxy || Player->GetNetMode() != NM_Client ||
+		!Cast<UProject_JPlayerAnimInstance>(Anim) || !Anim->MontageInstances.IsEmpty() ||
+		Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything ||
+		Player->GetAttachParentActor() || ProjectJ::Animation::IsClothExecutionProtected(Player)) return false;
+	const auto* Mover = Player->GetMover();
+	if (!Mover || (!Mover->IsAirborne() && !Mover->IsOnGround())) return false;
+	const bool bInAir = Mover->IsAirborne();
+	const int32 LOD = GetPredictedLODLevel();
+	// Never skip the first sample after replication or a physical mode edge.
+	// The GT dispatch record is not proof of completion; require the bones too.
+	const bool bReuse = AirEvaluationGrant == GFrameCounter && AirEvaluationFrame != MAX_uint64 &&
+		AirEvaluationFrame + 1 == GFrameCounter && GetCurrentBoneTransformFrame() == uint32(AirEvaluationFrame) &&
+		LOD == AirEvaluationLOD && bInAir == bEvaluatedAirborne && AreBoneTransformsValid() &&
+		GetWorld()->GetDeltaSeconds() > 0.f && GetWorld()->GetDeltaSeconds() <= 1.f / 20.f &&
+		((GFrameCounter + GetTypeHash(FObjectKey(this))) & 1u) != 0;
+	if (!bReuse)
+	{
+		AirEvaluationFrame = GFrameCounter;
+		AirEvaluationLOD = LOD;
+		bEvaluatedAirborne = bInAir;
+	}
+	return bReuse;
+}
+
 void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorComponentTickFunction* TickFunction)
 {
 	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderRefresh);
 	TGuardValue<bool> PrepareEvaluation(bPreparingUpdateOnly, false);
+	if (TickFunction == &PrimaryComponentTick && IsInGameThread() && CanReuseAirPose())
+	{
+		CSV_CUSTOM_STAT_GLOBAL(ProjectJAirUpdateOnly, 1, ECsvCustomStatOp::Accumulate);
+		bPreparingUpdateOnly = true;
+		Super::DispatchParallelTickPose(TickFunction);
+		return;
+	}
 	// Keep UpdateAnimation (including montage time, notifies and root motion)
 	// on its ordinary clock. Only the visual pose evaluation is rate limited.
 	// This call happens after TickPose, so re-check demands from its callbacks.

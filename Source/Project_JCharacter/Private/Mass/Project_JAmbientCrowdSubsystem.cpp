@@ -22,6 +22,7 @@
 #include "Mass/Project_JGPUOutfitPose.h"
 #include "Animation/AnimSequenceTransformProviderData.h"
 #include "Rendering/SkeletalMeshRenderData.h"
+#include "RenderUtils.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
@@ -92,17 +93,7 @@ struct FAmbientProviderLoad
 	TSharedPtr<FStreamableHandle> Handle;
 	int32 ResidentCount = 0;
 
-	uint64 CandidateFrame = MAX_uint64;
-	int32 Candidates = 0;
-	bool HasSharedDemand(uint64 Frame)
-	{
-		if (CandidateFrame != Frame)
-		{
-			CandidateFrame = Frame;
-			Candidates = 0;
-		}
-		return ++Candidates == FullAdmissionBatch;
-	}
+	bool bWorldLease = false;
 
 	// The streamable handle owns residency. A path lookup (including a pending
 	// load) is shared for this frame only. Never cache per-actor eligibility.
@@ -117,11 +108,24 @@ struct FAmbientProviderLoad
 	}
 	UAnimSequenceTransformProviderData* Resolve(const FSoftObjectPath& Path)
 	{
-		Request(Path);
 		if (ResolvedFrame != GFrameCounter)
 		{
-			FrameData = Cast<UAnimSequenceTransformProviderData>(Path.ResolveObject());
 			ResolvedFrame = GFrameCounter;
+			// A soft path may resolve while dependencies are still loading.
+			// Check completion once per provider, not once per actor.
+			Request(Path);
+			FrameData.Reset();
+			if (!Handle)
+				FrameData = Cast<UAnimSequenceTransformProviderData>(Path.ResolveObject());
+			else if (Handle->HasLoadCompleted() && !Handle->WasCanceled())
+				FrameData = Handle->GetLoadedAsset<UAnimSequenceTransformProviderData>();
+			if (bWorldLease && !FrameData.IsValid() && (Handle->WasCanceled() || Handle->HasLoadCompleted()))
+			{
+				// Give real demand one attempt after a failed preload.
+				bWorldLease = bRequested = false;
+				Handle.Reset();
+				Request(Path);
+			}
 		}
 		return FrameData.Get();
 	}
@@ -200,12 +204,17 @@ float CycleLength(const UBlendSpace& Space, float Speed)
 	return Space.GetAnimationLengthFromSampleData(Samples);
 }
 
+const FSoftObjectPath& CombatProviderPath()
+{
+	static const FSoftObjectPath Path(TEXT("/Game/NPCs/Animation/ATP_NPC_Ambient.ATP_NPC_Ambient"));
+	return Path;
+}
+
 bool MatchesCombatCrowdSource(const FSoftObjectPath& ProviderPath, const USkeletalMesh& Source, const UClass& AnimClass)
 {
-	static const FSoftObjectPath Provider(TEXT("/Game/NPCs/Animation/ATP_NPC_Ambient.ATP_NPC_Ambient"));
 	static const FSoftObjectPath Original(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
 	static const FSoftObjectPath Unarmed(TEXT("/Game/NPCs/Animation/ABP_NPC_Mover_Unarmed.ABP_NPC_Mover_Unarmed_C"));
-	return ProviderPath == Provider && FSoftObjectPath(&Source) == Original && FSoftObjectPath(&AnimClass) == Unarmed;
+	return ProviderPath == CombatProviderPath() && FSoftObjectPath(&Source) == Original && FSoftObjectPath(&AnimClass) == Unarmed;
 }
 
 // The provider duplicates a particular mesh and its two material instances
@@ -775,13 +784,7 @@ bool FProjectJCombatCrowdEligibilityTest::RunTest(const FString&)
 		return CanRepresentCombatProxy(Mode, Role, bGPU, bReplicated, bProtected, bGear, bAction);
 	};
 	TestTrue(TEXT("Remote combat capability between actions"), Eligible(NM_Client, ROLE_SimulatedProxy));
-	FAmbientProviderLoad Demand;
-	for (int32 I = 1; I < FullAdmissionBatch; ++I)
-		TestFalse(TEXT("Partial group"), Demand.HasSharedDemand(10));
-	for (int32 I = 1; I < FullAdmissionBatch; ++I)
-		TestFalse(TEXT("Previous frame is not carried over"), Demand.HasSharedDemand(11));
-	TestTrue(TEXT("One full group shares one load"), Demand.HasSharedDemand(11));
-	TestFalse(TEXT("No duplicate request"), Demand.HasSharedDemand(11));
+	// World leases never authorize an instance.
 	TestFalse(TEXT("Authority"), Eligible(NM_ListenServer, ROLE_Authority));
 	TestFalse(TEXT("Player"), Eligible(NM_Client, ROLE_AutonomousProxy));
 	TestFalse(TEXT("Experimental UAF"), Eligible(NM_Client, ROLE_SimulatedProxy, false));
@@ -797,6 +800,7 @@ bool FProjectJCombatCrowdEligibilityTest::RunTest(const FString&)
 	auto* Class = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
 	if (!TestNotNull(TEXT("Authored NPC class"), Class)) return false;
 	auto* Defaults = Class->GetDefaultObject<AProject_JNPCCharacter>();
+	TestTrue(TEXT("Client preload matches the authored provider"), Defaults->AmbientCrowdProvider.ToSoftObjectPath() == CombatProviderPath());
 	auto* Data = Defaults->AmbientCrowdProvider.LoadSynchronous();
 	auto* Mesh = Defaults->GetMesh();
 	if (!TestNotNull(TEXT("Authored GPU provider"), Data) || !TestNotNull(TEXT("NPC mesh"), Mesh)
@@ -984,6 +988,28 @@ void UProject_JAmbientCrowdSubsystem::Initialize(FSubsystemCollectionBase& Colle
 #endif
 }
 
+void UProject_JAmbientCrowdSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+	Super::OnWorldBeginPlay(InWorld);
+#if PROJECT_J_WITH_AMBIENT_MASS
+	// This is the sole provider the combat backend can consume. Start it
+	// before the first combat action. No callback takes ownership of actors.
+	if (InWorld.GetNetMode() != NM_Client || AmbientCrowdMode.GetValueOnGameThread() != 1 ||
+		!CombatCrowdMode.GetValueOnGameThread() || !UseNanite(GMaxRHIShaderPlatform) || !NaniteSkinnedMeshesSupported()) return;
+	const auto* Budget = InWorld.GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>();
+	if (!Budget || !Budget->ShouldWarmNPCProviders()) return;
+	if (!State) State = MakeShared<FProjectJAmbientCrowdState>();
+	auto& Load = State->Providers.FindOrAdd(CombatProviderPath());
+	if (!Load.bRequested)
+	{
+		CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_NPC_WorldProviderRequest"));
+		Load.Request(CombatProviderPath());
+	}
+	Load.bWorldLease = Load.Handle.IsValid();
+	if (!Load.bWorldLease) Load.bRequested = false;
+#endif
+}
+
 void UProject_JAmbientCrowdSubsystem::Deinitialize()
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
@@ -1049,7 +1075,7 @@ void UProject_JAmbientCrowdSubsystem::UnregisterNPC(AProject_JNPCCharacter& NPC)
 #endif
 }
 
-void UProject_JAmbientCrowdSubsystem::ReleaseProvider(const FSoftObjectPath& Path)
+void UProject_JAmbientCrowdSubsystem::ReleaseProvider(FSoftObjectPath Path)
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
 	auto& Load = State->Providers.FindChecked(Path);
@@ -1063,7 +1089,12 @@ void UProject_JAmbientCrowdSubsystem::ReleaseProvider(const FSoftObjectPath& Pat
 				if (auto* Host = Batch->GetOwner(); IsValid(Host) && !Host->IsActorBeingDestroyed()) Host->Destroy();
 		}
 	}
-	State->Providers.Remove(Path);
+	// Release scene batches immediately. Only the world lease may retain
+	// data between successive groups. Deinitialize releases both.
+	// Destruction can call back into the subsystem and change the map.
+	if (State)
+		if (const auto* Current = State->Providers.Find(Path); Current && !Current->bWorldLease && !Current->ResidentCount)
+			State->Providers.Remove(Path);
 #endif
 }
 
@@ -1120,7 +1151,7 @@ void UProject_JAmbientCrowdSubsystem::DumpPresentation(const TCHAR* Probe) const
 void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 #if PROJECT_J_WITH_AMBIENT_MASS
-	if (World != GetWorld() || !State || World->bIsTearingDown || TickType == LEVELTICK_TimeOnly) return;
+	if (World != GetWorld() || !State || State->Residents.IsEmpty() || World->bIsTearingDown || TickType == LEVELTICK_TimeOnly) return;
 	const int32 Mode = AmbientCrowdMode.GetValueOnGameThread();
 #if WITH_EDITOR
 	const bool bRequested = Mode == 1 || Mode == 2;
@@ -1150,9 +1181,7 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		}
 	const bool bEnabled = bRequested && !Views.IsEmpty();
 	const bool bAllowMontage = Mode == 1 && MontageCrowdMode.GetValueOnGameThread() != 0;
-	const auto* Budget = bEnabled && Mode == 1 && CombatCrowdMode.GetValueOnGameThread() && World->GetNetMode() == NM_Client
-		? World->GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>() : nullptr;
-	const bool bWarmShared = Budget && Budget->ShouldWarmNPCProviders();
+	// Eligibility is independent of provider residency.
 	const int32 AdmissionLimit = AmbientAdmissionLimit(
 		FPlatformTime::ToMilliseconds(FMath::Max(GGameThreadTime, GRenderThreadTime)), AmbientAdmissionTargetMs.GetValueOnGameThread());
 	int32 Admitted = 0;
@@ -1172,31 +1201,12 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		// Never gate restoration or updates for existing instances.
 		if (!bAlternate && (!bEnabled || Admitted >= AdmissionLimit || Resident.InterruptedFrame == GFrameCounter)) continue;
 		const auto* Combat = NPC->FindComponentByClass<UProject_JCombatPresentationComponent>();
-		const bool bPendingCombat = bWarmShared && !Combat && !bAlternate && !NPC->bEnableAmbientCrowdPresentation;
-		const double Threshold = (Combat || bPendingCombat) ? (bAlternate ? 2800. : 3500.) : (bAlternate ? 1500. : 2200.);
+		const double Threshold = Combat ? (bAlternate ? 2800. : 3500.) : (bAlternate ? 1500. : 2200.);
 		const auto IsNear = [&](const FVector& View)
 		{
 			return FVector::DistSquared(View, NPC->GetActorLocation()) < FMath::Square(Threshold);
 		};
-		// Combat components can arrive with the first attack. Warm only a
-		// shared distant source, never grant a rendering handoff on this hint.
-		if (bPendingCombat)
-		{
-			auto& Load = State->Providers.FindChecked(Resident.ProviderPath);
-			if (!Load.bRequested && Load.ResidentCount >= FullAdmissionBatch && Mesh &&
-				NPC->GetLocalRole() == ROLE_SimulatedProxy && NPC->GetIsReplicated() &&
-				!NPC->IsHidden() && !NPC->IsPlayerControlled() && !NPC->IsLocallyViewed() &&
-				!ProtectedActors.Contains(NPC) && !Views.ContainsByPredicate(IsNear) && !LocalPawns.ContainsByPredicate(IsNear) &&
-				NPC->AmbientCrowdProvider.ToSoftObjectPath() == Resident.ProviderPath &&
-				Mesh->GetSkeletalMeshAsset() && Mesh->GetAnimClass() &&
-				MatchesCombatCrowdSource(Resident.ProviderPath, *Mesh->GetSkeletalMeshAsset(), *Mesh->GetAnimClass()) &&
-				Load.HasSharedDemand(GFrameCounter))
-			{
-				CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_NPC_SharedProviderRequest"));
-				Load.Request(Resident.ProviderPath);
-			}
-			continue;
-		}
+		// The normal demand path also serves clients without a startup lease.
 		const bool bRemote = bEnabled && (Combat ? Mode == 1 && CombatCrowdMode.GetValueOnGameThread() != 0 : NPC->bEnableAmbientCrowdPresentation)
 			&& !ProtectedActors.Contains(NPC) && NPC->AmbientCrowdProvider.ToSoftObjectPath() == Resident.ProviderPath
 			&& !Views.ContainsByPredicate(IsNear) && (!Combat || !LocalPawns.ContainsByPredicate(IsNear));

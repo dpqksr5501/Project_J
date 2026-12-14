@@ -483,6 +483,26 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'body handoffs'):
             self.report()
 
+    def test_event_scopes_exclude_readback_and_preserve_missing_counters(self):
+        path = self.root / 'cpu.csv'
+        wait = 'Exclusive/GameThread/EventWait/EndPhysics'
+        group = [dict(gt_ms=i, frame_delta_ms=10+i, phase_game_s=t, locomotion_evaluated=10*i)
+                 for i, t in enumerate((0, .1, .55, .75, 1., 1.75), 1)]
+        block = ''.join(f',{i},{10+i},{i*2}\n' for i in range(1, 7))
+        def report(phase, data=block):
+            path.write_text('EVENTS,GameThreadTime,FrameTime\n' + data +
+                            f'EVENTS,GameThreadTime,FrameTime,{wait}\n[Metadata],foo\n')
+            return crowd['event_scopes'](path, group, {1}, phase)
+        jump = report(4)
+        self.assertEqual(jump['launch']['metrics'][wait], dict(peak=6, total=8))
+        self.assertEqual(jump['landing_window']['metrics']['locomotion_evaluated']['peak'], 50)
+        self.assertNotIn('ProjectJAirUpdateOnly', jump['full']['metrics'])
+        self.assertEqual(report(5)['entry']['samples'], 1)
+        with self.assertRaisesRegex(ValueError, 'Invalid event scope'):
+            report(4, block.replace(',11,2', ',11,nan'))
+        with self.assertRaisesRegex(ValueError, 'does not match'):
+            report(4, block.replace(',12,4', ',22,4'))
+
     def test_client_csv_joins_one_contiguous_attack_window(self):
         align = crowd['attack_cpu_scopes']
         path = self.root / 'cpu.csv'

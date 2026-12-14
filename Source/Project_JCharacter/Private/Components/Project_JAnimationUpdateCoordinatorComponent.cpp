@@ -73,7 +73,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::SetComponentTickEnabled(bool
 }
 
 void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimationUpdate(
-	float DurationSeconds)
+	float DurationSeconds, bool bAirBoundary)
 {
 	if (!IsRegistered() || !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f)
 	{
@@ -107,9 +107,13 @@ void UProject_JAnimationUpdateCoordinatorComponent::RequestUrgentRemoteAnimation
 	// Player meshes intentionally use URO for MMO scalability. Sparse replicated
 	// one-shot boundaries briefly take presentation priority, then restore the
 	// exact mesh policy that was active before the first overlapping request.
+	// A new edge requires a fresh pose even inside an existing window.
+	// Any concurrent non-air event keeps the original full-rate contract.
+	bOnlyAirEvents = bAirBoundary && (!bUrgentAnimationUpdateActive || bOnlyAirEvents);
 	bUrgentAnimationUpdateActive = true;
 	if (auto* Budgeted = Cast<UProject_JBudgetedSkeletalMeshComponent>(MeshComponent))
 	{
+		Budgeted->AirEvaluationFrame = MAX_uint64;
 		Budgeted->RequestAnimationUpdate(this, EProject_JAnimationUpdateRequirement::Presentation);
 		Budgeted->RefreshMontageUpdateRequirement();
 	}
@@ -150,6 +154,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreRemoteAnimationUpdate
 	}
 
 	bUrgentAnimationUpdateActive = false;
+	bOnlyAirEvents = false;
 	OverriddenMesh.Reset();
 }
 

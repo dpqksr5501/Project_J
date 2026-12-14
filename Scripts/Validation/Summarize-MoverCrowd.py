@@ -17,9 +17,12 @@ def stats(values):
                 p95=values[math.ceil(.95*len(values))-1], p99=values[math.ceil(.99*len(values))-1])
 
 
+JUMP_WINDOWS = {'full': (0, math.inf), 'launch': (0, .75), 'landing_window': (1, 1.75)}
+
+
 def jump_frame_costs(group, captures):
     """Keep the full jump and two event windows separate from steady locomotion."""
-    windows = {'full': (0, math.inf), 'launch': (0, .75), 'landing_window': (1, 1.75)}
+    windows = JUMP_WINDOWS
     result = {}
     # Preserve holes. A captured frame between two spikes breaks their streak.
     timed = [(i, float(r['phase_game_s']), r) for i, r in enumerate(group) if i not in captures]
@@ -325,7 +328,7 @@ def remote_receipts(path, roster, *, max_remote_age_ms=None):
     return result
 
 
-def attack_cpu_scopes(path, group, measured):
+def client_csv_samples(path, group, measured, fields):
     """Join a unique sequence of paired GT/frame times, not individual rounded durations."""
     from collections import deque
     with path.open(encoding='utf-8-sig', newline='') as stream:
@@ -334,12 +337,6 @@ def attack_cpu_scopes(path, group, measured):
     if len(tail) != 2 or tail[0].count('GameThreadTime') != 1 or tail[0].count('FrameTime') != 1:
         raise ValueError('Missing final UE CSV header')
     header = tail[0]
-    fields = ('Exclusive/GameThread/Animation', 'Exclusive/GameThread/EndOfFrameUpdates',
-              'Exclusive/GameThread/WorldTickMisc', 'Exclusive/GameThread/NetworkIncoming',
-              'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Animation/GameThread/NativeUpdate',
-              'Animation/AllWorkers/Cloth', 'Animation/AllWorkers/RigidBodyEval',
-              'GameThread/ProjectJLeaderTickPose', 'GameThread/ProjectJLeaderRefresh', 'GameThread/ProjectJLeaderCompletion',
-              'AnimationParallelEvaluation/TotalTaskTime', 'AnimationParallelEvaluation/MaxTaskTime')
     columns = {k: header.index(k) for k in fields if header.count(k) == 1}
     if not columns:
         raise ValueError('CSV lacks client timing scopes')
@@ -371,10 +368,52 @@ def attack_cpu_scopes(path, group, measured):
                 raise ValueError('Ambiguous client CSV alignment')
             match = [recent[i - start] for i in indices]
     if not match:
-        raise ValueError('Client CSV does not match the attack sequence')
-    # Never sum parallel CPU scopes or add nested timers to enclosing scopes.
-    return {k: stats(float(row[n]) for row in match) for k, n in columns.items()
+        raise ValueError('Client CSV does not match the observer sequence')
+    return {k: [float(row[n]) for row in match] for k, n in columns.items()
             if all(n < len(row) and row[n] != '' for row in match)}
+
+
+def attack_cpu_scopes(path, group, measured):
+    fields = ('Exclusive/GameThread/Animation', 'Exclusive/GameThread/EndOfFrameUpdates',
+              'Exclusive/GameThread/WorldTickMisc', 'Exclusive/GameThread/NetworkIncoming',
+              'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Animation/GameThread/NativeUpdate',
+              'Animation/AllWorkers/Cloth', 'Animation/AllWorkers/RigidBodyEval',
+              'GameThread/ProjectJLeaderTickPose', 'GameThread/ProjectJLeaderRefresh', 'GameThread/ProjectJLeaderCompletion',
+              'AnimationParallelEvaluation/TotalTaskTime', 'AnimationParallelEvaluation/MaxTaskTime')
+    return {key: stats(values) for key, values in client_csv_samples(path, group, measured, fields).items()}
+
+
+def event_scopes(path, group, captures, phase):
+    """Attribute waits to their enclosing group. This does not identify the blocking task."""
+    fields = ('Exclusive/GameThread/AsyncLoading', 'Animation/AllWorkers/Cloth',
+              'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
+              'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly',
+              *(f'Exclusive/GameThread/EventWait/{k}' for k in
+                ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
+    # Include capture holes in alignment, exclude them from the statistics.
+    columns = client_csv_samples(path, group, group, fields)
+    windows = JUMP_WINDOWS if phase == 4 else {'full': (0, math.inf), 'entry': (0, .55)}
+    result = {}
+    times = [float(row['phase_game_s']) for row in group]
+    if not columns or any(not math.isfinite(t) or t < 0 for t in times):
+        raise ValueError('Missing event scope evidence')
+    for name, (start, end) in windows.items():
+        indices = [i for i, t in enumerate(times) if i not in captures and start <= t < end]
+        if not indices:
+            result[name] = None
+            continue
+        def describe(values):
+            samples = [float(values[i]) for i in indices]
+            if any(not math.isfinite(v) or v < 0 for v in samples):
+                raise ValueError('Invalid event scope')
+            return dict(peak=max(samples), total=sum(samples))
+        # Each total is for a single scope over time. Nested and parallel
+        # durations cannot be added to each other to estimate wall time.
+        metrics = {key: describe(values) for key, values in columns.items()}
+        metrics['frame_ms'] = describe([r['frame_delta_ms'] for r in group])
+        metrics['locomotion_evaluated'] = describe([r['locomotion_evaluated'] for r in group])
+        result[name] = dict(samples=len(indices), metrics=metrics)
+    return result
 
 
 def screen_policy(root, manifest):
@@ -428,7 +467,7 @@ def mixed_network_combat(frames_root, frames):
                 last_frame=int(selected[-1]['trajectory_interval_end_frame']))
 
 
-def summarize(root, *, schedule=False, diagnose_observer=False):
+def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     manifest = json.loads((root/'manifest.json').read_text(encoding='utf-8-sig'))
     verification = json.loads((root/'verification.json').read_text(encoding='utf-8-sig'))
     network = manifest.get('renderedCrowd') is True
@@ -452,6 +491,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
             raise ValueError('Diagnosis requires a dedicated-server observer')
         frames_root = root
         count = manifest['actors']
+    if events and (not network or manifest.get('renderedClientCSV') is not True):
+        raise ValueError('Event scopes require a network client CSV')
     ground = manifest.get('renderedGroundCombat' if network else 'groundCombat', False)
     if not network and (not verification['success'] or not manifest['movement'] or type(count) is not int or not 1 <= count <= 200):
         raise ValueError('Requires a verified moving Mover crowd of 1–200 avatars: '+str(root))
@@ -460,7 +501,7 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
     if network and len(rows) != check.get('frames'):
         raise ValueError('Observer frame count changed')
     work = manifest.get('renderedCrowdWork', -1) if network else -1
-    if type(work) is not int or not -1 <= work <= 127 or (network and check.get('crowdWork', -1) != work):
+    if type(work) is not int or not -1 <= work <= 255 or (network and check.get('crowdWork', -1) != work):
         raise ValueError('Crowd work request disagrees with observer verification')
     previous_time = -1.0
     for row in rows:
@@ -553,11 +594,14 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         phases[name]['over_30fps_budget'] = sum(t > 1000 / 30 for t in frame_times)
         if phase == 4 and network and 'phase_game_s' in group[0]:
             phases[name]['event_windows'] = jump_frame_costs(group, captures)
-        if phase == 5 and network and manifest.get('renderedClientCSV') is True:
+        if network and manifest.get('renderedClientCSV') is True and (phase == 5 or (events and phase == 4)):
             profiles = list((root / 'Client1User/Saved/Profiling/CSV').glob('*.csv'))
             if len(profiles) != 1:
                 raise ValueError('Expected one client CSV')
-            phases[name]['cpu_scopes_ms'] = attack_cpu_scopes(profiles[0], group, measured)
+            if phase == 5:
+                phases[name]['cpu_scopes_ms'] = attack_cpu_scopes(profiles[0], group, measured)
+            if events:
+                phases[name]['event_scopes'] = event_scopes(profiles[0], group, captures, phase)
         # Missing instrumentation on older builds is not a zero-work measurement.
         signals = ('attack_inputs', 'gameplay_pose_requests', 'timing_only_requests',
                    'locomotion_evaluated', 'remote_cloth_variants', 'cloth_qualified_native_frame_parts',
@@ -1024,6 +1068,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runs', type=Path, nargs='+')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--event-scopes', action='store_true',
+                        help='Join full jump and attack phases to network client CSV and report per-window waits')
     parser.add_argument('--diagnose-observer', action='store_true',
                         help='Print ground attack events even on failed runs. No performance output.')
     parser.add_argument('--schedule', action='store_true', help='Validate GameThread Schedule/Dispatch.csv against frames.csv')
@@ -1035,13 +1081,13 @@ if __name__ == '__main__':
                                                or args.max_remote_age_ms <= 0):
         parser.error('--max-remote-age-ms requires --receipts-only and a finite positive limit')
     if args.receipts_only:
-        if args.output or args.schedule or args.diagnose_observer or len(args.runs) != 1:
+        if args.output or args.schedule or args.event_scopes or args.diagnose_observer or len(args.runs) != 1:
             parser.error('Receipt verification requires a single run without other options.')
         metrics = validate_remote_cohort(args.runs[0], max_remote_age_ms=args.max_remote_age_ms)
         print(json.dumps(metrics, allow_nan=False))
         raise SystemExit(1 if args.max_remote_age_ms is not None and not metrics['remote_age_check']['passed'] else 0)
     if args.diagnose_observer:
-        if args.output or args.schedule:
+        if args.output or args.schedule or args.event_scopes:
             parser.error('Observer diagnosis is read-only and cannot export a performance report.')
         print(json.dumps([summarize(path, diagnose_observer=True) for path in args.runs],
                          ensure_ascii=False, indent=2, allow_nan=False))
@@ -1054,5 +1100,5 @@ if __name__ == '__main__':
                          'GroundCombat, active_including_onset and full_phase include the first second but still exclude captures. '
                          'full_phase includes recovery. Its any_remote subset requires at least one active remote observation. '
                          'Attack uses requested simultaneous montage count. Window includes inactive frames. Role and stress cap are per run. Network attack requires fully rendered simultaneous samples including onset.',
-                  runs=[summarize(path, schedule=args.schedule) for path in args.runs])
+                  runs=[summarize(path, schedule=args.schedule, events=args.event_scopes) for path in args.runs])
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')

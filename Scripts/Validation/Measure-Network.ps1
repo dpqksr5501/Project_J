@@ -51,7 +51,7 @@ param(
     [ValidateRange(-1,1)][int]$RenderedFallPrediction = -1,
     [ValidateRange(-1,2)][int]$RenderedCompact = -1,
     [ValidateRange(-1,7)][int]$RenderedMotion = -1,
-    [ValidateRange(-1,127)][int]$RenderedCrowdWork = -1,
+    [ValidateRange(-1,255)][int]$RenderedCrowdWork = -1,
     [ValidateSet(720,1080,1440)][int]$RenderedHeight = 720,
     [switch]$RenderedClothExecutionObservation,
     [ValidateRange(-1,4000000)][int]$RenderedClothVertexBudget = -1,

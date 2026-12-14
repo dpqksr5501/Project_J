@@ -26,9 +26,13 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 
 [원격 이동·몸체 계산 실험](../../Performance/Reports/ProjectJ_MMO_Remote_Motion_2026-12-14.md)은 `ProjectJ.AnimationBudget.RemoteMotion 0`이 기본이다. 효과 중간의 원격 군중에서 개발용 7로 궤적·손바닥 기준·발 상승량을 기존 계산과 대조할 수 있다. 시간 비교에는 0과 3을 사용한다. 이 옵션은 Neutral 지상 선택기나 에셋 연결을 바꾸지 않는다. 새 체형이나 신발을 검수할 때는 장비 교체와 경사면, 양손 잡기·놓기, 착지 및 계단에서 직접 최종 포즈도 확인한다.
 
-[밀집 시 갱신 정책](../../Performance/Reports/ProjectJ_MMO_Crowd_Work_2026-12-14.md)은 효과 중간의 클라이언트에서 최근 표시된 플레이어 112명부터 적용하고 80명 미만이면 해제한다. 새 의상은 로컬 물리 반복 상한 4·최대 6에서 달리기와 급선회, 계단·착지의 관통을 확인한다. 원격 전신 공격은 판정 소켓과 노티파이, 카메라 진입 직후 포즈를 함께 확인한다. 효과 중간 기본값은 `ProjectJ.AnimationBudget.CrowdWork 63`이다. 15로 이전 망토·갱신 정책만 남기거나 0으로 이 비트 정책을 해제할 수 있다.
+[밀집 시 갱신 정책](../../Performance/Reports/ProjectJ_MMO_Crowd_Work_2026-12-14.md)은 효과 중간의 클라이언트에서 최근 표시된 플레이어 112명부터 적용하고 80명 미만이면 해제한다. 새 의상은 로컬 물리 반복 상한 4·최대 6에서 달리기와 급선회, 계단·착지의 관통을 확인한다. 원격 전신 공격은 판정 소켓과 노티파이, 카메라 진입 직후 포즈를 함께 확인한다.
 
-[네트워크 혼합 전투의 경량 경로](../../Performance/Reports/ProjectJ_MMO_Network_Mixed_2026-12-14.md)는 단일 전신 슬롯으로 가려진 원격 리더에서 기본 `PoseSearchBranchIn`과 `PoseSearchBlockTransition`만 색인용 상태로 취급한다. 같은 이름을 붙인 사용자 알림이나 파생 클래스에 실행 로직이 있으면 일반 그래프를 유지한다. 신규 공격 세그먼트의 알림·동기 그룹·블렌드·루트 모션과 착지 구간을 함께 검수한다. NPC 공급자의 사전 로드는 별도 실험값 127에서 확인한다. 원본 메시·그래프·머티리얼 계약을 보존하고 공격 중 전환과 첫 화면 진입의 지연을 각각 기록한다.
+[네트워크 혼합 전투의 경량 경로](../../Performance/Reports/ProjectJ_MMO_Network_Mixed_2026-12-14.md)는 단일 전신 슬롯으로 가려진 원격 리더에서 기본 `PoseSearchBranchIn`과 `PoseSearchBlockTransition`만 색인용 상태로 취급한다. 같은 이름을 붙인 사용자 알림이나 파생 클래스에 실행 로직이 있으면 일반 그래프를 유지한다. 신규 공격 세그먼트의 알림·동기 그룹·블렌드·루트 모션과 착지 구간을 함께 검수한다.
+
+[이륙·착지와 NPC 스트리밍](../../Performance/Reports/ProjectJ_MMO_Air_Streaming_2026-12-14.md)의 효과 중간 기본값은 `ProjectJ.AnimationBudget.CrowdWork 255`다. 63은 두 변경을 끄고 127은 공급자 준비만, 191은 공중 평가 분산만 추가한다. 0은 이 비트 정책을 끈다. 공급자 요청은 지원되는 클라이언트의 월드 시작 시점에 결정하므로 접속 전에 값을 선택한다. 새 NPC는 원본 메시·그래프·머티리얼·공급자 호환성을 점검하고 첫 월드 진입과 전투 시작의 지연을 따로 측정한다.
+
+새 직업은 `ProjectJ.Animation.Budget.PlayerSources`에서 사용하는 공통 리더·애니메이션 인스턴스·Mover·갱신 조정기 연결을 확인한다. 현재 생성 시험은 Spellblade와 Greatsword 두 종이다. 첫 이륙·착지 및 물리 모드가 바뀌는 프레임의 새 포즈, 겹치는 행동, 가까운 파티원과 대상, 캐릭터별 몸체 후처리와 실제 장착 의상의 손발·천 접촉을 검수한다.
 
 ## 새 캐릭터·직업·탈것
 

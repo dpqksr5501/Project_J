@@ -38,7 +38,7 @@ TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
 TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
-	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 warm shared NPC providers."), ECVF_Scalability);
+	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 reuse distant air poses."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -113,7 +113,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::UnregisterMesh(UProject_JBudge
 	if (Mesh && IsValid(Mesh->GetOwner()))
 		if (auto* Coordinator=Mesh->GetOwner()->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())
 			Coordinator->ReleaseClothExecution();
-	if (Mesh) { Mesh->RemoteMotionGrant=MAX_uint64; Mesh->RemoteCompactGrant=MAX_uint64; Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
+	if (Mesh) { Mesh->AirEvaluationGrant=MAX_uint64; Mesh->RemoteMotionGrant=MAX_uint64; Mesh->RemoteCompactGrant=MAX_uint64; Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
 
 	Meshes.RemoveAllSwap([Mesh](const auto& Entry) { return !Entry.IsValid() || Entry.Get() == Mesh; });
 }
@@ -179,6 +179,11 @@ bool UProject_JCharacterAnimationBudgetSubsystem::IsOutsideEveryLocalView(const 
 		});
 }
 
+bool UProject_JCharacterAnimationBudgetSubsystem::ShouldWarmNPCProviders() const
+{
+	return IsEnabledForWorld() && (CVarCrowdWork.GetValueOnGameThread() & 64) != 0;
+}
+
 void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 {
 	check(IsInGameThread());
@@ -198,7 +203,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			return Score == Other.Score ? Id > Other.Id : Score < Other.Score;
 		}
 	};
-	const uint8 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & 127 : 0;
+	// The world startup lease is not a per-frame pose policy.
+	const uint8 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128) : 0;
 	const uint8 Work = GetCrowdWork() & RequestedWork;
 	const int32 BaseAdmissions = bUseFollowerFreshness ?
 		FMath::Clamp(CVarVisibleFollowerAdmissions.GetValueOnGameThread(), 0, 16) : 0;
@@ -358,9 +364,12 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				Mesh->RemoteCompactMode = CompactMode;
 			}
 		}
+		Mesh->AirEvaluationGrant = MAX_uint64;
+		const bool bAir = (Work & 128) && Mesh->HasAnimationUpdateRequirement() &&
+			!Mesh->HasRemoteVisualPoseDemand() && !Mesh->HasGameplayPoseDemand() && !Mesh->IsCombatCritical();
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
 		Mesh->RemoteEvaluationGrant = MAX_uint64;
-		if (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand() && Mesh->ObservedDistanceTier.IsSet()
+		if (bRemotePolicy && (bAir || Mesh->HasRemoteVisualPoseDemand()) && Mesh->ObservedDistanceTier.IsSet()
 			&& !PriorityViews.IsEmpty())
 		{
 			const auto* Proxy = Cast<APawn>(Mesh->GetOwner());
@@ -374,7 +383,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			}))
 			{
 				bool bEligible = Mesh->ObservedDistanceTier.GetValue() >= 1.f;
-				if (!bEligible && bValidScreenRange && CameraScales.Num() == Views.Num()
+				if (!bAir && !bEligible && bValidScreenRange && CameraScales.Num() == Views.Num()
 					&& PriorityViews.Num() == Views.Num() && !CameraScales.IsEmpty())
 				{
 					const double Height = Proxy->GetSimpleCollisionHalfHeight() * 2.;
@@ -384,7 +393,12 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 						return !ProjectJ::Animation::SmallInView(Depth, Height, Camera.VerticalScale, bGranted);
 					});
 				}
-				if (bEligible) RemotePoses.Add(Mesh);
+				if (bAir)
+				{
+					if (bEligible && PriorityViews.Num() == Views.Num())
+						Mesh->AirEvaluationGrant = GFrameCounter + 1;
+				}
+				else if (bEligible) RemotePoses.Add(Mesh);
 			}
 		}
 		Protected += Mesh->IsCombatCritical();

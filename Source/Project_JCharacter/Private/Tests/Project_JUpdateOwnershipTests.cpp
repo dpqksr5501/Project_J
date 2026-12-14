@@ -6,6 +6,8 @@
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
+#include "Movement/Project_JMoverComponent.h"
 #include "Combat/Project_JServerSideRewindComponent.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -59,6 +61,36 @@ constexpr auto RemoteHoldName = TEXT("ProjectJ.AnimationBudget.RemotePoseHold");
 }
 
 #if WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPlayerBudgetSourcesTest, "ProjectJ.Animation.Budget.PlayerSources", UpdateTestFlags)
+bool FProjectJPlayerBudgetSourcesTest::RunTest(const FString&)
+{
+	for (const TCHAR* Path : {
+		TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"),
+		TEXT("/Game/Character_BPs/GreatSword/BP_Greatsword.BP_Greatsword_C") })
+	{
+		FUpdateOwnershipWorld Scope;
+		auto* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, Path);
+		if (!TestNotNull(Path, Class)) return false;
+		auto* Player = Scope.World->SpawnActor<AProject_JPlayerCharacter>(Class);
+		if (!TestNotNull(TEXT("Authored player spawns"), Player)) return false;
+		Scope.BeginPlay();
+		Scope.Step(1.f / 60.f);
+		auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
+		auto* Coordinator = Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
+		auto* Mover = Cast<UProject_JMoverComponent>(Player->GetMover());
+		auto* Anim = Mesh ? Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance()) : nullptr;
+		AddInfo(FString::Printf(TEXT("Source %s parent=%s mesh=%s anim=%s post=%s mover=%s coordinator=%s"),
+			*GetNameSafe(Class), *GetNameSafe(Class->GetSuperClass()), *GetNameSafe(Mesh),
+			*GetNameSafe(Mesh ? Mesh->GetAnimInstance() : nullptr), *GetNameSafe(Mesh ? Mesh->GetPostProcessInstance() : nullptr),
+			*GetNameSafe(Mover), *GetNameSafe(Coordinator)));
+		if (!TestNotNull(TEXT("Budgeted leader"), Mesh) || !TestNotNull(TEXT("Project Mover"), Mover) ||
+			!TestNotNull(TEXT("Player animation graph"), Anim) || !TestNotNull(TEXT("Coordinator"), Coordinator)) return false;
+		TestTrue(TEXT("Leader uses the shared budget"), Mesh->bAllowProjectBudget && Coordinator->IsVisualBudgetEnabled());
+		TestFalse(TEXT("No early GT blueprint consumer"), Anim->GetClass()->IsFunctionImplementedInScript(TEXT("BlueprintUpdateAnimation")));
+	}
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRemoteMontageTimingTest, "ProjectJ.Animation.RemoteMontageTiming", UpdateTestFlags)
 bool FProjectJRemoteMontageTimingTest::RunTest(const FString&)
 {
@@ -475,6 +507,14 @@ bool FProjectJUrgentAnimationWindowTest::RunTest(const FString&)
 		Scope.World->GetTimerManager().GetTimerRemaining(Coordinator->RestoreAnimationUpdateRateTimer) >= 0.39f);
 	for (int32 Frame = 0; Frame < 8; ++Frame) { Scope.Step(0.1f); }
 	TestTrue(TEXT("The original mesh policy is restored on expiry"), Mesh->bEnableUpdateRateOptimizations);
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.12f, true);
+	TestTrue(TEXT("Air edge alone can request the reduced visual cadence"), Coordinator->IsExclusiveAirUpdate());
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.05f);
+	Coordinator->RequestUrgentRemoteAnimationUpdate(.2f, true);
+	TestFalse(TEXT("Overlapping presentation preserves full rate even after another edge"), Coordinator->IsExclusiveAirUpdate());
+	for (int32 Frame = 0; Frame < 4; ++Frame) Scope.Step(.1f);
+	TestFalse(TEXT("Expired window cannot authorize reuse"), Coordinator->IsExclusiveAirUpdate());
+	TestTrue(TEXT("Air window restores original URO"), Mesh->bEnableUpdateRateOptimizations);
 	Mesh->bEnableUpdateRateOptimizations = false;
 	Coordinator->RequestUrgentRemoteAnimationUpdate(0.1f);
 	for (int32 Frame = 0; Frame < 3; ++Frame) { Scope.Step(0.1f); }

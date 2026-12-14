@@ -24,12 +24,8 @@ public:
 	int32 GetTrackedCount() const { return Meshes.Num(); }
 	/** Previous completed view observation, usable for one game frame. */
 	uint8 GetCrowdWork() const { return CrowdFrame == GFrameCounter ? CrowdWork : 0; }
-	/** Post-actor callbacks may run on either side of Refresh. Only a preload
-	 * hint may use the view just collected here. Keep pose grants frame-exact. */
-	bool ShouldWarmNPCProviders() const
-	{
-		return (CrowdFrame == GFrameCounter || CrowdFrame == GFrameCounter + 1) && (CrowdWork & 64);
-	}
+	/** Sampled at client world startup, independently of per-frame pose grants. */
+	bool ShouldWarmNPCProviders() const;
 	static bool DenseView(bool bActive, int32 VisiblePlayers) { return VisiblePlayers >= (bActive ? 80 : 112); }
 	void Refresh();
 	bool IsOutsideEveryLocalView(const FBoxSphereBounds& Bounds);

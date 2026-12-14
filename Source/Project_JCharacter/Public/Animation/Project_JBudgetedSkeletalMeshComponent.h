@@ -132,6 +132,11 @@ private:
 	// The world policy publishes a per-frame grant. A skipped policy pass
 	// cannot leave an actor eligible after possession or a camera cut.
 	uint64 RemoteEvaluationGrant = MAX_uint64;
+	uint64 AirEvaluationGrant = MAX_uint64;
+	uint64 AirEvaluationFrame = MAX_uint64;
+	int32 AirEvaluationLOD = INDEX_NONE;
+	bool bEvaluatedAirborne = false;
+	bool CanReuseAirPose();
 	uint64 RemoteCompactGrant = MAX_uint64;
 	int32 RemoteCompactMode = 0;
 	uint64 RemoteMotionGrant = MAX_uint64;

@@ -326,7 +326,7 @@ void UProject_JReplicatedAnimEventComponent::ApplyRemoteLandingState(const FProj
 		return;
 	}
 	LastAppliedSemanticEventOrder = State.LandingEventOrder;
-	RequestUrgentRemoteAnimationUpdate();
+	RequestUrgentRemoteAnimationUpdate(State.bLandingActive);
 	const float EventAge = ResolveServerEventAgeSeconds(State.LandingServerTimeSeconds);
 	if (State.bLandingActive)
 	{
@@ -363,7 +363,7 @@ float UProject_JReplicatedAnimEventComponent::ResolveServerEventAgeSeconds(float
 		: 0.0f;
 }
 
-void UProject_JReplicatedAnimEventComponent::RequestUrgentRemoteAnimationUpdate() const
+void UProject_JReplicatedAnimEventComponent::RequestUrgentRemoteAnimationUpdate(bool bAirBoundary) const
 {
 	const AProject_JPlayerCharacter* PlayerCharacter = Cast<AProject_JPlayerCharacter>(GetOwner());
 	if (!PlayerCharacter)
@@ -378,5 +378,5 @@ void UProject_JReplicatedAnimEventComponent::RequestUrgentRemoteAnimationUpdate(
 	const float Duration = Profile
 		? Profile->RemoteVisualPolicy.UrgentOneShotAnimationUpdateDuration
 		: 0.10f;
-	AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(Duration);
+	AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(Duration, bAirBoundary);
 }

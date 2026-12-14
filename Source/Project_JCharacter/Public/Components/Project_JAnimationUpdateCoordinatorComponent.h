@@ -50,7 +50,8 @@ public:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 
 	/** Extends the current urgent update window without changing replication. */
-	void RequestUrgentRemoteAnimationUpdate(float DurationSeconds);
+	void RequestUrgentRemoteAnimationUpdate(float DurationSeconds, bool bAirBoundary = false);
+	bool IsExclusiveAirUpdate() const { return bUrgentAnimationUpdateActive && bOnlyAirEvents && !bVisualWakeActive; }
 	bool HasUrgentRemoteAnimationUpdate() const { return bUrgentAnimationUpdateActive; }
 	/** Per-character rollback; local and gameplay-critical characters remain full rate. */
 	UPROPERTY(EditAnywhere, Category="Animation|Visual Budget") bool bAllowVisualBudget = true;
@@ -157,5 +158,6 @@ private:
 	TWeakObjectPtr<class USkeletalMeshComponent> OverriddenMesh;
 	FTimerHandle RestoreAnimationUpdateRateTimer;
 	bool bUrgentAnimationUpdateActive = false;
+	bool bOnlyAirEvents = false;
 	bool bRestoreAnimationUpdateRateOptimization = false;
 };

@@ -19,6 +19,7 @@ class PROJECT_JCHARACTER_API UProject_JAmbientCrowdSubsystem : public UWorldSubs
 public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 	virtual void Deinitialize() override;
 	void RegisterNPC(AProject_JNPCCharacter& NPC);
 	void UnregisterNPC(AProject_JNPCCharacter& NPC);
@@ -36,7 +37,7 @@ private:
 	friend class FProjectJCombatCrowdInterruptTest;
 #endif
 	void Update(UWorld* World, ELevelTick TickType, float DeltaSeconds);
-	void ReleaseProvider(const FSoftObjectPath& Path);
+	void ReleaseProvider(FSoftObjectPath Path);
 	FDelegateHandle TickHandle;
 	TSharedPtr<FProjectJAmbientCrowdState> State;
 	UPROPERTY(Transient) TObjectPtr<UMassProcessor> AnimationProcessor;

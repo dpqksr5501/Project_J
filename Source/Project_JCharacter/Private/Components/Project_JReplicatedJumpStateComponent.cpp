@@ -117,7 +117,7 @@ void UProject_JReplicatedJumpStateComponent::ApplyConfirmedJumpState(
 		AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(
 			LocomotionProfile
 				? LocomotionProfile->AirPolicy.RemoteJumpUrgentAnimationUpdateDuration
-				: 0.10f);
+				: 0.10f, true);
 	}
 }
 

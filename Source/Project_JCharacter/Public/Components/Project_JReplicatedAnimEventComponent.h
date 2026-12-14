@@ -55,7 +55,7 @@ private:
 	void ApplyRemoteLandingState(const FProject_JReplicatedAnimEventState& State);
 	void ApplyRemoteFallOffState(const FProject_JReplicatedAnimEventState& State);
 	float ResolveServerEventAgeSeconds(float ServerTimeSeconds) const;
-	void RequestUrgentRemoteAnimationUpdate() const;
+	void RequestUrgentRemoteAnimationUpdate(bool bAirBoundary = false) const;
 
 	// Movement transitions are infrequent state boundaries. Keep them on a dedicated
 	// reliable channel so the final stop cannot be lost without making cosmetic events reliable.
