@@ -898,6 +898,12 @@ bool FProjectJMoverPresentationQualityTest::RunTest(const FString&)
  TestFalse(TEXT("A settled visual-root trajectory cannot be a capsule-offset sharp turn"),Anim->NeedsFullRateVisualUpdate());
  TestEqual(TEXT("Actual AI source publishes Far rather than default Local"),Anim->GetCurrentOptimizationPolicy().Tier,EProject_JAnimBudgetTier::Far);
  TestEqual(TEXT("Settled remote uses measured prediction density"),Anim->GetTrajectoryPredictionRate(),30);
+ Rate->Set(60,ECVF_SetByCode);
+ Anim->NativeUpdateAnimation(1.f/60.f);
+ TestEqual(TEXT("Full rate restores the existing predictor without a tier transition"),Anim->GetTrajectoryPredictionRate(),60);
+ Rate->Set(30,ECVF_SetByCode);
+ Anim->NativeUpdateAnimation(1.f/60.f);
+ TestEqual(TEXT("A settled remote may re-enter the reduced policy"),Anim->GetTrajectoryPredictionRate(),30);
  Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(0,1));Tick(2);Anim->NativeUpdateAnimation(1.f/60.f);
  TestEqual(TEXT("An accelerating remote retains full precision"),Anim->GetTrajectoryPredictionRate(),60);
  AI->SetControlRotation(FRotator(0,180,0));Tick(2);Anim->NativeUpdateAnimation(1.f/60.f);

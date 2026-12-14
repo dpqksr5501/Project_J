@@ -1,5 +1,9 @@
 # Project J Mover lifecycle patch
 
+## 2026-12-14 · 포즈 검색용 궤적 예측
+
+`UMoverTrajectoryPredictor`의 기존 읽기 함수와 양수만 받는 `SetPredictionSamplingFrameRate`를 함께 사용한다. 플레이어가 리플렉션으로 보호된 필드를 찾아 수정하던 경로를 제거했다. 명시적인 저빈도 정책에서 기본값으로 복귀하면 같은 예측기도 60Hz로 복원한다. 시뮬레이션 틱과 전송 형식은 그대로다. [검사와 측정](../../Docs/Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)
+
 ## 2026-12-14 · 이동 상태 확정과 입력 소유권
 
 확정 프레임과 변경이 없는 프레임 모두에서 C++ 소비자는 `OnPostFinalizeNative`로 현재 상태를 읽는다. 참조는 콜백 동안만 유효하다. 기본 캐릭터의 몽타주, 외부 이동 복구, 점프·착지, NPC 공격의 지상 상태 확인을 이 경로에 등록한다. 컴포넌트·폰 종료와 능력 종료 시 각각 해제한다. 블루프린트의 `OnPostFinalize`는 기존 서명으로 유지하고 구독자가 있을 때만 동적 인자를 만든다.

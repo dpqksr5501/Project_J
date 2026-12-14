@@ -11,8 +11,9 @@ void FProject_JAnimNode_HandContactGoals::PreUpdate(const UAnimInstance* Instanc
 	if (const auto* Body=Cast<UProject_JRetargetAnimInstance>(Instance))
 	{
 		ContactProxy = &Body->GetRetargetProxyOnGameThread();
-		Hands[0]=Body->GetBodyHandContact(true).Hand;
-		const auto SecondaryContact = Body->GetBodyHandContact(false);
+		const auto Calibration = Body->GetHandGripCalibration();
+		Hands[0] = Body->GetBodyHandContact(true, Calibration).Hand;
+		const auto SecondaryContact = Body->GetBodyHandContact(false, Calibration);
 		Hands[1] = SecondaryContact.Hand;
 		SecondaryPalmInHand = SecondaryContact.PalmInHand.GetLocation();
 	}

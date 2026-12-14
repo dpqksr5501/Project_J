@@ -33,7 +33,6 @@ public:
 	TObjectPtr<UProject_JRetargetBodyProfile> RetargetBodyProfile = nullptr;
 	const UProject_JRetargetBodyProfile* GetRetargetBodyProfile() const;
 	const UProject_JHandGripProfile* GetResolvedHandGripProfile() const;
-	Project_J::Animation::FResolvedHandContact GetBodyHandContact(bool bPrimary) const;
 	Project_J::Animation::FResolvedHandContact GetBodyHandContact(bool bPrimary, const FProject_JHandGripCalibration& Calibration) const;
 
 	/** Optional body profile on the visual ABP, shared across jobs using this body. */

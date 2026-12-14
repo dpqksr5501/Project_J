@@ -36,7 +36,6 @@
 #include "DefaultMovementSet/LayeredMoves/AnimRootMotionLayeredMove.h"
 #include "Animation/BuiltInAttributeTypes.h"
 #include "HAL/IConsoleManager.h"
-#include "UObject/UnrealType.h"
 #include "GameFramework/PlayerController.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -53,17 +52,11 @@ TAutoConsoleVariable<int32> AttackRecoveryPresentation(TEXT("ProjectJ.Animation.
  TEXT("Post-attack & cast recovery presentation: 0 = Off (Baseline), 1 = Pure Runtime Biomechanical Recovery (Default)."));
 TAutoConsoleVariable<float> AttackRecoveryDurationScale(TEXT("ProjectJ.Animation.RecoveryDurationScale"), 1.0f,
  TEXT("Global runtime multiplier for post-attack recovery duration (clamped 0.4..2.0) for quick PIE tuning."));
-const FStructProperty* PredictionRateProperty()
-{
- static const auto* Property=FindFProperty<FStructProperty>(UMoverTrajectoryPredictor::StaticClass(),TEXT("MoverSamplingFrameRate"));
- return Property;
-}
 }
 
 int32 UProject_JPlayerAnimInstance::GetTrajectoryPredictionRate() const
 {
- const auto* Property=PredictionRateProperty();
- return MoverPredictor && Property ? Property->ContainerPtrToValuePtr<FFrameRate>(MoverPredictor.Get())->Numerator : 60;
+ return MoverPredictor ? MoverPredictor->GetPredictionSamplingFrameRate().Numerator : 60;
 }
 
 void UProject_JPlayerAnimInstance::NativeInitializeAnimation()
@@ -613,18 +606,27 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			MoverPredictor = NewObject<UMoverTrajectoryPredictor>(this);
 			MoverPredictor->Setup(Mover);
 		}
-		TScriptInterface<IPoseSearchTrajectoryPredictorInterface> Predictor(MoverPredictor);
-		const bool bSettledTranslation=(!Data.Input.bHasMoveInput && Data.Movement.GroundSpeed<1.f) ||
-			(Data.Input.bHasMoveInput && Settings && FMath::Abs(Data.Movement.GroundSpeed-Settings->MaxSpeed)<1.f &&
-			FVector::DotProduct(Move.GetSafeNormal2D(),Data.Movement.Velocity.GetSafeNormal2D())>.999f);
-		const bool bSettledFacing=FMath::Abs(FMath::FindDeltaAngleDegrees(ActorYaw,Data.LocomotionContext.DesiredFacingYaw))<1.f;
-		const bool bBudgetEligible=bSettledTranslation && bSettledFacing && !ProjectJ::Animation::IsLocalPlayerAvatar(Pawn) && !Data.Air.bIsInAir &&
-			!Data.Combat.bIsAttacking && !Data.Combat.bIsDodging && !Data.Combat.bIsHitReacting &&
-			!IsAnyMontagePlaying() && !NeedsFullRateVisualUpdate() &&
-			(CurrentOptimizationPolicy.Tier==EProject_JAnimBudgetTier::Mid || CurrentOptimizationPolicy.Tier==EProject_JAnimBudgetTier::Far);
-		const int32 PredictionHz=bBudgetEligible?FMath::Clamp(PredictionRate.GetValueOnGameThread(),30,60):60;
-		if (const auto* Property=PredictionRateProperty())
-			*Property->ContainerPtrToValuePtr<FFrameRate>(MoverPredictor.Get())=FFrameRate(PredictionHz,1);
+		// At the default rate both branches produce the same sampling interval.
+		// Still restore 60 Hz after a policy change or a previous reduced update.
+		const int32 RemoteHz = FMath::Clamp(PredictionRate.GetValueOnGameThread(), 30, 60);
+		int32 PredictionHz = 60;
+		if (RemoteHz < 60 && !Data.Air.bIsInAir && !Data.Combat.bIsAttacking &&
+			!Data.Combat.bIsDodging && !Data.Combat.bIsHitReacting &&
+			(CurrentOptimizationPolicy.Tier == EProject_JAnimBudgetTier::Mid || CurrentOptimizationPolicy.Tier == EProject_JAnimBudgetTier::Far))
+		{
+			const bool bSettledTranslation = Data.Input.bHasMoveInput
+				? Settings && FMath::Abs(Data.Movement.GroundSpeed - Settings->MaxSpeed) < 1.f &&
+					FVector::DotProduct(Move.GetSafeNormal2D(), Data.Movement.Velocity.GetSafeNormal2D()) > .999f
+				: Data.Movement.GroundSpeed < 1.f;
+			if (bSettledTranslation && FMath::Abs(FMath::FindDeltaAngleDegrees(ActorYaw, Data.LocomotionContext.DesiredFacingYaw)) < 1.f &&
+				!ProjectJ::Animation::IsLocalPlayerAvatar(Pawn) && !IsAnyMontagePlaying() && !NeedsFullRateVisualUpdate())
+			{
+				PredictionHz = RemoteHz;
+			}
+		}
+		const FFrameRate& CurrentRate = MoverPredictor->GetPredictionSamplingFrameRate();
+		if (CurrentRate.Numerator != PredictionHz || CurrentRate.Denominator != 1)
+			MoverPredictor->SetPredictionSamplingFrameRate(FFrameRate(PredictionHz, 1));
 #if !UE_BUILD_SHIPPING
 		// GT capture/history or synchronous fallback time only; the existing worker scope
 		// measures deferred calculation separately. Sampling density and simulation are unchanged.
@@ -634,9 +636,12 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_MoverTrajectoryGenerate);
 			bPreparedTrajectory=TryPrepareNativeTrajectory(DeltaSeconds,PredictionHz,Data,Prepared);
-			if(!bPreparedTrajectory)
+			if (!bPreparedTrajectory)
+			{
+				TScriptInterface<IPoseSearchTrajectoryPredictorInterface> Predictor(MoverPredictor);
 				UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectoryWithPredictor(Predictor, DeltaSeconds,
 					MoverTrajectory, PredictorYaw, Data.Movement.Trajectory, .033f, 15, .1f, 15);
+			}
 		}
 #if !UE_BUILD_SHIPPING
 		if (bMeasureTrajectory)

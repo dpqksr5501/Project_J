@@ -48,6 +48,10 @@ public:
 
     bool IsPredictionGravityDisabled() const { return bDisableGravity; }
     const FFrameRate& GetPredictionSamplingFrameRate() const { return MoverSamplingFrameRate; }
+    void SetPredictionSamplingFrameRate(const FFrameRate& Rate)
+    {
+        if (Rate.Numerator > 0 && Rate.Denominator > 0) MoverSamplingFrameRate = Rate;
+    }
 
 protected:
 	TObjectPtr<UMoverComponent> MoverComponent;

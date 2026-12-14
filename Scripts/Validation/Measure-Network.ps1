@@ -248,7 +248,34 @@ $canonicalAssetFiles=@(
 if($CanonicalMeleeMovingRecipient){$canonicalAssetFiles+=@('Content/Tests/Combat/L_CanonicalNetwork.umap')}
 $canonicalAssetsBefore=if($CanonicalMelee){@($canonicalAssetFiles|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath (Join-Path $projectRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant()}})}else{@()}
 if($CanonicalMelee){$canonicalAssetsBefore|ConvertTo-Json|Set-Content -LiteralPath "$runRoot/CanonicalAssetsBefore.json" -Encoding utf8}
-$renderedAssetFiles=@('Content/Character_BPs/Spellblade/BP_Spellblade.uasset','Content/Animation_Logic/ABPs/ABP_Player_Master.uasset','Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.uasset','Content/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.uasset','Content/DataAssetSets/Presentation/Greatsword/DA_Greatsword_Presentation.uasset')
+# 직접 경로의 리더·후처리와 별도 리타겟 변형을 함께 고정한다. 실제 선택 경로는 pose_routes.csv로 확인한다.
+$renderedAssetFiles=@(
+ 'Content/Character_BPs/BP_Player_Master.uasset',
+ 'Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
+ 'Content/Animation_Logic/ABPs/ABP_Player_Master.uasset',
+ 'Content/Animation_Logic/ABPs/GreatSword/ABP_Greatsword_Basic.uasset',
+ 'Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset',
+ 'Content/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.uasset',
+ 'Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.uasset',
+ 'Content/Characters/Spellblade/Meshes/SK_Spellblade_Leader.uasset',
+ 'Content/Animation_Logic/Chooser/CHT_ProjectJ_Ground.uasset',
+ 'Content/Animation_Logic/Chooser/CHT_ProjectJ_Air.uasset',
+ 'Content/Characters/Spellblade/Profiles/DA_Spellblade_UE5_AnimProfile.uasset',
+ 'Content/Characters/Spellblade/Profiles/DA_RTB_Spellblade_UE5.uasset',
+ 'Content/Characters/Spellblade/Profiles/DA_HGP_Spellblade_UE5.uasset',
+ 'Content/Characters/Spellblade/Animation/RTG_Spellblade_UE5.uasset',
+ 'Content/Animation_Logic/ABPs/Spellblade/RTG_Spellblade_Manny.uasset',
+ 'Content/DataAssetSets/Presentation/Retarget/DA_RetargetBody_Spellblade.uasset',
+ 'Content/DataAssetSets/Presentation/Retarget/DA_RetargetFamily_Mannequin_Bip01.uasset',
+ 'Content/DataAssetSets/Presentation/Spellblade/DA_HGP_Spellblade.uasset',
+ 'Content/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.uasset',
+ 'Content/DataAssetSets/Presentation/Greatsword/DA_Greatsword_Presentation.uasset',
+ 'Content/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword.uasset',
+ 'Content/DataAssetSets/Combo/Greatsword/DA_Combo_Greatsword.uasset',
+ 'Content/DataAssetSets/AttackDefinition/GreatSword/DA_Attack_Greatsword_LMB1.uasset',
+ 'Content/DataAssetSets/Animation_Profiles/WeaponProfiles/DA_Greatsword_WeaponProfile.uasset',
+ 'Content/Anim_Assets/Great_Sword/Animations/Sword/Montage/AM_Greatsword_LMB1.uasset'
+)
 $renderedAssetsBefore=@()
 if($RenderedCrowd){
     $renderedAssetsBefore=@($renderedAssetFiles|ForEach-Object{Get-FileHash -LiteralPath (Join-Path $projectRoot $_) -Algorithm SHA256}|Select-Object Path,Hash)

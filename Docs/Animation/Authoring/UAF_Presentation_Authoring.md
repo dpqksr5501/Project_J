@@ -1,5 +1,13 @@
 # Project J UAF 애니메이션 제작
 
+## 새 플레이어의 골격과 평가 경로
+
+1. **호환 골격은 직접 평가를 우선한다.** Blender에서 리깅할 때 기준 골격의 루트, 본 이름·부모·순서, 기준 자세, 본 축, 단위·스케일을 대조한다. 트위스트·IK·보조 본과 손발 접점, 소켓을 확인한다. 가져온 뒤 실제 Skeleton과 호환 설정을 확인하고 기본 자세와 이동·급회전·점프·착지·장비 전환·양손 공격을 비교한다. 이름 일치만으로 호환 처리를 강제하지 않는다. [Epic의 Skeleton 공유 기준](https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine)
+2. **직접 경로**에서는 리더의 `ABP_Player_Master`가 포즈 이력과 Chooser를 사용한다. 현재 Spellblade는 리더에 `ABP_Spellblade_Body` 후처리를 두고 의상은 리더 포즈를 따른다. 몸체 후처리가 필요하다는 이유로 같은 캐릭터에 리타겟 복사 단계를 추가하지 않는다. 의상 전용 본이 필요하면 리더에 대응하는 본과 실제 평가 소유자를 먼저 확인한다.
+3. **다른 골격**은 원본 리더의 갱신과 대상 메시의 `Retarget Pose From Mesh`를 유지한다. 원본·대상 골격, IK 체인과 기준 포즈, Body/Family DA, 손 접점을 같이 검증한다. 원본이 가려져도 화면에 보이는 대상을 위해 원본 포즈가 필요할 수 있다. 교체·해제·재장착과 화면 복귀 때도 확인한다. [Epic의 런타임 리타겟](https://dev.epicgames.com/documentation/unreal-engine/runtime-ik-retargeting-in-unreal-engine)
+
+각 경로에서 같은 카메라와 LOD로 접지·손 미끄러짐·노티파이·루트 이동을 확인한다. 그래프 검사와 실제 선택 확인 순서는 [두 경로 분석](../../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)에 있다.
+
 ## 런타임 구조
 
 Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이다. 캐릭터 BP와 Master ABP는 상태 전환, 재생과 동기화, 몽타주와 노티파이, 직업·탑승 레이어 연결을 담당한다. 연결된 UAF 평가 노드는 같은 입력에서 호환 포즈를 샘플링하거나 합성한다. 포즈 입력인 원래 ABP 노드를 보존해 비호환 시퀀스·LOD·블렌드나 전용 서버에서 기존 평가를 사용할 수 있다. A/B 비교는 같은 패키지에 `0`과 `3`을 각각 명시한다. 한 에디터에서 실행을 바꿀 때는 다음 PIE 시작 전에 값을 다시 설정하고 실제 실행값이나 UAF 타이머를 확인한다.

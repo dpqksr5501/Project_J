@@ -307,7 +307,10 @@ public:
    }
 
    }
-			Test->TestTrue(TEXT("Both body contact anchors are valid"), Anim->GetBodyHandContact(true).IsValid() && Anim->GetBodyHandContact(false).IsValid());
+			{
+				const auto Calibration = Anim->GetHandGripCalibration();
+				Test->TestTrue(TEXT("Both body contact anchors are valid"), Anim->GetBodyHandContact(true, Calibration).IsValid() && Anim->GetBodyHandContact(false, Calibration).IsValid());
+			}
 			Test->TestTrue(TEXT("Native retarget node captures the real parent source"), Node->SourceMeshComponent.Get() == Player->GetMesh());
 			Alternate.Reset(DuplicateObject<UProject_JRetargetBodyProfile>(Body.Get(), GetTransientPackage()));
 			Alternate->Family = DuplicateObject<UProject_JRetargetFamilyProfile>(Body->Family, GetTransientPackage());
@@ -332,7 +335,8 @@ public:
 			Anim->RetargetBodyProfile = Body.Get(); break;
 		default:
 			Test->TestEqual(TEXT("Original body is restored"), Anim->GetResolvedHandGripProfile(), static_cast<const UProject_JHandGripProfile*>(Body->HandGrip.Get()));
-			Audit += FString::Printf(TEXT("PrimaryHand=%s SecondaryHand=%s\n"), *Anim->GetBodyHandContact(true).Hand.ToString(), *Anim->GetBodyHandContact(false).Hand.ToString());
+			const auto Calibration = Anim->GetHandGripCalibration();
+			Audit += FString::Printf(TEXT("PrimaryHand=%s SecondaryHand=%s\n"), *Anim->GetBodyHandContact(true, Calibration).Hand.ToString(), *Anim->GetBodyHandContact(false, Calibration).Hand.ToString());
 			const FString Output = FPaths::ProjectSavedDir() / TEXT("Validation/RuntimeRetarget_20261013/ProductionRuntime.txt");
 			IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output), true);
 			Test->TestTrue(TEXT("Runtime audit saved"), FFileHelper::SaveStringToFile(Audit, *Output));

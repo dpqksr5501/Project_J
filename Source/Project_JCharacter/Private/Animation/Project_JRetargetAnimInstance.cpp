@@ -182,11 +182,6 @@ const UProject_JHandGripProfile* UProject_JRetargetAnimInstance::GetResolvedHand
 	return Profile ? Profile->HandGripProfile.Get() : nullptr;
 }
 
-Project_J::Animation::FResolvedHandContact UProject_JRetargetAnimInstance::GetBodyHandContact(bool bPrimary) const
-{
-	return GetBodyHandContact(bPrimary, GetHandGripCalibration());
-}
-
 Project_J::Animation::FResolvedHandContact UProject_JRetargetAnimInstance::GetBodyHandContact(
 	bool bPrimary, const FProject_JHandGripCalibration& Calibration) const
 {

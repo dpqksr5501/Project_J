@@ -39,9 +39,11 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 	HandContacts = {};
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RetargetProfile_PreUpdate);
-		const auto* Anim = CastChecked<UProject_JRetargetAnimInstance>(Instance);
-		const auto* Interface = IAnimClassInterface::GetFromClass(Instance->GetClass());
-		if (CachedClass.Get() != Instance->GetClass())
+		const bool bClassChanged = CachedClass.Get() != Instance->GetClass();
+		// The direct post-process graph still owns contacts, but has no retarget node.
+		const auto* Interface = (bClassChanged || !Nodes.IsEmpty())
+			? IAnimClassInterface::GetFromClass(Instance->GetClass()) : nullptr;
+		if (bClassChanged)
 		{
 			Nodes.Reset(); FootContactNodes.Reset(); CachedClass = Instance->GetClass();
 			bHasHandContactGoals = false;
@@ -58,24 +60,27 @@ void FProject_JRetargetAnimInstanceProxy::PreUpdate(UAnimInstance* Instance, flo
 				}
 			}
 		}
-		const auto* Body = Anim->GetRetargetBodyProfile();
+		const auto* Body = !Nodes.IsEmpty() ? CastChecked<UProject_JRetargetAnimInstance>(Instance)->GetRetargetBodyProfile() : nullptr;
 		const auto* Family = Body ? Body->Family.Get() : nullptr;
-		const auto* TargetMesh = Instance->GetSkelMeshComponent();
-		if (Interface && TargetMesh && TargetMesh->GetSkeletalMeshAsset()) for (auto& Entry : Nodes)
+		const auto* TargetMesh = Family ? Instance->GetSkelMeshComponent() : nullptr;
+		// Losing the target must also release previously applied profile overrides.
+		if (Interface) for (auto& Entry : Nodes)
 		{
+			if (!Family && !Entry.bApplied) continue;
 			const auto& Properties = Interface->GetAnimNodeProperties();
 			if (!Properties.IsValidIndex(Entry.Index) || Properties[Entry.Index]->Struct != FAnimNode_RetargetPoseFromMesh::StaticStruct()) continue;
 			auto* Node = Properties[Entry.Index]->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(Instance);
 			const USkeletalMeshComponent* Source = Node->SourceMeshComponent.Get();
-			if (Node->RetargetFrom == ERetargetSourceMode::ParentSkeletalMeshComponent)
+			if (TargetMesh && Node->RetargetFrom == ERetargetSourceMode::ParentSkeletalMeshComponent)
 			{
 				Source = nullptr;
 				for (auto* Parent = TargetMesh->GetAttachParent(); Parent; Parent = Parent->GetAttachParent())
 					if ((Source = Cast<USkeletalMeshComponent>(Parent))) break;
 			}
-			const bool bApply = Family && Node->RetargetFrom != ERetargetSourceMode::SourcePosePin && Source &&
+			const bool bApply = TargetMesh && TargetMesh->GetSkeletalMeshAsset() &&
+				Node->RetargetFrom != ERetargetSourceMode::SourcePosePin && Source &&
 				Source->GetSkeletalMeshAsset() && Family->Matches(Source->GetSkeletalMeshAsset()->GetSkeleton(), TargetMesh->GetSkeletalMeshAsset()->GetSkeleton());
-			if (!bApply && !Entry.bApplied) continue; // Leave unowned graph/variable settings untouched.
+			if (!bApply && !Entry.bApplied) continue;
 			auto* DesiredAsset = bApply ? Family->Retargeter.Get() : Entry.Asset.Get();
 			if (Node->IKRetargeterAsset.Get() != DesiredAsset) Node->IKRetargeterAsset = DesiredAsset;
 			Node->bUseCustomOverrideSets = bApply && Body->bOverrideRetargetSets ? true : Entry.bOverrideSets;

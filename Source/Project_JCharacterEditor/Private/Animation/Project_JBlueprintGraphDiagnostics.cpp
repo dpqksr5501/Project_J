@@ -1,4 +1,8 @@
 #include "EdGraphCompilerUtilities.h"
+#include "Animation/AnimBlueprint.h"
+#include "Animation/AnimClassInterface.h"
+#include "K2Node_Event.h"
+#include "UObject/UnrealType.h"
 #include "Engine/Blueprint.h"
 #include "EdGraph/EdGraph.h"
 #include "HAL/IConsoleManager.h"
@@ -32,6 +36,29 @@ void ValidateBlueprintGraph(const TArray<FString>& Args)
 	}
 	TArray<UEdGraph*> Graphs;
 	Blueprint->GetAllGraphs(Graphs);
+	// Compiled node layout is independent of whether an authored branch ran.
+	// Pair this inventory with a trace, never infer frame cost from node counts.
+	if (const auto* Anim = Cast<UAnimBlueprint>(Blueprint))
+	{
+		const auto* Interface = Anim->GeneratedClass ? IAnimClassInterface::GetFromClass(Anim->GeneratedClass) : nullptr;
+		if (!Interface)
+		{
+			UE_LOG(LogProjectJGraphDiagnostics, Warning, TEXT("Compiled animation layout unavailable for %s"), *Anim->GetPathName());
+		}
+		else
+		{
+			TMap<FString, int32> Counts;
+			for (const FStructProperty* Property : Interface->GetAnimNodeProperties())
+				if (Property && Property->Struct) ++Counts.FindOrAdd(Property->Struct->GetName());
+			Counts.KeySort([](const FString& A, const FString& B) { return A < B; });
+			UE_LOG(LogProjectJGraphDiagnostics, Display, TEXT("Animation layout asset=%s threadedUpdateAllowed=%d properties=%d"),
+				*Anim->GetPathName(), Anim->bUseMultiThreadedAnimationUpdate, Interface->GetAnimNodeProperties().Num());
+			for (const auto& Pair : Counts)
+				UE_LOG(LogProjectJGraphDiagnostics, Display, TEXT("Animation node asset=%s type=%s count=%d"),
+					*Anim->GetName(), *Pair.Key, Pair.Value);
+		}
+	}
+	int32 Nodes = 0, ConnectedEvents = 0;
 	int32 Errors = 0, Warnings = 0;
 	for (const UEdGraph* Graph : Graphs)
 	{
@@ -39,6 +66,18 @@ void ValidateBlueprintGraph(const TArray<FString>& Args)
 		for (const UEdGraphNode* Node : Graph->Nodes)
 		{
 			if (!Node) { continue; }
+			++Nodes;
+			if (const auto* Event = Cast<UK2Node_Event>(Node))
+			{
+				for (const UEdGraphPin* Pin : Event->Pins)
+				{
+					if (!Pin || Pin->Direction != EGPD_Output || Pin->LinkedTo.IsEmpty()) continue;
+					++ConnectedEvents;
+					UE_LOG(LogProjectJGraphDiagnostics, Display, TEXT("Connected event asset=%s graph=%s event=%s"),
+						*Blueprint->GetName(), *Graph->GetName(), *Event->GetFunctionName().ToString());
+					break;
+				}
+			}
 			// Re-run the engine's structural validation without AnimGraph's
 			// subsequent Messages.Empty(). Do not annotate nodes or save assets.
 			FCompilerResultsLog Log;
@@ -56,6 +95,8 @@ void ValidateBlueprintGraph(const TArray<FString>& Args)
 			}
 		}
 	}
+	UE_LOG(LogProjectJGraphDiagnostics, Display, TEXT("Graph inventory asset=%s parent=%s graphs=%d nodes=%d connectedEvents=%d"),
+		*Blueprint->GetName(), *GetNameSafe(Blueprint->ParentClass), Graphs.Num(), Nodes, ConnectedEvents);
 	UE_LOG(LogProjectJGraphDiagnostics, Display, TEXT("Structural validation finished: asset=%s errors=%d warnings=%d. No asset saved."),
 		*Blueprint->GetPathName(), Errors, Warnings);
 }
