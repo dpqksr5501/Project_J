@@ -46,10 +46,21 @@ void UNetworkPredictionComponent::PreReplication(IRepChangedPropertyTracker & Ch
 	
 	CheckOwnerRoleChange();
 
-	// We have to update our replication proxies so they can be accurately compared against client shadowstate during property replication. ServerRPC proxy does not need to do this.
-	ReplicationProxy_Autonomous.OnPreReplication();
+	// Iris quantizes dirty properties before applying connection conditions.
+	// Don't advance unused shadow frames on a dedicated server. The first
+	// eligible poll after possession or recording start publishes the current
+	// frame. Leave the actual send conditions and proxy bindings intact.
+	const UWorld* World = GetWorld();
+	const bool bDedicated = World && World->GetNetMode() == NM_DedicatedServer;
+	if (!bDedicated || NetworkPredictionProxy.GetCachedHasNetConnection() || GetOwner()->GetRemoteRole() == ROLE_AutonomousProxy)
+	{
+		ReplicationProxy_Autonomous.OnPreReplication();
+	}
 	ReplicationProxy_Simulated.OnPreReplication();
-	ReplicationProxy_Replay.OnPreReplication();
+	if (!bDedicated || World->GetDemoNetDriver() || World->IsRecordingReplay())
+	{
+		ReplicationProxy_Replay.OnPreReplication();
+	}
 }
 
 void UNetworkPredictionComponent::PreNetReceive()

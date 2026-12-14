@@ -15,5 +15,8 @@ namespace ProjectJ::Network
     // 20: owner-only commerce capability on the MMO bridge.
     // 21: owner market pages and regional transfer RPCs.
     // 22: NetworkPrediction Iris deltas can realign resized state against a prior baseline.
-    inline constexpr uint32 RealtimeProtocolVersion = 22;
+    // 23 was used by a discarded experimental build.
+    // 24: changed NP proxy frames may reuse the acknowledged Iris export table.
+    // 25: compact, lossless Mover episode IDs and landing state.
+    inline constexpr uint32 RealtimeProtocolVersion = 25;
 }

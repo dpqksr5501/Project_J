@@ -269,13 +269,25 @@ public:
 
 	void NetSerialize(const FNetSerializeParams& P)
 	{
+		NetSerializeSync(P, nullptr);
+	}
+
+	void NetSerializeSync(const FNetSerializeParams& P, const UScriptStruct* OmittedType)
+	{
 		P.Ar << MovementMode;
 		LayeredMoves.NetSerialize(P.Ar);
 		LayeredMoveInstances.NetSerialize(P.Ar);
 		MovementModifiers.NetSerialize(P.Ar);
 
-		bool bIgnoredResult(false);
-		SyncStateCollection.NetSerialize(P.Ar, P.Map, bIgnoredResult);
+		if (OmittedType && P.Ar.IsSaving())
+		{
+			SyncStateCollection.NetSaveExcept(P.Ar, P.Map, OmittedType);
+		}
+		else
+		{
+			bool bIgnoredResult(false);
+			SyncStateCollection.NetSerialize(P.Ar, P.Map, bIgnoredResult);
+		}
 	}
 
 	void ToString(FAnsiStringBuilderBase& Out) const

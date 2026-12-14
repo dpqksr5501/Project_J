@@ -619,6 +619,7 @@ public:
 		UE_NP_TRACE_USER_STATE_AUX(ModelDef, ClientRecvState.AuxState.Get());
 	}
 	
+	template<bool bIndependent = false>
 	static void NetSend(const FNetSerializeParams& P, FNetworkPredictionID ID, TModelDataStore<ModelDef>* DataStore, TInstanceData<ModelDef>* InstanceData, int32 PendingFrame)
 	{
 		npCheckSlow(InstanceData);
@@ -630,8 +631,17 @@ public:
 		npCheckSlow(Frames);
 
 		typename TInstanceFrameState<ModelDef>::FFrame& FrameData = Frames->Buffer[PendingFrame];
-		FNetworkPredictionDriver<ModelDef>::NetSerialize(FrameData.InputCmd, P);	// 1. Input
-		FNetworkPredictionDriver<ModelDef>::NetSerialize(FrameData.SyncState, P);	// 2. Sync
+		// Independent proxies interpolate only. A model may send a subset using
+		// the normal input + sync format. Fixed proxies can resimulate.
+		if constexpr (bIndependent && requires { ModelDef::NetSendInterpolated(P, FrameData.SyncState.Get()); })
+		{
+			ModelDef::NetSendInterpolated(P, FrameData.SyncState.Get());
+		}
+		else
+		{
+			FNetworkPredictionDriver<ModelDef>::NetSerialize(FrameData.InputCmd, P);
+			FNetworkPredictionDriver<ModelDef>::NetSerialize(FrameData.SyncState, P);
+		}
 		FNetworkPredictionDriver<ModelDef>::NetSerialize(FrameData.AuxState, P);	// 3. Aux
 	}
 };
@@ -771,7 +781,7 @@ private:
 		FNetworkPredictionSerialization::SerializeTimeMS(P.Ar, IndependentSimTime); // 2. IndependentSimTime
 #endif
 
-		TCommonReplicator_SP<ModelDef>::NetSend(P, ID, DataStore, Instance, PendingFrame); // 3. Common
+		TCommonReplicator_SP<ModelDef>::template NetSend<true>(P, ID, DataStore, Instance, PendingFrame); // 3. Common
 
 		const bool bSerializeCueFrames = false; // Independent tick cannot use Frame numbers for SP serialization (use time instead)
 		Instance->CueDispatcher->NetSendSavedCues(P.Ar, ENetSimCueReplicationTarget::SimulatedProxy | ENetSimCueReplicationTarget::Interpolators, bSerializeCueFrames); // 4. NetSimCues

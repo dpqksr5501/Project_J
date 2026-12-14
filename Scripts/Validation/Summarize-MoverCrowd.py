@@ -657,9 +657,14 @@ def iris_attack_window(root, receipts):
     names = ('DeltaAttemptCount', 'SerializerSuccessfulAttemptBits', 'WordDeltaCount',
              'SizeChangeFullCount', 'ResizedWordAttemptCount', 'SerializerWriterOverflowAttemptCount')
     observed = tuple('ProjectJNPBlobDelta/' + name for name in names if 'ProjectJNPBlobDelta/' + name in header)
-    if any(header.count(key) != 1 for key in observed):
+    # UE emits a custom accumulator per thread group with the same label.
+    # Accept the GT + worker pair only when both timing series are present.
+    timing = ('ProjectJNPBlobDelta/GameThread/DeltaEncodeCPU', 'ProjectJNPBlobDelta/AllWorkers/DeltaEncodeCPU')
+    paired = all(header.count(k) == 1 for k in timing)
+    columns = {key: [i for i, label in enumerate(header) if label == key] for key in observed}
+    if any(len(group) > (2 if paired else 1) for group in columns.values()):
         raise ValueError('Duplicate NP attempt counter')
-    indexes = [header.index(k) for k in fields + observed]
+    indexes = [header.index(k) for k in fields] + [i for group in columns.values() for i in group]
     # Times in the two fixture processes share a Windows monotonic clock.
     # Retain only ticks observed from the first through last active sample.
     matched = [(t, v) for t, v in ticks if receipts[0][0] <= t <= receipts[-1][0]]
@@ -679,8 +684,8 @@ def iris_attack_window(root, receipts):
         stats(gaps), maximum=worst, peak_start_index=gaps.index(worst), first_intervals=gaps[:4])
     if observed:
         totals = {}
-        for key, idx in zip(observed, indexes[len(fields):]):
-            counts = [float(v[idx] or 0.) for v in active]
+        for key, group in columns.items():
+            counts = [float(v[idx] or 0.) for v in active for idx in group]
             if any(v < 0 or not v.is_integer() for v in counts):
                 raise ValueError('Invalid NP attempt counter')
             totals[key.split('/')[-1]] = int(sum(counts))

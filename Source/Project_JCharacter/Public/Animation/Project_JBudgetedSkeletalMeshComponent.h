@@ -8,6 +8,7 @@ class UProject_JCharacterAnimationBudgetSubsystem;
 class UProject_JAnimationUpdateCoordinatorComponent;
 class UAnimInstance;
 class UAnimMontage;
+struct FAnimMontageInstance;
 
 /** Temporary demands compose on the mesh, independently of their callers' lifetimes. */
 enum class EProject_JAnimationUpdateRequirement : uint8
@@ -129,7 +130,7 @@ private:
 	uint64 RemotePrimaryTick = MAX_uint64;
 	int32 RemoteMontageId = INDEX_NONE;
 	bool bAdvancingRemoteMontage = false;
-	bool CanBudgetRemotePose();
+	const FAnimMontageInstance* GetBudgetedRemoteMontage();
 	bool CanAdvanceRemoteClock(float DeltaSeconds);
 	uint64 RequiredRootMotionFrame = MAX_uint64;
 	uint64 LastRemotePoseDispatch = MAX_uint64;

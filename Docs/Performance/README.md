@@ -1,5 +1,9 @@
 # 성능 설계·수집·결과
 
+**2026-12-14 · [프레임·네트워크 기술 조사와 별도 서버 연결 준비](Planning/ProjectJ_Frame_Network_Server_Research_2026-12-14.md)** · [커밋 전 세 번의 재측정](Reports/ProjectJ_MMO_Server_2026-12-14.md#커밋-전-재점검)에서 공격 공백 p95가 322~426ms였다. 캡처와 수신 처리, 서버 선택 지연을 구분하는 방법과 UE 5.9 군중 표현·패킷 사전·별도 장비 검증 순서를 정리했다.
+
+**2026-12-14 · [서버 틱과 원격 이동 수신](Reports/ProjectJ_MMO_Server_2026-12-14.md)** · 실시간 프로토콜 25, 원격 보간용 상태, 전용 서버의 복제 준비와 공격 판정 전후 비용을 비교했다. [앞선 CPU 검증](Reports/ProjectJ_MMO_CPU_2026-12-14.md)의 8틱 설정은 대조군이다.
+
 **2026-12-13 · [최적화 통합 점검](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)**과 [공격 슬롯 공유 제거 후 재검증](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#13-공격-슬롯-공유-제거)에서 현재 설정과 한계를 확인한다. [동시 공격 대조](Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)에서 서버 판정 구간의 본 평가와 에디터 게임 월드의 병렬 갱신을 유지했다. [후속 검증](Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md#L282)은 원격 이동 공백과 대검 1타의 실제 접점을 구분한다. 설치본 정원은 127명이다. 2연결·200캐릭터 결과로 200명 실접속을 판정할 수 없다.
 
 2026-12-13 · [MMO 최적화 기술 검토와 실험 우선순위](Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md)에서 UE 5.9 공식 자료·설치 소스, 논문, 공개 구현과 게임사 사례를 비교했다. 5회 실행의 캡처 전후 차이와 서버·클라이언트 실험의 선택 기준을 담았다.

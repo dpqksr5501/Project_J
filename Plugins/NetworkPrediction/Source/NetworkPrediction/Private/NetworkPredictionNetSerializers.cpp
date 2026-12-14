@@ -381,6 +381,46 @@ void FServerReplicationRPCParameterNetSerializer::Dequantize(FNetSerializationCo
 	Target.DataBits.SetRangeFromRange(0, Source.NumDataBits, Source.DataBitsStorage.GetData());
 }
 
+static bool AreCapturedExportsEqual(FNetSerializationContext& Context,
+	const FIrisPackageMapExportsQuantizedType& Exports0, const FIrisPackageMapExportsQuantizedType& Exports1)
+{
+	// Captured exports are arrays of serializer storage, not arrays of
+	// FName/FNetObjectReference. Compare every element using its public
+	// serializer, and include pending token obligations even at equal counts.
+	const uint32 ReferenceCount = Exports0.ObjectReferenceStorage.Num();
+	const uint32 NameCount = Exports0.NameStorage.Num();
+	const uint32 TokenCount = Exports0.NetTokenStorage.Num();
+	if (ReferenceCount > FIrisPackageMapExportsUtil::MaxExports || NameCount > FIrisPackageMapExportsUtil::MaxExports
+		|| TokenCount > FIrisPackageMapExportsUtil::MaxExports
+		|| ReferenceCount != Exports1.ObjectReferenceStorage.Num() || NameCount != Exports1.NameStorage.Num()
+		|| TokenCount != Exports1.NetTokenStorage.Num()) return false;
+	const FNetSerializer& ObjectSerializer = UE_NET_GET_SERIALIZER(FObjectNetSerializer);
+	const FObjectNetSerializerConfig ObjectConfig;
+	FNetIsEqualArgs ElementArgs{};
+	ElementArgs.bStateIsQuantized = true;
+	ElementArgs.Version = ObjectSerializer.Version;
+	ElementArgs.NetSerializerConfig = &ObjectConfig;
+	for (uint32 ReferenceIndex = 0; ReferenceIndex < ReferenceCount; ++ReferenceIndex)
+	{
+		ElementArgs.Source0 = NetSerializerValuePointer(Exports0.ObjectReferenceStorage.GetData() + ReferenceIndex);
+		ElementArgs.Source1 = NetSerializerValuePointer(Exports1.ObjectReferenceStorage.GetData() + ReferenceIndex);
+		if (!ObjectSerializer.IsEqual(Context, ElementArgs)) return false;
+	}
+	const FNetSerializer& NameSerializer = UE_NET_GET_SERIALIZER(FNameAsNetTokenNetSerializer);
+	const FNameAsNetTokenNetSerializerConfig NameConfig;
+	ElementArgs.Version = NameSerializer.Version;
+	ElementArgs.NetSerializerConfig = &NameConfig;
+	for (uint32 NameIndex = 0; NameIndex < NameCount; ++NameIndex)
+	{
+		ElementArgs.Source0 = NetSerializerValuePointer(&Exports0.NameStorage.GetData()[NameIndex]);
+		ElementArgs.Source1 = NetSerializerValuePointer(&Exports1.NameStorage.GetData()[NameIndex]);
+		if (!NameSerializer.IsEqual(Context, ElementArgs)) return false;
+	}
+	for (uint32 TokenIndex = 0; TokenIndex < TokenCount; ++TokenIndex)
+		if (!(Exports0.NetTokenStorage.GetData()[TokenIndex] == Exports1.NetTokenStorage.GetData()[TokenIndex])) return false;
+	return true;
+}
+
 bool FServerReplicationRPCParameterNetSerializer::IsEqual(FNetSerializationContext& Context, const FNetIsEqualArgs& Args)
 {
 	if (Args.bStateIsQuantized)
@@ -394,42 +434,7 @@ bool FServerReplicationRPCParameterNetSerializer::IsEqual(FNetSerializationConte
 			return false;
 		}
 
-		// Captured exports are arrays of serializer storage, not arrays of
-		// FName/FNetObjectReference. Compare every element using its public
-		// serializer, and include pending token obligations even at equal counts.
-		const auto& Exports0 = Value0.QuantizedExports;
-		const auto& Exports1 = Value1.QuantizedExports;
-		const uint32 ReferenceCount = Exports0.ObjectReferenceStorage.Num();
-		const uint32 NameCount = Exports0.NameStorage.Num();
-		const uint32 TokenCount = Exports0.NetTokenStorage.Num();
-		if (ReferenceCount > FIrisPackageMapExportsUtil::MaxExports || NameCount > FIrisPackageMapExportsUtil::MaxExports
-			|| TokenCount > FIrisPackageMapExportsUtil::MaxExports
-			|| ReferenceCount != Exports1.ObjectReferenceStorage.Num() || NameCount != Exports1.NameStorage.Num()
-			|| TokenCount != Exports1.NetTokenStorage.Num()) return false;
-		const FNetSerializer& ObjectSerializer = UE_NET_GET_SERIALIZER(FObjectNetSerializer);
-		const FObjectNetSerializerConfig ObjectConfig;
-		FNetIsEqualArgs ElementArgs{};
-		ElementArgs.bStateIsQuantized = true;
-		ElementArgs.Version = ObjectSerializer.Version;
-		ElementArgs.NetSerializerConfig = &ObjectConfig;
-		for (uint32 ReferenceIndex = 0; ReferenceIndex < ReferenceCount; ++ReferenceIndex)
-		{
-			ElementArgs.Source0 = NetSerializerValuePointer(Exports0.ObjectReferenceStorage.GetData() + ReferenceIndex);
-			ElementArgs.Source1 = NetSerializerValuePointer(Exports1.ObjectReferenceStorage.GetData() + ReferenceIndex);
-			if (!ObjectSerializer.IsEqual(Context, ElementArgs)) return false;
-		}
-		const FNetSerializer& NameSerializer = UE_NET_GET_SERIALIZER(FNameAsNetTokenNetSerializer);
-		const FNameAsNetTokenNetSerializerConfig NameConfig;
-		ElementArgs.Version = NameSerializer.Version;
-		ElementArgs.NetSerializerConfig = &NameConfig;
-		for (uint32 NameIndex = 0; NameIndex < NameCount; ++NameIndex)
-		{
-			ElementArgs.Source0 = NetSerializerValuePointer(&Exports0.NameStorage.GetData()[NameIndex]);
-			ElementArgs.Source1 = NetSerializerValuePointer(&Exports1.NameStorage.GetData()[NameIndex]);
-			if (!NameSerializer.IsEqual(Context, ElementArgs)) return false;
-		}
-		for (uint32 TokenIndex = 0; TokenIndex < TokenCount; ++TokenIndex)
-			if (!(Exports0.NetTokenStorage.GetData()[TokenIndex] == Exports1.NetTokenStorage.GetData()[TokenIndex])) return false;
+		if (!AreCapturedExportsEqual(Context, Value0.QuantizedExports, Value1.QuantizedExports)) return false;
 
 		const uint32 RequiredWords = Private::CalculateRequiredWordCount(Value0.NumDataBits);
 		if (RequiredWords > Value0.DataBitsStorage.Num() || RequiredWords > Value1.DataBitsStorage.Num()) return false;
@@ -536,8 +541,8 @@ namespace UE::Net
 		typedef FNetSerializerArrayStorage<WordType, AllocationPolicies::TInlinedElementAllocationPolicy<InlinedWordCount>> FDataBitsStorage;
 
 		FIrisPackageMapExportsQuantizedType QuantizedExports;
-		// How many bytes the current allocation can hold.
-		uint32 ByteCapacity = 0;
+		// High-water word count lives in DataBitsStorage.Num(). NumDataBits is
+		// the current logical size, including after a shorter update.
 		FDataBitsStorage DataBitsStorage;
 		uint32 NumDataBits = 0;
 
@@ -554,7 +559,7 @@ namespace UE::Net
 
 static TAutoConsoleVariable<int32> CVarProjectJReplicationBlobDelta(
 	TEXT("np.ProjectJ.ReplicationBlobDelta"), 0,
-	TEXT("0 full, 1 equal-length deltas, 2 also align variable-length deltas. Encoder only. Protocol 22."),
+	TEXT("0 full, 1 equal-length deltas, 2 also align variable-length deltas. Modes 1/2 reuse unchanged exports. Encoder only; does not change the game network version."),
 	ECVF_Default);
 
 CSV_DEFINE_CATEGORY(ProjectJNPBlobDelta, false);
@@ -651,13 +656,11 @@ struct FReplicationProxyNetSerializer
 	static void CollectNetReferences(FNetSerializationContext&, const FNetCollectReferencesArgs&);
 
 private:
-	static constexpr uint32 AllocationAlignment = 4U;
 	static uint32 GetWordCount(uint32 Bits) { return Bits / 32U + uint32((Bits % 32U) != 0U); }
 	static uint32 SerializeCurrentExports(FNetSerializationContext&, const QuantizedType&);
 	static void DeserializeCurrentExports(FNetSerializationContext&, QuantizedType&);
 
 	static void FreeDynamicStateInternal(FNetSerializationContext&, QuantizedType& Value);
-	static void GrowDynamicStateInternal(FNetSerializationContext&, QuantizedType& Value, uint32 NewBitCount);
 	static void AdjustStorageSize(FNetSerializationContext&, QuantizedType& Value, uint32 NewBitCount);
 
 private:
@@ -760,9 +763,7 @@ void FReplicationProxyNetSerializer::Deserialize(FNetSerializationContext& Conte
 	}
 	else
 	{
-		Value.DataBitsStorage.Free(Context);
-		Value.NumDataBits = 0U;
-		Value.ByteCapacity = 0U;
+		AdjustStorageSize(Context, Value, 0U);
 #if !UE_BUILD_SHIPPING
 		RecordProjectJNPBlobEmptyDecode();
 #endif
@@ -825,20 +826,34 @@ void FReplicationProxyNetSerializer::SerializeDelta(FNetSerializationContext& Co
 		Context.SetError(GNetError_InvalidValue);
 		return;
 	}
-	WriteScope.InlineExportBits = SerializeCurrentExports(Context, Value);
+	// Even a fully predicted value needs the mode bit and a mask. Let Iris
+	// retry on a fresh packet before comparing the export tables.
+	if (NumBits && Writer->GetBitsLeft() < 1U + WordCount)
+	{
+		Writer->DoOverflow();
+		return;
+	}
+	// Iris supplies the acknowledged baseline for this connection. Never
+	// suppress a token export or infer equality from the number of entries.
+	const int32 Mode = CVarProjectJReplicationBlobDelta.GetValueOnAnyThread();
+	const bool bReuseExports = Mode > 0 && Value.QuantizedExports.NetTokenStorage.Num() == 0 &&
+		AreCapturedExportsEqual(Context, Value.QuantizedExports, Prev.QuantizedExports);
+	if (!Writer->WriteBool(bReuseExports))
+	{
+		WriteScope.InlineExportBits = SerializeCurrentExports(Context, Value);
+	}
 	if (Context.HasErrorOrOverflow()) return;
 	if (!Writer->WriteBool(NumBits != 0U)) return;
 	WritePackedUint32(Writer, NumBits);
-	// Even a fully predicted value needs the mode bit and a mask. Let Iris
-	// retry on a fresh packet before doing any planning on an exhausted one.
+
+	// The table and length can exhaust the remaining space even after
+	// preflight. Avoid planning a delta that cannot fit on this attempt.
 	if (Writer->GetBitsLeft() < 1U + WordCount)
 	{
 		Writer->DoOverflow();
 		return;
 	}
-
 	ProjectJNPBlobDelta::FPlan Plan{};
-	const int32 Mode = CVarProjectJReplicationBlobDelta.GetValueOnAnyThread();
 	const bool bEncodeEnabled = Mode > 0;
 	const bool bResized = NumBits != Prev.NumDataBits;
 	uint32 Split = 0U;
@@ -932,7 +947,21 @@ void FReplicationProxyNetSerializer::DeserializeDelta(FNetSerializationContext& 
 		CloneDynamicState(Context, CloneArgs);
 		return;
 	}
-	DeserializeCurrentExports(Context, Value);
+	const bool bReuseExports = Reader->ReadBool();
+	if (Reader->IsOverflown())
+	{
+		Context.SetError(GNetError_BitStreamOverflow);
+		return;
+	}
+	if (bReuseExports)
+	{
+		FIrisPackageMapExportsUtil::FreeDynamicState(Context, Value.QuantizedExports);
+		FIrisPackageMapExportsUtil::CloneDynamicState(Context, Value.QuantizedExports, Prev.QuantizedExports);
+	}
+	else
+	{
+		DeserializeCurrentExports(Context, Value);
+	}
 	if (Context.HasErrorOrOverflow()) return;
 	const bool bHasData = Reader->ReadBool();
 	if (Reader->IsOverflown())
@@ -942,9 +971,7 @@ void FReplicationProxyNetSerializer::DeserializeDelta(FNetSerializationContext& 
 	}
 	if (!bHasData)
 	{
-		Value.DataBitsStorage.Free(Context);
-		Value.NumDataBits = 0U;
-		Value.ByteCapacity = 0U;
+		AdjustStorageSize(Context, Value, 0U);
 #if !UE_BUILD_SHIPPING
 		RecordProjectJNPBlobEmptyDecode();
 #endif
@@ -1168,7 +1195,6 @@ void FReplicationProxyNetSerializer::CloneDynamicState(FNetSerializationContext&
 	FIrisPackageMapExportsUtil::CloneDynamicState(Context, TargetValue.QuantizedExports, SourceValue.QuantizedExports);
 	TargetValue.DataBitsStorage.Clone(Context, SourceValue.DataBitsStorage);
 	TargetValue.NumDataBits = SourceValue.NumDataBits;
-	TargetValue.ByteCapacity = SourceValue.ByteCapacity;
 	TargetValue.CachedPendingFrame = SourceValue.CachedPendingFrame;
 }
 
@@ -1181,51 +1207,25 @@ void FReplicationProxyNetSerializer::FreeDynamicStateInternal(FNetSerializationC
 {
 	// Free quantized state for captured reference and exports
 	FIrisPackageMapExportsUtil::FreeDynamicState(Context, Value.QuantizedExports);
-
-	Value.DataBitsStorage.Free(Context);
-	Value.NumDataBits = 0;
-	Value.ByteCapacity = 0;
+	AdjustStorageSize(Context, Value, 0U);
 }
-
-void FReplicationProxyNetSerializer::GrowDynamicStateInternal(FNetSerializationContext& Context, QuantizedType& Value, uint32 NewBitCount)
-{
-	checkSlow(NewBitCount > Value.NumDataBits);
-
-	const uint32 ByteCount = GetWordCount(NewBitCount) * sizeof(uint32);
-
-	const uint32 RequiredWordCount = GetWordCount(NewBitCount);
-	Value.DataBitsStorage.AdjustSize(Context, RequiredWordCount);
-
-	// Clear the last word to support IsEqual Memcmp optimization.
-	const uint32 LastWordIndex = ByteCount / 4U - 1U;
-	static_cast<uint32*>(Value.DataBitsStorage.GetData())[LastWordIndex] = 0U;
-
-	Value.ByteCapacity = ByteCount;
-	Value.NumDataBits = NewBitCount;
-}
-
 
 void FReplicationProxyNetSerializer::AdjustStorageSize(FNetSerializationContext& Context, QuantizedType& Value, uint32 NewBitCount)
 {
-	const uint32 NewByteCapacity = GetWordCount(NewBitCount) * sizeof(uint32);
-	if (NewByteCapacity == 0)
+	// The payload can be empty while the frame still has exports. Only a
+	// full state release owns the reference, name and token allocations.
+	const uint32 Words = GetWordCount(NewBitCount);
+	Value.NumDataBits = NewBitCount;
+	if (!Words)
 	{
-		// Free everything
-		FreeDynamicStateInternal(Context, Value);
+		Value.DataBitsStorage.Free(Context);
+		return;
 	}
-	else if (NewByteCapacity > Value.ByteCapacity)
+	if (Words > Value.DataBitsStorage.Num())
 	{
-		GrowDynamicStateInternal(Context, Value, NewBitCount);
+		Value.DataBitsStorage.AdjustSize(Context, Words);
 	}
-	// If byte capacity is within the allocated capacity we just update the bit count and clear the last word
-	else
-	{
-		Value.NumDataBits = NewBitCount;
-
-		// Clear the last word to support IsEqual Memcmp optimization.
-		const uint32 LastWordIndex = NewByteCapacity / 4U - 1U;
-		static_cast<uint32*>(Value.DataBitsStorage.GetData())[LastWordIndex] = 0U;
-	}
+	Value.DataBitsStorage.GetData()[Words - 1U] = 0U;
 }
 
 void FReplicationProxyNetSerializer::CollectNetReferences(FNetSerializationContext& Context, const FNetCollectReferencesArgs& Args)

@@ -80,9 +80,24 @@ function Counter($Csv,[string]$Name,[switch]$Maximum){
  if(!$Csv -or !$Csv.rows.Count){return 0.0}
  $indexes=@(for($column=0;$column -lt $Csv.headers.Count;$column++){if($Csv.headers[$column] -eq "ProjectJNPBlobDelta/$Name" -or $Csv.headers[$column] -eq "ProjectJNPBlobDelta.$Name"){$column}})
  if(!$indexes.Count){return 0.0}
- if($indexes.Count -ne 1){return [double]::NaN} # Ambiguous target counter must fail, not hide duplicate errors.
- $key=$Csv.keys[$indexes[0]]
- $values=@($Csv.rows|ForEach-Object{$v=0.0;if([double]::TryParse([string]$_.$key,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v)){$v}})
+ # Only send-side accumulators have a GT + worker pair. Never merge an
+ # ambiguous maximum, decoder stat, or an unproven duplicate.
+ if($indexes.Count -ne 1){
+  if($indexes.Count -ne 2 -or $Maximum -or $Name -notin @('WordDeltaCount','SerializerContextErrorCount','SerializerWriterOverflowAttemptCount','SerializerErrorOrOverflowCount')){return [double]::NaN}
+  foreach($group in 'GameThread','AllWorkers'){
+   if(@($Csv.headers|Where-Object{$_ -eq "ProjectJNPBlobDelta/$group/DeltaEncodeCPU"}).Count -ne 1){return [double]::NaN}
+  }
+ }
+ $values=@(foreach($index in $indexes){
+  $key=$Csv.keys[$index]
+  foreach($row in $Csv.rows){
+   $raw=[string]$row.$key
+   if($raw -eq ''){continue}
+   $v=0.0
+   if(![double]::TryParse($raw,[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture,[ref]$v) -or ![double]::IsFinite($v) -or $v -lt 0 -or $v -ne [Math]::Truncate($v)){return [double]::NaN}
+   $v
+  }
+ })
  if(!$values.Count){return 0.0}
  if($Maximum){return ($values|Measure-Object -Maximum).Maximum}
  ($values|Measure-Object -Sum).Sum

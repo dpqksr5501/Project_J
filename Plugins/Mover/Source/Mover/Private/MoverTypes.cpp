@@ -521,12 +521,28 @@ bool FMoverDataCollection::RemoveDataByType(const UScriptStruct* DataStructType)
 }
 
 /*static*/
-void FMoverDataCollection::NetSerializeDataArray(FArchive& Ar, UPackageMap* Map, TArray<TSharedPtr<FMoverDataStructBase>>& DataArray)
+void FMoverDataCollection::NetSaveExcept(FArchive& Ar, UPackageMap* Map, const UScriptStruct* OmittedType)
 {
-	uint8 NumDataStructsToSerialize;
+	check(Ar.IsSaving());
+	const int32 SkipIndex = DataArray.IndexOfByPredicate([OmittedType](const auto& Data)
+	{
+		return Data.IsValid() && Data->GetScriptStruct() == OmittedType;
+	});
+	NetSerializeDataArray(Ar, Map, DataArray, SkipIndex);
+}
+
+void FMoverDataCollection::NetSerializeDataArray(FArchive& Ar, UPackageMap* Map, TArray<TSharedPtr<FMoverDataStructBase>>& DataArray, int32 SkipIndex)
+{
+	uint8 NumDataStructsToSerialize = 0;
 	if (Ar.IsSaving())
 	{
-		NumDataStructsToSerialize = DataArray.Num();
+		const int32 Count = DataArray.Num() - (SkipIndex != INDEX_NONE ? 1 : 0);
+		if (Count > MAX_uint8)
+		{
+			Ar.SetError();
+			return;
+		}
+		NumDataStructsToSerialize = uint8(Count);
 	}
 
 	Ar << NumDataStructsToSerialize;
@@ -536,8 +552,12 @@ void FMoverDataCollection::NetSerializeDataArray(FArchive& Ar, UPackageMap* Map,
 		DataArray.SetNumZeroed(NumDataStructsToSerialize);
 	}
 
-	for (int32 i = 0; i < NumDataStructsToSerialize && !Ar.IsError(); ++i)
+	for (int32 i = 0; i < DataArray.Num() && !Ar.IsError(); ++i)
 	{
+		if (i == SkipIndex)
+		{
+			continue;
+		}
 		TCheckedObjPtr<UScriptStruct> ScriptStruct = DataArray[i].IsValid() ? DataArray[i]->GetScriptStruct() : nullptr;
 		UScriptStruct* ScriptStructLocal = ScriptStruct.Get();
 

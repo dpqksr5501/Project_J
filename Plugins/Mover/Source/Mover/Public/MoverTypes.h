@@ -285,6 +285,8 @@ struct FMoverDataCollection
 
 	/** Serialize all data in this collection */
 	UE_API bool NetSerialize(FArchive& Ar, UPackageMap* Map, bool& bOutSuccess);
+	/** Save the standard collection without one simulation-only type, leaving the frame intact. */
+	UE_API void NetSaveExcept(FArchive& Ar, UPackageMap* Map, const UScriptStruct* OmittedType);
 
 	/** Serializes data in this collection for debug purposes.
 	*   This is currently only usable in the context of sending mover info to the Chaos Visual Debugger
@@ -414,7 +416,7 @@ protected:
 	static UE_API TSharedPtr<FMoverDataStructBase> CreateDataByType(const UScriptStruct* DataStructType);
 	
 	/** Helper function for serializing array of data */
-	static UE_API void NetSerializeDataArray(FArchive& Ar, UPackageMap* Map, TArray<TSharedPtr<FMoverDataStructBase>>& DataArray);
+	static UE_API void NetSerializeDataArray(FArchive& Ar, UPackageMap* Map, TArray<TSharedPtr<FMoverDataStructBase>>& DataArray, int32 SkipIndex = INDEX_NONE);
 
 	/** All data in this collection */
 	TArray< TSharedPtr<FMoverDataStructBase> > DataArray;

@@ -350,11 +350,22 @@ bool UProject_JCombatHitValidationComponent::CanAdvanceWithoutMeleeBones(const U
 		First = FMath::Min(First, Sample.TriggerTime);
 		Last = FMath::Max(Last, Sample.EndTriggerTime);
 	}
-	// End the fast path at blend-in or earlier if the next two updates could
-	// reach the sweep. Reserve a full pre-contact sample even at 4 Hz.
+	if (Position > Last) return true;
+	// Once live sampling starts, keep the continuous history even if dt shrinks.
+	if (MeleePoseInstanceID != INDEX_NONE) return false;
 	const float LookAhead = FMath::Max(DeltaSeconds, .25f);
-	return Position > Last || (Position + Rate * DeltaSeconds < Montage->BlendIn.GetBlendTime() &&
-		Position + Rate * (DeltaSeconds + LookAhead) < First);
+	const float Deadline = First - Rate * LookAhead;
+	const float Next = Position + Rate * DeltaSeconds;
+	if (Next >= Deadline) return false;
+	const float BlendEnd = Montage->BlendIn.GetBlendTime();
+	if (Next < BlendEnd) return true;
+	// Stagger cold graph activation *within* the remaining pre-contact margin.
+	// Never advance a hit, change playback, or defer past the reserved sample.
+	const auto& Track = Montage->SlotAnimTracks[0].AnimTrack;
+	if (BlendEnd <= 0.f || Track.AnimSegments.Num() != 1 || Track.IsAdditive()) return false;
+	const uint32 Bucket = HashCombineFast(GetUniqueID(), 0x9e3779b9u) & 255u;
+	const float Resume = FMath::Lerp(BlendEnd, Deadline, float(Bucket) / 255.f);
+	return Next < Resume;
 }
 
 bool UProject_JCombatHitValidationComponent::CanUseDedicatedServerMontageOnlyPose(const USkeletalMeshComponent* Mesh) const

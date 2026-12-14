@@ -9,9 +9,16 @@
 #include "KinematicActorSimulation.h"
 #include "MoverComponent.h"
 #include "MoverDataModelTypes.h"
+#include "DefaultMovementSet/Modes/SmoothWalkingState.h"
 
 #if WITH_EDITOR
 #include "Misc/DataValidation.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#endif
 #endif
 
 #include UE_INLINE_GENERATED_CPP_BY_NAME(MoverNetworkPredictionLiaison)
@@ -33,6 +40,15 @@ public:
 	using StateTypes = KinematicMoverStateTypes;
 	using Driver = UMoverNetworkPredictionLiaisonComponent;
 
+	// Independent interpolation consumes the final motion and gameplay state.
+	// Its view has no input, and only the walk simulation advances the spring.
+	static void NetSendInterpolated(const FNetSerializeParams& P, FMoverSyncState* State)
+	{
+		FMoverInputCmdContext EmptyInput;
+		EmptyInput.NetSerialize(P);
+		State->NetSerializeSync(P, FSmoothWalkingState::StaticStruct());
+	}
+
 #if !UE_BUILD_SHIPPING
  // Decode-storage coordinates, not guessed world coordinates. Based movement
  // serializes base-relative values; the base-use wire bit is not retained here.
@@ -51,6 +67,50 @@ public:
 };
 
 NP_MODEL_REGISTER(FMoverActorModelDef);
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJInterpolatedMoverTest, "ProjectJ.NetworkPrediction.InterpolatedMover",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FProjectJInterpolatedMoverTest::RunTest(const FString&)
+{
+	FMoverSyncState Authority, Received;
+	FMoverInputCmdContext Input;
+	Input.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>();
+	Authority.MovementMode = TEXT("Falling");
+	auto& Data = Authority.SyncStateCollection;
+	const FVector Position(21, -42, 77);
+	const FVector Velocity(123, 0, -234);
+	for (int32 Pass = 0; Pass < 3; ++Pass)
+	{
+		Data.Empty();
+		if (Pass == 0) Data.FindOrAddMutableDataByType<FSmoothWalkingState>();
+		Data.FindOrAddMutableDataByType<FMoverDefaultSyncState>().SetTransforms_WorldSpace(
+			Position, FRotator::ZeroRotator, Velocity, FVector::ZeroVector);
+		if (Pass == 1) Data.FindOrAddMutableDataByType<FSmoothWalkingState>();
+		const auto* Spring = Data.FindDataByType<FSmoothWalkingState>();
+		TArray<uint8> Bytes;
+		FMemoryWriter Writer(Bytes);
+		FObjectAndNameAsStringProxyArchive Save(Writer, false);
+		FMoverActorModelDef::NetSendInterpolated(FNetSerializeParams(Save), &Authority);
+		TestTrue(TEXT("Authority retains its original spring"), Spring == Data.FindDataByType<FSmoothWalkingState>());
+		if (!TestFalse(TEXT("Save succeeds"), Save.IsError())) return false;
+		FMemoryReader Reader(Bytes);
+		FObjectAndNameAsStringProxyArchive Load(Reader, false);
+		Input.NetSerialize(FNetSerializeParams(Load));
+		Received.NetSerialize(FNetSerializeParams(Load));
+		TestTrue(TEXT("Normal decoder consumes the entire stream"), !Load.IsError() && Reader.AtEnd());
+		TestEqual(TEXT("Mode"), Received.MovementMode, Authority.MovementMode);
+		TestTrue(TEXT("Reused input is cleared"), Input.InputCollection.GetDataArray().IsEmpty());
+		TestEqual(TEXT("Only presentation state remains"), Received.SyncStateCollection.GetDataArray().Num(), 1);
+		const auto* Motion = Received.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
+		if (!TestNotNull(TEXT("Motion retained"), Motion)) return false;
+		TestTrue(TEXT("Position"), Motion->GetLocation_BaseSpace().Equals(Position, 0.01));
+		TestTrue(TEXT("Velocity"), Motion->GetVelocity_BaseSpace().Equals(Velocity, 0.1));
+	}
+	return true;
+}
+#endif
 
 
 

@@ -61,6 +61,25 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity'):
             lib['iris_attack_window'](self.root, series)
 
+    def test_parallel_np_counters_need_both_thread_groups(self):
+        log = self.root / 'server.csv'
+        prefix = 'ProjectJNPBlobDelta/'
+        for worker, second in [('AllWorkers', '4'), ('Missing', '4'), ('AllWorkers', '-1')]:
+            with self.subTest(worker=worker, second=second):
+                log.write_text('EVENTS,FrameTime,Iris/AvgPendingObjectCount,Iris/AvgReplicatedRootObjectCount,Iris/AvgDeltaCompressedObjectCount,'
+                               f'{prefix}GameThread/DeltaEncodeCPU,{prefix}{worker}/DeltaEncodeCPU,'
+                               f'{prefix}DeltaAttemptCount,{prefix}DeltaAttemptCount\n'
+                               f'ProjectJAttackTick=1.1,10,60,12,10,1,1,3,{second}\n'
+                               'ProjectJAttackTick=1.3,10,60,12,10,1,1,1,\n')
+                (self.root / 'iris-csv-validation.json').write_text(json.dumps(
+                    dict(capture=str(log), passed=True, sha256=hashlib.sha256(log.read_bytes()).hexdigest())))
+                if worker == 'AllWorkers' and second == '4':
+                    joined = crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
+                    self.assertEqual(joined['np_attempt_totals'], {'DeltaAttemptCount': 8})
+                else:
+                    with self.assertRaisesRegex(ValueError, 'NP attempt counter'):
+                        crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
+
     def test_server_attack_marker_corruption_cannot_create_a_stall(self):
         log = self.root / 'server.csv'
         meta = self.root / 'iris-csv-validation.json'

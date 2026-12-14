@@ -201,6 +201,22 @@ bool FProjectJLandingWindowRollback::RunTest(const FString&)
 	Received.LandingBrakingTimeMs=0.f;TestTrue(TEXT("A differing landing window requires reconciliation"),Received.ShouldReconcile(Next));
 	Received=Next;Received.AdvanceLandingBraking(&Next,250.f);TestEqual(TEXT("The window expires without a latent callback"),Received.LandingBrakingTimeMs,0.f);
 	Received.LandingSequence=4;Received.AdvanceLandingBraking(&Next,16.f);TestEqual(TEXT("A later episode opens its own window"),Received.LandingBrakingTimeMs,200.f);
+	for (uint64 Air : {uint64(0), uint64(3), uint64(MAX_uint32), uint64(MAX_uint32)+1, uint64(MAX_uint64)})
+	{
+		for (uint64 Land : {Air, uint64(0), uint64(MAX_uint64)})
+		{
+			FProject_JMoverLifecycle State;
+			State.AirSequence=Air; State.LandingSequence=Land; State.JumpSequence=uint32(Air);
+			State.bJumpEpisode=Air!=Land; State.bSprint=Air>3; State.bStrafe=Land==0;
+			State.LandingBrakingTimeMs=Land!=Air ? 83.125f : 0.f;
+			State.LandingVelocity=FVector(12,34,-567);
+			TArray<uint8> Payload;
+			FMemoryWriter Save(Payload); State.NetSerialize(Save,nullptr,Success);
+			FMemoryReader Load(Payload); Received.NetSerialize(Load,nullptr,Success);
+			TestTrue(TEXT("Every sequence width roundtrips into reused state"), Success && !Load.IsError() &&
+				Load.AtEnd() && !Received.ShouldReconcile(State) && Received.LandingVelocity.Equals(State.LandingVelocity));
+		}
+	}
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPlayerLocomotionAirDirection,"ProjectJ.PlayerLocomotion.AirLiveDirectionAndSprint",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

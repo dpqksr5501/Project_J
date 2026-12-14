@@ -26,9 +26,34 @@ struct PROJECT_JCORE_API FProject_JMoverLifecycle : public FMoverDataStructBase
  virtual UScriptStruct* GetScriptStruct() const override { return StaticStruct(); }
  virtual bool NetSerialize(FArchive& Ar,UPackageMap* Map,bool& bSuccess) override
  {
-  Ar<<AirSequence;Ar.SerializeIntPacked(JumpSequence);Ar<<LandingSequence;Ar<<LandingBrakingTimeMs;
-  uint8 Flags=uint8(bJumpEpisode)|(uint8(bStrafe)<<1)|(uint8(bSprint)<<2);Ar.SerializeBits(&Flags,3);
-  if(Ar.IsLoading()){bJumpEpisode=(Flags&1)!=0;bStrafe=(Flags&2)!=0;bSprint=(Flags&4)!=0;}
+  // The last completed episode normally equals the current one on the ground.
+  // Keep the full 64-bit escape for long sessions and all rollback states.
+  enum : uint8 { Jump=1, Strafe=2, Sprint=4, SameLanding=8, Braking=16, WideAir=32, WideLanding=64 };
+  uint8 Flags=0;
+  if (Ar.IsSaving())
+  {
+   Flags=(bJumpEpisode?Jump:0)|(bStrafe?Strafe:0)|(bSprint?Sprint:0)|
+    (LandingSequence==AirSequence?SameLanding:0)|(LandingBrakingTimeMs!=0.f?Braking:0)|
+    (AirSequence>MAX_uint32?WideAir:0)|(LandingSequence>MAX_uint32?WideLanding:0);
+  }
+  Ar.SerializeBits(&Flags,7);
+  auto SerializeSequence=[&Ar](uint64& Sequence,bool bWide)
+  {
+   if (bWide) { Ar<<Sequence; return; }
+   uint32 Value=uint32(Sequence);
+   Ar.SerializeIntPacked(Value);
+   if (Ar.IsLoading()) Sequence=Value;
+  };
+  SerializeSequence(AirSequence,(Flags&WideAir)!=0);
+  Ar.SerializeIntPacked(JumpSequence);
+  if (!(Flags&SameLanding)) SerializeSequence(LandingSequence,(Flags&WideLanding)!=0);
+  if (Flags&Braking) Ar<<LandingBrakingTimeMs;
+  if (Ar.IsLoading())
+  {
+   bJumpEpisode=(Flags&Jump)!=0; bStrafe=(Flags&Strafe)!=0; bSprint=(Flags&Sprint)!=0;
+   if (Flags&SameLanding) LandingSequence=AirSequence;
+   if (!(Flags&Braking)) LandingBrakingTimeMs=0.f;
+  }
   return LandingVelocity.NetSerialize(Ar,Map,bSuccess);
  }
  virtual bool ShouldReconcile(const FMoverDataStructBase& Authority) const override

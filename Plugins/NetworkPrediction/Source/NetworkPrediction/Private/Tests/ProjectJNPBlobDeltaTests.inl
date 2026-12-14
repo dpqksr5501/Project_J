@@ -180,7 +180,6 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
         const uint32 Words = (Bits + 31U) / 32U;
         State.DataBitsStorage.AdjustSize(StorageContext, Words);
         State.NumDataBits = Bits;
-        State.ByteCapacity = Words * sizeof(uint32);
         State.CachedPendingFrame = Frame;
         for (uint32 I = 0U; I < Words; ++I) State.DataBitsStorage.GetData()[I] = 0x9E3779B9U * (I + 1U);
         if (Bits % 32U) State.DataBitsStorage.GetData()[Words - 1U] &= (1U << (Bits % 32U)) - 1U;
@@ -261,8 +260,13 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
                 }
                 else
                 {
-                    TestFalse(TEXT("Current object exports empty in inline-only fixture"), FrameReader.ReadBool());
-                    TestFalse(TEXT("Current name exports empty in inline-only fixture"), FrameReader.ReadBool());
+                    const bool bReuse = FrameReader.ReadBool();
+                    TestEqual(TEXT("Delta modes reuse the acknowledged exports"), bReuse, Mode > 0);
+                    if (!bReuse)
+                    {
+                        TestFalse(TEXT("Empty object exports"), FrameReader.ReadBool());
+                        TestFalse(TEXT("Empty name exports"), FrameReader.ReadBool());
+                    }
                     if (FrameReader.ReadBool())
                     {
                         const uint32 WrittenLength = ReadPackedUint32(&FrameReader);
@@ -310,6 +314,14 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
             SetState(Current, 256U, 54);
             RoundTrip(Current);
             TestTrue(TEXT("Empty to nonempty restores real storage length"), Target.DataBitsStorage.Num() >= 8U);
+            SetState(Current, 1U, 55);
+            RoundTrip(Current);
+            TestEqual(TEXT("Short payload retains the allocation"), Target.DataBitsStorage.Num(), 8U);
+            SetState(Current, 255U, 56);
+            RoundTrip(Current);
+            SetState(Current, 0U, 57);
+            RoundTrip(Current);
+            TestEqual(TEXT("Empty payload releases all words"), Target.DataBitsStorage.Num(), 0U);
             Free(Target); Free(Current); Free(Prev);
         }
     }
@@ -325,6 +337,7 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
         FNetBitStreamWriter Writer;
         Writer.InitBytes(Packet, sizeof(Packet));
         Writer.WriteBool(false); // Different frame.
+        Writer.WriteBool(false); // Explicit exports.
         Writer.WriteBool(false); Writer.WriteBool(false); // Empty current exports.
         Writer.WriteBool(true);
         WritePackedUint32(&Writer, BadCase == 0U ? 0U : (BadCase == 1U || BadCase == 5U || BadCase == 6U) ? FReplicationProxy::MaxNumBits + 1U : BadCase == 2U ? 255U : 256U);
@@ -365,7 +378,6 @@ bool FProjectJNPBlobNativeResolveResetTest::RunTest(const FString&)
     Quantized.DataBitsStorage.AdjustSize(Context, 1U);
     Quantized.DataBitsStorage.GetData()[0] = 0xA13F027BU;
     Quantized.NumDataBits = 32U;
-    Quantized.ByteCapacity = sizeof(uint32);
     FNetTokenStore Store; // A real public store, never an invented pointer/context.
     FReplicationProxy External;
     TestNull(TEXT("Native resolve store defaults to null"), External.PackageMapTokenResolveContext.NetTokenStore);
@@ -407,7 +419,6 @@ bool FProjectJNPBlobWriterBudgetTest::RunTest(const FString&)
     Prev.CachedPendingFrame = 1;
     Current.CachedPendingFrame = 2;
     Current.NumDataBits = 256U;
-    Current.ByteCapacity = 32U;
     Current.DataBitsStorage.AdjustSize(StorageContext, 8U);
     for (uint32 I = 0U; I < 8U; ++I) Current.DataBitsStorage.GetData()[I] = 0xA13F027BU + I;
     FNetSerializeDeltaArgs Args{};
@@ -470,7 +481,7 @@ bool FProjectJNPBlobWorkerSerializerTest::RunTest(const FString&)
         FState Prev{}, Current{}, Target{};
         for (FState* State : {&Prev, &Current})
         {
-            State->NumDataBits = 256U; State->ByteCapacity = 32U;
+            State->NumDataBits = 256U;
             State->DataBitsStorage.AdjustSize(StorageContext, 8U);
             for (uint32 I = 0U; I < 8U; ++I) State->DataBitsStorage.GetData()[I] = 0xA13F027BU + I;
         }
@@ -653,6 +664,48 @@ bool FProjectJNPServerRPCExportEqualityTest::RunTest(const FString&)
     Serializer.Dequantize(ReadContext, DequantizeArgs);
     if (TestEqual(TEXT("Normal dequantize retains both captured names"), DecodedSource.PackageMapExports.Names.Num(), 2))
         TestEqual(TEXT("Actual second FName remains the changed semantic value"), DecodedSource.PackageMapExports.Names[1], FName(NAME_IntProperty));
+
+    // Exercise the actual proxy delta with nonempty metadata. The second
+    // change has the same name count but must replace the previous table.
+    {
+        const FNetSerializer& Proxy = UE_NET_GET_SERIALIZER(FReplicationProxyNetSerializer);
+        FReplicationProxyNetSerializerConfig ProxyConfig;
+        FFReplicationProxyNetSerializerQuantizedType Base{}, Current{}, Target{};
+        Base.CachedPendingFrame = 1;
+        Current.CachedPendingFrame = 2;
+        FIrisPackageMapExportsUtil::CloneDynamicState(Context, Base.QuantizedExports, First.QuantizedExports);
+        auto* Mode = CVarProjectJReplicationBlobDelta.AsVariable();
+        const int32 SavedMode = Mode->GetInt();
+        Mode->SetWithCurrentPriority(2);
+        ON_SCOPE_EXIT
+        {
+            Mode->SetWithCurrentPriority(SavedMode);
+            for (auto* Item : {&Base, &Current, &Target})
+                FIrisPackageMapExportsUtil::FreeDynamicState(Context, Item->QuantizedExports);
+        };
+        for (const auto* Expected : {&Same, &Changed, &Same})
+        {
+            FIrisPackageMapExportsUtil::FreeDynamicState(Context, Current.QuantizedExports);
+            FIrisPackageMapExportsUtil::CloneDynamicState(Context, Current.QuantizedExports, Expected->QuantizedExports);
+            FNetBitStreamWriter Out; Out.InitBytes(Packet, sizeof(Packet));
+            FNetSerializationContext Send(&Out);
+            FNetSerializeDeltaArgs D{};
+            D.Version = Proxy.Version; D.NetSerializerConfig = &ProxyConfig;
+            D.Source = NetSerializerValuePointer(&Current); D.Prev = NetSerializerValuePointer(&Base);
+            Proxy.SerializeDelta(Send, D); Out.CommitWrites();
+            TestFalse(TEXT("Nonempty export delta writes cleanly"), Send.HasErrorOrOverflow());
+            TestEqual(TEXT("Only matching tables need three bits"), Out.GetPosBits() == 3U, Expected == &Same);
+            FNetBitStreamReader In; In.InitBits(Packet, Out.GetPosBits());
+            FNetSerializationContext Receive(&In);
+            FNetDeserializeDeltaArgs R{};
+            R.Version = Proxy.Version; R.NetSerializerConfig = &ProxyConfig;
+            R.Prev = D.Prev; R.Target = NetSerializerValuePointer(&Target);
+            Proxy.DeserializeDelta(Receive, R);
+            TestTrue(TEXT("Matching or replaced exports decode exactly"), !Receive.HasErrorOrOverflow() &&
+                In.GetBitsLeft() == 0 && AreCapturedExportsEqual(Context, Target.QuantizedExports, Expected->QuantizedExports));
+            TestTrue(TEXT("No alias to the baseline"), Target.QuantizedExports.NameStorage.GetData() != Base.QuantizedExports.NameStorage.GetData());
+        }
+    }
 
     // Pending-only differences are export obligations, not invented gameplay
     // value changes. Compare every real token conservatively at equal counts.

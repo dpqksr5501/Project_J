@@ -316,6 +316,29 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	Mesh->ReleaseAnimationUpdate(Follower);
 	Step(true);
 	TestFalse(TEXT("Expired grant cannot suppress a fresh evaluation"), Mesh->HeldRemoteVisualPoseThisFrame());
+	// The slot leaves the active lookup as soon as blending starts. Its
+	// underlying graph must keep updating while visual bones alternate.
+	Anim->Montage_Stop(.25f, Attack);
+	int32 TailHolds = 0;
+	bool bPreviousHold = false;
+	for (int32 Frame = 0; Frame < 6; ++Frame)
+	{
+		Follower->SetLastRenderTime(World->GetTimeSeconds());
+		Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+		Step(true);
+		TestTrue(TEXT("The same tail is still blending"), Anim->IsAnyMontagePlaying() && !Anim->GetCurrentActiveMontage());
+		TestFalse(TEXT("Blend-out always updates the graph"), Mesh->AdvancedMontageOnlyThisFrame());
+		const bool bHold = Mesh->HeldRemoteVisualPoseThisFrame();
+		TestFalse(TEXT("A tail needs a fresh predecessor and cannot hold twice"), bHold && (Frame == 0 || bPreviousHold));
+		bPreviousHold = bHold;
+		TailHolds += bHold;
+	}
+	TestTrue(TEXT("A fading remote slot retains its visual budget"), TailHolds > 0);
+	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::GameplayPose);
+	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
+	Step(true);
+	TestFalse(TEXT("Gameplay overrides tail reuse"), Mesh->HeldRemoteVisualPoseThisFrame());
+	Mesh->ReleaseAnimationUpdate(Follower);
 	{
 		const FScopedCVar<int32> DisableEarly(EarlyLeaderName, 0, TEXT("DisableEarly"));
 		Budget->Refresh();
@@ -326,7 +349,8 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	Coordinator->RequestUrgentRemoteAnimationUpdate(.5f);
 	TestEqual(TEXT("Urgent publication immediately restores full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	Anim->Montage_Stop(0.f, Attack);
-	for (int32 Frame = 0; Frame < 4; ++Frame) Step(false);
+	for (int32 Frame = 0; Frame < 18; ++Frame) Step(false);
+	TestFalse(TEXT("The fading instance drains"), Anim->IsAnyMontagePlaying());
 	TestEqual(TEXT("Ending the montage restores the saved bone policy"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	TestEqual(TEXT("Ending the montage restores the original tick group"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
 	return !HasAnyErrors();

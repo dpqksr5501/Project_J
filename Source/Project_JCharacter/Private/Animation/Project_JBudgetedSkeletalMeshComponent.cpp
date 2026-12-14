@@ -228,27 +228,31 @@ bool UProject_JBudgetedSkeletalMeshComponent::HasRemoteQualityGrant()
 {
 	// The world already protected local views, party and focus. Revalidate the
 	// live request here, including any new gameplay or root-motion consumer.
-	return RemotePrimaryTick == GFrameCounter && CanBudgetRemotePose() && Project_J::Anim::CanReuseRemoteFrame(*GetWorld());
+	return RemotePrimaryTick == GFrameCounter && GetBudgetedRemoteMontage() && Project_J::Anim::CanReuseRemoteFrame(*GetWorld());
 }
 
-bool UProject_JBudgetedSkeletalMeshComponent::CanBudgetRemotePose()
+const FAnimMontageInstance* UProject_JBudgetedSkeletalMeshComponent::GetBudgetedRemoteMontage()
 {
-	if (RemoteEvaluationGrant != GFrameCounter || !HasRemoteVisualPoseDemand() || !bAllowProjectBudget ||
+	if (RemoteEvaluationGrant != GFrameCounter || UpdateRequirements.Num() != 1 || !HasRemoteVisualPoseDemand() || !bAllowProjectBudget ||
 		!bMontageUpdateRequirement || bManaged || bEnding || !IsRegistered() || bPauseAnims || bNoSkeletonUpdate ||
 		bEnableUpdateRateOptimizations ||
 		IsUsingExternalTickRateControl() || IsRunningParallelEvaluation() || IsSimulatingPhysics() ||
 		LastRemotePoseDispatch == GFrameCounter || RequiredRootMotionFrame == GFrameCounter || LeaderPoseComponent.IsValid())
-		return false;
+		return nullptr;
 	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
 	const auto* Coordinator = GetCachedAnimationUpdateCoordinator();
 	const auto* Anim = GetAnimInstance();
 	const auto* World = GetWorld();
-	return World && World->GetNetMode() == NM_Client &&
-		Player && Player->GetLocalRole() == ROLE_SimulatedProxy && Player->GetMesh() == this &&
-		!ProjectJ::Animation::IsClothExecutionProtected(Player) && Coordinator &&
-		!Coordinator->HasUrgentRemoteAnimationUpdate() && Anim && Anim->IsAnyMontagePlaying() &&
-		Anim->RootMotionMode != ERootMotionMode::RootMotionFromEverything &&
-		Anim->GetCurrentActiveMontage() && UpdateRequirements.Num() == 1;
+	if (!World || World->GetNetMode() != NM_Client || !Player || Player->GetLocalRole() != ROLE_SimulatedProxy ||
+		Player->GetMesh() != this || ProjectJ::Animation::IsClothExecutionProtected(Player) || !Coordinator ||
+		Coordinator->HasUrgentRemoteAnimationUpdate() || !Anim || Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything)
+		return nullptr;
+
+	// UE removes a blending-out instance from the active lookup before its
+	// visual weight reaches zero. Preserve identity only for a single tail.
+	if (const auto* Active = Anim->GetActiveMontageInstance()) return Active;
+	const auto* Tail = Anim->MontageInstances.Num() == 1 ? Anim->MontageInstances[0] : nullptr;
+	return Tail && Tail->IsPlaying() && Tail->GetWeight() > 0.f ? Tail : nullptr;
 }
 
 bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaSeconds)
@@ -258,20 +262,23 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 		LastRemoteEvaluation + 1 != GFrameCounter || !((GFrameCounter + GetTypeHash(FObjectKey(this))) & 1u) ||
 		RemoteClockFrame == GFrameCounter || (!bHiddenInGame && IsVisible()) || bRecentlyRendered ||
 		DeltaSeconds <= 0 || DeltaSeconds > 1.f / 15.f ||
-		LastRemoteLOD != GetPredictedLODLevel() || !AreBoneTransformsValid() || !CanBudgetRemotePose() ||
-		!Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) || !ShouldTickAnimation() || IsPlayingRootMotionFromEverything() ||
+		LastRemoteLOD != GetPredictedLODLevel() || !AreBoneTransformsValid() ||
 		VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones) return false;
+
+	// A fading slot needs the graph underneath it on every update.
+	const auto* Action = GetBudgetedRemoteMontage();
+	if (!Action || !Action->IsActive() || Action->GetInstanceID() != RemoteMontageId ||
+		!Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) || !ShouldTickAnimation() || IsPlayingRootMotionFromEverything())
+		return false;
 
 	// UE's montage-only tick skips graph state notifies and resets marker sync.
 	// Montage-owned states still run in FAnimMontageInstance::HandleEvents.
 	// Never interrupt graph states, linked montages or a synchronized transition.
 	auto* Anim = GetAnimInstance();
-	const auto* Montage = Anim->GetCurrentActiveMontage();
+	const UAnimMontage* Montage = Action->Montage;
 	if (Anim->MontageInstances.Num() != 1 || Anim->ActiveAnimNotifyState.ContainsByPredicate(
 		[Montage](const FAnimNotifyEvent& Notify) { return Notify.GetLinkedMontage() != Montage; }) ||
-		!Montage->SyncGroup.IsNone() || !Anim->MontageInstances[0] ||
-		Anim->MontageInstances[0]->GetInstanceID() != RemoteMontageId ||
-		!Anim->MontageInstances[0]->GetSyncGroupName().IsNone() || Montage->SlotAnimTracks.Num() != 1 ||
+		!Montage->SyncGroup.IsNone() || !Action->GetSyncGroupName().IsNone() || Montage->SlotAnimTracks.Num() != 1 ||
 		!Anim->Montage_IsPlaying(Montage) || Anim->GetSlotMontageGlobalWeight(Montage->SlotAnimTracks[0].SlotName) < .999f)
 		return false;
 	const auto NeedsGraph = [](const UAnimInstance* Other)
@@ -309,8 +316,8 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 	}
 	if (bClock && !bEnding && IsRegistered() && GetAnimInstance() && PoseTickedThisFrame())
 	{
-		const auto* Current = GetAnimInstance()->GetActiveMontageInstance();
-		if (Current && Current->GetInstanceID() == RemoteMontageId && CanBudgetRemotePose() &&
+		const auto* Current = GetBudgetedRemoteMontage();
+		if (Current && Current->IsActive() && Current->GetInstanceID() == RemoteMontageId &&
 			LastRemoteLOD == GetPredictedLODLevel() && LastRemoteEvaluation + 1 == GFrameCounter)
 			RemoteClockFrame = GFrameCounter;
 		else if (HasGameplayPoseDemand() || HasRemoteVisualPoseDemand())
@@ -326,8 +333,8 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 	// This call happens after TickPose, so re-check demands from its callbacks.
 	// UE may still refresh bones when TickPose did not advance this frame.
 	// Never make that refresh the predecessor for a hold or interpolation.
-	if (TickFunction != &PrimaryComponentTick || !IsInGameThread() || !CanBudgetRemotePose() ||
-		!PoseTickedThisFrame() || !ShouldTickAnimation())
+	const auto* Action = TickFunction == &PrimaryComponentTick && IsInGameThread() ? GetBudgetedRemoteMontage() : nullptr;
+	if (!Action || !PoseTickedThisFrame() || !ShouldTickAnimation())
 	{
 		Super::RefreshBoneTransforms(TickFunction);
 		return;
@@ -339,8 +346,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 	}
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RemoteCombatPose);
 	const int32 CurrentLOD = GetPredictedLODLevel();
-	const auto* Action = GetAnimInstance()->GetActiveMontageInstance();
-	const int32 InstanceId = Action ? Action->GetInstanceID() : INDEX_NONE;
+	const int32 InstanceId = Action->GetInstanceID();
 	// A long frame must evaluate. Record that evaluation as a valid predecessor
 	// for the next short frame instead of forcing two crowd-wide refreshes.
 	const bool bWarm = Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) &&

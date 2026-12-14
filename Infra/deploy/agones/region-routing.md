@@ -152,7 +152,9 @@ COMMIT;
 
 ## Linux 서버 자원을 확보한 뒤 연결
 
-[패키징 조건](k3s-local-setup.md)을 충족한 후 [컨테이너 이미지](../Dockerfile.ue-server)와 [워커 두 개 구성](../compose.regions.yaml)을 사용한다. SQL 036까지 순서대로 적용한 별도 스테이징 DB 하나와 해당 DB에 연결된 인증·Nakama 서비스가 필요하다. 위 예시의 11·12 채널과 일치한다. 모든 워커와 클라이언트는 같은 지도와 실시간 프로토콜 22를 사용한다. NetworkPrediction 플러그인을 함께 갱신한다. `np.ProjectJ.ReplicationBlobDelta=0`은 전체 본문 전송으로 되돌리며 이전 바이너리와의 호환성은 복구하지 않는다.
+[패키징 조건](k3s-local-setup.md)을 충족한 후 [컨테이너 이미지](../Dockerfile.ue-server)와 [워커 두 개 구성](../compose.regions.yaml)을 사용한다. SQL 036까지 순서대로 적용한 별도 스테이징 DB 하나와 해당 DB에 연결된 인증·Nakama 서비스가 필요하다. 위 예시의 11·12 채널과 일치한다. 모든 워커와 클라이언트는 같은 지도와 실시간 프로토콜 25를 사용한다. Mover와 NetworkPrediction 플러그인을 함께 갱신한다. `np.ProjectJ.ReplicationBlobDelta=0`은 전체 본문 전송으로 되돌리며 이전 바이너리와의 호환성은 복구하지 않는다.
+
+클라이언트에서 [온라인 월드 Game 설정](../../../Source/Project_J/Backend/Project_JOnlineWorldSubsystem.h#L194)의 `NakamaClientUrl`에 공개 HTTPS 주소를 넣는다. 서버 전용 `PROJECT_J_GATEWAY_URL`과 별도로 설정한다. [접속과 호스트 분리 검증 순서](../../../Docs/Performance/Planning/ProjectJ_Frame_Network_Server_Research_2026-12-14.md#6-물리-서버가-생기면-무엇을-바꾸는가)에서 실제 티켓 제출과 주소 대조 조건을 확인한다.
 
 1. 스테이징 출력에서 실제 파일명과 실행 권한을 확인한다. 서버 이미지에 접속 키, 개발 DB, 기존 Saved 내용이 들어가지 않게 한다. Shipping의 예시는 다음과 같다.
 

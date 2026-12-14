@@ -410,7 +410,7 @@ bool FProjectJServerWindowTest::RunTest(const FString&)
 	TestFalse(TEXT("Long tick crossing contact requires pose"), Hit->CanAdvanceWithoutMeleeBones(*A, Attack->Montage->GetPlayLength()));
 	TestFalse(TEXT("Another mesh cannot share this attack's permission"), Hit->CanAdvanceWithoutMeleeBones(*B, 1.f / 30.f));
 	FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<FFunctionLatentCommand>(
-		[this,Scope,A,B,Player,Reference,Socket,Start,End,Attack,Policy,Ticks=0,Saved=0,Compared=0,MaxError=0.,Travel=0.,Previous=FVector::ZeroVector,HandTravel=0.,Hand=FVector::ZeroVector]() mutable
+		[this,Scope,A,B,Player,Reference,Socket,Start,End,Attack,Policy,Ticks=0,Saved=0,Compared=0,MaxError=0.,Travel=0.,Previous=FVector::ZeroVector,HandTravel=0.,Hand=FVector::ZeroVector,FirstPose=-1.f]() mutable
 		{
 			const FScopedCVar<int32> Window(TEXT("ProjectJ.Animation.ServerMeleeWindow"),1);
 			const uint32 Before=A->GetBoneTransformRevisionNumber(), Control=B->GetBoneTransformRevisionNumber();
@@ -419,6 +419,12 @@ bool FProjectJServerWindowTest::RunTest(const FString&)
 			TestEqual(TEXT("Server playback stays aligned"),Time,B->GetAnimInstance()->Montage_GetPosition(Attack->Montage));
 			const bool bHeld=Before==A->GetBoneTransformRevisionNumber();
 			Saved += bHeld && Control!=B->GetBoneTransformRevisionNumber();
+			if (!bHeld && FirstPose < 0.f) FirstPose=Time;
+			if (FirstPose >= 0.f && Time > 0.f && Time <= Start)
+			{
+				TestFalse(TEXT("Shorter next tick cannot reopen a gap before contact"),
+					Player->GetCombatHitValidationComponent()->CanAdvanceWithoutMeleeBones(*A, 1.f/120.f));
+			}
 			if (Time >= Start-Attack->PlayRate/30.f && Time <= End+Attack->PlayRate/30.f)
 			{
 				TestFalse(TEXT("Never hold either endpoint"), bHeld);
@@ -441,7 +447,9 @@ bool FProjectJServerWindowTest::RunTest(const FString&)
 				Previous=Y;
 			}
 			if (++Ticks < 55 && A->GetAnimInstance()->IsAnyMontagePlaying()) return false;
-			AddInfo(FString::Printf(TEXT("Live window evaluated=%d saved=%d travel=%.4f maxError=%.6f"),Compared,Saved,Travel,MaxError));
+			AddInfo(FString::Printf(TEXT("Live window evaluated=%d saved=%d travel=%.4f maxError=%.6f first=%.4f start=%.4f blend=%.4f"),
+				Compared,Saved,Travel,MaxError,FirstPose,Start,Attack->Montage->BlendIn.GetBlendTime()));
+			TestTrue(TEXT("Live history starts before the first contact"), FirstPose>=0.f && FirstPose<Start);
 			AddInfo(FString::Printf(TEXT("Trace parent=%s hand travel=%.4f"),*B->GetSocketBoneName(Socket).ToString(),HandTravel));
 			TestTrue(TEXT("Live motion preserved and unused poses skipped"), Compared>=3 && HandTravel>1. && MaxError<.01 && Saved>0);
 			B->ReleaseAnimationUpdate(Reference);
