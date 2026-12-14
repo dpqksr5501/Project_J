@@ -1,8 +1,18 @@
 # Project J Mover lifecycle patch
 
+## 2026-12-14 · 이동 상태 확정과 입력 소유권
+
+확정 프레임과 변경이 없는 프레임 모두에서 C++ 소비자는 `OnPostFinalizeNative`로 현재 상태를 읽는다. 참조는 콜백 동안만 유효하다. 기본 캐릭터의 몽타주, 외부 이동 복구, 점프·착지, NPC 공격의 지상 상태 확인을 이 경로에 등록한다. 컴포넌트·폰 종료와 능력 종료 시 각각 해제한다. 블루프린트의 `OnPostFinalize`는 기존 서명으로 유지하고 구독자가 있을 때만 동적 인자를 만든다.
+
+입력 컨테이너 복제와 시뮬레이션 출력은 깊은 대입을 사용한다. 보간에서 양 끝점이 모두 버린 블록은 제거하고, 세 배열의 길이·형식·순서가 같을 때만 인덱스로 보간한다. 명시 태그의 열거 순서까지 같을 때만 내부 태그 재구성을 생략한다. [검사와 성능 대조](../../Docs/Performance/Reports/ProjectJ_MMO_PreGPU_2026-12-14.md)
+
+## 2026-12-14 · 실시간 프로토콜 27
+
+기본 모드와 None은 3비트로 전송하고 사용자 정의·번호 이름은 기존 FName 직렬화를 사용한다. 동기화 상태를 가변 길이 동작과 수정자보다 먼저 기록한다. 서버와 클라이언트의 Mover와 NetworkPrediction을 모두 동일 버전으로 맞춘다. 원격 보간에서는 직접 명령이 비어 있을 때 동기화 입력을 소유 버퍼로 깊은 복사한다. 두 입력이 함께 있으면 타입별 병합을 유지한다. [전송·수신 검증과 배포 조건](../../Docs/Performance/Reports/ProjectJ_MMO_Delivery_2026-12-14.md)
+
 ## 2026-12-13 · 비행 궤적과 호환 조건
 
-한 번의 비행 예측 안에서 속도와 방향의 반복 계산을 분리한다. 입력이 고정되고 직전과 다음 값이 비트 단위로 같을 때 해당 계산만 멈춘다. 시간·위치 표본은 기존 순서로 계속 누적한다. `ProjectJ.Mover.NativeFlyingTrajectoryParams`와 `ProjectJ.Mover.FlightSolverReplicationOrder`에서 확인한다. [NetworkPrediction의 프로토콜 22 조건](../NetworkPrediction/PROJECT_J_PATCH.md)과 두 모듈의 빌드를 함께 맞춘다.
+한 번의 비행 예측 안에서 속도와 방향의 반복 계산을 분리한다. 입력이 고정되고 직전과 다음 값이 비트 단위로 같을 때 해당 계산만 멈춘다. 시간·위치 표본은 기존 순서로 계속 누적한다. `ProjectJ.Mover.NativeFlyingTrajectoryParams`와 `ProjectJ.Mover.FlightSolverReplicationOrder`에서 확인한다. [NetworkPrediction의 현행 호환 조건](../NetworkPrediction/PROJECT_J_PATCH.md)과 두 모듈의 빌드를 함께 맞춘다.
 
 ## 기존 수명·예측 패치
 

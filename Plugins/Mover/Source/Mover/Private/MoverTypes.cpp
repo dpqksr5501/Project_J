@@ -297,17 +297,39 @@ bool FMoverDataCollection::ShouldReconcile(const FMoverDataCollection& Other) co
 
 void FMoverDataCollection::Interpolate(const FMoverDataCollection& From, const FMoverDataCollection& To, float Pct)
 {
-	// TODO: Consider an inline allocator to avoid dynamic memory allocations
-	TSet<TObjectKey<UScriptStruct>> AddedDataTypes;
+	// The normal case is a stable ordered layout on successive snapshots.
+	// Verify the entire shape before writing, including nested BP data types.
+	const int32 Count = DataArray.Num();
+	bool bSameLayout = Count == From.DataArray.Num() && Count == To.DataArray.Num();
+	for (int32 Index = 0; bSameLayout && Index < Count; ++Index)
+	{
+		const UScriptStruct* Type = DataArray[Index]->GetDataScriptStruct();
+		bSameLayout = Type && Type == From.DataArray[Index]->GetDataScriptStruct() &&
+			Type == To.DataArray[Index]->GetDataScriptStruct();
+	}
+	if (bSameLayout)
+	{
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			DataArray[Index]->Interpolate(*From.DataArray[Index], *To.DataArray[Index], Pct);
+		}
+		return;
+	}
+
+	// Most interpolated collections contain a handful of movement or input
+	// blocks. Preserve the set semantics and spill for larger custom layouts.
+	using FTypeKey = TObjectKey<UScriptStruct>;
+	TSet<FTypeKey, DefaultKeyFuncs<FTypeKey>, TInlineSetAllocator<4>> AddedDataTypes;
 
 	// Piece-wise interpolation of matching data blocks
 	for (const TSharedPtr<FMoverDataStructBase>& FromElement : From.DataArray)
 	{
-		AddedDataTypes.Add(FromElement->GetDataScriptStruct());
+		const UScriptStruct* Type = FromElement->GetDataScriptStruct();
+		AddedDataTypes.Add(Type);
 
-		if (const FMoverDataStructBase* ToElement = To.FindDataByType(FromElement->GetDataScriptStruct()))
+		if (const FMoverDataStructBase* ToElement = To.FindDataByType(Type))
 		{
-			FMoverDataStructBase* InterpElement = FindOrAddDataByType(FromElement->GetDataScriptStruct());
+			FMoverDataStructBase* InterpElement = FindOrAddDataByType(Type);
 			InterpElement->Interpolate(*FromElement, *ToElement, Pct);
 		}
 		else
@@ -320,11 +342,20 @@ void FMoverDataCollection::Interpolate(const FMoverDataCollection& From, const F
 	// Add any types present only in To as well
 	for (const TSharedPtr<FMoverDataStructBase>& ToElement : To.DataArray)
 	{
-		if (!AddedDataTypes.Contains(ToElement->GetDataScriptStruct()))
+		bool bAlreadyPresent = false;
+		AddedDataTypes.Add(ToElement->GetDataScriptStruct(), &bAlreadyPresent);
+		if (!bAlreadyPresent)
 		{
 			AddDataByCopy(ToElement.Get());
 		}
 	}
+
+	// The destination persists across presentation frames. A type absent from
+	// both endpoints is retired, including inputs inside the sync container.
+	DataArray.RemoveAll([&AddedDataTypes](const auto& Entry)
+	{
+		return !AddedDataTypes.Contains(Entry->GetDataScriptStruct());
+	});
 }
 
 void FMoverDataCollection::Merge(const FMoverDataCollection& From)

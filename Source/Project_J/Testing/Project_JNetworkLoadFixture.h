@@ -234,6 +234,8 @@ private:
 	void CleanupRenderedCrowd();
 #if !UE_BUILD_SHIPPING
 	TSharedPtr<struct FProjectJPublicMotionProbe> PublicMotionProbe;
+	FDelegateHandle DeliveryFlushHandle;
+	FString DeliveryFlushRows;
 #endif
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JPlayerCharacter>> RenderedPlayers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AAIController>> RenderedControllers;

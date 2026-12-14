@@ -18,5 +18,7 @@ namespace ProjectJ::Network
     // 23 was used by a discarded experimental build.
     // 24: changed NP proxy frames may reuse the acknowledged Iris export table.
     // 25: compact, lossless Mover episode IDs and landing state.
-    inline constexpr uint32 RealtimeProtocolVersion = 25;
+    // 26: bounded XOR windows inside acknowledged NP word deltas.
+    // 27: stable Mover locomotion block and built-in mode codes.
+    inline constexpr uint32 RealtimeProtocolVersion = 27;
 }

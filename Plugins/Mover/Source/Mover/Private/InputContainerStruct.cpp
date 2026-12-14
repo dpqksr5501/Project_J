@@ -21,7 +21,11 @@ void FMoverInputContainerDataStruct::Interpolate(const FMoverDataStructBase& Fro
 
 FMoverDataStructBase* FMoverInputContainerDataStruct::Clone() const
 {
-	FMoverInputContainerDataStruct* CopyPtr = new FMoverInputContainerDataStruct(*this);
+	// A memberwise copy constructor shares the nested TSharedPtr blocks.
+	// Assignment uses FMoverDataCollection's deep-copy contract; an in-place
+	// interpolation of the clone must not edit the retained receive history.
+	auto* CopyPtr = new FMoverInputContainerDataStruct();
+	*CopyPtr = *this;
 	return CopyPtr;
 }
 

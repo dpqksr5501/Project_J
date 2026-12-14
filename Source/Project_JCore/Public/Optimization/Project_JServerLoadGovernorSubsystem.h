@@ -93,8 +93,9 @@ public:
 	/** Multiplier for distant/non-combat NPC decision intervals (1.0x Green, 1.5x Yellow, 2.5x Red). */
 	float GetNpcDecisionCadenceScale() const;
 
-	/** True in Yellow/Red tiers to shed optional non-critical cosmetic broadcasts. */
-	bool ShouldThrottleNonCriticalCosmetics() const;
+	/** Optional one-shot multicast only. Critical and persistent cues never spend this budget. */
+	static constexpr int32 MaxOptionalCueBroadcastsPerTick = 8;
+	bool TryAdmitOptionalCueBroadcast();
 
 	/** Max nearby non-party/non-owner recipients for cosmetic hit feedback under load. */
 	int32 GetCombatFeedbackMaxNearbyRecipients() const;
@@ -131,6 +132,7 @@ private:
 	double LastWorldTickStartSeconds = 0.0;
 	double SampledTickIntervalSeconds = -1.0;
 	FProject_JTickIntervalHistogram TickIntervalHistogram;
+	int32 OptionalCueBroadcasts = 0;
 
 	TArray<double> TickRing;
 	int32 TickRingHead = 0;

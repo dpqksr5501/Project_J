@@ -1,4 +1,5 @@
 #include "GameFramework/GameStateBase.h"
+#include "NetworkPredictionWorldManager.h"
 #include "Net/NetAnalyticsTypes.h"
 #include "Serialization/JsonReader.h"
 #include "Misc/SecureHash.h"
@@ -795,6 +796,9 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
             if (PublicMotionProbe && !FFileHelper::SaveStringToFile(PublicMotionProbe->Rows, *(OutputRoot()/TEXT("public-motion.csv")),
                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             { Finish(false, TEXT("Failed to save public motion observations")); return; }
+            if (DeliveryFlushHandle.IsValid() && !FFileHelper::SaveStringToFile(DeliveryFlushRows,
+                *(OutputRoot()/TEXT("delivery-flush.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            { Finish(false, TEXT("Failed to save delivery timing")); return; }
 #endif
             CleanupRenderedCrowd(); Stage=6; StageStarted=FPlatformTime::Seconds(); Clients[1]->ClientFinish(true);
         }
@@ -806,6 +810,33 @@ void AProject_JNetworkLoadGameMode::StartRenderedStage(int32 InStage)
     Stage=InStage; StageStarted=FPlatformTime::Seconds(); RenderedPhaseAt=GetWorld()->GetTimeSeconds();
     StageOutBytes=GetWorld()->GetNetDriver()->OutTotalBytes;
     bRenderedJump=bRenderedAttack=false; RequiredPulse=Pulse+1;
+#if !UE_BUILD_SHIPPING
+    if (InStage==42 && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedDeliveryTiming")))
+    {
+        DeliveryFlushRows = TEXT("slot,server_ms,flush_s,last_packet,send_s\n");
+        DeliveryFlushRows.Reserve(160000);
+        DeliveryFlushHandle = GetWorld()->OnPostTickFlush().AddWeakLambda(this, [this]()
+        {
+            if (bFinished || bRenderedRetiring || Stage < 42 || Stage > 44 || DeliveryFlushRows.Len() > 512000) return;
+            const auto* Manager = GetWorld()->GetSubsystem<UNetworkPredictionWorldManager>();
+            if (!Manager) return;
+            const auto& State = Manager->GetVariableTickState();
+            const int32 ServerMS = State.Frames[State.PendingFrame].TotalMS;
+            const double Flush = FPlatformTime::Seconds();
+            for (const auto& PC : Clients)
+            {
+                const auto* Connection = IsValid(PC) ? PC->GetNetConnection() : nullptr;
+                if (!Connection || Connection->OutPacketId <= 0) continue;
+                // UNetConnection advances OutPacketId after writing the lag ring.
+                // This is a batch boundary, not a particular actor's packet.
+                const int32 Last = Connection->OutPacketId - 1;
+                const int32 Slot = Last & (UE_ARRAY_COUNT(Connection->OutLagPacketId)-1);
+                const double Sent = Connection->OutLagPacketId[Slot] == Last ? Connection->OutLagTime[Slot] : 0.;
+                DeliveryFlushRows.Appendf(TEXT("%d,%d,%.9f,%d,%.9f\n"), PC->FixtureSlot, ServerMS, Flush, Last, Sent);
+            }
+        });
+    }
+#endif
     if (InStage==43) ProbeRenderedIrisSelection(GetWorld(),OutputRoot(),RenderedPlayers,Clients,RenderedRevision,true);
     for (AProject_JNetworkLoadController* PC:Clients)
     {
@@ -822,6 +853,12 @@ void AProject_JNetworkLoadGameMode::CleanupRenderedCrowd()
     bRenderedRetiring=true; ++RenderedRevision;
 #if !UE_BUILD_SHIPPING
     PublicMotionProbe.Reset();
+    if (DeliveryFlushHandle.IsValid())
+    {
+        if (UWorld* World = GetWorld()) World->OnPostTickFlush().Remove(DeliveryFlushHandle);
+        DeliveryFlushHandle.Reset();
+        DeliveryFlushRows.Empty();
+    }
 #endif
     const uint64 Token=RenderedPreparationToken; RenderedPreparationToken=0;
     const TStrongObjectPtr<UActorComponent> LeaseOwner(RenderedPreparationOwner.Get()); RenderedPreparationOwner.Reset();

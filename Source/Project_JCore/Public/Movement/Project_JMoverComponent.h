@@ -96,7 +96,7 @@ private:
  void ReleaseGameplayMontageTracking();
  UFUNCTION() void GameplayMontageSectionChanged(class UAnimMontage* Montage,FName Section,bool bLooped);
  UFUNCTION() void GameplayMontageEnded(class UAnimMontage* Montage,bool bInterrupted);
-	UFUNCTION() void FinishExternalMovement(const FMoverSyncState& State, const FMoverAuxStateContext& Aux);
+	void FinishExternalMovement(const FMoverSyncState& State, const FMoverAuxStateContext& Aux);
 	FName PendingRestoreMode;
 	bool bExternalMovementSession = false;
 	bool bSavedExternalWarning = true;

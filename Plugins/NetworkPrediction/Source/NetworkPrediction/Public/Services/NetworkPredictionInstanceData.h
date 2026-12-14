@@ -81,8 +81,9 @@ struct TInstanceFrameState
 
 	TNetworkPredictionBuffer<FFrame> Buffer;
 
+	static constexpr int32 FrameCapacity = 64;
 	TInstanceFrameState()
-		: Buffer(64) { } // fixme
+		: Buffer(FrameCapacity) { }
 };
 
 // Data the client receives from the server

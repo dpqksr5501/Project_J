@@ -42,7 +42,7 @@ private:
 	UFUNCTION() void OnInterrupted();
 	UFUNCTION() void OnHit(FGameplayEventData Payload);
 	void OnHitEvent(const FGameplayEventData* Payload, uint64 ExpectedRevision, FGameplayTag RegisteredTag);
-	UFUNCTION() void OnPhysicalFrameFinalized(const FMoverSyncState& State,const FMoverAuxStateContext& Aux);
+	void OnPhysicalFrameFinalized(const FMoverSyncState& State,const FMoverAuxStateContext& Aux);
 	UPROPERTY(Transient) TObjectPtr<UProject_JAttackDefinition> ActiveDefinition;
 	TWeakObjectPtr<AActor> LockedTarget;
 	TWeakObjectPtr<AProject_JNPCCharacter> AttackCharacter;

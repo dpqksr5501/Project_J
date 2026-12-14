@@ -14,6 +14,41 @@ namespace DefaultModeNames
 	const FName Swimming  = TEXT("Swimming");
 }
 
+void FMoverSyncState::NetSerializeSync(const FNetSerializeParams& P, const UScriptStruct* OmittedType)
+{
+	// Keep built-in mode changes out of Iris's export table. Custom and
+	// numbered names still go through the archive's standard name serializer.
+	const FName Modes[] = { DefaultModeNames::Walking, DefaultModeNames::Falling,
+		DefaultModeNames::Flying, DefaultModeNames::Swimming, NAME_None };
+	constexpr uint8 Escape = UE_ARRAY_COUNT(Modes);
+	uint8 Code = 0;
+	if (P.Ar.IsSaving())
+		while (Code < Escape && Modes[Code] != MovementMode) ++Code;
+	P.Ar.SerializeBits(&Code, 3);
+	if (P.Ar.IsError() || Code > Escape)
+	{
+		P.Ar.SetError();
+		return;
+	}
+	if (Code == Escape) P.Ar << MovementMode;
+	else if (P.Ar.IsLoading()) MovementMode = Modes[Code];
+
+	// A variable-size action must not shift the preceding locomotion block
+	// or renumber the references used by it on every start and stop.
+	if (OmittedType && P.Ar.IsSaving())
+	{
+		SyncStateCollection.NetSaveExcept(P.Ar, P.Map, OmittedType);
+	}
+	else
+	{
+		bool bIgnoredResult(false);
+		SyncStateCollection.NetSerialize(P.Ar, P.Map, bIgnoredResult);
+	}
+	LayeredMoves.NetSerialize(P.Ar);
+	LayeredMoveInstances.NetSerialize(P.Ar);
+	MovementModifiers.NetSerialize(P.Ar);
+}
+
 namespace CommonBlackboard
 {
 	const FName LastFloorResult = TEXT("LastFloor");

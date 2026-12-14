@@ -135,7 +135,7 @@ void UProject_JGameplayAbility_NPCAttack::ActivateAbility(FGameplayAbilitySpecHa
 		? FName(TEXT("InvalidMeleeTargetLimit")) : ValidateAttackContext(NPC, ActiveDefinition);
 	if (!Failure.IsNone()) { LogAttackRejection(Failure); EndAbility(Handle, Info, ActivationInfo, true, true); return; }
 	AttackCharacter = NPC;
-	NPC->GetMover()->OnPostFinalize.AddDynamic(this, &ThisClass::OnPhysicalFrameFinalized);
+	NPC->GetMover()->OnPostFinalizeNative.AddUObject(this, &ThisClass::OnPhysicalFrameFinalized);
 	FRotator Facing = (LockedTarget->GetActorLocation() - NPC->GetActorLocation()).Rotation();
 	Facing.Pitch = Facing.Roll = 0;
 	NPC->FaceGameplayDirection(Facing);
@@ -300,7 +300,7 @@ void UProject_JGameplayAbility_NPCAttack::EndAbility(FGameplayAbilitySpecHandle 
 		if (auto* Listener = Source->GenericGameplayEventCallbacks.Find(RegisteredTag)) { Listener->Remove(RegisteredDelegate); }
 	}
 	ActiveTargetLimit = 1;
-	if (auto* Character = AttackCharacter.Get()) { Character->GetMover()->OnPostFinalize.RemoveDynamic(this, &ThisClass::OnPhysicalFrameFinalized); }
+	if (auto* Character = AttackCharacter.Get()) { Character->GetMover()->OnPostFinalizeNative.RemoveAll(this); }
 	AttackCharacter.Reset();
 	// Cancel only our montage, without a residual root-motion blend after action ownership ends.
 	if (auto* ASC = Info ? Info->AbilitySystemComponent.Get() : nullptr;

@@ -104,13 +104,13 @@ void AProject_JMoverPawn::PostInitializeComponents()
 }
 void AProject_JMoverPawn::BeginPlay()
 {
- Super::BeginPlay(); Mover->OnPostFinalize.AddDynamic(this,&ThisClass::FinalizePhysicalLifecycle);
+ Super::BeginPlay(); Mover->OnPostFinalizeNative.AddUObject(this,&ThisClass::FinalizePhysicalLifecycle);
  Mover->OnBasedMovementApplied.AddUniqueDynamic(this,&ThisClass::UpdateBasedOrientation);
  LastOrientation=GetActorForwardVector();
 }
 void AProject_JMoverPawn::EndPlay(const EEndPlayReason::Type Reason)
 {
- Mover->OnPostFinalize.RemoveAll(this); Mover->OnBasedMovementApplied.RemoveAll(this);
+ Mover->OnPostFinalizeNative.RemoveAll(this); Mover->OnBasedMovementApplied.RemoveAll(this);
  bJumpPressed=bJumpJustPressed=bJumpEpisode=false; Super::EndPlay(Reason);
 }
 void AProject_JMoverPawn::UpdateBasedOrientation(const FTransform& Delta,const FMoverTimeStep&)
@@ -146,6 +146,10 @@ void AProject_JMoverPawn::FinalizePhysicalLifecycle(const FMoverSyncState& State
  const auto* Life=State.SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
  if (!Life) return;
  bJumpEpisode=Life->bJumpEpisode;
+ // A jump callback can replace the active Mover frame. Read its landing
+ // values before invoking gameplay, never dereference the block afterwards.
+ const uint64 LandingSequence=Life->LandingSequence;
+ const FVector LandingVelocity=Life->LandingVelocity;
  const bool bGameplayRecipient=HasAuthority() || IsLocallyControlled();
  if (int32(Life->JumpSequence-ConsumedJumpSequence)>0)
  {
@@ -153,13 +157,13 @@ void AProject_JMoverPawn::FinalizePhysicalLifecycle(const FMoverSyncState& State
   if (bGameplayRecipient) OnJumped();
  }
  if (IsActorBeingDestroyed()) return;
- const bool bJumpLanding=(Life->LandingSequence&1)!=0;
- const uint32 LandingId=uint32(Life->LandingSequence>>1);
+ const bool bJumpLanding=(LandingSequence&1)!=0;
+ const uint32 LandingId=uint32(LandingSequence>>1);
  uint32& ConsumedLanding=bJumpLanding?ConsumedJumpLanding:ConsumedFallLanding;
- if (Life->LandingSequence && int32(LandingId-ConsumedLanding)>0)
+ if (LandingSequence && int32(LandingId-ConsumedLanding)>0)
  {
   ConsumedLanding=LandingId;
-  LastLandingVelocity=Life->LandingVelocity;
+  LastLandingVelocity=LandingVelocity;
   if (bGameplayRecipient)
    if (const auto* Mode=Cast<UProject_JFallingMode>(Mover->MovementModes.FindRef(DefaultModeNames::Falling))) Landed(Mode->GetLastLandingHit());
  }

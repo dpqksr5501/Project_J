@@ -79,6 +79,20 @@ using FGroundPredictionParams = FProject_JGroundTrajectoryPrediction::FParameter
 
 // Only values and already allocated output storage are touched here. The caller
 // admits the canonical native implementation; unsupported callbacks use Super.
+// The native forecast has fixed input and timestep. After its initial
+// spring reset, an identical state produces the same next step. Position
+// is output only on an unbased query. Never use an epsilon for this test.
+bool IsSteadyGroundStep(const FGroundPredictionState& Before, const FGroundPredictionState& After)
+{
+    return Before.Velocity == After.Velocity && Before.Orientation == After.Orientation &&
+        Before.AngularVelocity == After.AngularVelocity &&
+        Before.Spring.SpringVelocity == After.Spring.SpringVelocity &&
+        Before.Spring.SpringAcceleration == After.Spring.SpringAcceleration &&
+        Before.Spring.IntermediateVelocity == After.Spring.IntermediateVelocity &&
+        Before.Spring.IntermediateFacing == After.Spring.IntermediateFacing &&
+        Before.Spring.IntermediateAngularVelocity == After.Spring.IntermediateAngularVelocity;
+}
+
 void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionState& State,
     FMoverTimeStep Step, float SecondsPerSample,
     TArray<FTrajectorySampleInfo>& Samples)
@@ -90,7 +104,8 @@ void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionS
     {
         FTrajectorySampleInfo& Sample = Samples[Index];
         Sample.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
-        Sample.Transform.SetRotation(State.Orientation.Quaternion());
+        const FQuat Facing = State.Orientation.Quaternion();
+        Sample.Transform.SetRotation(Facing);
         Sample.LinearVelocity = State.Velocity;
         Sample.InstantaneousAcceleration = (State.Velocity - PriorVelocity) / SecondsPerSample;
         Sample.AngularVelocity = (State.Orientation - PriorOrientation) * (1.f / SecondsPerSample);
@@ -98,7 +113,11 @@ void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionS
         PriorVelocity = State.Velocity;
         PriorOrientation = State.Orientation;
 
-        Params.Input.CurrentFacing = State.Orientation.Quaternion();
+        // The final state is private scratch. No consumer requests step N+1.
+        if (Index + 1 == Samples.Num()) return;
+        const FGroundPredictionState Before = State;
+        const float PreviousCap = Params.MaxSpeedOverride;
+        Params.Input.CurrentFacing = Facing;
         if (!Params.bHasInput)
         {
             Params.Input.MoveInput = Params.FallbackIntent;
@@ -157,6 +176,25 @@ void ComputeGroundPrediction(FGroundPredictionParams& Params, FGroundPredictionS
         }
         Step.BaseSimTimeMs += Step.StepMs;
         ++Step.ServerFrame;
+        if (!Params.bBased && Index > 0 && PreviousCap == Params.MaxSpeedOverride && IsSteadyGroundStep(Before, State))
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Trajectory_ConstantGroundMotion);
+            // Preserve iterative rounding and all output timestamps. The
+            // transition into steady motion may still have acceleration.
+            for (int32 Tail = Index + 1; Tail < Samples.Num(); ++Tail)
+            {
+                FTrajectorySampleInfo& Next = Samples[Tail];
+                Next.Transform.SetTranslationAndScale3D(State.Location, FVector::OneVector);
+                Next.Transform.SetRotation(Facing);
+                Next.LinearVelocity = State.Velocity;
+                Next.InstantaneousAcceleration = FVector::ZeroVector;
+                Next.AngularVelocity = FRotator::ZeroRotator;
+                Next.SimTimeMs = Step.BaseSimTimeMs;
+                State.Location += State.Velocity * SecondsPerSample;
+                Step.BaseSimTimeMs += Step.StepMs;
+            }
+            return;
+        }
     }
 }
 }

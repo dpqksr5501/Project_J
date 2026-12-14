@@ -89,7 +89,7 @@ public:
 	virtual void PlayerTick(float DeltaSeconds) override;
 	UFUNCTION(Client, Reliable) void ClientExpect(int32 Generation, int32 Case, int32 InSlot);
 	UFUNCTION(Server, Reliable) void ServerObserved(int32 Generation, int32 Case, uint8 ObservedRole, uint64 Digest, int32 Frame, int32 Bits, uint64 EmptyDelta, bool bAbsent);
-	UFUNCTION(Client, Reliable) void ClientFail(const FString& Reason);
+	UFUNCTION(Client, Reliable) void ClientResult(bool bSuccess, const FString& Reason);
 	int32 Slot = INDEX_NONE;
 private:
 	void CompleteLocal(bool bSuccess, const FString& Reason);

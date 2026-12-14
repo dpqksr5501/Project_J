@@ -339,6 +339,7 @@ void UMoverComponent::BeginPlay()
 
 void UMoverComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	OnPostFinalizeNative.RemoveAll(this);
 	Simulation = nullptr;
 	BackendLiaisonComp = nullptr;
 	SimBlackboard = nullptr;
@@ -397,10 +398,15 @@ void UMoverComponent::FinalizeFrame(const FMoverSyncState* SyncState, const FMov
 	{
 		FGameplayTagContainer CollectedTags;
 		CollectGameplayTagsFromSyncState(*SyncState, CollectedTags);
-		const FGameplayTagContainer PreviousGameplayTags = InternalGameplayTags;
-		InternalGameplayTags = CollectedTags;
-		RebuildAllGameplayTags();
-		DispatchGameplayTagTransitionEvents(PreviousGameplayTags, InternalGameplayTags, {}, CachedLastSimTickTimeStep);
+		// External tags maintain the combined snapshot in their own add/remove paths.
+		// Retain order changes too, as callers can enumerate explicit tags.
+		if (InternalGameplayTags.GetGameplayTagArray() != CollectedTags.GetGameplayTagArray())
+		{
+			const FGameplayTagContainer PreviousGameplayTags = MoveTemp(InternalGameplayTags);
+			InternalGameplayTags = MoveTemp(CollectedTags);
+			RebuildAllGameplayTags();
+			DispatchGameplayTagTransitionEvents(PreviousGameplayTags, InternalGameplayTags, {}, CachedLastSimTickTimeStep);
+		}
 	}
 
 	// Drain simulation events emitted during the sim tick (e.g. landing, movement-mode-changed) and dispatch them
@@ -415,6 +421,7 @@ void UMoverComponent::FinalizeFrame(const FMoverSyncState* SyncState, const FMov
 		}
 	}
 
+	OnPostFinalizeNative.Broadcast(MoverSyncStateDoubleBuffer.GetReadable(), CachedLastAuxState);
 	if (OnPostFinalize.IsBound())
 	{
 		OnPostFinalize.Broadcast(MoverSyncStateDoubleBuffer.GetReadable(), CachedLastAuxState);
@@ -430,6 +437,7 @@ void UMoverComponent::FinalizeUnchangedFrame()
 	// on the game thread
 	DispatchPendingSimulationEvents();
 
+	OnPostFinalizeNative.Broadcast(MoverSyncStateDoubleBuffer.GetReadable(), CachedLastAuxState);
 	if (OnPostFinalize.IsBound())
 	{
 		OnPostFinalize.Broadcast(MoverSyncStateDoubleBuffer.GetReadable(), CachedLastAuxState);
@@ -457,11 +465,21 @@ void UMoverComponent::TickInterpolatedSimProxy(const FMoverTimeStep& TimeStep, c
 {
 	if (bSyncInputsForSimProxy)
 	{
-		CachedLastUsedInputCmd = InputCmd;
-
-		// Copy any structs that may be inputs from sync state to input cmd - note the use of the special container class that lets the inputs avoid causing rollbacks
-		if (FMoverInputContainerDataStruct* InputContainer = static_cast<FMoverInputContainerDataStruct*>(SyncState.SyncStateCollection.FindDataByType(FMoverInputContainerDataStruct::StaticStruct())))
+		const auto* InputContainer = SyncState.SyncStateCollection.FindDataByType<FMoverInputContainerDataStruct>();
+		const bool bSyncOnly = InputContainer && !InputCmd.InputCollection.GetCollectionDataIterator();
+		if (bSyncOnly)
 		{
+			// Independent interpolation carries its inputs in sync state. Deep-copy
+			// directly so equal layouts can reuse the destination's owned blocks.
+			CachedLastUsedInputCmd.InputCollection = InputContainer->InputCollection;
+		}
+		else
+		{
+			CachedLastUsedInputCmd = InputCmd;
+		}
+		if (InputContainer && !bSyncOnly)
+		{
+			// A nonempty command is a base layer. Sync inputs override only matching types.
 			for (auto InputStructIt = InputContainer->InputCollection.GetCollectionDataIterator(); InputStructIt; ++InputStructIt)
 			{
 				if (const FMoverDataStructBase* InputDataStruct = InputStructIt->Get())
@@ -917,18 +935,10 @@ void UMoverComponent::OnPostSimulate(const FMoverTimeStep& TimeStep, const FMove
 
 	if (bSyncInputsForSimProxy)
 	{
-		// stow all inputs away in a special container struct that avoids causing potential rollbacks 
-		// so they can be available to other clients even if they're only interpolated sim proxies
-		if (FMoverInputContainerDataStruct* InputContainer = static_cast<FMoverInputContainerDataStruct*>(EndData.SyncState.SyncStateCollection.FindOrAddDataByType(FMoverInputContainerDataStruct::StaticStruct())))
-		{
-			for (auto InputCmdIt = StartData.InputCmd.InputCollection.GetCollectionDataIterator(); InputCmdIt; ++InputCmdIt)
-			{
-				if (InputCmdIt->Get())
-				{
-					InputContainer->InputCollection.AddDataByCopy(InputCmdIt->Get());
-				}
-			}
-		}
+		// This frame owns a snapshot, not an accumulation of earlier commands.
+		// Assignment reuses equal layouts and retires missing input types.
+		auto& Inputs = EndData.SyncState.SyncStateCollection.FindOrAddMutableDataByType<FMoverInputContainerDataStruct>();
+		Inputs.InputCollection = StartData.InputCmd.InputCollection;
 	}
 
 

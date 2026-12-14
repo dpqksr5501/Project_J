@@ -351,8 +351,10 @@ bool FProjectJNPCAttackMovementPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Real montage activates through the action consumer"), Ability->IsActive());
 	TestEqual(TEXT("Movement remains walking; no flying override"), Project_J::Movement::ReadPhysicalFrame(F.NPC).Mode, MOVE_Walking);
 	TestTrue(TEXT("Existing server hit validation starts"), Hit->GetActiveAttackDefinition() == Definition);
+	TestTrue(TEXT("The active NPC ability listens for grounded frames"), F.NPC->GetMover()->OnPostFinalizeNative.IsBoundToObject(Ability));
 	F.NPC->GetAttributeSet()->InitHealth(0); F.Actions->UpdateAction();
 	TestFalse(TEXT("Death stops the owned ability"), Ability->IsActive());
+	TestFalse(TEXT("Death releases frame observation"), F.NPC->GetMover()->OnPostFinalizeNative.IsBoundToObject(Ability));
 	TestNull(TEXT("Death closes the hit definition"), Hit->GetActiveAttackDefinition());
 	TestFalse(TEXT("Death immediately stops the owned montage"), Mesh->GetAnimInstance()->Montage_IsPlaying(Montage));
 	// A stopped instance must receive its final animation tick before the
@@ -371,6 +373,7 @@ bool FProjectJNPCAttackMovementPolicyTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Ability reusable after cancellation"), ASC->TryActivateAbility(Handle, false));
 	TestTrue(TEXT("Publish completed falling frame"),ProjectJ::Tests::PublishMoverFrame(F.NPC,MOVE_Falling));
 	TestFalse(TEXT("Leaving the ground cancels the ground attack"), Ability->IsActive());
+	TestFalse(TEXT("A falling cancellation unbinds even during a broadcast"), F.NPC->GetMover()->OnPostFinalizeNative.IsBoundToObject(Ability));
 	TestEqual(TEXT("Cleanup preserves the new falling mode"), Project_J::Movement::ReadPhysicalFrame(F.NPC).Mode, MOVE_Falling);
 	TestNull(TEXT("Falling closes the hit definition"), Hit->GetActiveAttackDefinition());
 	AddInfo(FString::Printf(TEXT("Existing montage root_motion=%d; activation, death, falling cancellation verified; no asset saved."), Montage->HasRootMotion()));

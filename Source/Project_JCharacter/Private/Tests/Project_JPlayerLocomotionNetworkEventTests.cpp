@@ -151,15 +151,20 @@ bool FProjectJConfirmedLandingImpactTest::RunTest(const FString&)
  ON_SCOPE_EXIT { World->EndPlay(EEndPlayReason::Quit);World->DestroyWorld(false);GEngine->DestroyWorldContext(World); };
  auto* Player=World->SpawnActor<AProject_JSpellbladeCharacter>();
  TestTrue(TEXT("Grounded physical frame"),ProjectJ::Tests::PublishMoverFrame(Player,MOVE_Walking));
+ TestTrue(TEXT("Native character consumers listen for finalized frames"),Player->GetMover()->OnPostFinalizeNative.IsBoundToObject(Player->GetMover()));
+ TestFalse(TEXT("A native character alone does not require the reflected full-state copy"),Player->GetMover()->OnPostFinalize.IsBound());
  auto* Locomotion=Player->GetLocomotionAnimStateComponent();Locomotion->SetComponentTickEnabled(false);
  Locomotion->LastFallSpeed=Locomotion->VerticalSpeed=0.f;Locomotion->bIsJumping=true;
- auto State=Player->GetMover()->GetSyncState();auto& Life=State.SyncStateCollection.FindOrAddMutableDataByType<FProject_JMoverLifecycle>();
+ FMoverSyncState State;
+ State=Player->GetMover()->GetSyncState();
+ auto& Life=State.SyncStateCollection.FindOrAddMutableDataByType<FProject_JMoverLifecycle>();
  Life.LandingSequence=3;Life.LandingVelocity=FVector(0,0,-900);
- Player->GetMover()->OnPostFinalize.Broadcast(State,FMoverAuxStateContext());
+ FMoverAuxStateContext Aux;
+ Player->GetMover()->FinalizeFrame(&State,&Aux);
  TestEqual(TEXT("The public landing/foley path receives confirmed impact despite no sampling"),Locomotion->LandStartFallSpeed,900.f);
  TestTrue(TEXT("Confirmed hard impact selects heavy landing"),Locomotion->bUseHeavyLand);
  const auto Revision=Locomotion->LandingPresentationRevision;
- Player->GetMover()->OnPostFinalize.Broadcast(State,FMoverAuxStateContext());
+ Player->GetMover()->FinalizeUnchangedFrame();
  TestEqual(TEXT("Re-finalizing one physical episode cannot duplicate the landing event"),Locomotion->LandingPresentationRevision,Revision);
  return true;
 }

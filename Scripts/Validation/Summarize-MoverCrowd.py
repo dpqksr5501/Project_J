@@ -346,6 +346,10 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
     network = manifest.get('renderedCrowd') is True
     if network:
         check = verification.get('renderedValidation') or {}
+        observer_fps = manifest.get('renderedObserverFPS', 0)
+        if (type(observer_fps) is not int or observer_fps not in (0, 30, 60) or
+                check.get('observerFPS', 0) != observer_fps):
+            raise ValueError('Observer frame cap disagrees with run verification')
         if (schedule or (not diagnose_observer and (verification.get('passed') is not True or check.get('passed') is not True))
                 or check.get('actors') != 200 or check.get('connections') != 2
                 or verification.get('serverNetworkMode') != 'DedicatedServer'
@@ -576,14 +580,29 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
                   frames_sha256=hashlib.sha256((frames_root/'frames.csv').read_bytes()).hexdigest(),
                   manifest=manifest, verification=verification)
     if network:
+        result['observer_fps_limit'] = observer_fps
         policy = screen_policy(root, manifest)
         if policy is not None:
             result['observed_screen_budget'] = policy
+    if network and manifest.get('renderedNoScreenshots') and any(int(r['capture_requested']) for r in rows):
+        raise ValueError('Unexpected screenshot in timing run')
     if network and ((frames_root/'remote-receipts.csv').exists() or manifest.get('allRemoteReceipts') is True):
         result['remote_receipts'] = validate_remote_cohort(root)
+        flush, decode = root/'Server/delivery-flush.csv', frames_root/'delivery-decode.csv'
+        timed = manifest.get('renderedDeliveryTiming') or flush.exists() or decode.exists()
+        with (frames_root/'remote-receipts.csv').open(encoding='utf-8-sig', newline='') as f:
+            receipts = list(csv.DictReader(f))
+        if timed:
+            if not flush.is_file() or not decode.is_file():
+                raise ValueError('Incomplete delivery timing evidence')
+            probes = [json.loads((root/f'Server/iris-selected-phase4-{end}.json').read_text(encoding='utf-8-sig'))
+                      for end in ('start', 'end')]
+            if any(probes[0][key] != probes[1][key] for key in ('observer_slot', 'observer_pawn_actor_id', 'connection_id')):
+                raise ValueError('Delivery timing observer changed')
+            cohort = {int(r['actor_id']): (int(r['distinct']), 1 + int(r['attack_changes'])) for r in receipts}
+            result['local_delivery_timing'] = delivery_timing(flush, decode, probes[0]['observer_slot'], cohort)
         if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
-            with (frames_root/'remote-receipts.csv').open(encoding='utf-8-sig', newline='') as f:
-                series = receipt_frames([r for r in rows if r['phase'] == '5'], list(csv.DictReader(f)))
+            series = receipt_frames([r for r in rows if r['phase'] == '5'], receipts)
             result['attack_server_window'] = iris_attack_window(root, series)
     if manifest.get('locomotionMetrics'):
         result['pose_freshness_all_samples'] = pose_freshness(root/'pose_age.csv', count, rows)
@@ -616,6 +635,76 @@ def receipt_frames(frames, actors):
             or abs(max(r[4] for r in data)-max(float(r['attack_max_age_ms']) for r in actors)) > .000001):
         raise ValueError('Combat frame/actor receipt mismatch')
     return data
+
+
+def delivery_timing(flush_file, decode_file, slot, cohort):
+    """Join same-host, independent SP samples. A batch's last packet needn't carry this actor."""
+    batches = {}
+    with flush_file.open(encoding='utf-8-sig', newline='') as stream:
+        for row in csv.DictReader(stream):
+            if int(row['slot']) != slot:
+                continue
+            time, packet = int(row['server_ms']), int(row['last_packet'])
+            flush, sent = float(row['flush_s']), float(row['send_s'])
+            if (time in batches or not 0 <= sent <= flush or not math.isfinite(flush)
+                    or packet < 0 or time < 0):
+                raise ValueError('Invalid or ambiguous server flush')
+            batches[time] = (sent, packet)
+    samples = {4: {}, 5: {}}
+    with decode_file.open(encoding='utf-8-sig', newline='') as stream:
+        for row in csv.DictReader(stream):
+            phase, actor = int(row['phase']), int(row['actor_id'])
+            time, serial = int(row['server_ms']), int(row['serial'])
+            decoded, sampled = float(row['decode_s']), float(row['sample_s'])
+            if phase not in samples or actor not in cohort or time not in batches or serial <= 0:
+                raise ValueError('Unmatched SP delivery sample')
+            sent, packet = batches[time]
+            # A tick may send several packets. An early one can decode before
+            # the last one is sent. Keep signed offsets; do not call them RTT.
+            if not (sent > 0 and 0 < decoded <= sampled and math.isfinite(sampled)):
+                raise ValueError('Missing packet clock or invalid observer clock')
+            samples[phase].setdefault(actor, []).append(
+                (serial, sent, decoded, sampled, int(row['last_packet']) - packet))
+    result = {}
+    for phase, actors in samples.items():
+        if set(actors) != set(cohort):
+            raise ValueError('Incomplete SP delivery cohort')
+        peaks, offsets, waits, packets = [], [], [], []
+        sums = [0., 0., 0.]
+        over = [0, 0, 0]
+        pairs = skipped = 0
+        for actor, entries in actors.items():
+            if len(entries) != cohort[actor][phase - 4]:
+                raise ValueError('SP receipt count does not match changes')
+            gaps = []
+            for serial, sent, decoded, sampled, distance in entries:
+                offsets.append((decoded - sent) * 1000)
+                waits.append((sampled - decoded) * 1000)
+                packets.append(distance)
+            for a, b in zip(entries, entries[1:]):
+                if b[0] <= a[0] or any(b[i] < a[i] for i in range(1, 4)):
+                    raise ValueError('Out-of-order SP observations')
+                if b[0] != a[0] + 1:
+                    skipped += 1
+                    continue
+                gap = tuple((b[i] - a[i]) * 1000 for i in range(1, 4))
+                for i, interval in enumerate(gap):
+                    sums[i] += interval
+                    over[i] += interval > 250.
+                gaps.append(gap)
+            if gaps:
+                pairs += len(gaps)
+                peaks.append(tuple(map(max, zip(*gaps))))
+        keys = ('server_batch', 'decode', 'observation')
+        result[str(phase)] = dict(
+            actors=len(actors), actors_with_pairs=len(peaks), consecutive_pairs=pairs,
+            consecutive_mean_ms={key: sums[i] / pairs if pairs else None for i, key in enumerate(keys)},
+            consecutive_over250={key: over[i] for i, key in enumerate(keys)},
+            skipped_nonconsecutive_pairs=skipped, decode_minus_batch_end_ms=stats(offsets),
+            observation_after_decode_ms=stats(waits), observer_minus_batch_packet_id=stats(packets),
+            actor_peak_gaps_ms={key: stats([row[i] for row in peaks]) if peaks else None
+                                for i, key in enumerate(keys)})
+    return result
 
 
 def iris_attack_window(root, receipts):
@@ -654,7 +743,8 @@ def iris_attack_window(root, receipts):
         raise ValueError('Missing Iris attack counters')
     # Sparse CSV stats are absent when no attempt took that path.
     # These counters include retries. They cannot establish bytes on the socket.
-    names = ('DeltaAttemptCount', 'SerializerSuccessfulAttemptBits', 'WordDeltaCount',
+    names = ('SerializerAttemptCount', 'SerializerErrorOrOverflowCount',
+             'DeltaAttemptCount', 'SerializerSuccessfulAttemptBits', 'WordDeltaCount',
              'SizeChangeFullCount', 'ResizedWordAttemptCount', 'SerializerWriterOverflowAttemptCount')
     observed = tuple('ProjectJNPBlobDelta/' + name for name in names if 'ProjectJNPBlobDelta/' + name in header)
     # UE emits a custom accumulator per thread group with the same label.
@@ -690,6 +780,13 @@ def iris_attack_window(root, receipts):
                 raise ValueError('Invalid NP attempt counter')
             totals[key.split('/')[-1]] = int(sum(counts))
         result['np_attempt_totals'] = totals
+        if {'SerializerAttemptCount', 'SerializerSuccessfulAttemptBits'} <= totals.keys():
+            successes = totals['SerializerAttemptCount'] - totals.get('SerializerErrorOrOverflowCount', 0)
+            bits = totals['SerializerSuccessfulAttemptBits']
+            if successes < 0 or (not successes and bits):
+                raise ValueError('Inconsistent NP attempt totals')
+            result['np_serializer'] = dict(active_ticks=len(active), successes=successes,
+                successes_per_tick=successes / len(active), bits_per_success=bits / successes if successes else None)
     return result
 
 

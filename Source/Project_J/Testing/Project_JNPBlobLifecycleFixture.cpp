@@ -362,18 +362,21 @@ void AProject_JNPBlobLifecycleController::PlayerTick(float DeltaSeconds)
 	if (ExpectedCase == 6) EmptyBefore = EmptyCount();
 	PreviousRoot = ObservedPawn; PreviousComponent = ObservedPawn->Probe; LastAcceptedFrame = Frame; ReportedCase = ExpectedCase;
 	ServerObserved(ExpectedGeneration, ExpectedCase, ObservedRole, Hash, Frame, Bits, EmptyDelta, false);
-	if (ReportedCase == LastCase)
-	{
-		CompleteLocal(true, TEXT("All 13 client observations matched the expected state"));
-	}
+	// Remain possessed until the server validates BOTH observations. Otherwise
+	// owner logout can retire the new pawn while its peer is still receiving it.
 }
 void AProject_JNPBlobLifecycleController::ServerObserved_Implementation(int32 InGeneration, int32 InCase, uint8 ObservedRole, uint64 Hash, int32 Frame, int32 Bits, uint64 EmptyDelta, bool bAbsent)
 {
 	if (auto* Mode = GetWorld()->GetAuthGameMode<AProject_JNPBlobLifecycleGameMode>()) Mode->Accept(this, InGeneration, InCase, ObservedRole, Hash, Frame, Bits, EmptyDelta, bAbsent);
 }
-void AProject_JNPBlobLifecycleController::ClientFail_Implementation(const FString& Reason)
+void AProject_JNPBlobLifecycleController::ClientResult_Implementation(bool bSuccess, const FString& Reason)
 {
-	CompleteLocal(false, Reason);
+	if (bSuccess && ReportedCase != LastCase)
+	{
+		CompleteLocal(false, TEXT("Server completed before the final local observation"));
+		return;
+	}
+	CompleteLocal(bSuccess, Reason);
 }
 
 void AProject_JNPBlobLifecycleController::CompleteLocal(bool bSuccess, const FString& Reason)
@@ -381,14 +384,7 @@ void AProject_JNPBlobLifecycleController::CompleteLocal(bool bSuccess, const FSt
 	if (!Enabled() || bTerminal) return;
 	bTerminal = true; ExpectedCase = INDEX_NONE; WriteResult(bSuccess, Reason.Left(1024), Rows);
 	if (GEngine) GEngine->Exec(GetWorld(), TEXT("csvprofile STOP"));
-	if (bSuccess)
-	{
-		ScheduleFixtureExit(true, 1.0); // Allow the existing reliable observation to flush before leaving.
-	}
-	else
-	{
-		FPlatformMisc::RequestExitWithStatus(false, 1);
-	}
+	ScheduleFixtureExit(bSuccess, 0.0);
 }
 
 AProject_JNPBlobLifecycleGameMode::AProject_JNPBlobLifecycleGameMode()
@@ -478,7 +474,6 @@ void AProject_JNPBlobLifecycleGameMode::Tick(float DeltaSeconds)
 	if (Clients.Num() != 2) return;
 	for (int32 Slot = 0; Slot < Clients.Num(); ++Slot)
 	{
-		if (Case == LastCase && Ack[Slot]) continue; // A validated client can leave while its peer is finishing.
 		const auto* PC = Clients[Slot].Get();
 		if (!IsValid(PC) || !PC->GetNetConnection()) { Finish(false, TEXT("Socket connection retired")); return; }
 	}
@@ -539,7 +534,7 @@ void AProject_JNPBlobLifecycleGameMode::Logout(AController* Player)
 	if (Slot != INDEX_NONE)
 	{
 		Clients[Slot] = nullptr;
-		if (!bFinished && (Case != LastCase || !Ack[Slot])) Finish(false, TEXT("Client disconnected before completion"));
+		if (!bFinished) Finish(false, TEXT("Client disconnected before completion"));
 	}
 	Super::Logout(Player);
 	if (AwaitingClientExit.IsSet() && !Clients[0] && !Clients[1])
@@ -559,17 +554,13 @@ void AProject_JNPBlobLifecycleGameMode::Finish(bool bSuccess, const FString& Rea
 	if (bFinished) return; bFinished = true;
 	if (bSuccess)
 	{
-		if (!Clients[0] && !Clients[1])
-		{
-			Complete(true, Reason);
-			return;
-		}
 		AwaitingClientExit = Reason;
 		CaseStarted = FPlatformTime::Seconds();
+		for (AProject_JNPBlobLifecycleController* PC : Clients) PC->ClientResult(true, Reason);
 		return;
 	}
 
-	for (AProject_JNPBlobLifecycleController* PC : Clients) if (IsValid(PC)) PC->ClientFail(Reason);
+	for (AProject_JNPBlobLifecycleController* PC : Clients) if (IsValid(PC)) PC->ClientResult(false, Reason);
 	Complete(false, Reason);
 }
 

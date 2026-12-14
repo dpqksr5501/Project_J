@@ -41,7 +41,9 @@ void UCharacterMoverComponent::BeginPlay()
 
 	OnHandlerSettingChanged();
 
-	OnPostFinalize.AddDynamic(this, &UCharacterMoverComponent::OnMoverPostFinalize);
+	// Keep the normal character path off the reflected full-state copy.
+	// UMoverComponent releases component-owned readers at EndPlay.
+	OnPostFinalizeNative.AddUObject(this, &UCharacterMoverComponent::OnMoverPostFinalize);
 }
 
 bool UCharacterMoverComponent::GetHandleJump() const

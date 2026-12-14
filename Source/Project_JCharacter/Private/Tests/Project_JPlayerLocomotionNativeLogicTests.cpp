@@ -20,7 +20,38 @@
 #include "UObject/UnrealType.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
+#include "Serialization/NameAsStringProxyArchive.h"
 #include "MoverTypes.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMoverModeCodec,"ProjectJ.Mover.SyncModeCodec",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProjectJMoverModeCodec::RunTest(const FString&)
+{
+	const FName Cases[] = {DefaultModeNames::Walking, DefaultModeNames::Falling, DefaultModeNames::Flying,
+		DefaultModeNames::Swimming, NAME_None, FName(TEXT("Walking_3")), FName(TEXT("Climb"))};
+	FMoverSyncState Target;
+	for (const FName& Mode : Cases)
+	{
+		FMoverSyncState Source;
+		Source.MovementMode = Mode;
+		TArray<uint8> Bytes;
+		FMemoryWriter Save(Bytes);
+		FNameAsStringProxyArchive Encode(Save);
+		Source.NetSerialize(FNetSerializeParams(Encode));
+		FMemoryReader Load(Bytes);
+		FNameAsStringProxyArchive Decode(Load);
+		Target.NetSerialize(FNetSerializeParams(Decode));
+		TestTrue(TEXT("Complete mode round trip"), !Encode.IsError() && !Decode.IsError() && Load.AtEnd());
+		TestEqual(TEXT("Built-in or custom mode identity"), Target.MovementMode, Mode);
+	}
+	for (uint8 Code : {6, 7})
+	{
+		TArray<uint8> Invalid{Code};
+		FMemoryReader Load(Invalid);
+		Target.NetSerialize(FNetSerializeParams(Load));
+		TestTrue(TEXT("Unknown mode code rejected"), Load.IsError());
+	}
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPlayerLocomotionNativeThresholds,"ProjectJ.PlayerLocomotion.NativeDecisionBoundaries",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProjectJPlayerLocomotionNativeThresholds::RunTest(const FString&)

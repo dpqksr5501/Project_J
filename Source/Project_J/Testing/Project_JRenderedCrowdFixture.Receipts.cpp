@@ -2,6 +2,8 @@
 
 #include "Project_JPlayerCharacter.h"
 #include "NetworkPredictionComponent.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
 #include "Misc/FileHelper.h"
 #include "UObject/UnrealType.h"
 
@@ -36,6 +38,18 @@ void UProject_JRenderedCrowdFixture::ObserveRemoteReceipt(int32 Index, const APr
 	{
 		Receipt.bInvalid = true;
 		return;
+	}
+	if (bDeliveryTiming && Wire.EventSerial != (bAttack ? Receipt.AttackSerial : Receipt.Serial))
+	{
+		const UNetDriver* Driver = GetWorld()->GetNetDriver();
+		if (!Driver || !Driver->ServerConnection || Wire.TimeKind != ENPModelWireTimeKind::ServerVariableMS ||
+			DeliverySamples.Num() >= 65536)
+		{
+			Receipt.bInvalid = true;
+			return;
+		}
+		DeliverySamples.Add(FDeliverySample{Wire.EventSeconds, Now, Wire.EventSerial, bAttack ? 5 : 4, Index,
+			Wire.TimeMS, Driver->ServerConnection->InPacketId});
 	}
 	if (bAttack)
 	{
@@ -87,6 +101,16 @@ void UProject_JRenderedCrowdFixture::ObserveRemoteReceipt(int32 Index, const APr
 bool UProject_JRenderedCrowdFixture::WriteRemoteReceipts() const
 {
 	if (RemoteReceipts.Num() != 200 || NetworkMotionWitness.Num() != 400 || Players.Num() != 200) return false;
+	if (bDeliveryTiming)
+	{
+		FString Timing = TEXT("phase,actor_id,serial,server_ms,decode_s,sample_s,last_packet\n");
+		Timing.Reserve(DeliverySamples.Num() * 80);
+		for (const auto& Row : DeliverySamples)
+			Timing.Appendf(TEXT("%d,%llu,%llu,%d,%.9f,%.9f,%d\n"), Row.PhaseNumber,
+				NetworkMotionWitness[200 + Row.PlayerIndex].ActorId, Row.Serial, Row.ServerMS, Row.Decode, Row.Sample, Row.LastPacket);
+		if (!FFileHelper::SaveStringToFile(Timing, *(Output / TEXT("delivery-decode.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+			return false;
+	}
 	FString Data = TEXT("actor_id,role,stable,total,observed,distinct,coalesced,max_age_ms,max_gap_ms,over250,ended_stale,first_montage_s\n");
 	if (bCombatReceipts)
 	{

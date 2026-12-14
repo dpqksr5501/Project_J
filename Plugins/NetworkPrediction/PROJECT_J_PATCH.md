@@ -27,13 +27,15 @@ The menu does not write or reload player input config. Before this patch, Engine
 
 Run `ProjectJ.NetworkPrediction.DevMenuNumericInput` for the controller input path. In an interactive development editor, open `np2.DevMenu`, use `1`, then `0` twice with one held repeat, and resume a digit-mapped gameplay action. Compare the generated `Input.ini` hash before and after closing the editor. Repeat in a second local PIE world to check world isolation and cleanup.
 
-## Iris 무손실 차분과 실시간 프로토콜 22
+## Iris 무손실 차분과 실시간 프로토콜 27
 
-프로젝트의 [실시간 호환 버전](../../Source/Project_J/Project_J.h)은 22다. 길이가 달라진 본문의 차분을 해석하려면 서버·클라이언트와 두 플러그인을 함께 빌드해야 한다. 프로토콜 21 이하와 섞지 않는다. 직렬화기 자체의 버전 1과 프로젝트 호환 버전은 별도다.
+프로젝트의 [실시간 호환 버전](../../Source/Project_J/Project_J.h)은 27이다. 변경 워드의 XOR 결과에 대해 4비트 단위 유효 구간 또는 원문을 선택한다. Mover 동기화 순서도 변경됐다. 서버·클라이언트와 두 플러그인을 함께 빌드한다. 이전 프로토콜과 섞지 않는다. 직렬화기 자체의 버전 1과 프로젝트 호환 버전은 별도다.
+
+고정 틱 보간은 수신 재개 시 앞뒤 두 표본이 동일한 순환 버퍼에 보존될 수 있는지 확인한다. 범위를 벗어난 경우 최신 수신 프레임에서 설정된 여유분만큼 뒤에 보간 시점을 다시 잡는다. 일반적인 고정 틱과 독립 틱의 시계는 유지한다. [전송·수신과 재진입 검증](../../Docs/Performance/Reports/ProjectJ_MMO_Delivery_2026-12-14.md)
 
 플러그인에서 `np.ProjectJ.ReplicationBlobDelta`를 등록할 때 초기값은 0이다. [프로젝트 설정](../../Config/DefaultEngine.ini)에서 2를 지정하고 Mover 연결 컴포넌트에만 기준 상태를 켠다. 0은 전체 본문, 1은 같은 길이만, 2는 길이가 다른 본문도 차분 후보로 삼는다. 16,384비트 이내에서 분할 위치와 마스크를 포함한 결과가 원문보다 작을 때만 차분을 전송한다. 참조와 이름 내보내기는 기존 계약을 유지한다. 남은 쓰기 공간이 부족하면 Iris가 재시도한다.
 
-인코더를 0으로 바꿔도 이전 버전과 호환되지 않는다. 기준 상태를 해제하려면 대상 클래스의 설정까지 원복하고 재시작한다. [호환성·전송량과 복구](../../Docs/Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md)와 [현재 검증 범위](../../Docs/Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#12-최적화-통합-점검)를 함께 확인한다.
+인코더를 0으로 바꿔도 이전 버전과 호환되지 않는다. 기준 상태를 해제하려면 대상 클래스의 설정까지 원복하고 재시작한다. [기존 호환성·전송량과 복구](../../Docs/Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md)와 [현재 검증 범위](../../Docs/Performance/Reports/ProjectJ_MMO_Delivery_2026-12-14.md)를 함께 확인한다.
 
 `ProjectJNPBlobDelta` is a default-disabled CSV category. Quantize blob bits are per-model quantization work. Successful serializer-attempt bits can still be rolled back/retried by Iris and are not sent/acked bytes; current inline export bits exclude outer pending token exports. These counters must remain distinct from actual connection traffic and strict movement-quality results.
 

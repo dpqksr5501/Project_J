@@ -254,7 +254,7 @@ void UProject_JMoverComponent::PostLoad()
 void UProject_JMoverComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	OnPostFinalize.AddDynamic(this, &ThisClass::FinishExternalMovement);
+	OnPostFinalizeNative.AddUObject(this, &ThisClass::FinishExternalMovement);
 }
 
 void UProject_JMoverComponent::EndPlay(const EEndPlayReason::Type Reason)
@@ -262,7 +262,6 @@ void UProject_JMoverComponent::EndPlay(const EEndPlayReason::Type Reason)
  // Do not call CancelFeaturesWithTag during EndPlay: BackendLiaisonComp::EndPlay
  // may already have uninitialized Simulation->ModeFSM in non-deterministic TSet order.
  ReleaseGameplayMontageTracking();
- OnPostFinalize.RemoveAll(this);
  Super::EndPlay(Reason);
 }
 

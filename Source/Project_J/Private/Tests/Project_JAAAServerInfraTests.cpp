@@ -104,6 +104,15 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 	}
 	Gov->RecordTickSample(35.0, 200, T);
 	TestEqual(TEXT("Single-tick spike stays Green"), Gov->GetCurrentTier(), EProject_JServerLoadTier::Green);
+	for (int32 Index = 0; Index < Gov->MaxOptionalCueBroadcastsPerTick; ++Index)
+	{
+		TestTrue(TEXT("Green admits ordinary optional effects"), Gov->TryAdmitOptionalCueBroadcast());
+	}
+	TestFalse(TEXT("Green still bounds simultaneous visual broadcasts"), Gov->TryAdmitOptionalCueBroadcast());
+	T += 0.033;
+	Gov->RecordTickSample(8.0, 200, T);
+	TestTrue(TEXT("The next tick allows fresh cues without a backlog"), Gov->TryAdmitOptionalCueBroadcast());
+	T += 0.033;
 	TestEqual(TEXT("Over-budget counter incremented"), Gov->GetSnapshot().OverBudgetTicksTotal, static_cast<int64>(1));
 
 	// 2) Sustained 22ms load escalates Green -> Yellow after EscalateHoldSeconds.
@@ -115,7 +124,7 @@ bool FProjectJGovernorAndCrowdDensity500Test::RunTest(const FString&)
 	TestEqual(TEXT("Sustained 22ms escalates to Yellow"), Gov->GetCurrentTier(), EProject_JServerLoadTier::Yellow);
 	TestEqual(TEXT("Yellow scales crowd cap 60 -> 42"), Gov->GetEffectiveCrowdCap(60), 42);
 	TestEqual(TEXT("Yellow allows sixteen nearby hit observers"), Gov->GetCombatFeedbackMaxNearbyRecipients(), 16);
-	TestTrue(TEXT("Yellow throttles non-critical cosmetics"), Gov->ShouldThrottleNonCriticalCosmetics());
+	TestFalse(TEXT("Yellow throttles non-critical cosmetics"), Gov->TryAdmitOptionalCueBroadcast());
 
 	// 3) Sustained 29ms load escalates Yellow -> Red.
 	for (int32 i = 0; i < 160; ++i)

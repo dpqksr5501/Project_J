@@ -158,6 +158,11 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = Mover)
 	FMover_OnPostFinalize OnPostFinalize;
 
+	// Synchronous read-only observers run before the Blueprint notification.
+	// References belong to the finalized frame and must not be retained.
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FNativePostFinalize, const FMoverSyncState&, const FMoverAuxStateContext&);
+	FNativePostFinalize OnPostFinalizeNative;
+
 	// Fired when a new event has been received from the simulation
 	// This happens after the event had been processed at the mover component level, which may
 	// have caused a dedicated delegate, e.g. OnMovementModeChanged, to fire prior to this broadcast.

@@ -18,7 +18,7 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
     using namespace ProjectJNPBlobDelta;
     const uint32 Lengths[] = {1U,7U,8U,31U,32U,33U,1023U,1024U,1025U,1055U,4095U,4096U,4097U,16383U,16384U};
     uint32 Prev[MaxWords], Current[MaxWords], Result[MaxWords];
-    uint32 Encoded[(MaxBlobBits + MaxWords + 31U) / 32U];
+    uint32 Encoded[(MaxBlobBits + 2U * MaxWords + 31U) / 32U];
     for (const uint32 Bits : Lengths)
     {
         const uint32 Words = (Bits + 31U) / 32U;
@@ -40,7 +40,7 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
             Writer.CommitWrites();
             TestEqual(TEXT("Exact encoded-bit plan"), Writer.GetPosBits(), Plan.EncodedBits);
             FNetBitStreamReader Reader;
-            // A matching encoder/decoder bug must not silently reorder the old wire payload.
+            // Verify the wire order and both literal and compact forms independently.
             Reader.InitBits(Encoded, Writer.GetPosBits());
             for (uint32 I = 0; I < Words; ++I)
                 TestEqual(TEXT("Wire mask in native order"), Reader.ReadBits(1U), (Plan.ChangedWordMask[I / 32U] >> (I % 32U)) & 1U);
@@ -48,7 +48,15 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
             {
                 const uint32 Width = SignificantBitsInWord(Bits, I);
                 const uint32 Delta = (Current[I] ^ Prev[I]) & SignificantMask(Width);
-                if (Delta) TestEqual(TEXT("Wire XOR payload in native order"), Reader.ReadBits(Width), Delta);
+                if (!Delta) continue;
+                uint32 Shift = 0, Payload = Width;
+                if (Width == 32U && Reader.ReadBool())
+                {
+                    Shift = Reader.ReadBits(3U) * 4U;
+                    Payload = (Reader.ReadBits(3U) + 1U) * 4U;
+                    if (Payload > 24U || Payload + Shift > 32U) return false;
+                }
+                TestEqual(TEXT("Wire XOR payload in native order"), Reader.ReadBits(Payload) << Shift, Delta);
             }
             TestEqual(TEXT("Wire body fully consumed"), Reader.GetBitsLeft(), 0U);
             Reader.InitBits(Encoded, Writer.GetPosBits());
@@ -59,7 +67,7 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
             }
             TestEqual(TEXT("Baseline first word immutable"), Prev[0], PreviousFirst);
             TestEqual(TEXT("Baseline tail immutable"), Prev[Words - 1U], PreviousLast);
-            // Exercise all truncations of the actual encoded body (bounded <=16896).
+            // Exercise all truncations, including the last window's header and data.
             for (uint32 Cut = 0U; Cut < Writer.GetPosBits(); ++Cut)
             {
                 FNetBitStreamReader ShortReader;
@@ -71,6 +79,22 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
                 }
             }
         }
+    }
+    for (uint32 Header = 0; Header < 64U; ++Header)
+    {
+        FNetBitStreamWriter Writer;
+        Writer.InitBytes(Encoded, sizeof(Encoded));
+        Writer.WriteBits(3U, 2U); // changed and compact
+        Writer.WriteBits(Header, 6U);
+        Writer.WriteBits(~0U, 32U);
+        Writer.CommitWrites();
+        FNetBitStreamReader Reader;
+        Reader.InitBits(Encoded, Writer.GetPosBits());
+        const uint32 Nibbles = 1U + Header / 8U;
+        const bool Valid = Nibbles <= 6U && Nibbles + Header % 8U <= 8U;
+        TestEqual(TEXT("Only bounded compact windows decode"), Read(Reader, Prev, 32U, Result), Valid);
+        if (Valid) TestEqual(TEXT("Exact XOR window position"), Result[0] ^ Prev[0],
+            ((1U << (Nibbles * 4U)) - 1U) << ((Header % 8U) * 4U));
     }
     // Reference each bit independently. Cover insertion, deletion, partial
     // final words (including dirty padding) and the maximum legal body.

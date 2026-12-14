@@ -1225,6 +1225,87 @@ bool FProjectJNativeFlyingTrajectoryParamsTest::RunTest(const FString&)
 }
 
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJInterpolatedInputTest,"ProjectJ.Mover.InterpolatedInputOwnership",
+ EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProjectJInterpolatedInputTest::RunTest(const FString&)
+{
+ auto* Mover=NewObject<UMoverComponent>();
+ Mover->bSyncInputsForSimProxy=true;
+ FMoverSyncState Sync,Empty;
+ FMoverInputCmdContext Direct;
+ auto& Container=Sync.SyncStateCollection.FindOrAddMutableDataByType<FMoverInputContainerDataStruct>().InputCollection;
+ auto& State=Container.FindOrAddMutableDataByType<FCharacterDefaultInputs>();
+ auto Apply=[&](const FMoverSyncState& Next)
+ {
+  Mover->TickInterpolatedSimProxy(FMoverTimeStep(),Direct,Mover,Empty,Next,FMoverAuxStateContext());
+  return Mover->GetLastInputCmd().InputCollection.FindDataByType<FCharacterDefaultInputs>();
+ };
+ State.bIsJumpPressed=true;
+ const auto* Copy=Apply(Sync);
+ if(!TestTrue(TEXT("Sync-only input is independently owned"),Copy && Copy!=&State && Copy->bIsJumpPressed)) return false;
+ State.bIsJumpPressed=false;
+ TestTrue(TEXT("Source edits cannot mutate the cached input"),Copy->bIsJumpPressed);
+ Copy=Apply(Sync);
+ TestTrue(TEXT("Next sample replaces the cached value"),Copy && !Copy->bIsJumpPressed);
+ Direct.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>().bIsJumpPressed=true;
+ Direct.InputCollection.FindOrAddMutableDataByType<FProject_JMoverInputs>().bSprint=true;
+ Copy=Apply(Sync);
+ const auto* Extra=Mover->GetLastInputCmd().InputCollection.FindDataByType<FProject_JMoverInputs>();
+ TestTrue(TEXT("Sync overrides matching input and keeps other types"),Copy && !Copy->bIsJumpPressed && Extra && Extra->bSprint);
+ Direct.Reset();
+ TestNull(TEXT("No stale input after sync container removal"),Apply(Empty));
+ FMoverSyncState Presented, Next;
+ Next.SyncStateCollection.FindOrAddMutableDataByType<FMoverInputContainerDataStruct>();
+ Presented.Interpolate(&Sync,&Sync,0.5f);
+ TestNotNull(TEXT("Nested input is published"),Apply(Presented));
+ Presented.Interpolate(&Next,&Next,0.5f);
+ TestNull(TEXT("Persistent presentation drops retired nested inputs"),Apply(Presented));
+ Presented.Interpolate(&Sync,&Empty,0.5f);
+ TestNotNull(TEXT("A block present only at the earlier endpoint survives the transition"),Apply(Presented));
+ Presented.Interpolate(&Empty,&Empty,0.5f);
+ TestTrue(TEXT("No orphaned blocks when neither endpoint retains the type"),Presented.SyncStateCollection.GetDataArray().IsEmpty());
+ Presented.Interpolate(&Empty,&Sync,0.5f);
+ TestNotNull(TEXT("New endpoint can reintroduce input"),Apply(Presented));
+ auto* Published=Presented.SyncStateCollection.FindMutableDataByType<FMoverInputContainerDataStruct>();
+ if(!TestNotNull(TEXT("A one-sided endpoint owns its input container"),Published)) return false;
+ auto* PublishedInput=Published->InputCollection.FindMutableDataByType<FCharacterDefaultInputs>();
+ if(!TestNotNull(TEXT("One-sided input can be consumed"),PublishedInput)) return false;
+ PublishedInput->bIsJumpPressed=true;
+ TestFalse(TEXT("Writing a cloned presentation block cannot edit endpoint history"),State.bIsJumpPressed);
+ Presented.Interpolate(&Sync,&Sync,0.5f);
+ const auto* Refreshed=Apply(Presented);
+ TestTrue(TEXT("Steady layout refresh restores the source input value"),Refreshed && !Refreshed->bIsJumpPressed);
+ // OnPostSimulate schedules based movement and needs the live simulation blackboard.
+ using namespace ProjectJRuntimeOwnershipTests;
+ auto* World=UWorld::CreateWorld(EWorldType::Game,false);
+ Begin(World);
+ ON_SCOPE_EXIT { ProjectJRuntimeOwnershipTests::End(World); };
+ auto* PlayerState=World->SpawnActor<AProject_JPlayerState>();
+ if(!TestNotNull(TEXT("Simulation player state"),PlayerState)) return false;
+ auto* Avatar=SpawnAvatar(World,PlayerState);
+ if(!TestNotNull(TEXT("Simulation avatar"),Avatar)) return false;
+ auto* Producer=Cast<UMoverComponent>(Avatar->GetMover());
+ if(!TestNotNull(TEXT("Input producer"),Producer) ||
+    !TestNotNull(TEXT("Initialized simulation"),Producer->GetSimBlackboard())) return false;
+ Producer->bSyncInputsForSimProxy=true;
+ FMoverTickStartData Start;
+ FMoverTickEndData End;
+ Start.InputCmd.InputCollection.FindOrAddMutableDataByType<FCharacterDefaultInputs>().bIsJumpPressed=true;
+ Start.InputCmd.InputCollection.FindOrAddMutableDataByType<FProject_JMoverInputs>().bSprint=true;
+ Producer->OnPostSimulate(FMoverTimeStep(),Start,End);
+ const auto* Snapshot=End.SyncState.SyncStateCollection.FindDataByType<FMoverInputContainerDataStruct>();
+ if(!TestNotNull(TEXT("Simulation publishes input for proxies"),Snapshot)) return false;
+ TestEqual(TEXT("Both command types are captured"),Snapshot->InputCollection.GetDataArray().Num(),2);
+ Start.InputCmd.InputCollection.RemoveDataByType(FProject_JMoverInputs::StaticStruct());
+ Producer->OnPostSimulate(FMoverTimeStep(),Start,End);
+ TestNull(TEXT("No stale sprint on a reused simulation output"),Snapshot->InputCollection.FindDataByType<FProject_JMoverInputs>());
+ TestNotNull(TEXT("Surviving input remains"),Snapshot->InputCollection.FindDataByType<FCharacterDefaultInputs>());
+ Start.InputCmd.Reset();
+ Producer->OnPostSimulate(FMoverTimeStep(),Start,End);
+ TestTrue(TEXT("An empty command clears the whole published input"),Snapshot->InputCollection.GetDataArray().IsEmpty());
+ return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPreparedGroundPredictionTest,"ProjectJ.Mover.PreparedGroundPrediction",
  EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
@@ -1592,9 +1673,15 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
  FMoverInputCmdContext Idle;CopyValues(Idle.InputCollection,Run.InputCollection);
  Idle.InputCollection.FindMutableDataByType<FCharacterDefaultInputs>()->SetMoveInput(EMoveInputType::DirectionalIntent,FVector::ZeroVector);
  Compare(TEXT("Idle landing braking"),Idle,Query,true,FVector(210,20,0),FRotator(0,25,0),140.f);
+ FMoverInputCmdContext Stationary;CopyValues(Stationary.InputCollection,Idle.InputCollection);
+ Stationary.InputCollection.FindMutableDataByType<FCharacterDefaultInputs>()->OrientationIntent=FVector::ForwardVector;
+ bObserveOwnedPacket125=true;
+ Compare(TEXT("Stationary forecast preserves every timestamp"),Stationary,Query,true,FVector::ZeroVector,FRotator::ZeroRotator);
+ bObserveOwnedPacket125=false;
  FMoverInputCmdContext Velocity;CopyValues(Velocity.InputCollection,Run.InputCollection);
  Velocity.InputCollection.FindMutableDataByType<FCharacterDefaultInputs>()->SetMoveInput(EMoveInputType::Velocity,FVector(600,-40,0));
  Compare(TEXT("Native NPC velocity bypass"),Velocity,Query,true);
+ Compare(TEXT("Steady velocity retains iterative displacement"),Velocity,Query,true,FVector(600,-40,0),FRotator::ZeroRotator);
  Compare(TEXT("Velocity with actual external root-motion tag"),Velocity,Query,true,FVector(170,15,0),FRotator(0,10,0),0.f,DefaultModeNames::Walking,nullptr,true);
  TestFalse(TEXT("Actual root-motion tag is released after its cohort"),Mover->HasGameplayTag(Mover_AnimRootMotion,false));
  FMoverInputCmdContext Empty;Compare(TEXT("No input evolves sync-facing fallback"),Empty,Query,true,FVector(150,10,0),FRotator(0,110,0));

@@ -272,23 +272,7 @@ public:
 		NetSerializeSync(P, nullptr);
 	}
 
-	void NetSerializeSync(const FNetSerializeParams& P, const UScriptStruct* OmittedType)
-	{
-		P.Ar << MovementMode;
-		LayeredMoves.NetSerialize(P.Ar);
-		LayeredMoveInstances.NetSerialize(P.Ar);
-		MovementModifiers.NetSerialize(P.Ar);
-
-		if (OmittedType && P.Ar.IsSaving())
-		{
-			SyncStateCollection.NetSaveExcept(P.Ar, P.Map, OmittedType);
-		}
-		else
-		{
-			bool bIgnoredResult(false);
-			SyncStateCollection.NetSerialize(P.Ar, P.Map, bIgnoredResult);
-		}
-	}
+	MOVER_API void NetSerializeSync(const FNetSerializeParams& P, const UScriptStruct* OmittedType);
 
 	void ToString(FAnsiStringBuilderBase& Out) const
 	{

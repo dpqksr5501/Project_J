@@ -4,9 +4,11 @@
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "HAL/IConsoleManager.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Security/Project_JServerIntegritySubsystem.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJServerGovernor, Log, All);
+CSV_DEFINE_CATEGORY(ProjectJServerCues, true);
 
 namespace
 {
@@ -55,6 +57,7 @@ void UProject_JServerLoadGovernorSubsystem::Initialize(FSubsystemCollectionBase&
 	TickRingHead = 0;
 	TickRingCount = 0;
 	TickIntervalHistogram = {};
+	OptionalCueBroadcasts = 0;
 	TickStartHandle = FWorldDelegates::OnWorldTickStart.AddUObject(this, &ThisClass::OnWorldTickStart);
 	TickEndHandle = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &ThisClass::OnWorldTickEnd);
 }
@@ -65,6 +68,7 @@ void UProject_JServerLoadGovernorSubsystem::Deinitialize()
 	FWorldDelegates::OnWorldTickEnd.Remove(TickEndHandle);
 	SampledWorld.Reset();
 	TickIntervalWorld.Reset();
+	OptionalCueBroadcasts = 0;
 	LastWorldTickStartSeconds = 0.0;
 	SampledTickIntervalSeconds = -1.0;
 	TickRing.Reset();
@@ -101,6 +105,7 @@ void UProject_JServerLoadGovernorSubsystem::RecordTickSample(double TickDuration
 	double TickIntervalSeconds)
 {
 	check(IsInGameThread());
+	OptionalCueBroadcasts = 0;
 	if (!FMath::IsFinite(TickDurationMs) || TickDurationMs < 0.0 || !FMath::IsFinite(NowSeconds))
 	{
 		return;
@@ -313,9 +318,20 @@ float UProject_JServerLoadGovernorSubsystem::GetNpcDecisionCadenceScale() const
 	}
 }
 
-bool UProject_JServerLoadGovernorSubsystem::ShouldThrottleNonCriticalCosmetics() const
+bool UProject_JServerLoadGovernorSubsystem::TryAdmitOptionalCueBroadcast()
 {
-	return GetCurrentTier() != EProject_JServerLoadTier::Green;
+	check(IsInGameThread());
+	// A cheap simulation tick can still exhaust every connection's packet
+	// budget. Never queue expired visuals for a later frame.
+	if (GetCurrentTier() != EProject_JServerLoadTier::Green ||
+		OptionalCueBroadcasts >= MaxOptionalCueBroadcastsPerTick)
+	{
+		CSV_CUSTOM_STAT(ProjectJServerCues, Skipped, 1, ECsvCustomStatOp::Accumulate);
+		return false;
+	}
+	++OptionalCueBroadcasts;
+	CSV_CUSTOM_STAT(ProjectJServerCues, Admitted, 1, ECsvCustomStatOp::Accumulate);
+	return true;
 }
 
 int32 UProject_JServerLoadGovernorSubsystem::GetCombatFeedbackMaxNearbyRecipients() const

@@ -13,6 +13,35 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_local_delivery_batch_and_observation_are_separate(self):
+        flush = self.root/'delivery-flush.csv'
+        decode = self.root/'delivery-decode.csv'
+        flush.write_text('slot,server_ms,flush_s,last_packet,send_s\n'
+                         '0,30,1.5,9,1.4\n1,30,1.1,7,1.0\n1,60,1.3,8,1.2\n1,90,1.5,9,1.4\n')
+        rows = ('phase,actor_id,serial,server_ms,decode_s,sample_s,last_packet\n'
+                '4,55,6,30,1.02,1.03,7\n4,55,7,60,1.25,1.28,8\n'
+                '5,55,8,60,1.25,1.29,8\n5,55,10,90,1.44,1.52,10\n')
+        decode.write_text(rows)
+        def join():
+            return crowd['delivery_timing'](flush, decode, 1, {55: (2, 2)})
+        result = join()
+        for key, expected in [('server_batch', 200), ('decode', 230), ('observation', 250)]:
+            self.assertAlmostEqual(result['4']['actor_peak_gaps_ms'][key]['p95'], expected)
+            self.assertAlmostEqual(result['4']['consecutive_mean_ms'][key], expected)
+        self.assertEqual(result['4']['consecutive_over250']['decode'], 0)
+        self.assertIsNone(result['5']['consecutive_mean_ms']['decode'])
+        self.assertEqual(result['5']['skipped_nonconsecutive_pairs'], 1)
+        self.assertIsNone(result['5']['actor_peak_gaps_ms']['decode'])
+        for invalid in [rows.replace('7,60,', '7,61,'), rows.replace('1.28', 'nan'),
+                        rows.replace('7,60,', '6,60,'), rows.rsplit('5,55,10', 1)[0]]:
+            decode.write_text(invalid)
+            with self.assertRaises(ValueError):
+                join()
+        decode.write_text(rows)
+        with self.assertRaises(ValueError):
+            flush.write_text(flush.read_text() + '1,30,1.1,7,1.0\n')
+            join()
+
     def test_public_motion_schedule_and_evidence(self):
         probe = crowd['public_motion_probe']
         path = self.root / 'public-motion.csv'
@@ -79,6 +108,24 @@ class ObserverEvidence(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, 'NP attempt counter'):
                         crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
+
+    def test_np_success_cost_excludes_retries_and_rejects_impossible_counts(self):
+        log = self.root/'server.csv'
+        for errors in [1, 5, 6]:
+            log.write_text('EVENTS,FrameTime,Iris/AvgPendingObjectCount,Iris/AvgReplicatedRootObjectCount,Iris/AvgDeltaCompressedObjectCount,'
+                           'ProjectJNPBlobDelta/SerializerAttemptCount,ProjectJNPBlobDelta/SerializerErrorOrOverflowCount,'
+                           'ProjectJNPBlobDelta/SerializerSuccessfulAttemptBits\n'
+                           f'ProjectJAttackTick=1.1,10,60,12,10,3,{errors},60\n'
+                           'ProjectJAttackTick=1.3,10,60,12,10,2,,20\n')
+            (self.root/'iris-csv-validation.json').write_text(json.dumps(
+                dict(capture=str(log), passed=True, sha256=hashlib.sha256(log.read_bytes()).hexdigest())))
+            if errors == 1:
+                joined = crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
+                self.assertEqual(joined['np_serializer'],
+                                 dict(active_ticks=2, successes=4, successes_per_tick=2., bits_per_success=20.))
+            else:
+                with self.assertRaisesRegex(ValueError, 'Inconsistent NP'):
+                    crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
 
     def test_server_attack_marker_corruption_cannot_create_a_stall(self):
         log = self.root / 'server.csv'

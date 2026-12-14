@@ -27,6 +27,30 @@ static uint32 SignificantMask(uint32 BitCount)
     return BitCount == 32U ? ~0U : ((1U << BitCount) - 1U);
 }
 
+// Each nonzero full word has either a literal or an independent window of
+// 1..6 nibbles. No history other than the acknowledged baseline is required.
+// Partial tails always use their exact width.
+struct FXorWindow
+{
+    uint32 Shift, Width;
+    static FXorWindow ForDelta(uint32 Delta)
+    {
+        checkSlow(Delta != 0U);
+        const uint32 Start = FPlatformMath::CountTrailingZeros(Delta) & ~3U;
+        const uint32 End = 32U - (FPlatformMath::CountLeadingZeros(Delta) & ~3U);
+        return {Start, End - Start};
+    }
+    bool IsCompact() const { return Width <= 24U; }
+};
+
+static uint32 DeltaCost(uint32 Delta, uint32 Bits)
+{
+    if (!Delta) return 0U;
+    if (Bits != 32U) return Bits;
+    const auto Window = FXorWindow::ForDelta(Delta);
+    return Window.IsCompact() ? 7U + Window.Width : 33U;
+}
+
 // Current and Prev must each have ceil(NumBits/32) readable words.
 // Plan is local scratch, independent of any replication baseline lifetime.
 static bool BuildPlan(const uint32* Current, const uint32* Prev, uint32 NumBits, FPlan& Plan)
@@ -45,7 +69,7 @@ static bool BuildPlan(const uint32* Current, const uint32* Prev, uint32 NumBits,
         if (Delta != 0U)
         {
             Plan.ChangedWordMask[WordIndex / 32U] |= 1U << (WordIndex % 32U);
-            Plan.EncodedBits += WordBits;
+            Plan.EncodedBits += DeltaCost(Delta, WordBits);
         }
     }
     return true;
@@ -102,16 +126,16 @@ static bool PlanResize(const uint32* Current, uint32 NumBits, const uint32* Prev
         const int32 Start = int32(I * 32U);
         const uint32 Width = SignificantBitsInWord(NumBits, I);
         const uint32 Mask = SignificantMask(Width);
-        const bool PrefixMiss = ((Current[I] ^ BaselineWord(Prev, PrevBits, Start)) & Mask) != 0U;
-        const bool SuffixMiss = ((Current[I] ^ BaselineWord(Prev, PrevBits, Start + int32(PrevBits) - int32(NumBits))) & Mask) != 0U;
+        const uint32 PrefixCost = DeltaCost((Current[I] ^ BaselineWord(Prev, PrevBits, Start)) & Mask, Width);
+        const uint32 SuffixCost = DeltaCost((Current[I] ^ BaselineWord(Prev, PrevBits, Start + int32(PrevBits) - int32(NumBits))) & Mask, Width);
         const uint32 Bit = 1U << (I % 32U);
-        if (PrefixMiss) PrefixMask[I / 32U] |= Bit;
-        if (SuffixMiss)
+        if (PrefixCost) PrefixMask[I / 32U] |= Bit;
+        if (SuffixCost)
         {
             Plan.ChangedWordMask[I / 32U] |= Bit;
-            Plan.EncodedBits += Width;
+            Plan.EncodedBits += SuffixCost;
         }
-        Extra += (int32(PrefixMiss) - int32(SuffixMiss)) * int32(Width);
+        Extra += int32(PrefixCost) - int32(SuffixCost);
         if (Extra < Best) { Split = I + 1U; Best = Extra; }
     }
     Plan.EncodedBits -= uint32(-Best);
@@ -148,7 +172,18 @@ static bool Write(FNetBitStreamWriter& Writer, const uint32* Current, const uint
             // still reads directly from the original, equally sized baseline.
             const uint32 Predictor = PrevBits ? BaselineWord(Prev, PrevBits,
                 int32(WordIndex * 32U) + (WordIndex < Split ? 0 : int32(PrevBits) - int32(NumBits))) : Prev[WordIndex];
-            Writer.WriteBits(Current[WordIndex] ^ Predictor, WordBits);
+            const uint32 Delta = Current[WordIndex] ^ Predictor;
+            if (WordBits == 32U)
+            {
+                const auto Window = FXorWindow::ForDelta(Delta);
+                if (Writer.WriteBool(Window.IsCompact()))
+                {
+                    Writer.WriteBits((Window.Shift / 4U) | ((Window.Width / 4U - 1U) << 3U), 6U);
+                    Writer.WriteBits(Delta >> Window.Shift, Window.Width);
+                    continue;
+                }
+            }
+            Writer.WriteBits(Delta, WordBits);
         }
     }
     return !Writer.IsOverflown();
@@ -174,19 +209,7 @@ static bool Read(FNetBitStreamReader& Reader, const uint32* Prev, uint32 NumBits
 
     const uint32 Last = WordCount - 1U;
     ChangedWordMask[Last / 32U] &= SignificantMask(Last % 32U + 1U);
-    uint32 RequiredDataBits = 0U;
-    for (uint32 MaskIndex = 0U; MaskIndex <= Last / 32U; ++MaskIndex)
-        RequiredDataBits += uint32(FPlatformMath::CountBits(ChangedWordMask[MaskIndex])) * 32U;
-    if (ChangedWordMask[Last / 32U] & (1U << (Last % 32U)))
-        RequiredDataBits -= WordCount * 32U - NumBits;
-    if (RequiredDataBits > Reader.GetBitsLeft())
-    {
-        Reader.DoOverflow();
-        return false;
-    }
-
-    // Advance in ascending set-bit order to preserve the existing wire format.
-    // Only the scratch copy can change, even if the mask is truncated.
+    // A truncated mask or window may only modify the scratch copy.
     if (PrevBits)
     {
         if (!AlignBaseline(Prev, PrevBits, NumBits, Split, Out)) return false;
@@ -197,7 +220,17 @@ static bool Read(FNetBitStreamReader& Reader, const uint32* Prev, uint32 NumBits
         for (uint32 Mask = ChangedWordMask[Base / 32U]; Mask; Mask &= Mask - 1U)
         {
             const uint32 WordIndex = Base + FPlatformMath::CountTrailingZeros(Mask);
-            Out[WordIndex] ^= Reader.ReadBits(SignificantBitsInWord(NumBits, WordIndex));
+            const uint32 WordBits = SignificantBitsInWord(NumBits, WordIndex);
+            if (WordBits == 32U && Reader.ReadBool())
+            {
+                const uint32 Header = Reader.ReadBits(6U);
+                const uint32 Shift = (Header & 7U) * 4U;
+                const uint32 Width = ((Header >> 3U) + 1U) * 4U;
+                if (Width > 24U || Shift + Width > 32U) return false;
+                Out[WordIndex] ^= Reader.ReadBits(Width) << Shift;
+            }
+            else Out[WordIndex] ^= Reader.ReadBits(WordBits);
+            if (Reader.IsOverflown()) return false;
         }
     }
     Out[Last] &= SignificantMask(SignificantBitsInWord(NumBits, Last));

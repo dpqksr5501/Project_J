@@ -1,5 +1,9 @@
 # 200명 밀집 전투에서 다음에 줄일 비용과 별도 서버 연결 준비
 
+> [한 PC의 추가 실험과 유지한 구조](../Reports/ProjectJ_MMO_PreGPU_2026-12-14.md)에서 관찰자 부하 대조, 직렬화 실험 세 가지와 캐릭터 CPU 작업의 결과를 확인할 수 있다.
+
+> 조사 당시 가설과 실험 순서다. 이후 [프로토콜 27 실측과 적용 범위](../Reports/ProjectJ_MMO_Delivery_2026-12-14.md)를 반영해 아래 배포 버전을 갱신했다. 원격 장비와 실제 다중 접속 검증은 남아 있다.
+
 2026-12-14 · UE 5.9 · 실시간 프로토콜 25 · [이번 서버 실측](../Reports/ProjectJ_MMO_Server_2026-12-14.md) · [이전 기술 검토와 기각한 시도](ProjectJ_MMO_Technology_Review_2026-12-13.md) · [접속 한도와 패킷 예산](ProjectJ_MMO_Dense_Combat_2026-12-13.md)
 
 **다음 실험은 한 번의 공격이 서버에서 생성되고 화면에 반영되기까지 어디서 기다리는지 확인하는 것이다.** 현행 복제와 접속 경로를 유지한다. 이 글의 후보는 조사 결과이며 실행 설정, 인프라, 정원과 GPU 기본값을 추가로 바꾸지 않았다.
@@ -39,7 +43,7 @@
 | 실제 회선의 바이트가 병목 | **Oodle Network 사전 생성**이 직접적인 오프라인 후보이다. 합성 계정으로 수집한 대표 패킷에서 사전을 만들고 다른 전투·이동·접속 자료로 검증한다. 양쪽 사전과 빌드 버전을 묶는다. 회선 바이트, 송수신 CPU, 메모리, 작은 패킷의 순손해를 측정한다. 설치본 `OodleNetworkHandlerComponent.cpp:1141`의 `Outgoing`은 이미 작성된 패킷을 받는다. 한 패킷을 압축해도 그 전에 Iris가 미선택한 대상을 채워 주지는 않는다. | [Epic Oodle Network](https://dev.epicgames.com/documentation/unreal-engine/oodle-network) · [패킷 분석](https://dev.epicgames.com/documentation/unreal-engine/networking-insights-in-unreal-engine) |
 | 여러 연결에서 틱이 길어짐 | [기존 연결 병렬 처리](../../../Config/DedicatedServerEngine.ini)를 켠 상태와 끈 상태로 같은 접속 수를 비교한다. 후보 수집·변경 검사·쓰기·워커 합류를 분리한다. 읽기 전용 공통 데이터와 연결별 직렬화의 경계를 지킨다. 부하가 줄지 않으면 작업 수를 늘리기 전에 작은 일감의 배치 크기와 캐시 접근을 본다. | [UE Tasks](https://dev.epicgames.com/documentation/unreal-engine/tasks-systems-in-unreal-engine?lang=en-US) · [의존성과 임계 경로](https://dev.epicgames.com/documentation/unreal-engine/task-graph-insights-in-unreal-engine-5?lang=en-US) |
 
-연구에서 가져오는 것은 비교할 알고리즘이다. P2P의 권한 모델이나 다른 전송 라이브러리를 추가할 계획은 없다. 현행 [프로토콜 25](../../../Source/Project_J/Project_J.h)와 Iris 안에서 먼저 검증한다. 지역 분산은 독립적인 여러 지역의 부하를 옮길 수 있다. 같은 접점에 전원이 모인 한 전투의 권위를 여러 프로세스로 쪼개면 경계 교차·단일 판정·복구 비용이 추가된다. [2025년 MMO 동적 부하 분산 연구](https://www.mdpi.com/2076-3417/15/12/6379)도 시뮬레이션이어서 그 개선율을 이 프로젝트에 대입하지 않는다.
+연구에서 가져오는 것은 비교할 알고리즘이다. P2P의 권한 모델이나 다른 전송 라이브러리를 추가할 계획은 없다. 현행 [프로토콜 27](../../../Source/Project_J/Project_J.h)과 Iris 안에서 먼저 검증한다. 지역 분산은 독립적인 여러 지역의 부하를 옮길 수 있다. 같은 접점에 전원이 모인 한 전투의 권위를 여러 프로세스로 쪼개면 경계 교차·단일 판정·복구 비용이 추가된다. [2025년 MMO 동적 부하 분산 연구](https://www.mdpi.com/2076-3417/15/12/6379)도 시뮬레이션이어서 그 개선율을 이 프로젝트에 대입하지 않는다.
 
 ## 4. 미리 계산해서 줄일 수 있는 일
 
@@ -89,7 +93,7 @@ NakamaClientUrl=https://login.example.invalid
 ### 권장 검증 순서
 
 1. **지금 한 PC에서** 기존 측정과 [로컬 백엔드 시나리오](../../../Infra/scripts/test-local-native-backend.ps1)를 구분한다. 성능용 자동 접속이 성공해도 온라인 티켓 입장이나 저장을 검증한 것은 아니다. 같은 장면으로 렌더 유무를 비교해 CPU 경쟁의 민감도를 본다. 에디터와 패키지, 물리 호스트를 동시에 바꾸면 원인을 분리하기 어렵다.
-2. **배포물 준비**. [현재 엔진 및 Linux 패키징 조건](../../../Infra/deploy/agones/k3s-local-setup.md#L24)과 [Epic 전용 서버 절차](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine?lang=en-US)를 따른다. Launcher 설치본의 Editor `-server`와 [Project_JServer 타깃](../../../Source/Project_JServer.Target.cs)을 구분한다. Server 지원 엔진·Linux 도구·플러그인·SQLiteCore를 준비하고 지도 Cook, 클라이언트와 서버의 빌드 ID·콘텐츠 해시·프로토콜 25·Mover·NetworkPrediction을 맞춘다. 기존 2워커 구성을 쓸 때는 [스테이징 DB와 SQL 036, 인증·Nakama](../../../Infra/deploy/agones/region-routing.md#L153)를 먼저 준비한다.
+2. **배포물 준비**. [현재 엔진 및 Linux 패키징 조건](../../../Infra/deploy/agones/k3s-local-setup.md#L24)과 [Epic 전용 서버 절차](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine?lang=en-US)를 따른다. Launcher 설치본의 Editor `-server`와 [Project_JServer 타깃](../../../Source/Project_JServer.Target.cs)을 구분한다. Server 지원 엔진·Linux 도구·플러그인·SQLiteCore를 준비하고 지도 Cook, 클라이언트와 서버의 빌드 ID·콘텐츠 해시·프로토콜 27·Mover·NetworkPrediction을 맞춘다. 기존 2워커 구성을 쓸 때는 [스테이징 DB와 SQL 036, 인증·Nakama](../../../Infra/deploy/agones/region-routing.md#L153)를 먼저 준비한다.
 3. **물리 호스트 한 대 추가**. 게임 서버를 옮긴 뒤 같은 패키지 클라이언트로 테스트 계정 두 개를 연결한다. 공개 로그인부터 티켓 승인과 첫 전투까지 추적한다. 실행 ID·빌드·채널·세대·서버 틱과 연결별 순번을 함께 남긴다. [현 집계기의 로컬 QPC 정렬](../../../Scripts/Validation/Summarize-MoverCrowd.py#L622)은 다른 PC에 적용하지 않는다. 같은 시계에서 잰 구간과 왕복 시간을 우선 사용한다. 시계 오차 범위가 확인되지 않으면 단방향 지연을 산출하지 않는다. 토큰·티켓 원문은 기록하지 않는다.
 4. **실제 연결 수 확장**. 2→16→32→64→96→127을 제안한다. 각 단계에서 AI를 줄여 총 200명을 고정한 대조와 실제 인원만 늘리는 대조를 분리한다. 부하 생성기의 CPU·프레임·회선 포화도 확인한다. [전용 설정](../../../Config/DedicatedServerEngine.ini)과 [엔진 연결 한도](ProjectJ_MMO_Dense_Combat_2026-12-13.md#L193)를 존중한다. 127명을 넘는 단일 전장과 여러 채널의 접속 합계는 별도 목표다.
 5. **장애와 교체**. [기존 종료 절차](../../../Infra/deploy/agones/region-routing.md#L174)대로 신규 입장 차단, 드레인, Outbox 소진을 확인한다. 120초가 지나도 미완료라면 볼륨을 보존하고 처리 키와 복구 결과를 대조한다. 실패하면 호환되는 클라이언트·서버·콘텐츠 세트를 함께 복구한다. DB 변경은 별도 복구 계획으로 관리한다. 실제 Linux 종료 신호와 재시작은 미검증이다.

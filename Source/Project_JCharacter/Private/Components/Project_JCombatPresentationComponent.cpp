@@ -492,30 +492,23 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 		// handler deliberately skips authority to avoid duplicate effects, so play
 		// the cosmetic locally before notifying remote clients.
 		const FProject_JCombatCueGroundContact Ground = Cue ? ResolveCueGroundContact(*Cue) : FProject_JCombatCueGroundContact{};
+		const bool bOptionalBroadcast = !bWarning && Cue && !Cue->bLooping &&
+			Ground.State == FProject_JCombatCueGroundContact::Unset;
 		PlayCueLocal(CueTag, false, &Ground);
 		// A Niagara activation callback can end or replace the attack. Do not
 		// stamp the outgoing cue with the new attack or a newer recovery state.
 		if (CanAcceptPresentation() && GetOwner() == Owner.Get() && Owner->HasAuthority() &&
 			ActiveAttackInstance == Instance && ActiveAttackTag == Attack && ReplicatedPresentationState.Revision == Revision)
 		{
-			bool bThrottleCosmeticBroadcast = false;
 			// Ground strikes replace the weapon contact. The caster needs the server's
 			// impact point even under load. Remote render budgets still apply.
-			if (!bWarning && Ground.State == FProject_JCombatCueGroundContact::Unset && (!Cue || !Cue->bLooping))
+			if (bOptionalBroadcast && GetNetMode() != NM_Standalone)
 			{
-				if (UGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr)
-				{
-					if (const auto* Gov = GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>();
-						Gov && Gov->ShouldThrottleNonCriticalCosmetics())
-					{
-						bThrottleCosmeticBroadcast = true;
-					}
-				}
+				auto* GI = GetWorld() ? GetWorld()->GetGameInstance() : nullptr;
+				auto* Gov = GI ? GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>() : nullptr;
+				if (Gov && !Gov->TryAdmitOptionalCueBroadcast()) return;
 			}
-			if (!bThrottleCosmeticBroadcast)
-			{
-				MulticastPlayPresentationCue(Attack, CueTag, true, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState, Ground);
-			}
+			MulticastPlayPresentationCue(Attack, CueTag, true, ++NextPresentationEventOrder, Instance, ReplicatedPresentationState, Ground);
 		}
 		return;
 	}

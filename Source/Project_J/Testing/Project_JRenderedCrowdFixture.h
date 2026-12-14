@@ -67,6 +67,15 @@ private:
 	TArray<FRemoteReceipt> RemoteReceipts;
 	double RemoteReceiptStart=0.;
 	bool bCombatReceipts = false;
+	bool bNoNetworkScreenshots = false;
+	bool bDeliveryTiming = false;
+	struct FDeliverySample
+	{
+		double Decode, Sample;
+		uint64 Serial;
+		int32 PhaseNumber, PlayerIndex, ServerMS, LastPacket;
+	};
+	TArray<FDeliverySample> DeliverySamples;
 	struct FCombatReceiptFrame
 	{
 		int32 Observed = 0, Changed = 0, Over250 = 0;

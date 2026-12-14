@@ -72,7 +72,7 @@ protected:
  void PopulateMoverInput(FMoverInputCmdContext& InputCmd, FVector WorldIntent, bool bUseStrafe, bool bUseSprint, float Speed, bool bAllowJump=true, bool bUseVelocityInput=true,float AnalogAmount=-1.f,bool bLockFacing=false);
 private:
  float EvaluateStrafeRotationOffset(FProject_JPlayerRotationOffsetQuery& Query, float Angle);
- UFUNCTION() void FinalizePhysicalLifecycle(const FMoverSyncState& State,const FMoverAuxStateContext& Aux);
+ void FinalizePhysicalLifecycle(const FMoverSyncState& State,const FMoverAuxStateContext& Aux);
  UFUNCTION() void UpdateBasedOrientation(const FTransform& Delta,const FMoverTimeStep& Step);
  FVector2D MoveIntent=FVector2D::ZeroVector;
  FVector LastOrientation=FVector::ForwardVector;

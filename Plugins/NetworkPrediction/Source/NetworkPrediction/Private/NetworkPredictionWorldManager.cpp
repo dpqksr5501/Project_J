@@ -16,6 +16,23 @@
 
 UNetworkPredictionWorldManager* UNetworkPredictionWorldManager::ActiveInstance=nullptr;
 
+namespace
+{
+	// Both endpoints (To-1, To) and the new receive must fit in the same
+	// ring. After relevance loss, advancing at real time alone can never
+	// recover a playback cursor that has fallen outside retained history.
+	constexpr int32 MaxFixedLookback = TInstanceFrameState<>::FrameCapacity - 2;
+	constexpr int32 FixedPlaybackFrame(int32 To, int32 Latest, int32 DesiredFrames)
+	{
+		return To != INDEX_NONE && Latest - To <= MaxFixedLookback
+			? To : Latest - FMath::Clamp(DesiredFrames, 0, MaxFixedLookback);
+	}
+	static_assert(FixedPlaybackFrame(100, 100 + MaxFixedLookback, 6) == 100);
+	static_assert(FixedPlaybackFrame(100, 101 + MaxFixedLookback, 6) == 101 + MaxFixedLookback - 6);
+	static_assert(FixedPlaybackFrame(100, 1000, 6) == 994);
+	static_assert(FixedPlaybackFrame(INDEX_NONE, 1000, 500) == 1000 - MaxFixedLookback);
+}
+
 // -----------------------------------------------------------------------------------------------
 //
 // -----------------------------------------------------------------------------------------------
@@ -143,6 +160,16 @@ void UNetworkPredictionWorldManager::ReconcileSimulationsPostNetworkUpdate_Inter
 	// ToFrame while reconciling network updates
 	if (FixedTickState.Interpolation.ToFrame != INDEX_NONE)
 	{
+		auto& Clock = FixedTickState.Interpolation;
+		const int32 Latest = FMath::Max(Clock.LatestRecvFrameAP, Clock.LatestRecvFrameSP);
+		const int32 PlayFrame = FixedPlaybackFrame(Clock.ToFrame, Latest,
+			Settings.FixedTickInterpolationBufferedMS / FixedTickState.FixedStepMS);
+		if (PlayFrame != Clock.ToFrame)
+		{
+			Clock.ToFrame = PlayFrame;
+			Clock.PCT = 0.f;
+			Clock.AccumulatedTimeMS = 0.f;
+		}
 		for (TUniquePtr<IFixedInterpolateService>& Ptr : Services.FixedInterpolate.Array)
 		{
 			Ptr->Reconcile(&FixedTickState);
@@ -403,7 +430,7 @@ void UNetworkPredictionWorldManager::BeginNewSimulationFrame_Internal(float Delt
 					{
 						// Begin interpolation
 						const int32 DesiredNumBufferedFrames = (DesiredBufferedMS / FixedTickState.FixedStepMS);
-						FixedTickState.Interpolation.ToFrame = LatestRecvFrame - DesiredNumBufferedFrames;
+						FixedTickState.Interpolation.ToFrame = FixedPlaybackFrame(INDEX_NONE, LatestRecvFrame, DesiredNumBufferedFrames);
 
 						FixedTickState.Interpolation.PCT = 0.f;
 						FixedTickState.Interpolation.AccumulatedTimeMS = 0.f;

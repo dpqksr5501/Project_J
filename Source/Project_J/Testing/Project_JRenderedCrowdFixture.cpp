@@ -1003,7 +1003,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
  const uint64 LocalIntervalCycles = bTrajectoryMetrics && bHasTrajectoryCounters ? LocalTrajectoryCycles - PreviousLocalTrajectoryCycles : 0;
 	if (bMeasureNearLayout)
 		NearLayoutRows += FString::Printf(TEXT("%d,%.6f,%d,%d,%.2f\n"), Phase, PhaseAge, NearActors, LocalActors, FMath::Sqrt(MaxNearViewDistanceSquared));
-	bool bCapture = Phase > 1 && !bShot && PhaseAge > 1;
+	bool bCapture = Phase > 1 && !bShot && !bNoNetworkScreenshots && PhaseAge > 1;
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	if (CloakTestHertz && Phase > 1)
 	{
@@ -1771,6 +1771,7 @@ void UProject_JRenderedCrowdFixture::SetNetworkPhase(int32 InPhase)
 {
     if (!bNetworkObserver || bFinished || InPhase<1 || InPhase>6) return;
     if (RequestedNetworkPhase==InPhase) return;
+    bNoNetworkScreenshots = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedNoScreenshots"));
     if(InPhase>=3 && InPhase<=5 && FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedDecodedEndpoints")))
     {
         const auto* Controller=NetworkObserver.Get();
@@ -1801,6 +1802,8 @@ void UProject_JRenderedCrowdFixture::SetNetworkPhase(int32 InPhase)
     if (InPhase==4 && FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedDecodedEndpoints")))
     {
         RemoteReceipts.SetNum(200);
+        bDeliveryTiming = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedDeliveryTiming"));
+        if (bDeliveryTiming) DeliverySamples.Reset(32768);
         bCombatReceipts = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCombatReceipts"));
         RemoteReceiptStart = FPlatformTime::Seconds();
     }
