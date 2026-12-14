@@ -3,6 +3,7 @@
 `UEFN_2026-10-21/Originals.zip`은 Manny 변환 이전의 원본 모션과 연관 제작 패키지 2,505개를 원래 상대 경로 그대로 보존한다. Unreal이 검색하는 `Content` 밖에 두며 ZIP은 Git LFS 대상이다. 원본 데이터는 Epic Games Game Animation Sample 및 기존 프로젝트 라이브러리에서 온 자료다. 새 모션을 자체 제작했다는 의미가 아니다.
 
 - [보관 명세](UEFN_2026-10-21/ArchiveManifest.json): 각 파일 SHA-256·크기·원래 package, 의존성, 삭제/유지 집합과 기준 Git 커밋.
+- [Neutral Walk·Idle 원본 68개](NeutralStanding_2026-12-14/ArchiveManifest.json)는 `--bundle NeutralStanding_2026-12-14`로 확인한다. 공용 Scuff_R은 기존 `--bundle Neutral_2026-10-22`에 한 번만 보관했다. 두 묶음에 걸친 종속성은 별도로 복원한다.
 - [수입·중복 검사 기준](../../Docs/Animation/Authoring/Player_Animation_Library.md): 현재 Manny 라이브러리, 원본 식별과 새 모션 수입 절차.
 - [복원 도구](../../Scripts/Authoring/Restore-AnimationSources.py): 먼저 전체 무결성을 검사하거나 명시한 package와 보관된 의존성을 복원한다.
 

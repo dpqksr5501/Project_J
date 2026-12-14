@@ -1,0 +1,965 @@
+{
+  "schema_version": 1,
+  "upstream": "Epic Game Animation Sample 5.8",
+  "files": [
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v01.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v01",
+      "bytes": 1386632,
+      "sha256": "bc886f48f9ce985399823f9de07e55f49847650aee1d41fa25d4597b57ba7bd9"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v02.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v02",
+      "bytes": 1546253,
+      "sha256": "794db290ec432d23557f45a997575dd655b4fe1c01fa10428426917e36fdc032"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v03.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v03",
+      "bytes": 1326491,
+      "sha256": "964ec2cfd594eee4421f84007434a83389608ffdd92e9f348f54b571656a46f7"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v04.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v04",
+      "bytes": 2112017,
+      "sha256": "02af97551efe43fc221ef93e2ab14e7fdaae28d293ab04f15f666b93790e811e"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v05.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v05",
+      "bytes": 2107351,
+      "sha256": "d44851845b2005120e7bf504b4cefcfd766d5832c7ccfc600cea174623338e35"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v06.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v06",
+      "bytes": 1947969,
+      "sha256": "af0b65dbeee79dc72719d915040e937dd440c2e08daa7fd89c5c03e131fb4c32"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_L.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_L",
+      "bytes": 782730,
+      "sha256": "30a88d1a0130d5e23859a4531dea12b2bae600210826f648f67e8a4d04731427"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_R.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_R",
+      "bytes": 786632,
+      "sha256": "54e9a0cfc12936471b296f6072f7abf3068eaf29ddf651e3885b32203f260870"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_L.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_L",
+      "bytes": 811633,
+      "sha256": "28beeacd6f29847313da4157ca2997e33423770875fca3c7e1dc315407d57c3d"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_R.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_R",
+      "bytes": 805165,
+      "sha256": "6f170445b15f0666b63061dc11587105eefbb1fa06e6fd710e1024044ece6075"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Lfoot",
+      "bytes": 1917227,
+      "sha256": "b97e3c8c2a6dcff942d069b9e861aa4a14ff7a5e54ed5f8f358548e7a711f012"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Rfoot",
+      "bytes": 1883831,
+      "sha256": "707be40dd7fbaceb0e40ec1868830a92786a6348b61f4a99e9b49a1070375b2d"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Lfoot",
+      "bytes": 1812141,
+      "sha256": "17dbd16aedcb4bcc62611a0dfc37f706078909919c5587f9f2f62f462a04da5f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Rfoot",
+      "bytes": 1877467,
+      "sha256": "0fd6804d84d3fdb5bcaa8a9a3e3e686e83a406f7aec2151b7fed3fe3b30f793d"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Lfoot",
+      "bytes": 1668910,
+      "sha256": "29b8fed21491d6acdbd3b4af8f65e39cb166fab2d9dfaaf2b08809d752abf180"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Rfoot",
+      "bytes": 1785479,
+      "sha256": "ac647f3797a690f465154da44b189d1d7129863bd2bdec93a1da9a8a47e29aec"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Lfoot",
+      "bytes": 1805654,
+      "sha256": "fa8d595e9e85d8a719aa48eb2438aa5b068e19c583e64a756eb154f80f41a2ce"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Rfoot",
+      "bytes": 1759070,
+      "sha256": "42f66fec2092ac6f4aaec511466812451de5763a2e57e3642fc8134dc04b3478"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Lfoot",
+      "bytes": 1859164,
+      "sha256": "fea452b0ed420b904169f4d3c55a680fb5249af3a422dcdbfe897c8e373e028b"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Rfoot",
+      "bytes": 1834849,
+      "sha256": "d55df3760c499557e52acf611d5ccd5130ae95658ff105863c132f891c089e95"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Lfoot",
+      "bytes": 1720532,
+      "sha256": "59915d7020f4b64be9d6b3917af1322426472815aa62e40a6029752bfcb02d30"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Rfoot",
+      "bytes": 1686754,
+      "sha256": "2518f6ca39f81253f7b21c891d3a60ff2fb717346257875f4fc7a0f9d59a87fa"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Lfoot",
+      "bytes": 1849316,
+      "sha256": "cf2eaed39efebfbd06544544bfef817c5901d1ed3889fd769c07836102a4909f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Rfoot",
+      "bytes": 1855031,
+      "sha256": "50b5f7806fe0eef6804ac675c5b333902bcfbadaa2b39c243817b58f861fbfc9"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Lfoot",
+      "bytes": 1777187,
+      "sha256": "e6665a5aabaa41e49f96586f4d54559b7f84c949bac456fe316311797cf54ef4"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Rfoot",
+      "bytes": 1746811,
+      "sha256": "e7e272143c223ebcd1ac78433243b9ecd6b89e4fec0211ee4d0db9bdc0c6e273"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_B.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_B",
+      "bytes": 1308616,
+      "sha256": "a11d11e0b08f64861b0baec7353e885cb676636808fd73b3b37f704e26695f87"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_LL.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_LL",
+      "bytes": 1051101,
+      "sha256": "cf026e724ef5e1db66fd670bb3db48b8220cad2a24efaedcf17560e5e3f1b14f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_RL.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_RL",
+      "bytes": 1114436,
+      "sha256": "17b7b88fbda78dd556a3409744f0b6aa5de6d61a434ac213080b7b3d20cceb0f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Lfoot",
+      "bytes": 1602531,
+      "sha256": "db8bd9ceabb65fdb6865fecaf26213b56ce4d68d7e61a85aba3305199bb926bf"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Rfoot",
+      "bytes": 1604138,
+      "sha256": "fdaf579d08f35dffac20f7203bcac59fe490caceda3d351a33ca0d994a1a6af7"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Lfoot",
+      "bytes": 1639594,
+      "sha256": "96f68214a591f681456870fe564e88026278887b6d69ccf82362b84272baac11"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Rfoot",
+      "bytes": 1620010,
+      "sha256": "04c371a170c2d246cf3d724d9f8043fe95b26f3cb15225764b95944c6b9775e9"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Lfoot",
+      "bytes": 1545477,
+      "sha256": "7d6bb48eb47f6d174e887fa7c52d6c4e28d5385e9f2bcc01e83e2a984bca2a3f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Rfoot",
+      "bytes": 1487110,
+      "sha256": "95e5e44d66e4f905baf5633298c71aa94f78bef51e2d415b1186b50c18f506f2"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Lfoot",
+      "bytes": 1550630,
+      "sha256": "2913f91c3f024c3b8be3374d4317253158917d4d78ff5695badec53010abd29b"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Rfoot",
+      "bytes": 1562148,
+      "sha256": "bf7d0eb34c31bd00d6bdf7670812b1e8a161fa6c051887ef025f53dfa227fe21"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_090.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_090",
+      "bytes": 2171205,
+      "sha256": "8437bea09dcf9801e30b105c2b44e484ba4b087556001b7b1a2d5c30d18833ba"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_180.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_180",
+      "bytes": 2162354,
+      "sha256": "69dddea871229f3687f12e95078a55bd362c9dbe7f3cc93fc14aa1399419443f"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_090.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_090",
+      "bytes": 2154925,
+      "sha256": "724f44cc7b934b643caf3d7aff32ec7a584bdc5e9bea94ea312548c52edd4284"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_180.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_180",
+      "bytes": 2153207,
+      "sha256": "bf6595a103107a621d830c7b20e1308364ea03b813ff103652129a758fd88e3c"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_090.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_090",
+      "bytes": 2191299,
+      "sha256": "c51d88782a1124660b0b04d98af55381424e811ba2d00826b792ebd3a0c7c32b"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_180.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_180",
+      "bytes": 2141084,
+      "sha256": "eb9a98d3e64469b9b4ac0a5d54940bde58bb3b117997a2b6257a38cb14fe51aa"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_090.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_090",
+      "bytes": 2190959,
+      "sha256": "3125b909d7ac1fd640e8020a3f4b433bb24259009c47fcfd9b377cb59fff2fa3"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_180.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_180",
+      "bytes": 2152604,
+      "sha256": "4ba38ed1145d3f3441baf40d17a4f927f2dceac28f141284fe1e325d434c9d89"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Lfoot",
+      "bytes": 1055676,
+      "sha256": "50aef8a6e0ef6f10f523e125f0d587dcdbddc4ade478fc2644368c2c532f1b50"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Rfoot",
+      "bytes": 1489209,
+      "sha256": "c2da141a836086e36be39dc2ba92231d6f6fdecef5449ceb06de244bd4c14bc1"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Lfoot",
+      "bytes": 1155336,
+      "sha256": "6e2c82affaa99f7430735b209655b49e2029020121a1c207964bbfbb00e68ac4"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Rfoot",
+      "bytes": 1154701,
+      "sha256": "e3baf2f374a5a0f53a37ba968483911cdd31111edf55f0f64b5ea3caeccaaa70"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_LL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_LL_Lfoot",
+      "bytes": 963559,
+      "sha256": "af5b3b6c73c0b706dcbe8ced0b9effa99238d5f83d8cfc0f7172d0d06f5363a4"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_RL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_RL_Rfoot",
+      "bytes": 921850,
+      "sha256": "2b00ad0b521517d95e913d00f41e3da5bef0ea57dcf8cf0a479cd5523bbc5431"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Lfoot",
+      "bytes": 1479187,
+      "sha256": "8da2bc4862de6d54f0c607fdd9af187a92fcb1bbcca3bb1df504eae6de5eeb78"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Rfoot",
+      "bytes": 1536027,
+      "sha256": "b414fcdaa49022c1765bb6bde86c96b059756427852035171136d31dbd25320e"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Lfoot",
+      "bytes": 1500854,
+      "sha256": "dbfb92d5a3cabd0127cf8429ce171a248a01d691b1572a471e642a712baebb54"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Rfoot",
+      "bytes": 1567617,
+      "sha256": "cbac1840e5b5707a339d9b70de1cddbd7514ce5097c1695895bf6a9f496514a2"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Lfoot",
+      "bytes": 1866424,
+      "sha256": "242239a4e6b819b756f6d0ab91a741e0a19e7a473990b0dc86a3dd08d01f86a0"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Rfoot",
+      "bytes": 2223432,
+      "sha256": "175883f22a0be1b8934dcd5f0a04d8f9cf57b7ab18c6409783e089503f3b11c1"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Lfoot",
+      "bytes": 1579500,
+      "sha256": "059d465da2fe06dfad1df533656fec9ba8a3fb21cc029adf7173fa3cfa7eb274"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Rfoot",
+      "bytes": 2019503,
+      "sha256": "c2a2fac0f05d814f5bdcdad383ab41ff5338a7c94b0ac1720befd455ee532ae4"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Lfoot",
+      "bytes": 1859241,
+      "sha256": "94fbde14e41639cb7dd467ec4c4433aac975cb5e0f17fe2e36f6f72274f8f520"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Rfoot",
+      "bytes": 1744854,
+      "sha256": "fd3e58de053db5574daf6f2c148ba4945f84ca74e1611c93803e253ef13cd988"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Lfoot",
+      "bytes": 1712277,
+      "sha256": "9816eb345175dcf0bca6e6c3e801c49448158cc9246b2200731c7232af261218"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Rfoot",
+      "bytes": 2060703,
+      "sha256": "750f8b09057180ba3a10c91cc381e6e3e1fbda39f7310c84dd1a48429bc8dc2d"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Lfoot",
+      "bytes": 1753812,
+      "sha256": "66c1e0446e9cb422901e4e1f278842dac4dcc428c7889690342853e2e913f198"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Rfoot",
+      "bytes": 1750705,
+      "sha256": "aa56e2418c65ee5d34e9e857265dc4042be5d0dbf236eec6a3c5552f9b023166"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Lfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Lfoot",
+      "bytes": 1986534,
+      "sha256": "e7a94c37b7c009051f677184c0d7b2cf2d81c957b3280a953c67193728c057ef"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Rfoot.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Rfoot",
+      "bytes": 1753235,
+      "sha256": "681b5141313034876a80597711e51bf1ef3f4e4cdf57b014ee66eea528877563"
+    },
+    {
+      "path": "Content/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_F.uasset",
+      "package": "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_F",
+      "bytes": 1143502,
+      "sha256": "66dc3fec0cb7c9efdf6fe9f64178519538c7299fe25a26a5bdc65a0b2e4618a3"
+    }
+  ],
+  "package_remaps": {
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v01": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v01",
+    "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin": "/Game/GASP58Native/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+    "/Game/Misc/SandboxAnimCurveCompressionSettings": "/Game/GASP58Native/Misc/SandboxAnimCurveCompressionSettings",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v02": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v02",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v03": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v03",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v04": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v04",
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L": "/Game/GASP58Native/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R": "/Game/GASP58Native/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v05": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v05",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v06": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v06",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_L": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_L",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_R": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_R",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_L": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_L",
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R": "/Game/GASP58Native/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_R": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_R",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions": "/Temp/PlayerAnimationImport/PSD_SM_CMC_Transitions",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_B": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_B",
+    "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Loops": "/Temp/PlayerAnimationImport/PSD_SM_CMC_Loops",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_LL": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_LL",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_RL": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_RL",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Lfoot",
+    "/Game/Blueprints/AnimNotifies/E_FoleyEventSide": "/Game/GASP58Native/AnimNotifies/E_FoleyEventSide",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_090": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_090",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_180": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_180",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_090": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_090",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_180": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_180",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_090": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_090",
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L": "/Game/GASP58Native/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_180": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_180",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_090": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_090",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_180": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_180",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_LL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_LL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_RL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_RL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Rfoot",
+    "/Game/Blueprints/AnimModifiers/AM_BakePhaseCurveFromFootstepNotifies": "/Game/GASP58Native/AnimModifiers/AM_BakePhaseCurveFromFootstepNotifies",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Rfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Lfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Lfoot",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Rfoot": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Rfoot",
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent": "/Game/GASP58Native/AnimNotifies/BP_AnimNotify_FoleyEvent",
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_F": "/Game/GASP58Native/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_F"
+  },
+  "conversion_profile": "9bdc217be7ae3e7486670fffad421bc56b448613f8d63bbfaccc09a654d8a6dd",
+  "package_dependencies": {
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v01": [
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v02": [
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v03": [
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v04": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v05": [
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Idle_Break_v06": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_L": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_090_R": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_L": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Idle/M_Neutral_Stand_Turn_180_R": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_LL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_B_RL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_LL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_F_RL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_B_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_LL_F_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_B_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Box_RL_F_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_B": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Loops",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_LL": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Loops",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_RL": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Loops",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_B_F_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_F_B_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_LL_RL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Pivot_RL_LL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_090": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_L_180": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_090": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_B_R_180": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_090": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_L_180": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_090": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Reface_Start_F_R_180": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_B_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Blueprints/AnimNotifies/E_FoleyEventSide",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_F_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_LL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Start_RL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_B_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_F_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_LL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Stop_RL_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_090_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_L_180_Rfoot": [
+      "/Game/Blueprints/AnimModifiers/AM_BakePhaseCurveFromFootstepNotifies",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_090_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Lfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Turn_R_180_Rfoot": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Transitions",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ],
+    "/Game/Characters/UEFN_Mannequin/Animations/Walk/M_Neutral_Walk_Loop_F": [
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_L",
+      "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Walk_R",
+      "/Game/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/PSD_SM_CMC_Loops",
+      "/Game/Characters/UEFN_Mannequin/Meshes/SK_UEFN_Mannequin",
+      "/Game/Misc/SandboxAnimCurveCompressionSettings"
+    ]
+  },
+  "shared_dependencies": {
+    "/Game/Blueprints/AnimNotifies/BP_AnimNotify_FoleyEvent_Scuff_R": "Neutral_2026-10-22"
+  },
+  "archive_sha256": "001d1f9472cfd859f631732cdf299fcde1d78e98d98b302df91b8a68aff3556a",
+  "archive_bytes": 14092569
+}

@@ -213,6 +213,7 @@ bool FProjectJGroundLoopRootMotion::RunTest(const FString&)
  // its target. Repeat across loop wraps and every authored slope sample.
  // Current production styles plus the retained Relaxed authoring variant.
  for (const TCHAR* RelativePath : {
+  TEXT("Walk/BS_Neutral_Walk_Loop_F"),
   TEXT("Walk/BS_Relaxed_Walk_Loop_F_Slopes"),
   TEXT("Run/BS_Neutral_Run_Loop_F"),
   TEXT("Run/BS_Relaxed_Run_Loop_F_Slopes")})
@@ -294,7 +295,12 @@ bool FProjectJNeutralLocomotionSelection::RunTest(const FString&)
     TestTrue(TEXT("Selected Run/Sprint/Jump assets use the Neutral family: ")+Path,
      Asset->GetName().StartsWith(TEXT("M_Neutral_")) || Asset->GetName().StartsWith(TEXT("BS_Neutral_")));
    }
-   if(Path.Contains(TEXT("/Walk/M_Relaxed_Walk_Loop")))++WalkClips;
+   if(Path.Contains(TEXT("/Walk/")) || Path.Contains(TEXT("/Idle/")))
+   {
+    TestTrue(TEXT("Standing movement stays Neutral ")+Path,
+     Asset->GetName().StartsWith(TEXT("M_Neutral_")) || Asset->GetName().StartsWith(TEXT("BS_Neutral_")));
+    if(Path.Contains(TEXT("/Walk/M_Neutral_Walk_Loop")))++WalkClips;
+   }
    if(const auto* Space=Cast<UBlendSpace>(Asset))for(const auto& Sample:Space->GetBlendSamples())Inspect(Sample.Animation);
   }
   else if(const auto* Database=Cast<UPoseSearchDatabase>(Object))
@@ -317,7 +323,7 @@ bool FProjectJNeutralLocomotionSelection::RunTest(const FString&)
  };
  Inspect(Defaults->GroundAnimationChooser.Get());Inspect(Defaults->AirAnimationChooser.Get());
  TestTrue(TEXT("Actual ground/air selection and embedded databases were followed"),NeutralClips>100);
- TestTrue(TEXT("Existing Relaxed Walk is preserved"),WalkClips>0);
+ TestTrue(TEXT("Neutral Walk cycles are reachable"),WalkClips>=4);
  return true;
 }
 

@@ -1,12 +1,19 @@
 # 플레이어 애니메이션 라이브러리와 추가 수입
 
-실제 로코모션은 Manny `SK_Mannequin` 기준이다. 최초 448개에 Neutral 127개를 추가한 **시퀀스 575개·BlendSpace 11개**의 원본 계약과 결과를 [라이브러리 카탈로그](../../../Scripts/Authoring/Data/PlayerAnimationLibrary.json)에 기록한다. 현재 모션·노티파이와 독립적인 원본 무릎 표본을 검사하므로, 회귀 실행을 위해 UEFN 원본 뱅크를 다시 복원하지 않는다. OTM/Strafe와 기존 공중 재선택·재생 연속성은 유지한다.
+실제 로코모션은 Manny `SK_Mannequin` 기준이다. 최초 448개에 Neutral 127개와 68개를 순서대로 추가한 **시퀀스 643개·BlendSpace 12개**의 원본 계약과 결과를 [라이브러리 카탈로그](../../../Scripts/Authoring/Data/PlayerAnimationLibrary.json)에 기록한다. 현재 모션·노티파이와 독립적인 원본 무릎 표본을 검사하므로, 회귀 실행을 위해 UEFN 원본 뱅크를 다시 복원하지 않는다. OTM/Strafe와 기존 공중 재선택·재생 연속성은 유지한다.
 
 ## 현재 표현 구성
 
-Run·Sprint와 연결된 시작/정지·방향 전환·보행 전환·점프/착지는 Neutral을 사용한다. Idle과 Walk의 일반 루프·시작/정지는 기존 Relaxed를 유지한다. 공중 Chooser의 Neutral 21개는 다시 변환하지 않았고 Ground의 점프 연결에서도 기존 Neutral 16개를 재사용했다. 신규 변환은 Run 65개·Sprint 20개·Walk 연결 4개·Jump 38개다.
+서 있는 플레이어의 Idle·Walk·Run·Sprint와 연결된 시작·정지·방향 전환·보행 전환·점프·착지는 Neutral을 사용한다.
 
-[Neutral 연결 명세](../../../Scripts/Authoring/Data/PlayerNeutralLocomotion.json)는 원래 자산과 실제 대체 자산·선택 이유를 기록한다. 이는 별도 runtime 선택기나 중복 writer가 아니라 제작 근거다. 실제 선택 권위는 기존 `CHT_ProjectJ_Ground`/`CHT_ProjectJ_Air`와 C++ 상태 로직이다. Chooser 조건·행 순서·출력·mirror/sample 설정을 유지하며 자산 참조만 이주했다. Relaxed 자산은 독립 제작 variant와 기존 카탈로그 기준점이므로 삭제하지 않는다.
+2026-12-14에 지상 Chooser의 Walk·Idle 경로 98개를 교체했다. 중첩된 참조까지 변경한 수는 311개다. 로컬 GASP 5.8에서 Walk 58개·Idle 10개를 가져와 프로젝트 RTG로 변환했다. 기존 Neutral 대기 루프는 재사용했다. 원본과 비교한 float 커브 311개, 동기화 마커, 노티파이와 재생 계약을 검사했다. 두 종류의 311건은 별도 집계다.
+
+- Walk 전방 BlendSpace는 기존 축과 정규화 동기화를 쓰며 Neutral 전방 루프를 각 경사 표본에 넣었다. 전용 경사 원본이 없어 지면 보정을 유지한다. 방향 전환의 Reface·Spin은 기존 Run 이주 방식에 따라 발과 방향을 고려해 Stop·Pivot·Turn·Box로 연결했다. 대응하는 Neutral Idle Break가 없는 07·08에는 Neutral 대기 루프를 사용한다.
+- [추가 원본 68개](../../../Archives/AnimationSources/NeutralStanding_2026-12-14/ArchiveManifest.json)와 [기존 Scuff_R 원본](../../../Archives/AnimationSources/Neutral_2026-10-22/ArchiveManifest.json)을 분리 보관한다. 새 원본 보관 파일 검사에는 `python -B Scripts/Authoring/Restore-AnimationSources.py --bundle NeutralStanding_2026-12-14 --verify`를 사용한다. 대체 후 제작 카탈로그와 기존 검증 자산은 보존했다. 웅크리기·슬라이드·장애물 넘기·다른 골격의 제작 자산은 이 변경의 대상에서 제외했다.
+
+2026-10-22 첫 이주에서는 Run 65개·Sprint 20개·Walk 연결 4개·Jump 38개를 변환했다. 기존 공중 선택과 점프 전환을 유지했다.
+
+[Neutral 연결 명세](../../../Scripts/Authoring/Data/PlayerNeutralLocomotion.json)는 원래 자산과 실제 대체 자산·선택 이유를 기록한다. 이는 별도 runtime 선택기나 중복 writer가 아니라 제작 근거다. 실제 선택 권위는 기존 `CHT_ProjectJ_Ground`/`CHT_ProjectJ_Air`와 C++ 상태 로직이다. Chooser 조건·행 순서·출력·mirror/sample 설정을 유지하며 자산 참조만 이주했다. 기존 Relaxed 파일은 구버전 비교와 원본 지문 검사에 사용한다. 현재 서 있는 플레이어의 선택 경로에서 Relaxed를 다시 연결하지 않는다.
 
 - Neutral에 동일한 Reface Stop/Spin 동작이 없으면 발/방향에 맞는 Neutral Stop·Pivot·Turn·Box로 연결한다. 장식적 360도 Spin은 180도 Turn으로 대체한다. 원본과 동일한 회전 연출이라는 의미가 아니며 실제 급회전 품질은 플레이에서 검수한다.
 - Neutral에는 Run 오르막/내리막 전용 원본이 없어 `BS_Neutral_Run_Loop_F`를 프로젝트에서 구성했다. 기존 입력 축과 정규화 동기화 계약을 유지하고 Neutral 전방 Run을 사용한다. 기존 slope/foot placement 보정은 유지하지만, 전용 경사 모션이 추가됐다는 의미는 아니다.
@@ -16,6 +23,14 @@ Run·Sprint와 연결된 시작/정지·방향 전환·보행 전환·점프/착
 2026-10-22 Sprint→Run 표현 확인에서는 OTM/Strafe 각 4개 해제 시점을 실제 PIE에서 추적했다. 양발 `M_Neutral_Transition_Sprint_to_Run_Lfoot/Rfoot`의 실제 재생과 Neutral Run Loop 복귀를 확인했고 Relaxed 전환 플레이어는 0개였다. 두 Neutral의 raw motion/재생 계약도 카탈로그와 일치하고, 구 Relaxed 전환 둘의 registry referencer는 없었다. 이는 선택 연결 확인이며 감속 제스처의 주관적 차이를 보증하지 않는다. 상세 근거는 `Saved/Validation/SprintRunStyle_20261022`다. 연결과 클립은 유지했다.
 
 추가 원본 130개(시퀀스 127개·notify BP 의존성 3개)는 [Neutral 보관본](../../../Archives/AnimationSources/Neutral_2026-10-22/ArchiveManifest.json)에 정확한 원본 바이트로 보존한다. source kit는 공유하고, 변환 중에만 쓰는 원본 모션을 생산 Content에 계속 남기지 않는다.
+
+### 2026-12-14 검증과 골격 기준 갱신
+
+구 카탈로그의 575개 target 계약은 `6a0b55a5`의 SK_Mannequin을 가리켰다. `c8d22028`에 반영된 현재 골격과 이전 LFS 원본을 격리해 비교했다. 패키지 경로를 정규화한 에디터 내보내기 904행 중 895행 한 곳에서 기본 그룹의 기존 슬롯 9개 뒤에 `WeaponArms`가 추가됐다. 643개의 raw 모션·bind pose 지문 및 골격 SHA를 제외한 모든 재생 계약이 일치했다. 이를 확인한 뒤 기존 575개의 `target_contract.skeleton_policy_sha256`만 현재 골격 해시로 갱신했다. 골격 자체, 원본 지문, 검증기의 통과 조건은 유지했다.
+
+원래 [압축 포즈 검사](../../../Scripts/Validation/Validate-MannyRetargetedKinematics.py) 재실행에서 643개, 키 프레임 3,215개 표본이 통과했다. 손발 보조 본의 최대 오차 0.00424cm, 전방 Neutral Walk·Run·Sprint의 원본 대비 무릎 각도 최대 차이는 각각 0.89°·0.81°·0.72°였다. 별도 보간 시점 최대값 14.84cm는 기존 `M_ragdoll_poses_rolling`의 중간 시점 왼손이다. 보간 시점의 FK와 IK 위치 차이는 키 프레임 보조 트랙의 오차와 구분한다. 해당 래그돌은 변경하지 않았다.
+
+기본 지상 이동과 가산 보정은 서로 다른 입력이다. 마스터 ABP의 `BS_Relaxed_Lean_Head`, `BS_Relaxed_Walk_Leans`, `BS_Relaxed_Run_Leans`는 유지한다. GASP 5.8에 대응하는 Neutral 걷기·머리 세트가 없었고 달리기는 좌우 포즈만 확인했다. 해당 가산 보정의 전후좌우 축과 기준 자세를 새로 제작하지 않았다. 지상 Chooser의 비대상 웅크리기·넘기·슬라이드 등에는 이전 참조가 남는다.
 
 ## 원본 보존과 현재 제작 도구
 

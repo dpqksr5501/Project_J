@@ -35,7 +35,7 @@ UE 5.9의 원거리 비전투 주민은 배치 액터 또는 전용 클래스에
 
 OTM/Strafe, 전방 세 방향 Strafe Sprint, 현재 점프의 공중 방향 재선택·playhead 연속성·수평 관성을 유지한다. 계산·Chooser 호출·핀 입력은 C++가 소유하고 포즈 연결과 노드별 실행 시점은 ABP가 소유한다. 전신 몽타주 하체를 이후 로코모션 IK가 덮지 않도록 합성 순서를 유지한다.
 
-UEFN 원본에서 변환한 Manny 시퀀스 575개·BlendSpace 11개를 관리하며 생산 Chooser/PSD/가산 base에 연결한다. 현재 Run/Sprint·점프/착지는 Neutral, Idle/Walk 기본 동작은 Relaxed다. 원본은 [Content 밖에 별도 보관](../../Archives/AnimationSources/README.md)하고, [수입·중복 판별 카탈로그](Authoring/Player_Animation_Library.md)와 Manny 기반 회귀를 사용한다. UE5 호환 몸체 직접 재생과 현재 Bip01 대검의 실시간 리타깃을 구분한다. 추가 망토 뼈만으로 리타깃이 필수인 것은 아니다. Quinn Simple도 같은 Skeleton에서 직접 재생하지만 체형별 접지·무기 접촉은 별도 확인한다.
+UEFN 원본에서 변환한 Manny 시퀀스 643개·BlendSpace 12개를 관리하며 생산 Chooser/PSD/가산 base에 연결한다. 현재 서 있는 플레이어의 대기·걷기·달리기·스프린트와 점프·착지는 Neutral을 사용한다. 원본은 [Content 밖에 별도 보관](../../Archives/AnimationSources/README.md)하고, [수입·중복 판별 카탈로그](Authoring/Player_Animation_Library.md)와 Manny 기반 회귀를 사용한다. UE5 호환 몸체 직접 재생과 현재 Bip01 대검의 실시간 리타깃을 구분한다. 추가 망토 뼈만으로 리타깃이 필수인 것은 아니다. Quinn Simple도 같은 Skeleton에서 직접 재생하지만 체형별 접지·무기 접촉은 별도 확인한다.
 
 ## 검증을 읽을 때
 
