@@ -117,6 +117,7 @@
 #include "Net/Iris/ReplicationSystem/EngineReplicationBridge.h"
 #include "Iris/ReplicationSystem/NetRefHandle.h"
 #include "Engine/GameInstance.h"
+#include "Modules/ModuleManager.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WorldPartition/WorldPartitionRuntimeLevelStreamingCell.h"
 #include "WorldPartition/WorldPartitionLevelStreamingDynamic.h"
@@ -846,6 +847,37 @@ void WriteResult(const TCHAR* Name, bool bSuccess, const FString& Reason, int32 
 void UProject_JNetworkFixtureLifetime::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+#if WITH_EDITOR && !UE_BUILD_SHIPPING
+	// In -game/-server the launcher loads these editor modules after
+	// GEngine->Start creates Iris. Load the same modules before the fixture
+	// connects so the serializer registry sees one stable set of types.
+	// Leave controller initialization to the engine's normal startup.
+	if (!GIsEditor && RenderedClientEnabled())
+	{
+		auto& Modules = FModuleManager::Get();
+		Modules.LoadModule(TEXT("AutomationWorker"));
+		Modules.LoadModule(TEXT("AutomationController"));
+		Modules.LoadModule(TEXT("SequenceRecorder"));
+		Modules.LoadModule(TEXT("SequenceRecorderSections"));
+		if (IsRunningDedicatedServer()) Modules.LoadModule(TEXT("CollisionAnalyzer"));
+	}
+#endif
+	// Resolve the replicated class on both ends before the live 200-player
+	// stream. A synchronous class load in stage 40 stalls the server and
+	// forces the clients to load the archetype while delivering that burst.
+	if (RenderedClientEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJNetworkMixedCombat")))
+	{
+		MixedNPCClass = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
+		if (IsRunningDedicatedServer())
+			MixedNPCDefinition = LoadObject<UProject_JNPCActivationDefinition>(nullptr,
+				TEXT("/Game/DataAssetSets/NPC/DA_NPC_PrototypeCleaveCanonicalActivation.DA_NPC_PrototypeCleaveCanonicalActivation"));
+		if (!MixedNPCClass || (IsRunningDedicatedServer() && !MixedNPCDefinition))
+		{
+			UE_LOG(LogProjectJDNetwork, Error, TEXT("Missing mixed network NPC content"));
+			FPlatformMisc::RequestExitWithStatus(false, 1);
+			return;
+		}
+	}
 	const bool bAudit = !UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("ProjectJAuditNetwork"));
     const bool bWorldSmoke = !UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("ProjectJAuditWorldSmoke"));
 #if !UE_BUILD_SHIPPING
@@ -1009,6 +1041,8 @@ void UProject_JNetworkFixtureLifetime::Initialize(FSubsystemCollectionBase& Coll
 }
 void UProject_JNetworkFixtureLifetime::Deinitialize()
 {
+	MixedNPCClass = nullptr;
+	MixedNPCDefinition = nullptr;
 	FWorldDelegates::OnPostWorldInitialization.Remove(FloorWorldInit);
 	FWorldDelegates::OnWorldPreActorTick.Remove(AnimationKinematicsTick);
 	FTSTicker::GetCoreTicker().RemoveTicker(Timeout);

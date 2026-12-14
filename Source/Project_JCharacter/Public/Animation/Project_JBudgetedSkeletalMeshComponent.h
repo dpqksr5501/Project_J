@@ -42,6 +42,7 @@ public:
 	virtual void RefreshBoneTransforms(FActorComponentTickFunction* TickFunction = nullptr) override;
 	bool RequestedRemoteInterpolationThisFrame() const { return InterpolationFrame == GFrameCounter; }
 	bool HasRemoteQualityGrant();
+	bool CanPrepareRemoteFall() const;
 	/** GT only. A compact forecast never grants a pose hold or a montage-only tick. */
 	int32 GetRemoteCompactMode();
 	/** Primary GT tick only. Does not change pose cadence, priority or montage ownership. */
@@ -83,6 +84,7 @@ public:
 	UPROPERTY(EditAnywhere, Category="Budgeting|ProjectJ")
 	bool bBudgetTickWhenNotRendered = true;
 protected:
+	virtual void CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation) override;
     virtual void OnRegister() override;
     virtual void OnUnregister() override;
 	virtual void BeginPlay() override;

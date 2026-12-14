@@ -338,6 +338,7 @@ def attack_cpu_scopes(path, group, measured):
               'Exclusive/GameThread/WorldTickMisc', 'Exclusive/GameThread/NetworkIncoming',
               'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Animation/GameThread/NativeUpdate',
               'Animation/AllWorkers/Cloth', 'Animation/AllWorkers/RigidBodyEval',
+              'GameThread/ProjectJLeaderTickPose', 'GameThread/ProjectJLeaderRefresh', 'GameThread/ProjectJLeaderCompletion',
               'AnimationParallelEvaluation/TotalTaskTime', 'AnimationParallelEvaluation/MaxTaskTime')
     columns = {k: header.index(k) for k in fields if header.count(k) == 1}
     if not columns:
@@ -396,6 +397,37 @@ def screen_policy(root, manifest):
     return requested
 
 
+def mixed_network_combat(frames_root, frames):
+    """Match simultaneous work on the observer's engine frame, including onset."""
+    def read(name):
+        with (frames_root/name).open(encoding='utf-8-sig', newline='') as stream:
+            return list(csv.DictReader(stream))
+    fx = [r for r in read('fx-resource.csv') if r['phase'] == '5']
+    view = read('mixed-view.csv')
+    attack = [r for r in frames if r['phase'] == '5']
+    selected = []
+    previous = -1
+    for row, camera, effects in zip(attack, view, fx, strict=True):
+        frame = int(camera['frame'])
+        if (frame <= previous or any(int(i) != frame for i in (effects['frame'], effects['observed_frame'],
+                row['trajectory_interval_end_frame'])) or camera['phase_game_s'] != row['phase_game_s']
+                or effects['view_match'] != '1' or row['capture_requested'] != '0'):
+            raise ValueError('Unmatched mixed network frame or camera')
+        previous = frame
+        if (camera['players'] == row['rendered_actors'] == row['montages'] == effects['player_montages'] == '200'
+                and camera['npcs'] == effects['npc_montages'] == '32'
+                and effects['leases'] == effects['components'] == effects['distinct'] == '132'
+                and int(effects['active']) >= 128):
+            selected.append(row)
+    if not selected:
+        raise ValueError('No simultaneous visible 200-player, 32-NPC and 128-active-FX frames')
+    return dict(frames=len(selected), frame_ms=stats(float(r['frame_delta_ms']) for r in selected),
+                gt_ms=stats(float(r['gt_ms']) for r in selected), gpu_ms=stats(float(r['gpu_ms']) for r in selected),
+                over_30fps=sum(float(r['frame_delta_ms']) > 1000/30 for r in selected),
+                first_frame=int(selected[0]['trajectory_interval_end_frame']),
+                last_frame=int(selected[-1]['trajectory_interval_end_frame']))
+
+
 def summarize(root, *, schedule=False, diagnose_observer=False):
     manifest = json.loads((root/'manifest.json').read_text(encoding='utf-8-sig'))
     verification = json.loads((root/'verification.json').read_text(encoding='utf-8-sig'))
@@ -428,7 +460,7 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
     if network and len(rows) != check.get('frames'):
         raise ValueError('Observer frame count changed')
     work = manifest.get('renderedCrowdWork', -1) if network else -1
-    if type(work) is not int or not -1 <= work <= 15 or (network and check.get('crowdWork', -1) != work):
+    if type(work) is not int or not -1 <= work <= 127 or (network and check.get('crowdWork', -1) != work):
         raise ValueError('Crowd work request disagrees with observer verification')
     previous_time = -1.0
     for row in rows:
@@ -692,6 +724,12 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
             series = receipt_frames([r for r in rows if r['phase'] == '5'], receipts)
             result['attack_server_window'] = iris_attack_window(root, series)
+    if network and manifest.get('renderedMixedCombat'):
+        if check.get('mixedCombat') is not True or not ground or not manifest.get('renderedNoScreenshots'):
+            raise ValueError('Missing mixed authority or FX retirement evidence')
+        result['mixed_combat'] = mixed_network_combat(frames_root, rows)
+        if 'mixedFrames' in check and check['mixedFrames'] != result['mixed_combat']['frames']:
+            raise ValueError('Observer and verification disagree about simultaneous mixed frames')
     if manifest.get('locomotionMetrics') or work >= 0:
         result['pose_freshness_all_samples'] = pose_freshness(frames_root/'pose_age.csv', count, rows)
     if schedule:

@@ -8,6 +8,11 @@
 #include "Animation/AnimMontage.h"
 #include "Project_JBaseCharacter.h"
 #include "Project_JPlayerCharacter.h"
+#include "Animation/AnimSequence.h"
+#include "PoseSearch/PoseSearchAnimNotifies.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
@@ -25,6 +30,35 @@
 
 namespace Project_J::Anim
 {
+	// Exact native types only. UE 5.9 indexes these annotations from the
+	// asset. Neither implements runtime callbacks. Subclasses can have BP
+	// logic, and named notifies and other graph states must keep ticking.
+	static bool IsSearchAnnotation(const FAnimNotifyEvent& Event)
+	{
+		if (Event.Notify || !IsValid(Event.NotifyStateClass)) return false;
+		const UClass* Type = Event.NotifyStateClass->GetClass();
+		return Type == UAnimNotifyState_PoseSearchBlockTransition::StaticClass() ||
+			Type == UAnimNotifyState_PoseSearchBranchIn::StaticClass();
+	}
+
+	static bool HasRuntimeEvents(TConstArrayView<FAnimNotifyEvent> Events)
+	{
+		return Events.ContainsByPredicate([](const FAnimNotifyEvent& Event) { return !IsSearchAnnotation(Event); });
+	}
+
+	static bool HasRuntimeSegmentEvents(const FAnimTrack& Track)
+	{
+		// An event can start during this tick. Segment notifications need
+		// graph slot filtering, unlike the montage's own track events.
+		for (const FAnimSegment& Segment : Track.AnimSegments)
+		{
+			const auto* Sequence = Cast<UAnimSequence>(Segment.GetAnimReference());
+			if (!Sequence || HasRuntimeEvents(Sequence->Notifies))
+				return true;
+		}
+		return false;
+	}
+
 	static bool CanReuseRemoteFrame(const UWorld& World)
 	{
 		const float Delta = World.GetDeltaSeconds();
@@ -279,6 +313,17 @@ int32 UProject_JBudgetedSkeletalMeshComponent::GetRemoteCompactMode()
 	return 0;
 }
 
+bool UProject_JBudgetedSkeletalMeshComponent::CanPrepareRemoteFall() const
+{
+	check(IsInGameThread());
+	if (!Service.IsValid() || !(Service->GetCrowdWork() & 16) || bEnding || !bAllowProjectBudget ||
+		!IsRegistered() || HasGameplayPoseDemand() || LeaderPoseComponent.IsValid() ||
+		IsSimulatingPhysics() || ComponentTags.Contains(TEXT("NoVisualBudget"))) return false;
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	return Player && Player->GetMesh() == this && Player->GetNetMode() == NM_Client &&
+		Player->GetLocalRole() == ROLE_SimulatedProxy && !Player->IsLocallyControlled();
+}
+
 bool UProject_JBudgetedSkeletalMeshComponent::HasRemoteQualityGrant()
 {
 	// The world already protected local views, party and focus. Revalidate the
@@ -328,14 +373,22 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 
 	// UE's montage-only tick skips graph state notifies and resets marker sync.
 	// Montage-owned states still run in FAnimMontageInstance::HandleEvents.
-	// Never interrupt graph states, linked montages or a synchronized transition.
+	// Preserve executable graph states, linked montages and synchronized transitions.
 	auto* Anim = GetAnimInstance();
 	const UAnimMontage* Montage = Action->Montage;
-	if (Anim->MontageInstances.Num() != 1 || Anim->ActiveAnimNotifyState.ContainsByPredicate(
-		[Montage](const FAnimNotifyEvent& Notify) { return Notify.GetLinkedMontage() != Montage; }) ||
-		!Montage->SyncGroup.IsNone() || !Action->GetSyncGroupName().IsNone() || Montage->SlotAnimTracks.Num() != 1 ||
+	if (Anim->MontageInstances.Num() != 1 || !Montage->SyncGroup.IsNone() ||
+		!Action->GetSyncGroupName().IsNone() || Montage->SlotAnimTracks.Num() != 1 ||
 		!Anim->Montage_IsPlaying(Montage) || Anim->GetSlotMontageGlobalWeight(Montage->SlotAnimTracks[0].SlotName) < .999f)
 		return false;
+	bool bHasAnnotations = false;
+	for (const FAnimNotifyEvent& Event : Anim->ActiveAnimNotifyState)
+	{
+		if (Event.GetLinkedMontage() == Montage) continue;
+		if (Event.GetLinkedMontage() || !Service.IsValid() || !(Service->GetCrowdWork() & 32) ||
+			!Project_J::Anim::IsSearchAnnotation(Event)) return false;
+		bHasAnnotations = true;
+	}
+	if (bHasAnnotations && Project_J::Anim::HasRuntimeSegmentEvents(Montage->SlotAnimTracks[0].AnimTrack)) return false;
 	const auto NeedsGraph = [](const UAnimInstance* Other)
 	{
 		return Other && (Other->IsAnyMontagePlaying() || !Other->ActiveAnimNotifyState.IsEmpty());
@@ -346,6 +399,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 
 void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNeedsValidRootMotion)
 {
+	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderTickPose);
 	if (bNeedsValidRootMotion) RequiredRootMotionFrame = GFrameCounter;
 	const auto Normal = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	const auto Clock = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
@@ -380,8 +434,15 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 	}
 }
 
+void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation)
+{
+	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderCompletion);
+	Super::CompleteParallelAnimationEvaluation(bDoPostAnimEvaluation);
+}
+
 void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorComponentTickFunction* TickFunction)
 {
+	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderRefresh);
 	TGuardValue<bool> PrepareEvaluation(bPreparingUpdateOnly, false);
 	// Keep UpdateAnimation (including montage time, notifies and root motion)
 	// on its ordinary clock. Only the visual pose evaluation is rate limited.
@@ -845,3 +906,29 @@ void UProject_JBudgetedSkeletalMeshComponent::OnComponentDestroyed(bool bDestroy
 	DetachService();
 	Super::OnComponentDestroyed(bDestroyingHierarchy);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRemoteAnnotationTest, "ProjectJ.Animation.Budget.RemoteAnnotations",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJRemoteAnnotationTest::RunTest(const FString&)
+{
+	using namespace Project_J::Anim;
+	FAnimTrack Track;
+	Track.AnimSegments.AddDefaulted();
+	TestTrue(TEXT("Unknown segment needs graph"), HasRuntimeSegmentEvents(Track));
+	TArray<FAnimNotifyEvent> Events;
+	FAnimNotifyEvent& Event = Events.AddDefaulted_GetRef();
+	Event.NotifyName = TEXT("PoseSearchBranchIn");
+	TestTrue(TEXT("A matching event name is insufficient"), HasRuntimeEvents(Events));
+	Event.NotifyStateClass = NewObject<UAnimNotifyState_PoseSearchBranchIn>();
+	TestFalse(TEXT("Native database entry"), HasRuntimeEvents(Events));
+	Event.NotifyStateClass = NewObject<UAnimNotifyState_PoseSearchBlockTransition>();
+	TestFalse(TEXT("Native transition index"), HasRuntimeEvents(Events));
+	Event.NotifyStateClass = NewObject<UAnimNotifyState_PoseSearchModifyCost>();
+	TestTrue(TEXT("Do not authorize all pose search classes"), HasRuntimeEvents(Events));
+	Event.NotifyStateClass = NewObject<UAnimNotifyState_PoseSearchBlockTransition>();
+	Events.AddDefaulted();
+	TestTrue(TEXT("Any additional named event requires graph"), HasRuntimeEvents(Events));
+	return true;
+}
+#endif

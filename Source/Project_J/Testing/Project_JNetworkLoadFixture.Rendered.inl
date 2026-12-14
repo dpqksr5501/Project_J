@@ -751,6 +751,8 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
         if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJPublicMotionProbe")))
             PublicMotionProbe = MakeShared<FProjectJPublicMotionProbe>();
 #endif
+        if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJNetworkMixedCombat")) && !PrepareMixedNPCs())
+        { Finish(false, TEXT("Could not prepare replicated mixed casters")); return; }
         StartRenderedStage(40); return;
     }
     const int32 Phase=Stage-39;
@@ -805,11 +807,79 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
     }
 }
 
+bool AProject_JNetworkLoadGameMode::PrepareMixedNPCs()
+{
+    UWorld* World = GetWorld();
+    auto* Decisions = World ? World->GetSubsystem<UProject_JNPCDecisionSubsystem>() : nullptr;
+    if (!Decisions || World->GetNetMode() != NM_DedicatedServer || !RenderedGroundCombat() ||
+        !MixedCasters.IsEmpty() || !MixedTargets.IsEmpty()) return false;
+    auto* Instance = World->GetGameInstance();
+    const auto* Assets = Instance ? Instance->GetSubsystem<UProject_JNetworkFixtureLifetime>() : nullptr;
+    if (!Assets) return false;
+    MixedDefinition = Assets->MixedNPCDefinition;
+    UClass* Class = Assets->MixedNPCClass;
+    if (!Class || !MixedDefinition || !MixedDefinition->AttackDefinitionOverride || bRenderedRetiring) return false;
+    FActorSpawnParameters Params;
+    Params.ObjectFlags |= RF_Transient;
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    for (int32 I = 0; I < 32; ++I)
+    {
+        const FVector At(-390 + I%8*600, 2300 + I/8*450, 100);
+        auto* NPC = World->SpawnActor<AProject_JNPCCharacter>(Class, At, FRotator::ZeroRotator, Params);
+        if (!IsValid(NPC)) return false;
+        if (bRenderedRetiring) { NPC->Destroy(); return false; }
+        MixedCasters.Add(NPC);
+        if (!NPC->GetIsReplicated() || !NPC->HasAuthority()) return false;
+        auto* Target = World->SpawnActor<AProject_JNPCCharacter>(AProject_JNPCCharacter::StaticClass(),
+            At + FVector(120,0,0), FRotator::ZeroRotator, Params);
+        if (!IsValid(Target)) return false;
+        if (bRenderedRetiring) { Target->Destroy(); return false; }
+        MixedTargets.Add(Target);
+        auto* ASC = Target->GetAbilitySystemComponent();
+        if (!ASC || ASC->GetAvatarActor() != Target) return false;
+        ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetMaxHealthAttribute(), 1000.f);
+        if (bRenderedRetiring || !IsValid(Target)) return false;
+        ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), 1000.f);
+        if (bRenderedRetiring || !IsValid(Target) || !Decisions->RegisterTarget(Target, 2)) return false;
+    }
+    return true;
+}
+
+bool AProject_JNetworkLoadGameMode::BeginMixedAttacks()
+{
+    if (MixedCasters.Num() != 32 || MixedTargets.Num() != 32 || !MixedDefinition) return false;
+    for (int32 I = 0; I < 32; ++I)
+    {
+        auto* Target = MixedTargets[I].Get();
+        auto* ASC = IsValid(Target) ? Target->GetAbilitySystemComponent() : nullptr;
+        auto* NPC = MixedCasters[I].Get();
+        if (!ASC || ASC->GetNumericAttribute(UProject_JAttributeSet::GetHealthAttribute()) != 1000.f ||
+            !IsValid(NPC) || !NPC->StartCombatActions(MixedDefinition.Get(), 1) || bRenderedRetiring) return false;
+    }
+    return true;
+}
+
+bool AProject_JNetworkLoadGameMode::VerifyMixedHits() const
+{
+    int32 Damaged = 0;
+    for (const auto& Target : MixedTargets)
+    {
+        auto* ASC = IsValid(Target.Get()) ? Target->GetAbilitySystemComponent() : nullptr;
+        if (ASC && ASC->GetNumericAttribute(UProject_JAttributeSet::GetHealthAttribute()) < 1000.f) ++Damaged;
+    }
+    UE_LOG(LogProjectJDNetwork, Display, TEXT("MIXED_AUTHORITY casters=%d damaged=%d"), MixedCasters.Num(), Damaged);
+    return Damaged == 32 && MixedCasters.Num() == 32;
+}
+
 void AProject_JNetworkLoadGameMode::StartRenderedStage(int32 InStage)
 {
     Stage=InStage; StageStarted=FPlatformTime::Seconds(); RenderedPhaseAt=GetWorld()->GetTimeSeconds();
     StageOutBytes=GetWorld()->GetNetDriver()->OutTotalBytes;
     bRenderedJump=bRenderedAttack=false; RequiredPulse=Pulse+1;
+    if (MixedDefinition && ((InStage == 44 && !BeginMixedAttacks()) || (InStage == 45 && !VerifyMixedHits())))
+    { Finish(false, TEXT("Mixed NPC action or damage verification failed")); return; }
+    if (InStage == 45)
+        for (const auto& NPC : MixedCasters) if (IsValid(NPC.Get())) NPC->StopCombatActions();
 #if !UE_BUILD_SHIPPING
     if (InStage==42 && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedDeliveryTiming")))
     {
@@ -851,6 +921,16 @@ void AProject_JNetworkLoadGameMode::CleanupRenderedCrowd()
     if (bRenderedRetiring) return;
     const TStrongObjectPtr<AProject_JNetworkLoadGameMode> KeepSelf(this);
     bRenderedRetiring=true; ++RenderedRevision;
+    for (const auto& NPC : MixedCasters)
+        if (IsValid(NPC.Get())) { NPC->StopCombatActions(); if (IsValid(NPC.Get())) NPC->Destroy(); }
+    auto* Decisions = GetWorld() ? GetWorld()->GetSubsystem<UProject_JNPCDecisionSubsystem>() : nullptr;
+    for (const auto& Target : MixedTargets)
+        if (IsValid(Target.Get()))
+        {
+            if (Decisions) Decisions->UnregisterTarget(Target.Get());
+            if (IsValid(Target.Get())) Target->Destroy();
+        }
+    MixedCasters.Reset(); MixedTargets.Reset(); MixedDefinition = nullptr;
 #if !UE_BUILD_SHIPPING
     PublicMotionProbe.Reset();
     if (DeliveryFlushHandle.IsValid())

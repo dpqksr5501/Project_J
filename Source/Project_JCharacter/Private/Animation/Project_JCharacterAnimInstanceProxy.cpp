@@ -34,8 +34,11 @@ bool FProject_JCharacterAnimInstanceProxy::CompletePreparedTrajectory()
 {
  if(!PreparedTrajectory.IsSet()) return true;
  const bool bFlying=PreparedTrajectory->Kind==FProject_JPreparedAnimTrajectory::EKind::NativeFlying;
- TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFlying?TEXT("ProjectJ_Anim_PreparedFlyingPrediction"):TEXT("ProjectJ_Anim_PreparedGroundPrediction"));
- TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFlying?
+ const bool bFall=PreparedTrajectory->Kind==FProject_JPreparedAnimTrajectory::EKind::RemoteFall;
+ TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFall?TEXT("ProjectJ_Anim_PreparedFallPrediction"):
+  bFlying?TEXT("ProjectJ_Anim_PreparedFlyingPrediction"):TEXT("ProjectJ_Anim_PreparedGroundPrediction"));
+ TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFall?
+  (IsInGameThread()?TEXT("ProjectJ_Anim_PreparedFallPrediction_GameThread"):TEXT("ProjectJ_Anim_PreparedFallPrediction_Worker")):bFlying?
   (IsInGameThread()?TEXT("ProjectJ_Anim_PreparedFlyingPrediction_GameThread"):TEXT("ProjectJ_Anim_PreparedFlyingPrediction_Worker")):
   (IsInGameThread()?TEXT("ProjectJ_Anim_PreparedGroundPrediction_GameThread"):TEXT("ProjectJ_Anim_PreparedGroundPrediction_Worker")));
  const uint64 Source=PreparedTrajectory->SourceGeneration;

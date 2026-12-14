@@ -1,6 +1,8 @@
 #include "Animation/Project_JPreparedAnimTrajectory.h"
 #include "Animation/Project_JAnimationSnapshot.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "MoverPoseSearchTrajectoryPredictor.h"
 #include "MoveLibrary/MovementUtils.h"
@@ -63,8 +65,9 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
 {
     // Admission fixes these dimensions before the packet is published. A retired
     // or malformed packet must never be labelled a completed trajectory.
-    const int32 SampleCount = Kind == EKind::NativeFlying ?
-        FlyingPrediction.NumPredictionSamples : Prediction.NumPredictionSamples;
+    const int32 SampleCount = Kind == EKind::RemoteFall ?
+        (FallPrediction.IsSet() ? FallPrediction->NumPredictionSamples : 0) :
+        (Kind == EKind::NativeFlying ? FlyingPrediction.NumPredictionSamples : Prediction.NumPredictionSamples);
     if (!ensureMsgf(SourceGeneration != 0 && SampleCount >= 2 &&
         Data.Movement.Trajectory.Samples.Num() == HistorySamples + 1 + PredictionSamples,
         TEXT("An admitted animation forecast lost its source or sample dimensions")))
@@ -86,6 +89,21 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
             Data.Movement.FutureTrajectoryTurnAngle = 0.f;
             return false;
         }
+    }
+    else if (Kind == EKind::RemoteFall)
+    {
+        if (!ensureMsgf(FallPrediction->Compute(Scratch), TEXT("Remote falling forecast lost valid inputs")))
+        {
+            Data.Movement.Trajectory.Samples.Reset();
+            Data.Movement.bHasTrajectory = false;
+            Data.Movement.FutureTrajectoryVelocity = FVector::ZeroVector;
+            Data.Movement.FutureTrajectoryTurnAngle = 0.f;
+            return false;
+        }
+#if !UE_BUILD_SHIPPING
+        if (IsInGameThread()) { CSV_CUSTOM_STAT_GLOBAL(ProjectJFallGT, 1, ECsvCustomStatOp::Accumulate); }
+        else { CSV_CUSTOM_STAT_GLOBAL(ProjectJFallWorker, 1, ECsvCustomStatOp::Accumulate); }
+#endif
     }
     else if (GroundGraphMode & 1)
     {
@@ -217,6 +235,15 @@ bool UProject_JPlayerAnimInstance::TryPrepareNativeTrajectory(float DeltaSeconds
     {
         if (!Mover->TryPrepareNativeFlyingTrajectory(Query, Prepared.FlyingPrediction)) return false;
         Prepared.Kind = FProject_JPreparedAnimTrajectory::EKind::NativeFlying;
+    }
+    else if (Mode && Mode->GetClass() == UProject_JFallingMode::StaticClass())
+    {
+        const auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(GetSkelMeshComponent());
+        if (!Mesh || !Mesh->CanPrepareRemoteFall() || !Data.Air.bIsInAir ||
+            Data.Movement.bHasGameplayRootMotion || Data.Movement.bMovementDashTravel ||
+            IsAnyMontagePlaying() || !Mover->TryPrepareFallTrajectory(Query, Prepared.FallPrediction.Emplace()))
+            return false;
+        Prepared.Kind = FProject_JPreparedAnimTrajectory::EKind::RemoteFall;
     }
     else if (!Mover->TryPrepareGroundTrajectory(Query, Prepared.Prediction)) return false;
     // No history/output changes precede successful native admission. Keep this

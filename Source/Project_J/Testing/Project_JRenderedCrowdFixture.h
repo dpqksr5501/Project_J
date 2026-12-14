@@ -397,6 +397,12 @@ private:
 	FString CrowdLayout;
 	FString CrowdDistance, CrowdLocomotion;
 	bool bMixedWideView = false;
+	// Non-owning observation. Never retire a replicated NPC from the client.
+	TArray<TWeakObjectPtr<class AProject_JNPCCharacter>> ReplicatedCasters;
+	struct FMixedPackage { uint64 Frame; FName Package; int32 Stage; bool bSynchronous; };
+	TArray<FMixedPackage> MixedPackages;
+	FDelegateHandle MixedLoadHandle;
+	bool ObserveReplicatedCasters(FString& Failure);
 	FString MixedViewRows = TEXT("frame,phase_game_s,players,npcs\n");
 	FString AmbientNPCMode;
 	int32 AmbientNPCCount = 0;

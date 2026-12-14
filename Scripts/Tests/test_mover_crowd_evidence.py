@@ -334,6 +334,27 @@ class ObserverEvidence(unittest.TestCase):
         log.write_text(applied.replace('"1"', '"0"'), encoding='utf-8')
         self.assertEqual(check(self.root, self.manifest), 0)
 
+    def test_network_mixed_window_requires_matching_view_and_effect_frame(self):
+        mixed = crowd['mixed_network_combat']
+        rows = [dict(phase='5', phase_game_s='0.125', trajectory_interval_end_frame='99',
+                     capture_requested='0', rendered_actors='200', montages='200',
+                     frame_delta_ms='38', gt_ms='30', gpu_ms='12')]
+        (self.root/'mixed-view.csv').write_text('frame,phase_game_s,players,npcs\n99,0.125,200,32\n')
+        fx = self.root/'fx-resource.csv'
+        header = ('phase,frame,observed_frame,view_match,player_montages,npc_montages,leases,'
+                  'components,distinct,active\n')
+        valid = '5,99,99,1,200,32,132,132,132,128\n'
+        fx.write_text(header+valid)
+        self.assertEqual(mixed(self.root, rows)['over_30fps'], 1)
+        for invalid in (valid.replace('128', '127'), valid.replace(',32,', ',31,'), valid.replace('99,99', '99,98')):
+            fx.write_text(header+invalid)
+            with self.assertRaises(ValueError):
+                mixed(self.root, rows)
+        fx.write_text(header+valid)
+        (self.root/'mixed-view.csv').write_text('frame,phase_game_s,players,npcs\n99,0.125,198,32\n')
+        with self.assertRaises(ValueError):
+            mixed(self.root, rows)
+
     def test_crowd_work_requires_roles_and_matching_observer_evidence(self):
         self.manifest.update(renderedCrowdWork=7)
         with self.assertRaisesRegex(ValueError, 'observer verification'):

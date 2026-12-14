@@ -67,6 +67,8 @@
 #include "System/Project_JVisualAssetSubsystem.h"
 #include "System/Project_JPresentationBudgetSubsystem.h"
 #include "System/Project_JNPCDecisionSubsystem.h"
+#include "EngineUtils.h"
+#include "Project_JNPCCharacter.h"
 #include "System/Project_JTargetScoringSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -283,6 +285,13 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 	{ Finish(false,TEXT("NPC combat cohort requires standalone Movement, Count0..32, without incompatible quality/proof/view modes")); return; }
 	if (FXResourceCount && (CrowdCount!=200 || NPCCombatCount!=32 || !bWithLocalPlayer || !bSimulateMovement || bNetworkObserver || bLeaderBoundsProof || bCloseView || bCanonicalProof || bSecondaryMotionBudgetExperiment || bClothExecutionExperiment || ExpectedNaniteMode>=0 || WeaponVisibility>=0 || !ExpectedWeaponMesh.IsEmpty()))
 	{ Finish(false,TEXT("Mixed FX requires the unchanged standalone 200-player/32-NPC local movement workload and ordinary quality")); return; }
+	if (bNetworkObserver && FParse::Param(FCommandLine::Get(), TEXT("ProjectJNetworkMixedCombat")))
+	{
+		if (!bCloakGroundAttack || NPCCombatCount || FXResourceCount || !FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedNoScreenshots")))
+		{ Finish(false, TEXT("Mixed network measurement requires the ground observer without captures")); return; }
+		bMixedWideView = true;
+		FXResourceCount = 132;
+	}
 	if(bCloseView && CrowdCount!=1){Finish(false,TEXT("Close-view quality review requires exactly one actor"));return;}
 	if (ExpectedNaniteMode < -1 || ExpectedNaniteMode > 1)
 	{
@@ -692,6 +701,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
 	if (!ObserveNPCCombatCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
+	if (bMixedWideView && bNetworkObserver && !ObserveReplicatedCasters(NPCFailure))
+	{ Finish(false, *NPCFailure); return false; }
 	if (!ObserveFXResourceCohort(NPCFailure)) { Finish(false,*NPCFailure); return false; }
 	const int32 CanonicalStep = FMath::RoundToInt(PhaseAge * 60.0);
 	const int64 CanonicalKey = int64(Phase) * 100000 + CanonicalStep;
@@ -1133,6 +1144,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	if (bMixedWideView && Phase == 5)
 	{
 		int32 OnScreenNPCs = 0;
+		for (const auto& Caster : ReplicatedCasters)
+			if (auto* Mesh = Caster.IsValid() ? Caster->GetMesh() : nullptr; Mesh && Mesh->IsVisible() &&
+				!Mesh->bHiddenInGame && Mesh->GetLastRenderTimeOnScreen() >= OnScreenSince) ++OnScreenNPCs;
 		for (const auto& Row : NPCCombatRows)
 			if (auto* Mesh = Row.Mesh.Get(); Mesh && Mesh->IsVisible() && !Mesh->bHiddenInGame &&
 				Mesh->GetLastRenderTimeOnScreen() >= OnScreenSince) ++OnScreenNPCs;
@@ -1385,6 +1399,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
             }
 			if (Phase == 6)
 			{
+				bool FXReady = false;
+				if (!AdvanceFXResourceRetirement(FXReady, NPCFailure)) { Finish(false,*NPCFailure); return false; }
+				if (!FXReady) return true;
 				Finish(true, TEXT("200 real replicated avatars over two actual client connections"));
 				// Publish only after Finish stores any async capture completion.
 				CompletedNetworkPhase = Phase; return false;
@@ -1470,6 +1487,13 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 	}
 	FFileHelper::SaveStringToFile(Rows, *(Output / TEXT("frames.csv")));
 	if (bMixedWideView && !FFileHelper::SaveStringToFile(MixedViewRows, *(Output / TEXT("mixed-view.csv")))) bSuccess = false;
+	if (bMixedWideView && bNetworkObserver)
+	{
+		FString Loads = TEXT("frame,phase,synchronous,package\n");
+		for (const FMixedPackage& Row : MixedPackages)
+			Loads += FString::Printf(TEXT("%llu,%d,%d,%s\n"), Row.Frame, Row.Stage, Row.bSynchronous, *Row.Package.ToString());
+		if (!FFileHelper::SaveStringToFile(Loads, *(Output / TEXT("mixed-loads.csv")))) bSuccess = false;
+	}
 	if (!CrowdLayout.IsEmpty()) FFileHelper::SaveStringToFile(NearLayoutRows, *(Output / TEXT("near_layout.csv")));
 	if (bMeasureLocomotion) FFileHelper::SaveStringToFile(PoseAgeRows, *(Output / TEXT("pose_age.csv")));
 	if (!WriteAmbientNPCs() && bSuccess) { bSuccess = false; Reason = TEXT("Missing ambient NPC movement or telemetry"); }
@@ -1793,15 +1817,41 @@ bool UProject_JRenderedCrowdFixture::PrepareNetworkView(APlayerController* Obser
     if (!Light.IsValid() || !Current())
     { if (IsValid(Light.Get())) Light->Destroy(); StopNetworkObservation(); return false; }
     NetworkLight = Light.Get();
-    const FVector Position(1710,-3000,3200), Center(1710,900,100);
+    const FVector Center(1710, bMixedWideView ? 1750 : 900, 100);
+    const FVector Position = bMixedWideView ? Center + FVector(0,-1050,4800) : FVector(1710,-3000,3200);
     const TStrongObjectPtr<ACameraActor> Camera(World->SpawnActor<ACameraActor>(Position, (Center-Position).Rotation(), Params));
     if (!Camera.IsValid() || !Current())
     { if (IsValid(Camera.Get())) Camera->Destroy(); StopNetworkObservation(); return false; }
     ReviewCamera = Camera.Get();
-    ReviewCamera->GetCameraComponent()->SetFieldOfView(65);
+    ReviewCamera->GetCameraComponent()->SetFieldOfView(bMixedWideView ? 84 : 65);
     if (!Current() || !IsValid(Camera.Get())) { StopNetworkObservation(); return false; }
     Observer->SetViewTarget(ReviewCamera);
     if (!Current() || Observer->GetViewTarget()!=Camera.Get()) { StopNetworkObservation(); return false; }
+    return true;
+}
+
+bool UProject_JRenderedCrowdFixture::ObserveReplicatedCasters(FString& Failure)
+{
+    if (ReplicatedCasters.IsEmpty())
+    {
+        // Initial relevancy can take several packets. The same 32 identities
+        // must survive from the end of warm-up through attack and recovery.
+        for (TActorIterator<AProject_JNPCCharacter> It(GetWorld()); It; ++It)
+            if (It->GetLocalRole() == ROLE_SimulatedProxy && It->GetMesh() && It->GetMesh()->GetSkeletalMeshAsset())
+                ReplicatedCasters.Add(*It);
+        if (ReplicatedCasters.Num() != 32)
+        {
+            Failure = FString::Printf(TEXT("Expected 32 replicated casters, observed %d"), ReplicatedCasters.Num());
+            ReplicatedCasters.Reset();
+            return Phase == 1;
+        }
+    }
+    for (const auto& Caster : ReplicatedCasters)
+    {
+        if (!Caster.IsValid() || Caster->GetWorld() != GetWorld() || Caster->GetLocalRole() != ROLE_SimulatedProxy ||
+            !Caster->GetMesh() || !Caster->GetMesh()->GetAnimInstance())
+        { Failure = TEXT("Lost replicated caster, role or graph"); return false; }
+    }
     return true;
 }
 
@@ -1849,6 +1899,20 @@ bool UProject_JRenderedCrowdFixture::BindNetworkPlayers(const TArray<AProject_JP
         V.InFlight, V.PeakInFlight, V.Rejected, P.Pending, P.Rejected);
     if (!FFileHelper::SaveStringToFile(Preparation, *(Output/TEXT("network-preparation.json"))))
     { Finish(false,TEXT("Network appearance readiness evidence write failed")); return false; }
+    FString FXFailure;
+    if (!SetupFXResourceCohort(FXFailure)) { Finish(false, *FXFailure); return false; }
+    if (bMixedWideView)
+    {
+        // Keep names only. String formatting and I/O belong after the capture.
+        MixedPackages.Reserve(512);
+        MixedLoadHandle = FCoreUObjectDelegates::OnEndLoadPackage.AddWeakLambda(this,
+            [this](const FEndLoadPackageContext& Context)
+            {
+                if (!IsInGameThread() || (Phase != 4 && Phase != 5)) return;
+                for (const auto* Package : Context.LoadedPackages)
+                    if (Package) MixedPackages.Add(FMixedPackage{GFrameCounter, Package->GetFName(), Phase, Context.bSynchronous});
+            });
+    }
     Phase=RequestedNetworkPhase; PhaseAt=GetWorld()->GetTimeSeconds();
     return Phase==1;
 }
@@ -1921,6 +1985,10 @@ void UProject_JRenderedCrowdFixture::StopNetworkObservation()
     const TStrongObjectPtr<UProject_JRenderedCrowdFixture> KeepSelf(this);
 	RestoreClothExecutionOverrides();
     bNetworkViewRetired=true; // One fixture view lease; cleanup callbacks cannot recreate it.
+    FCoreUObjectDelegates::OnEndLoadPackage.Remove(MixedLoadHandle);
+    MixedLoadHandle.Reset();
+    CleanupFXResourceCohort();
+    ReplicatedCasters.Reset();
     ReleaseObserverOutfits();
     const TStrongObjectPtr<ACameraActor> Camera(ReviewCamera.Get());
     const TStrongObjectPtr<AActor> Floor(NetworkFloor.Get()), Light(NetworkLight.Get());

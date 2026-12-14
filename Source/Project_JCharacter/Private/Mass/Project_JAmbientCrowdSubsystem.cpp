@@ -1,4 +1,6 @@
 #include "Mass/Project_JAmbientCrowdSubsystem.h"
+#include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 
 #if PROJECT_J_WITH_AMBIENT_MASS
 #include "AbilitySystemComponent.h"
@@ -77,10 +79,11 @@ constexpr int32 LiveMontageBackend = 3;
 TAutoConsoleVariable<float> AmbientAdmissionTargetMs(TEXT("ProjectJ.NPC.AmbientAdmissionTargetMs"), 1000.f / 60.f,
 	TEXT("Prior CPU frame target for optional distant NPC transitions only. 0 keeps the fixed four admissions."));
 
+constexpr int32 FullAdmissionBatch = 4;
 int32 AmbientAdmissionLimit(double PriorMs, double TargetMs)
 {
 	// Preserve forward progress and the original ceiling even during sustained overload.
-	if (TargetMs <= 0. || PriorMs <= TargetMs) return 4;
+	if (TargetMs <= 0. || PriorMs <= TargetMs) return FullAdmissionBatch;
 	return PriorMs < 1.5 * TargetMs ? 2 : 1;
 }
 
@@ -88,6 +91,18 @@ struct FAmbientProviderLoad
 {
 	TSharedPtr<FStreamableHandle> Handle;
 	int32 ResidentCount = 0;
+
+	uint64 CandidateFrame = MAX_uint64;
+	int32 Candidates = 0;
+	bool HasSharedDemand(uint64 Frame)
+	{
+		if (CandidateFrame != Frame)
+		{
+			CandidateFrame = Frame;
+			Candidates = 0;
+		}
+		return ++Candidates == FullAdmissionBatch;
+	}
 
 	// The streamable handle owns residency. A path lookup (including a pending
 	// load) is shared for this frame only. Never cache per-actor eligibility.
@@ -185,19 +200,23 @@ float CycleLength(const UBlendSpace& Space, float Speed)
 	return Space.GetAnimationLengthFromSampleData(Samples);
 }
 
+bool MatchesCombatCrowdSource(const FSoftObjectPath& ProviderPath, const USkeletalMesh& Source, const UClass& AnimClass)
+{
+	static const FSoftObjectPath Provider(TEXT("/Game/NPCs/Animation/ATP_NPC_Ambient.ATP_NPC_Ambient"));
+	static const FSoftObjectPath Original(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	static const FSoftObjectPath Unarmed(TEXT("/Game/NPCs/Animation/ABP_NPC_Mover_Unarmed.ABP_NPC_Mover_Unarmed_C"));
+	return ProviderPath == Provider && FSoftObjectPath(&Source) == Original && FSoftObjectPath(&AnimClass) == Unarmed;
+}
+
 // The provider duplicates a particular mesh and its two material instances
 // (Configure-AmbientCrowdProvider.py). A common skeleton alone proves neither.
 bool MatchesCombatCrowdAssets(const USkeletalMesh& Source, const UClass& AnimClass,
 	const UAnimSequenceTransformProviderData& Data)
 {
-	static const FSoftObjectPath Provider(TEXT("/Game/NPCs/Animation/ATP_NPC_Ambient.ATP_NPC_Ambient"));
 	static const FSoftObjectPath Visual(TEXT("/Game/NPCs/Crowd/SKM_NPC_Ambient.SKM_NPC_Ambient"));
-	static const FSoftObjectPath Original(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
 	static const FSoftObjectPath Ground(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/BS_Idle_Walk_Run.BS_Idle_Walk_Run"));
-	static const FSoftObjectPath Unarmed(TEXT("/Game/NPCs/Animation/ABP_NPC_Mover_Unarmed.ABP_NPC_Mover_Unarmed_C"));
 	const auto* Instance = Cast<USkeletalMesh>(Data.GetSkinnedAsset());
-	if (!Instance || FSoftObjectPath(&Data) != Provider || FSoftObjectPath(Instance) != Visual
-		|| FSoftObjectPath(&Source) != Original || FSoftObjectPath(&AnimClass) != Unarmed
+	if (!Instance || FSoftObjectPath(Instance) != Visual || !MatchesCombatCrowdSource(FSoftObjectPath(&Data), Source, AnimClass)
 		|| Data.GetBlendSpaces().Num() != 1 || FSoftObjectPath(Data.GetBlendSpaces()[0].BlendSpace.Get()) != Ground
 		|| Source.GetMaterials().IsEmpty() || Source.GetMaterials().Num() != Instance->GetMaterials().Num())
 		return false;
@@ -271,14 +290,13 @@ bool CanUploadMontage(const UProject_JBudgetedSkeletalMeshComponent& Mesh, const
 		&& IsSupportedCrowdMontage(Anim.GetCurrentActiveMontage(), Mesh.GetSkeletalMeshAsset(), Attack);
 }
 
-bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh,
-	const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh, const FAmbientResident& Resident,
+bool IsInstanceSourceEligible(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshComponent& Mesh,
+	bool bInstancedMesh, const FAmbientResident& Resident,
 	const UProject_JCombatPresentationComponent* Combat, bool bMontage)
 {
 	const UAnimInstance* Anim = Mesh.GetAnimInstance();
 	const auto* SourceMesh = Mesh.GetSkeletalMeshAsset();
 	const auto* ClassMesh = NPC.GetClass()->GetDefaultObject<AProject_JNPCCharacter>()->GetMesh();
-	const auto* InstanceMesh = Data.GetSkinnedAsset();
 	if (!Anim || NPC.IsHidden() || NPC.IsPlayerControlled() || NPC.IsLocallyViewed() || NPC.HasCombatActions() || NPC.IsDead_Implementation()
 		|| (bMontage ? (!Combat || !CanUploadMontage(Mesh, *Anim, Combat->GetActiveAttackTag()))
 			: (Mesh.IsCombatCritical() || Mesh.HasAnimationUpdateRequirement()))
@@ -286,9 +304,7 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 		|| Mesh.GetAttachParent() != NPC.GetRootComponent() || Mesh.IsUsingAbsoluteLocation() || Mesh.IsUsingAbsoluteRotation()
 		|| Anim->IsA<UProject_JPlayerAnimInstance>() || (!bMontage && Anim->IsAnyMontagePlaying()) || Mesh.IsSimulatingPhysics()
 		|| Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything
-		|| !SourceMesh || !ClassMesh || !InstanceMesh || InstanceMesh->GetPhysicsAsset() || SourceMesh != ClassMesh->GetSkeletalMeshAsset()
-		|| SourceMesh->GetSkeleton() != InstanceMesh->GetSkeleton() || Data.GetBoundsQuality() != EAnimSequenceBoundsQuality::Conservative
-		|| Data.GetBlendSpaces().Num() != 1 || !Data.GetBlendSpaces()[0].BlendSpace)
+		|| !SourceMesh || !ClassMesh || SourceMesh != ClassMesh->GetSkeletalMeshAsset())
 	{
 		return false;
 	}
@@ -311,9 +327,6 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 			bMontage ? ASC->HasAnyMatchingGameplayTags(MontageInterruptTags())
 				: (Combat->GetActiveAttackTag().IsValid() || ASC->HasAnyMatchingGameplayTags(CrowdPoseInterruptTags()))))
 			return false;
-		// Asset paths and paired slot names are checked only at handoff. Active
-		// instances separately validate the source anim, mesh and material overrides.
-		if (!Resident.Backend && !MatchesCombatCrowdAssets(*SourceMesh, *Anim->GetClass(), Data)) return false;
 	}
 	else if (!NPC.bEnableAmbientCrowdPresentation || NPC.BrainDefinition || Resident.HealthChanged.IsValid())
 		return false;
@@ -322,7 +335,6 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 		if (!Mesh.bEnableAnimation || !Mesh.GetRequestedTickEnabled()
 			|| (Mesh.IsUsingExternalTickRateControl() && !Mesh.IsManagedByBudget())) return false;
 		const int32 MaterialCount = Mesh.GetNumMaterials();
-		if (InstanceMesh->GetNumMaterials() != MaterialCount) return false;
 		for (int32 Index = 0; Index < MaterialCount; ++Index)
 		{
 			const auto* Material = Mesh.GetMaterial(Index);
@@ -336,6 +348,21 @@ bool CanUseInstance(AProject_JNPCCharacter& NPC, UProject_JBudgetedSkeletalMeshC
 		if (IsValid(Child) && (Child->IsA<USkinnedMeshComponent>() || !Child->GetAttachSocketName().IsNone())) return false;
 	const auto* Mover = NPC.GetMover();
 	return Mover && Mover->IsOnGround();
+}
+
+// Requesting the provider can start async mesh compilation and material
+// loading. A replicated combat component alone is not a request for a pose.
+bool IsInstanceAssetEligible(const UProject_JBudgetedSkeletalMeshComponent& Mesh,
+	const UAnimSequenceTransformProviderData& Data, bool bInstancedMesh, bool bCheckCombatAssets)
+{
+	const auto* InstanceMesh = Data.GetSkinnedAsset();
+	const auto* SourceMesh = Mesh.GetSkeletalMeshAsset();
+	const auto* Anim = Mesh.GetAnimInstance();
+	if (!InstanceMesh || !SourceMesh || !Anim || InstanceMesh->GetPhysicsAsset() ||
+		SourceMesh->GetSkeleton() != InstanceMesh->GetSkeleton() || Data.GetBoundsQuality() != EAnimSequenceBoundsQuality::Conservative ||
+		Data.GetBlendSpaces().Num() != 1 || !Data.GetBlendSpaces()[0].BlendSpace ||
+		(bInstancedMesh && InstanceMesh->GetNumMaterials() != Mesh.GetNumMaterials())) return false;
+	return !bCheckCombatAssets || MatchesCombatCrowdAssets(*SourceMesh, *Anim->GetClass(), Data);
 }
 
 }
@@ -748,6 +775,13 @@ bool FProjectJCombatCrowdEligibilityTest::RunTest(const FString&)
 		return CanRepresentCombatProxy(Mode, Role, bGPU, bReplicated, bProtected, bGear, bAction);
 	};
 	TestTrue(TEXT("Remote combat capability between actions"), Eligible(NM_Client, ROLE_SimulatedProxy));
+	FAmbientProviderLoad Demand;
+	for (int32 I = 1; I < FullAdmissionBatch; ++I)
+		TestFalse(TEXT("Partial group"), Demand.HasSharedDemand(10));
+	for (int32 I = 1; I < FullAdmissionBatch; ++I)
+		TestFalse(TEXT("Previous frame is not carried over"), Demand.HasSharedDemand(11));
+	TestTrue(TEXT("One full group shares one load"), Demand.HasSharedDemand(11));
+	TestFalse(TEXT("No duplicate request"), Demand.HasSharedDemand(11));
 	TestFalse(TEXT("Authority"), Eligible(NM_ListenServer, ROLE_Authority));
 	TestFalse(TEXT("Player"), Eligible(NM_Client, ROLE_AutonomousProxy));
 	TestFalse(TEXT("Experimental UAF"), Eligible(NM_Client, ROLE_SimulatedProxy, false));
@@ -1116,6 +1150,9 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		}
 	const bool bEnabled = bRequested && !Views.IsEmpty();
 	const bool bAllowMontage = Mode == 1 && MontageCrowdMode.GetValueOnGameThread() != 0;
+	const auto* Budget = bEnabled && Mode == 1 && CombatCrowdMode.GetValueOnGameThread() && World->GetNetMode() == NM_Client
+		? World->GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>() : nullptr;
+	const bool bWarmShared = Budget && Budget->ShouldWarmNPCProviders();
 	const int32 AdmissionLimit = AmbientAdmissionLimit(
 		FPlatformTime::ToMilliseconds(FMath::Max(GGameThreadTime, GRenderThreadTime)), AmbientAdmissionTargetMs.GetValueOnGameThread());
 	int32 Admitted = 0;
@@ -1135,18 +1172,40 @@ void UProject_JAmbientCrowdSubsystem::Update(UWorld* World, ELevelTick TickType,
 		// Never gate restoration or updates for existing instances.
 		if (!bAlternate && (!bEnabled || Admitted >= AdmissionLimit || Resident.InterruptedFrame == GFrameCounter)) continue;
 		const auto* Combat = NPC->FindComponentByClass<UProject_JCombatPresentationComponent>();
-		const double Threshold = Combat ? (bAlternate ? 2800. : 3500.) : (bAlternate ? 1500. : 2200.);
+		const bool bPendingCombat = bWarmShared && !Combat && !bAlternate && !NPC->bEnableAmbientCrowdPresentation;
+		const double Threshold = (Combat || bPendingCombat) ? (bAlternate ? 2800. : 3500.) : (bAlternate ? 1500. : 2200.);
 		const auto IsNear = [&](const FVector& View)
 		{
 			return FVector::DistSquared(View, NPC->GetActorLocation()) < FMath::Square(Threshold);
 		};
+		// Combat components can arrive with the first attack. Warm only a
+		// shared distant source, never grant a rendering handoff on this hint.
+		if (bPendingCombat)
+		{
+			auto& Load = State->Providers.FindChecked(Resident.ProviderPath);
+			if (!Load.bRequested && Load.ResidentCount >= FullAdmissionBatch && Mesh &&
+				NPC->GetLocalRole() == ROLE_SimulatedProxy && NPC->GetIsReplicated() &&
+				!NPC->IsHidden() && !NPC->IsPlayerControlled() && !NPC->IsLocallyViewed() &&
+				!ProtectedActors.Contains(NPC) && !Views.ContainsByPredicate(IsNear) && !LocalPawns.ContainsByPredicate(IsNear) &&
+				NPC->AmbientCrowdProvider.ToSoftObjectPath() == Resident.ProviderPath &&
+				Mesh->GetSkeletalMeshAsset() && Mesh->GetAnimClass() &&
+				MatchesCombatCrowdSource(Resident.ProviderPath, *Mesh->GetSkeletalMeshAsset(), *Mesh->GetAnimClass()) &&
+				Load.HasSharedDemand(GFrameCounter))
+			{
+				CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_NPC_SharedProviderRequest"));
+				Load.Request(Resident.ProviderPath);
+			}
+			continue;
+		}
 		const bool bRemote = bEnabled && (Combat ? Mode == 1 && CombatCrowdMode.GetValueOnGameThread() != 0 : NPC->bEnableAmbientCrowdPresentation)
 			&& !ProtectedActors.Contains(NPC) && NPC->AmbientCrowdProvider.ToSoftObjectPath() == Resident.ProviderPath
 			&& !Views.ContainsByPredicate(IsNear) && (!Combat || !LocalPawns.ContainsByPredicate(IsNear));
-		auto* Data = bRemote && Mesh ? State->Providers.FindChecked(Resident.ProviderPath).Resolve(Resident.ProviderPath) : nullptr;
-		const bool bMontage = bAllowMontage && Data && Combat && Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->IsAnyMontagePlaying();
+		const bool bMontage = bAllowMontage && bRemote && Combat && Mesh &&
+			Mesh->GetAnimInstance() && Mesh->GetAnimInstance()->IsAnyMontagePlaying();
+		const bool bEligible = bRemote && Mesh && IsInstanceSourceEligible(*NPC, *Mesh, Mode == 1, Resident, Combat, bMontage);
+		auto* Data = bEligible ? State->Providers.FindChecked(Resident.ProviderPath).Resolve(Resident.ProviderPath) : nullptr;
 		const int32 RequestedBackend = bMontage ? LiveMontageBackend : Mode;
-		if (!Data || !CanUseInstance(*NPC, *Mesh, *Data, Mode == 1, Resident, Combat, bMontage) ||
+		if (!Data || !IsInstanceAssetEligible(*Mesh, *Data, Mode == 1, Combat && !bAlternate) ||
 			(bAlternate && (Resident.Backend != RequestedBackend || Resident.Source.Get() != Mesh || Resident.SourceAnim.Get() != Mesh->GetAnimInstance() ||
 				(Mode == 1 && (!Resident.Batch.IsValid() || !Resident.Batch->ShouldNaniteSkin() ||
 					Resident.Batch->GetSkinnedAsset() != Data->GetSkinnedAsset() || !Data->IsEnabled()))

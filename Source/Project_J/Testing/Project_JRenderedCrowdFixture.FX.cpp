@@ -73,9 +73,11 @@ bool UProject_JRenderedCrowdFixture::SetupFXResourceCohort(FString& Failure)
 {
     check(IsInGameThread());
     if (!FXResourceCount) return true;
-    if (FXResourceCount!=132 || NPCCombatCount!=32 || CrowdCount!=200 || !bSimulateMovement || !bWithLocalPlayer || bNetworkObserver
-        || bFXResourceSetup || !GetWorld() || GetWorld()->GetNetMode()!=NM_Standalone || GetWorld()->bIsTearingDown)
-    { Failure=TEXT("Mixed FX requires fresh standalone200/local/movement/NPC32 and exactly132 cosmetic owners"); return false; }
+    if (FXResourceCount!=132 || CrowdCount!=200 || !bSimulateMovement || !bWithLocalPlayer ||
+        bFXResourceSetup || !GetWorld() || GetWorld()->bIsTearingDown ||
+        (bNetworkObserver ? (!bMixedWideView || GetWorld()->GetNetMode()!=NM_Client) :
+            (NPCCombatCount!=32 || GetWorld()->GetNetMode()!=NM_Standalone)))
+    { Failure=TEXT("Mixed FX requires the 200 player/32 NPC view and 132 cosmetic owners"); return false; }
 #if !WITH_NIAGARA_DEBUGGER
     Failure=TEXT("Native read-only Niagara cull-reason observation is unavailable"); return false;
 #else
@@ -169,6 +171,7 @@ bool UProject_JRenderedCrowdFixture::BeginFXResourceCohort(FString& Failure)
         if (!Owner) { Failure=TEXT("Cosmetic-only native owner spawn failed"); return false; }
         if (!IsFXResourceCurrent(Epoch)) { if (!Owner->IsActorBeingDestroyed()) Owner->Destroy(); Failure=TEXT("FX owner creation retired its scope"); return false; }
         FXResourceRows[I].Owner=Owner.Get(); FXResourceRows[I].OwnerId=Owner->GetUniqueID(); FXResourceRows[I].Expected=Position;
+        if (bNetworkObserver) Owner->SetReplicates(false); // Local cosmetic lease only.
         Owner->FinishSpawning(Transform);
         if (!IsFXResourceCurrent(Epoch) || Owner->IsActorBeingDestroyed()) { Failure=TEXT("FX owner BeginPlay retired its scope"); return false; }
         Owner->SetActorEnableCollision(false);
@@ -262,6 +265,9 @@ bool UProject_JRenderedCrowdFixture::ObserveFXResourceCohort(FString& Failure)
     if (AllNow && !bFXResourceAllSeen) { bFXResourceAllSeen=true; RecordFXResourceCheckpoint(TEXT("all132_actual_components")); }
     bFXResourceSawActive|=Counts.Active>0; bFXResourceSawCountCull|=Counts.CountCull>0;
     int32 PlayerMontages=0,NPCMontages=0;
+    for (const auto& Caster : ReplicatedCasters)
+        if (Caster.IsValid() && Caster->GetMesh() && Caster->GetMesh()->GetAnimInstance() &&
+            Caster->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying()) ++NPCMontages;
     for (const auto& P:Players) if (IsValid(P.Get()) && P->GetMesh() && P->GetMesh()->GetAnimInstance() && P->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying()) ++PlayerMontages;
     for (const auto& R:NPCCombatRows) if (R.bAdmitted && !R.bEnded && R.Anim.IsValid() && R.Anim->IsAnyMontagePlaying()) ++NPCMontages;
     if (Phase==5 && AllNow && Counts.Active>0 && Counts.CountCull>0 && PlayerMontages>0 && NPCMontages>0 && !bFXResourceOverlap)
@@ -370,7 +376,8 @@ bool UProject_JRenderedCrowdFixture::WriteFXResourceCohort(bool bSuccess,const F
     check(IsInGameThread()); if (!FXResourceCount) return true;
     if (bFXResourceWritten) return bFXResourceWriteOK; bFXResourceWritten=true;
     const bool Dirty=FXResourceSystem && FXResourceType && FXResourceSystem->GetPackage()->IsDirty()==bFXResourceSystemDirty && FXResourceType->GetPackage()->IsDirty()==bFXResourceTypeDirty;
-    auto Root=MakeShared<FJsonObject>(); Root->SetNumberField(TEXT("schema"),1); Root->SetStringField(TEXT("scope"),TEXT("standalone_mixed_cosmetic_resource_lifecycle"));
+    auto Root=MakeShared<FJsonObject>(); Root->SetNumberField(TEXT("schema"),1);
+    Root->SetStringField(TEXT("scope"),bNetworkObserver ? TEXT("replicated_npcs_client_cosmetic_resources") : TEXT("standalone_mixed_cosmetic_resource_lifecycle"));
     Root->SetBoolField(TEXT("success"),bSuccess && bFXResourceRetired && bFXResourceCleanupPassed && Dirty && bFXResourceAllSeen && bFXResourceOverlap);
     Root->SetNumberField(TEXT("resource_owners"),FXResourceCount); Root->SetNumberField(TEXT("fully_animated_npcs_in_resource_cohort"),0);
     Root->SetBoolField(TEXT("retired"),bFXResourceRetired); Root->SetBoolField(TEXT("cleanup_passed"),bFXResourceCleanupPassed); Root->SetBoolField(TEXT("dirty_unchanged"),Dirty);

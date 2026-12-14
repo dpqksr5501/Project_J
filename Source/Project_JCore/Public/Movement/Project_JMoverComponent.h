@@ -86,6 +86,8 @@ public:
  bool ApplyAuthorityHandoverTransform(const FTransform& Transform);
  /** GT-only capture for a same-frame value consumer. Success admits an owned
   * packet; it does not claim that any worker has consumed or calculated it. */
+ bool TryPrepareFallTrajectory(const FMoverPredictTrajectoryParams& Query,
+  struct FProject_JFallTrajectoryPrediction& OutPrediction);
  bool TryPrepareGroundTrajectory(const FMoverPredictTrajectoryParams& Query,
   FProject_JGroundTrajectoryPrediction& OutPrediction);
 protected:

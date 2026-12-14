@@ -60,6 +60,7 @@
 #include "MoveLibrary/RollbackBlackboardLibrary.h"
 #include "MoverTypes.h"
 #include "Movement/Project_JGroundTrajectoryPrediction.h"
+#include "Movement/Project_JFallTrajectoryPrediction.h"
 #include "Async/Async.h"
 #include "UObject/GarbageCollection.h"
 
@@ -975,6 +976,23 @@ bool FProjectJRemoteFallingTrajectoryTest::RunTest(const FString&)
   };
   const auto Reference=Predict(0);
   const auto Candidate=Predict(1);
+  FProject_JFallTrajectoryPrediction Packet;
+  const bool Captured=Mover->TryPrepareFallTrajectory(Query,Packet);
+  TestEqual(FString::Printf(TEXT("%s detached admission"),Label),Captured,ExpectNative);
+  if(Captured)
+  {
+   TArray<FTrajectorySampleInfo> Detached;
+   const bool Computed=Packet.Compute(Detached);
+   bool Matches=Computed && Detached.Num()==Reference.Num();
+   for(int32 I=0; Matches && I<Detached.Num(); ++I)
+   {
+    const auto& A=Reference[I]; const auto& B=Detached[I];
+    Matches=A.Transform.Equals(B.Transform,1.e-6) && A.LinearVelocity.Equals(B.LinearVelocity,1.e-6) &&
+     A.InstantaneousAcceleration.Equals(B.InstantaneousAcceleration,1.e-6) && A.AngularVelocity.Equals(B.AngularVelocity,1.e-6) &&
+     A.SimTimeMs==B.SimTimeMs;
+   }
+   TestTrue(FString::Printf(TEXT("%s detached samples match ordinary forecast"),Label),Matches);
+  }
   TestEqual(FString::Printf(TEXT("%s admission"),Label),Count->GetInt()-Before,int32(ExpectNative));
   TestTrue(TEXT("Gravity scope restored"),Mover->GetGravityAcceleration()==Gravity);
   bool Same=Reference.Num()==Query.NumPredictionSamples && Candidate.Num()==Reference.Num();

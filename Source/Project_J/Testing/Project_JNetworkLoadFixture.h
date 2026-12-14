@@ -56,6 +56,9 @@ public:
 private:
 	FTSTicker::FDelegateHandle Timeout;
 	FDelegateHandle FloorWorldInit;
+	friend class AProject_JNetworkLoadGameMode;
+	UPROPERTY(Transient) TObjectPtr<UClass> MixedNPCClass;
+	UPROPERTY(Transient) TObjectPtr<class UProject_JNPCActivationDefinition> MixedNPCDefinition;
 	FDelegateHandle AnimationKinematicsTick;
 };
 
@@ -240,6 +243,12 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JPlayerCharacter>> RenderedPlayers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AAIController>> RenderedControllers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AProject_JPlayerState>> RenderedStates;
+	UPROPERTY(Transient) TArray<TObjectPtr<class AProject_JNPCCharacter>> MixedCasters;
+	UPROPERTY(Transient) TArray<TObjectPtr<class AProject_JNPCCharacter>> MixedTargets;
+	UPROPERTY(Transient) TObjectPtr<class UProject_JNPCActivationDefinition> MixedDefinition;
+	bool PrepareMixedNPCs();
+	bool BeginMixedAttacks();
+	bool VerifyMixedHits() const;
 	TWeakObjectPtr<UActorComponent> RenderedPreparationOwner;
 	uint64 RenderedPreparationToken = 0, RenderedRevision = 1;
 	double RenderedPhaseAt = 0, RenderedCreationStarted = 0;
