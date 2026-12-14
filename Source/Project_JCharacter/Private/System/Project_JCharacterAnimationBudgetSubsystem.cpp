@@ -37,6 +37,8 @@ TAutoConsoleVariable<int32> CVarHeadlessViews(TEXT("ProjectJ.AnimationBudget.Hea
 TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
+TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
+	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemotePosePopulation(TEXT("ProjectJ.AnimationBudget.RemotePosePopulation"), 0,
 	TEXT("Minimum simultaneous eligible visual-only remote montages for alternating pose updates. 0 disables it."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteScreenBudget(TEXT("ProjectJ.AnimationBudget.RemoteScreenBudget"), 0,
@@ -107,7 +109,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::UnregisterMesh(UProject_JBudge
 	if (Mesh && IsValid(Mesh->GetOwner()))
 		if (auto* Coordinator=Mesh->GetOwner()->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())
 			Coordinator->ReleaseClothExecution();
-	if (Mesh) { Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
+	if (Mesh) { Mesh->RemoteCompactGrant=MAX_uint64; Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
 	Meshes.RemoveAllSwap([Mesh](const auto& Entry) { return !Entry.IsValid() || Entry.Get() == Mesh; });
 }
 int32 UProject_JCharacterAnimationBudgetSubsystem::GetManagedCount() const
@@ -205,6 +207,13 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const int32 RemoteThreshold = CVarRemotePosePopulation.GetValueOnGameThread();
 	const bool bRemotePolicy = bEnabled && RemoteThreshold > 0 && Meshes.Num() >= RemoteThreshold &&
 		GetWorld() && GetWorld()->GetNetMode() == NM_Client;
+	bool bCompactWorld = bRemotePolicy;
+#if WITH_DEV_AUTOMATION_TESTS
+	static const bool bRenderedVariants = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants"));
+	bCompactWorld |= bRenderedVariants && bEnabled && RemoteThreshold > 0 && Meshes.Num() >= RemoteThreshold &&
+		GetWorld() && GetWorld()->GetNetMode() == NM_Standalone;
+#endif
+	const int32 CompactMode = bCompactWorld ? CVarRemoteCompact.GetValueOnGameThread() : 0;
 	// Reuse this world's existing GT pass even when ABA is disabled: MM and
 	// visual cadence also consume observation. No Actor reads run on workers.
 	TArray<FVector, TInlineAllocator<2>> Views;
@@ -219,7 +228,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (!Location.ContainsNaN())
 			{
 				Views.Add(Location);
-				if (bUseNearPriority || bRemotePolicy)
+				if (bUseNearPriority || bRemotePolicy || CompactMode > 0)
 				{
 					const APawn* ViewerPawn = Controller->GetPawn();
 					const auto* Scoring = ViewerPawn ? ViewerPawn->FindComponentByClass<UProject_JTargetScoringComponent>() : nullptr;
@@ -307,6 +316,22 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		}
 		Mesh->RefreshAnimationUpdateRequirements();
 		Mesh->RefreshMontageUpdateRequirement();
+		Mesh->RemoteCompactGrant = MAX_uint64;
+		if (CompactMode > 0 && Mesh->bMontageUpdateRequirement && Mesh->ObservedDistanceTier.IsSet() &&
+			!PriorityViews.IsEmpty() && PriorityViews.Num() == Views.Num() && NearestSquared > FMath::Square(1000.))
+		{
+			const auto* Pawn = Cast<APawn>(Mesh->GetOwner());
+			const FName Party = Pawn ? GetPartyId(Pawn->GetPlayerState()) : NAME_None;
+			if (Pawn && !PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
+			{
+				return !IsValid(View.Pawn) || View.Focus == Pawn || View.Target == Pawn || (!Party.IsNone() && Party == View.Party)
+					|| FVector::DistSquared(View.Pawn->GetActorLocation(), Pawn->GetActorLocation()) <= FMath::Square(600.);
+			}))
+			{
+				Mesh->RemoteCompactGrant = GFrameCounter + 1;
+				Mesh->RemoteCompactMode = CompactMode;
+			}
+		}
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
 		Mesh->RemoteEvaluationGrant = MAX_uint64;
 		if (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand() && Mesh->ObservedDistanceTier.IsSet()

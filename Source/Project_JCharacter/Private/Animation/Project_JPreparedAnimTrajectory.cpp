@@ -20,6 +20,23 @@ TAutoConsoleVariable<int32> DeferGroundPrediction(
     TEXT("ProjectJ.PlayerTrajectory.DeferGroundPrediction"), 1,
     TEXT("0: synchronous forecasts. 1 (default): defer admitted native ground forecasts. 2: also defer native Flying for explicit performance qualification. Unsupported queries retain the synchronous path."));
 
+void AdvanceHistory(FTransformTrajectory& MoverTrajectory, float DeltaSeconds, const FVector& Position,
+    const FQuat& Facing, const FVector& Velocity, const FVector& AngularVelocity)
+{
+    FPoseSearchTrajectoryData::FSampling Sampling;
+    Sampling.NumHistorySamples = HistorySamples;
+    Sampling.SecondsPerHistorySample = HistoryInterval;
+    Sampling.NumPredictionSamples = PredictionSamples;
+    Sampling.SecondsPerPredictionSample = PredictionInterval;
+    UPoseSearchTrajectoryLibrary::InitTrajectorySamples(MoverTrajectory, Position, Facing, Sampling, DeltaSeconds);
+    UPoseSearchTrajectoryLibrary::UpdateHistory_TransformHistoryWithRotation(
+        MoverTrajectory, Position, Velocity, Facing, AngularVelocity, Sampling, DeltaSeconds);
+    auto& CurrentSample = MoverTrajectory.Samples[HistorySamples];
+    CurrentSample.TimeInSeconds = DeltaSeconds;
+    CurrentSample.Position = Position;
+    CurrentSample.Facing = Facing;
+}
+
 bool HasCanonicalNativeParent(const UClass* Class)
 {
     while (Class && !Class->HasAnyClassFlags(CLASS_Native)) Class = Class->GetSuperClass();
@@ -81,6 +98,34 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
         return false;
     }
     UpdateDerivedMovement(Data, ReferenceYawOverride);
+    return true;
+}
+
+bool UProject_JPlayerAnimInstance::TryCoveredForecast(float DeltaSeconds, FProject_JAnimThreadSafeData& Data)
+{
+    check(IsInGameThread());
+    if (!FMath::IsFinite(DeltaSeconds) || DeltaSeconds <= 0.f || DeltaSeconds > .1f ||
+        !IsValid(MoverPredictor) || MoverPredictor->GetClass() != UMoverTrajectoryPredictor::StaticClass() ||
+        !HasCanonicalNativeParent(GetClass()) || GetClass()->IsFunctionImplementedInScript(TEXT("BlueprintUpdateAnimation"))) return false;
+    FVector Position, Velocity, AngularVelocity;
+    FQuat Facing;
+    MoverPredictor->GetCurrentState(Position, Facing, Velocity);
+    MoverPredictor->GetAngularVelocity(AngularVelocity);
+    if (Position.ContainsNaN() || Velocity.ContainsNaN() || AngularVelocity.ContainsNaN() ||
+        Facing.ContainsNaN() || !Facing.IsNormalized()) return false;
+
+    AdvanceHistory(MoverTrajectory, DeltaSeconds, Position, Facing, Velocity, AngularVelocity);
+    // The slot masks locomotion. Maintain the normal sample layout and real history
+    // for the handoff without simulating a second future for cosmetic observers.
+    for (int32 Index = 1; Index <= PredictionSamples; ++Index)
+    {
+        auto& Sample = MoverTrajectory.Samples[HistorySamples + Index];
+        const float Offset = Index * PredictionInterval;
+        Sample.TimeInSeconds = DeltaSeconds + Offset;
+        Sample.Position = Position + Velocity * Offset;
+        Sample.Facing = Facing;
+    }
+    Data.Movement.Trajectory = MoverTrajectory;
     return true;
 }
 
@@ -155,18 +200,7 @@ bool UProject_JPlayerAnimInstance::TryPrepareNativeTrajectory(float DeltaSeconds
         MoverPredictor.Get() != Predictor || TryGetPawnOwner() != Pawn ||
         !IsValid(Mover) || Mover->IsBeingDestroyed() || Pawn->IsActorBeingDestroyed()) return false;
 
-    FPoseSearchTrajectoryData::FSampling Sampling;
-    Sampling.NumHistorySamples = HistorySamples;
-    Sampling.SecondsPerHistorySample = HistoryInterval;
-    Sampling.NumPredictionSamples = PredictionSamples;
-    Sampling.SecondsPerPredictionSample = PredictionInterval;
-    UPoseSearchTrajectoryLibrary::InitTrajectorySamples(MoverTrajectory, Position, Facing, Sampling, DeltaSeconds);
-    UPoseSearchTrajectoryLibrary::UpdateHistory_TransformHistoryWithRotation(
-        MoverTrajectory, Position, Velocity, Facing, AngularVelocity, Sampling, DeltaSeconds);
-    auto& CurrentSample = MoverTrajectory.Samples[HistorySamples];
-    CurrentSample.TimeInSeconds = DeltaSeconds;
-    CurrentSample.Position = Position;
-    CurrentSample.Facing = Facing;
+    AdvanceHistory(MoverTrajectory, DeltaSeconds, Position, Facing, Velocity, AngularVelocity);
     Data.Movement.Trajectory = MoverTrajectory;
 
     Prepared.SourceGeneration = Generation;

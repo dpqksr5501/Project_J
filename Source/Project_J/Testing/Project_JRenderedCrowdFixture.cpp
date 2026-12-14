@@ -131,6 +131,7 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 	bWithLocalPlayer = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdLocalPlayer"));
 	bSimulateMovement = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdMovement"));
  bTrajectoryMetrics = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdTrajectoryMetrics"));
+	bMixedWideView = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedMixedWideView"));
 	bNPCMetrics = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdNPCMetrics"));
 	bRequirePlayerPoseReadiness=FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedCrowdPlayerPoseReadiness"));
 	FParse::Value(FCommandLine::Get(),TEXT("ProjectJRenderedCrowdNPCCombatCount="),NPCCombatCount);
@@ -273,6 +274,9 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
         { Finish(false,TEXT("Leader bounds proof requires standalone Count1 Movement CanonicalProof PlayerPoseReadiness without quality experiments")); return; }
 #endif
     }
+	if (bMixedWideView && (!FXResourceCount || CrowdLayout != TEXT("Dense") || CrowdDistance == TEXT("Far") ||
+		!FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants"))))
+	{ Finish(false, TEXT("Wide view requires the dense mixed crowd with remote outfits")); return; }
 	if (bNPCAuthoredPath && !NPCCombatCount) { Finish(false,TEXT("Authored NPC path requires the actual NPC combat cohort")); return; }
 	if (NPCCombatCount<0 || NPCCombatCount>32 || (NPCCombatCount>0 && (!bSimulateMovement || bNetworkObserver || bLeaderBoundsProof || bCloseView || bSecondaryMotionBudgetExperiment || bClothExecutionExperiment)))
 	{ Finish(false,TEXT("NPC combat cohort requires standalone Movement, Count0..32, without incompatible quality/proof/view modes")); return; }
@@ -427,13 +431,15 @@ bool UProject_JRenderedCrowdFixture::Setup()
 		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_CLOAK_TRIAL mode=%s actors=%d"), *CloakTrial, Players.Num());
 	}
 	World->SpawnActor<ADirectionalLight>(FVector(0, 0, 500), FRotator(-40, -45, 0));
-	const FVector Center = bAmbientNPCOnly ? FVector(1710, 1680, 100) : bCloseView ? Players[0]->GetActorLocation() : CrowdCenter;
+	const FVector Center = bMixedWideView ? FVector(1710, 2000, 100) :
+		bAmbientNPCOnly ? FVector(1710, 1680, 100) : bCloseView ? Players[0]->GetActorLocation() : CrowdCenter;
 	FVector Position = bCloseView ? Center + FVector(450,-450,220) : FVector(1710,-3000,3200);
 	if (!CrowdLayout.IsEmpty())
 	{
 		Position = CrowdDistance == TEXT("Far") ? CrowdCenter + FVector(0,-1200,7200) : CrowdCenter + FVector(0,-540,1770);
 	}
 	if (bAmbientNPCOnly) Position = Center + FVector(0, -3200, 3600);
+	if (bMixedWideView) Position = Center + FVector(0, -1050, 4800);
 	auto* Camera = World->SpawnActor<ACameraActor>(Position, (Center - Position).Rotation());
 	if (!Camera) { return false; }
 	Camera->GetCameraComponent()->SetFieldOfView(CrowdLayout.IsEmpty() ? 65 : CrowdDistance == TEXT("Far") ? 58 : 78);
@@ -623,7 +629,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		else ReviewCamera->SetActorLocation(At + FVector(450,-450,220));
 	}
 	int32 Visible = 0, Montages = 0, Prediction30=0;
-	int32 NearActors = 0, LocalActors = 0;
+	int32 NearActors = 0, LocalActors = 0, OnScreenPlayers = 0;
+	const float OnScreenSince = World->GetTimeSeconds() - .2f;
 	double MaxNearViewDistanceSquared = 0.;
 	const bool bMeasureNearLayout = !CrowdLayout.IsEmpty() && IsValid(ReviewCamera);
 	const FVector NearViewLocation = bMeasureNearLayout ? ReviewCamera->GetActorLocation() : FVector::ZeroVector;
@@ -661,6 +668,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 WeaponMeshes=0, VisibleWeapons=0, RenderedWeapons=0, AutoLODWeapons=0, MatchingWeapons=0;
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
 	int32 GameplayRequests = 0, RemoteVisualRequests = 0, EarlyVisualRequests = 0, TimingOnly = 0, Evaluated = 0, RemoteVariants = 0;
+	int32 CompactCandidates = 0, CompactSlots = 0, CompactForecasts = 0, CompactAudits = 0, CompactMismatches = 0, CompactLocal = 0;
 	if (Phase == 5 && AttackSpreadMs && DispatchedAttackers < Attackers) DispatchCrowdAttack(PhaseAge);
 	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
@@ -864,7 +872,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		const int32 BodyLOD=Body->GetPredictedLODLevel();
 		if(BodyLOD>=0 && BodyLOD<3) ++BodyLODs[BodyLOD];
 		if(bWithLocalPlayer && Player==Players[0]) LocalLOD=BodyLOD;
-		bool bVisible = false;
+		bool bVisible = false, bOnScreen = false;
 		for (auto* Mesh : Meshes)
 		{
 			if(Mesh->GetNumLODs()>1 && Mesh->GetVisibleFlag() && !Mesh->bHiddenInGame)
@@ -920,9 +928,12 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			if (Mesh==Body || Mesh->LeaderPoseComponent.Get()==Body)
 			{
 				bVisible |= Mesh->IsVisible() && !Mesh->bHiddenInGame && Mesh->WasRecentlyRendered(.2f);
+				if (bMixedWideView && !bOnScreen && Mesh->IsVisible() && !Mesh->bHiddenInGame)
+					bOnScreen = Mesh->GetLastRenderTimeOnScreen() >= OnScreenSince;
 			}
 		}
 		Visible += bVisible;
+		OnScreenPlayers += bOnScreen;
 		const bool bMontagePlaying = Player->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying();
 		Montages += bMontagePlaying;
 		if (Phase == 5 && bMontagePlaying && RemoteReceipts.IsValidIndex(Index) &&
@@ -963,6 +974,17 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			const auto& Policy=Anim->GetCurrentOptimizationPolicy();
 #if !UE_BUILD_SHIPPING
 			Evaluated += Anim->GetLastLocomotionEvaluationFrame() == GFrameCounter;
+			if (Anim->GetLastLocomotionEvaluationFrame() == GFrameCounter)
+			{
+				using ERoute = EProjectJRemotePose;
+				const ERoute Result = Anim->GetCompactResult();
+				CompactCandidates += Result != ERoute::Full;
+				CompactSlots += Result >= ERoute::Slot;
+				CompactForecasts += Result == ERoute::Compact;
+				CompactAudits += Result == ERoute::Matched || Result == ERoute::Mismatch;
+				CompactMismatches += Result == ERoute::Mismatch;
+				CompactLocal += Result != ERoute::Full && bWithLocalPlayer && Index == 0;
+			}
 			if (bMeasureLocomotion && Phase > 1 && (GFrameCounter % 6 == 0 || LastPhysicalModeChangeFrame[Index] == GFrameCounter))
 			{
 				const uint64 EvaluatedFrame = Anim->GetLastLocomotionEvaluationFrame();
@@ -1071,6 +1093,17 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		AirborneMontages,RemoteInterpolationRequests,RemotePoseHolds,GPUOutfitParts,Outfits ? Outfits->GetClipInstanceCount() : 0,RemoteClockTicks,
 		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
 		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
+	Rows.RemoveFromEnd(TEXT("\n"));
+	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
+		CompactAudits, CompactMismatches, CompactLocal);
+	if (bMixedWideView && Phase == 5)
+	{
+		int32 OnScreenNPCs = 0;
+		for (const auto& Row : NPCCombatRows)
+			if (auto* Mesh = Row.Mesh.Get(); Mesh && Mesh->IsVisible() && !Mesh->bHiddenInGame &&
+				Mesh->GetLastRenderTimeOnScreen() >= OnScreenSince) ++OnScreenNPCs;
+		MixedViewRows += FString::Printf(TEXT("%llu,%.6f,%d,%d\n"), GFrameCounter, PhaseAge, OnScreenPlayers, OnScreenNPCs);
+	}
 	if (bNPCMetrics)
 	{
 		const auto* Decisions = World->GetSubsystem<UProject_JNPCDecisionSubsystem>();
@@ -1402,6 +1435,7 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 			WorkloadFailureDetails=FString::Printf(TEXT("; travel_failed=%d reversal_failed=%d landing_failed=%d"),FailedTravel,FailedReversals,FailedLandings);
 	}
 	FFileHelper::SaveStringToFile(Rows, *(Output / TEXT("frames.csv")));
+	if (bMixedWideView && !FFileHelper::SaveStringToFile(MixedViewRows, *(Output / TEXT("mixed-view.csv")))) bSuccess = false;
 	if (!CrowdLayout.IsEmpty()) FFileHelper::SaveStringToFile(NearLayoutRows, *(Output / TEXT("near_layout.csv")));
 	if (bMeasureLocomotion) FFileHelper::SaveStringToFile(PoseAgeRows, *(Output / TEXT("pose_age.csv")));
 	if (!WriteAmbientNPCs() && bSuccess) { bSuccess = false; Reason = TEXT("Missing ambient NPC movement or telemetry"); }

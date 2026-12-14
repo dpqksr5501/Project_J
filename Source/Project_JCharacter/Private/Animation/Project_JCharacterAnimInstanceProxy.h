@@ -1,5 +1,8 @@
 #pragma once
 #include "Animation/AnimInstanceProxy.h"
+#include "Animation/Project_JRemoteAnimation.h"
+
+enum class EProjectJRemotePose : uint8;
 #include "Animation/Project_JAttackRecoveryFrame.h"
 #include "Animation/Project_JAnimationSnapshot.h"
 #include "Animation/Project_JPreparedAnimTrajectory.h"
@@ -10,6 +13,9 @@ struct FProject_JCharacterAnimInstanceProxy : public FAnimInstanceProxy
 {
  FProject_JCharacterAnimInstanceProxy()=default;
  explicit FProject_JCharacterAnimInstanceProxy(UAnimInstance* Instance):FAnimInstanceProxy(Instance) {}
+ EProjectJRemotePose CompactResult{};
+ ProjectJ::Animation::FRemotePoseWindow RemoteWindow;
+ bool EvaluateRemotePose(FPoseContext& Output, FAnimNode_Base* Root);
  void QueueGameThreadData(const FProject_JAnimThreadSafeData& Data);
  /** Transfer a complete GT snapshot at its producer's last use. */
  void QueueGameThreadData(FProject_JAnimThreadSafeData&& Data);

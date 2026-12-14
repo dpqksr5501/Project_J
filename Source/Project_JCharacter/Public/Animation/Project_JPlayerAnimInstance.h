@@ -16,6 +16,13 @@ struct FProject_JPreparedAnimTrajectory;
 class UAnimSequence;
 class UProject_JCombatStyleDefinition;
 class UPoseSearchDatabase;
+struct FProject_JCharacterAnimInstanceProxy;
+
+/** Set during GT publication, completed by the proxy, sampled after evaluation. */
+enum class EProjectJRemotePose : uint8
+{
+	Full, Candidate, Slot, Compact, Comparing, Matched, Mismatch, Rejected
+};
 
 #if !UE_BUILD_SHIPPING
 /** GT-only diagnostic counters. Elapsed scope time can include waits; this is not worker CPU. */
@@ -44,6 +51,8 @@ class PROJECT_JCHARACTER_API UProject_JPlayerAnimInstance : public UProject_JCha
  friend struct FProject_JCharacterAnimInstanceProxy;
  friend struct FProject_JAnimNode_AttackRecovery;
  bool TryPrepareNativeTrajectory(float DeltaSeconds,int32 PredictionHz,FProject_JAnimThreadSafeData& Data,FProject_JPreparedAnimTrajectory& Out);
+ bool TryCoveredForecast(float DeltaSeconds, FProject_JAnimThreadSafeData& Data);
+ bool PrepareRemotePose(float DeltaSeconds, FProject_JAnimThreadSafeData& Data, FProject_JCharacterAnimInstanceProxy& Proxy);
  void CommitPreparedTrajectorySnapshot(const FProject_JAnimThreadSafeData& Data,uint64 SourceGeneration);
  uint64 LocomotionSourceGeneration=0;
 public:
@@ -118,6 +127,7 @@ public:
  uint64 GetLastLocomotionEvaluationFrame() const
  { check(IsInGameThread()); return LastLocomotionEvaluationFrame; }
 #if !UE_BUILD_SHIPPING
+ EProjectJRemotePose GetCompactResult() const { return CompactResult; }
  /** Explicit command-line diagnostics only; cumulative values avoid ticker/update ordering assumptions. */
  FProject_JTrajectoryDiagnosticCounters GetTrajectoryDiagnosticCounters() const
  { check(IsInGameThread()); return TrajectoryDiagnosticCounters; }
@@ -350,6 +360,9 @@ protected:
 		const FVector& Move, const FRotator& AimRotation, uint8 InputDirection);
 private:
  uint64 LastLocomotionEvaluationFrame = MAX_uint64;
+#if !UE_BUILD_SHIPPING
+ EProjectJRemotePose CompactResult = EProjectJRemotePose::Full;
+#endif
 #if !UE_BUILD_SHIPPING
  FProject_JTrajectoryDiagnosticCounters TrajectoryDiagnosticCounters;
  EProject_JPlayerMovementMode LastLocomotionEvaluationMode = EProject_JPlayerMovementMode::OnGround;

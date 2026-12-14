@@ -45,6 +45,7 @@ void FProject_JCharacterAnimInstanceProxy::PrepareResidentLook(const UAnimInstan
 
 bool FProject_JCharacterAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* Root)
 {
+	if (EvaluateRemotePose(Output, Root)) return true;
 	if (ResidentHeadMeshIndex == INDEX_NONE || !Root || Root != GetRootNode()) return false;
 
 	// Evaluate the authored pose once, then apply the view adjustment to its head only.

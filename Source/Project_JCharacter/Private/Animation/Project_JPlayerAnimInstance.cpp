@@ -14,6 +14,7 @@
 #include "Animation/Project_JAnimNotify_FoleyEvent.h"
 #include "Movement/Project_JMoverLifecycle.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
+
 #include "Animation/Project_JPreparedAnimTrajectory.h"
 #include "Movement/Project_JMoverPawn.h"
 #include "Movement/Project_JMoverComponent.h"
@@ -635,8 +636,9 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 #endif
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_MoverTrajectoryGenerate);
-			bPreparedTrajectory=TryPrepareNativeTrajectory(DeltaSeconds,PredictionHz,Data,Prepared);
-			if (!bPreparedTrajectory)
+			const bool bCovered = PrepareRemotePose(DeltaSeconds, Data, Proxy);
+			bPreparedTrajectory = !bCovered && TryPrepareNativeTrajectory(DeltaSeconds,PredictionHz,Data,Prepared);
+			if (!bCovered && !bPreparedTrajectory)
 			{
 				TScriptInterface<IPoseSearchTrajectoryPredictorInterface> Predictor(MoverPredictor);
 				UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectoryWithPredictor(Predictor, DeltaSeconds,

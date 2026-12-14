@@ -42,6 +42,8 @@ public:
 	virtual void RefreshBoneTransforms(FActorComponentTickFunction* TickFunction = nullptr) override;
 	bool RequestedRemoteInterpolationThisFrame() const { return InterpolationFrame == GFrameCounter; }
 	bool HasRemoteQualityGrant();
+	/** GT only. A compact forecast never grants a pose hold or a montage-only tick. */
+	int32 GetRemoteCompactMode();
 	bool HeldRemoteVisualPoseThisFrame() const { return RemoteHoldFrame == GFrameCounter; }
 	// Only during synchronous GT preparation. A later full refresh must query contacts again.
 	bool IsPreparingUpdateOnly() const { return bPreparingUpdateOnly; }
@@ -122,6 +124,8 @@ private:
 	// The world policy publishes a per-frame grant. A skipped policy pass
 	// cannot leave an actor eligible after possession or a camera cut.
 	uint64 RemoteEvaluationGrant = MAX_uint64;
+	uint64 RemoteCompactGrant = MAX_uint64;
+	int32 RemoteCompactMode = 0;
 	uint64 LastRemoteEvaluation = MAX_uint64;
 	uint64 InterpolationFrame = MAX_uint64;
 	uint64 RemoteHoldFrame = MAX_uint64;

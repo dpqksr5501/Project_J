@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$
  [ValidateRange(1,200)][int]$Count=200,[switch]$Movement,[switch]$CloseView,[ValidateSet('Default','Dense','Dispersed')][string]$CrowdLayout='Default',[switch]$SecondaryMotionBudgetExperiment,[switch]$CanonicalProof,[switch]$TrajectoryMetrics,[switch]$NPCMetrics,[string]$ConsoleCommands='',
  [ValidateSet('Near','Far')][string]$CrowdDistance='Near',[ValidateSet('Strafe','OTM')][string]$CrowdLocomotion='Strafe',[switch]$LocomotionMetrics,
  [ValidateSet('Independent','Shared')][string]$AmbientNPCMode,[ValidateRange(0,200)][int]$AmbientNPCCount=0,[switch]$AmbientNPCOnly,[switch]$AmbientNPCBaseline,[switch]$AmbientNPCUAF,
- [ValidateRange(0,32)][int]$NPCCombatCount=0,[switch]$MixedFXResources,[switch]$NPCAuthoredPath,
+ [ValidateRange(0,32)][int]$NPCCombatCount=0,[switch]$MixedFXResources,[switch]$MixedWideView,[switch]$NPCAuthoredPath,
  [ValidateRange(-1,1)][int]$NaniteMode=-1,
  [ValidateRange(-1,1)][int]$WeaponVisibility=-1,[string]$ExpectedWeaponMesh='',
  [ValidateRange(1,16384)][int]$ResolutionX=1280,[ValidateRange(1,16384)][int]$ResolutionY=720,[switch]$ForceResolution,[switch]$PlayerPoseReadiness,[switch]$LeaderBoundsProof,[switch]$SharedPhysicsBoundsProof,
@@ -49,6 +49,7 @@ if($AmbientNPCBaseline -and !$AmbientNPCOnly){throw 'The ambient NPC baseline ne
 if($AmbientNPCUAF -and (!$AmbientNPCOnly -or $AmbientNPCBaseline -or $Executable)){throw 'The UAFMass comparison needs the paired NPC-only Editor fixture.'}
 if($NPCAuthoredPath -and !$NPCCombatCount){throw 'Authored NPC path requires the actual NPC combat cohort.'}
 if($MixedFXResources -and ($Count -ne 200 -or $NPCCombatCount -ne 32 -or !$Movement -or !$LocalPlayer -or $CloseView -or $LeaderBoundsProof -or $SharedPhysicsBoundsProof -or $SecondaryMotionBudgetExperiment -or $CanonicalProof -or $NaniteMode -ne -1 -or $WeaponVisibility -ne -1 -or $ExpectedWeaponMesh)){throw 'Mixed FX requires the unchanged 200-player/32-NPC local movement workload and ordinary quality.'}
+if ($MixedWideView -and (!$MixedFXResources -or !$RemoteVariants -or $CrowdLayout -ne 'Dense' -or $CrowdDistance -ne 'Near')) {throw 'MixedWideView uses the dense mixed remote-variant cohort and overrides the usual near camera.'}
 if($NPCCombatCount -gt 0){
  if(!$Movement -or $CloseView -or $LeaderBoundsProof -or $SharedPhysicsBoundsProof -or $SecondaryMotionBudgetExperiment){throw 'NPC combat cohort requires Movement without close-view/bounds/quality experiment modes.'}
  if($ConsoleCommands -match '(?i)\bProjectJ\.NPCDecision\.Start\b'){throw 'Use the actual NPC cohort separately from the meshless decision sandbox.'}
@@ -129,6 +130,7 @@ if ($TrajectoryMetrics) { $arguments += '-ProjectJRenderedCrowdTrajectoryMetrics
 if ($NPCMetrics) { $arguments += '-ProjectJRenderedCrowdNPCMetrics' }
 if ($NPCCombatCount -gt 0) { $arguments += "-ProjectJRenderedCrowdNPCCombatCount=$NPCCombatCount" }
 if ($MixedFXResources) { $arguments += "-ProjectJRenderedCrowdMixedFX" }
+if ($MixedWideView) { $arguments += "-ProjectJRenderedMixedWideView" }
 if ($NPCAuthoredPath) { $arguments += "-ProjectJRenderedCrowdNPCAuthoredPath" }
 if ($PlayerPoseReadiness) { $arguments += '-ProjectJRenderedCrowdPlayerPoseReadiness' }
 if ($LeaderBoundsProof) { $arguments += '-ProjectJRenderedCrowdLeaderBoundsProof' }
@@ -180,6 +182,7 @@ $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -Literal
  npcCombatCount=$NPCCombatCount;passiveNativeRecipients=$NPCCombatCount;npcCombatScope='Opt-in authored non-MM NPC and separate passive native recipients. Natural combat/animation budget lifecycle; no NPC Nav, networking or cosmetic playback qualification.';
  screenshotEncoding=if($NPCCombatCount -gt 0){'Engine ImageWriteQueue; same requested frame; one inflight immutable BGRA buffer; five future-confirmed PNG writes'}else{'Engine default synchronous screenshot encoding'};
  mixedFXResources=[bool]$MixedFXResources;syntheticFXResourceOwners=if($MixedFXResources){132}else{0};fxResourceScope='Separately counted synthetic cosmetic resource cohort; shared normal creation budget and unchanged saved NS/NET, camera/body/NPC quality. Active/culled is not rendered particles, GPU increment or mandatory-warning proof.';
+ mixedWideView=[bool]$MixedWideView;
  forceResolutionRequested=[bool]$ForceResolution;
  actors=$playerCount;requestedLayoutCount=$Count;validatePSO=[bool]$ValidatePSO;attackers=$Attackers;attackSpreadMs=$AttackSpreadMs;audioRequested=[bool]$WithAudio;groundCombat=[bool]$GroundCombat;standaloneRemoteVariants=[bool]$RemoteVariants;movement=[bool]$Movement;leaderBoundsProof=[bool]$LeaderBoundsProof;sharedPhysicsBoundsProof=[bool]$SharedPhysicsBoundsProof;secondaryMotionBudgetExperiment=[bool]$SecondaryMotionBudgetExperiment;canonicalProof=[bool]$CanonicalProof;trajectoryMetrics=[bool]$TrajectoryMetrics;npcMetrics=[bool]$NPCMetrics;playerPoseReadiness=[bool]$PlayerPoseReadiness;npcMetricsScope='Opt-in read-only NPC snapshots at the existing frame sampler; batch compute/Core delivery totals are wall elapsed, not summed CPU or worker wait.';canonicalFixedDeltaSeconds=if($CanonicalProof){1.0/60.0}else{$null};consoleCommands=$ConsoleCommands;naniteMode=$NaniteMode;weaponVisibility=$WeaponVisibility;expectedWeaponMesh=$ExpectedWeaponMesh;editorPythonDisabled=[bool]($DisableEditorPython -and !$Executable);sourceProvenance=(Get-ProjectJSourceProvenance -ProjectRoot $root -RuntimePaths @($exe));localPlayer=[bool]$LocalPlayer;connections=0;nullRHI=$false;offscreenViewport=$true;resolution="${ResolutionX}x${ResolutionY}";requestedResolution=[ordered]@{x=$ResolutionX;y=$ResolutionY};resolutionScope='Command-line request; phase2/phase3 PNG dimensions must be checked separately before claiming observed viewport output size.';fpsCap=0;vsync=0;trace=[bool]$Trace;packaged=[bool]$Executable;executable=$exe;executableSHA256=(Get-FileHash -LiteralPath $exe).Hash;arguments=$arguments;artifacts=$hashes}|
  ConvertTo-Json -Depth 8|Set-Content "$out/manifest.json" -Encoding utf8
@@ -260,6 +263,17 @@ if ($MixedFXResources) {
  $fx=Get-Content -LiteralPath "$out/fx-resource.json" -Raw|ConvertFrom-Json
  if($fx.schema -ne 1 -or !$fx.success -or $fx.resource_owners -ne 132 -or !$fx.retired -or !$fx.cleanup_passed -or !$fx.dirty_unchanged -or !(Test-Path -LiteralPath "$out/fx-resource.csv" -PathType Leaf)){
   throw 'Mixed FX resource cohort failed/incomplete; preserve actual component/view/queue/retirement evidence.'
+ }
+ if ($MixedWideView) {
+  $seen = @{}
+  foreach ($row in (Import-Csv -LiteralPath "$out/mixed-view.csv")) {
+   if ([int]$row.players -eq 200 -and [int]$row.npcs -eq 32) { $seen[$row.frame] = $true }
+  }
+  $overlap = @(Import-Csv -LiteralPath "$out/fx-resource.csv" | Where-Object {
+   $_.phase -eq '5' -and $_.frame -eq $_.observed_frame -and $seen.ContainsKey($_.frame) -and
+    [int]$_.player_montages -eq 200 -and [int]$_.npc_montages -eq 32 -and [int]$_.active -gt 0
+  })
+  if (!$overlap.Count) { throw 'No frame confirmed on-screen players, NPCs, full attack overlap and active FX together.' }
  }
 }
 if ($PlayerPoseReadiness) {

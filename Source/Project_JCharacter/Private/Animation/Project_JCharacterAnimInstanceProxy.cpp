@@ -61,6 +61,8 @@ void FProject_JCharacterAnimInstanceProxy::PostUpdate(UAnimInstance* Instance) c
 void FProject_JCharacterAnimInstanceProxy::Initialize(UAnimInstance* Instance)
 {
  FAnimInstanceProxy::Initialize(Instance);
+ RemoteWindow = {};
+ CompactResult = EProjectJRemotePose::Full;
  PendingGameThreadData={}; ThreadSafeData={}; LatestPostSelection={};
  AttackRecoveryFrame={}; EvaluatedAttackRecovery={};
  ResidentLookAngles = FVector2D::ZeroVector;
@@ -109,6 +111,10 @@ void FProject_JCharacterAnimInstanceProxy::ConsumeQueuedGameThreadData()
 void FProject_JCharacterAnimInstanceProxy::PreUpdate(UAnimInstance* Instance,float DeltaSeconds)
 {
  FAnimInstanceProxy::PreUpdate(Instance,DeltaSeconds);
+ RemoteWindow.BeginUpdate(GFrameCounter, CompactResult == EProjectJRemotePose::Compact ||
+     CompactResult == EProjectJRemotePose::Matched || CompactResult == EProjectJRemotePose::Mismatch ||
+     CompactResult == EProjectJRemotePose::Rejected);
+ CompactResult = EProjectJRemotePose::Full;
  ConsumeQueuedGameThreadData();
  ThreadSafeData.DeltaTime=DeltaSeconds;
 }
@@ -125,6 +131,15 @@ void FProject_JCharacterAnimInstanceProxy::UpdateAnimationNode_WithRoot(const FA
  if(bUpdatingGraph) { FAnimInstanceProxy::UpdateAnimationNode_WithRoot(Context,Root,Layer); return; }
  TGuardValue<bool> Scope(bUpdatingGraph,true);
  ThreadSafeData.DeltaTime=Context.GetDeltaTime();
+ if (Root && Root == GetRootNode() && CompactResult == EProjectJRemotePose::Compact)
+ {
+  // UE still advances montage clocks, events and motion before graph update.
+  // Maintain slot relevance for gameplay queries and expose the traversal gap
+  // to stateful nodes when the underlying graph becomes relevant again.
+  UpdateCounter.Increment();
+  UpdateSlotNodeWeight(TEXT("DefaultSlot"), 1.f, Context.GetFinalBlendWeight());
+  return;
+ }
  FAnimInstanceProxy::UpdateAnimationNode_WithRoot(Context,Root,Layer);
  // Observation metadata is cheap and belongs to this completed traversal.
  // The diagnostic node walk is deferred until a GT consumer requests it.

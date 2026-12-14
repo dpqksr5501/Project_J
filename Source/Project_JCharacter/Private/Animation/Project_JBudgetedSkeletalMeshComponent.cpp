@@ -224,6 +224,36 @@ void UProject_JBudgetedSkeletalMeshComponent::OnMontageStarted(UAnimMontage*)
 	RefreshMontageUpdateRequirement();
 }
 
+int32 UProject_JBudgetedSkeletalMeshComponent::GetRemoteCompactMode()
+{
+	check(IsInGameThread());
+	if (RemoteCompactGrant != GFrameCounter || RemotePrimaryTick != GFrameCounter ||
+		!bAllowProjectBudget || bEnding || bManaged || bCombatCritical || !bMontageUpdateRequirement ||
+		!UpdateRequirements.Contains(this) || RequiredRootMotionFrame == GFrameCounter ||
+		!IsRegistered() || bPauseAnims || bNoSkeletonUpdate || bEnableUpdateRateOptimizations ||
+		IsUsingExternalTickRateControl() || IsSimulatingPhysics() || LeaderPoseComponent.IsValid()) return 0;
+	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	const auto* Coordinator = GetCachedAnimationUpdateCoordinator();
+	if (!Player || Player->GetMesh() != this || ProjectJ::Animation::IsClothExecutionProtected(Player) ||
+		!Coordinator || !Coordinator->IsVisualBudgetEnabled() || Coordinator->HasUrgentRemoteAnimationUpdate() ||
+		ComponentTags.Contains(TEXT("NoVisualBudget"))) return 0;
+	if (Player->GetNetMode() == NM_Client && Player->GetLocalRole() == ROLE_SimulatedProxy &&
+		UpdateRequirements.Num() == 1 && HasRemoteVisualPoseDemand())
+		return RemoteCompactMode;
+#if WITH_DEV_AUTOMATION_TESTS
+	// Only the local rendered fixture can issue this standalone grant.
+	if (Player->GetNetMode() == NM_Standalone && !ProjectJ::Animation::IsLocalPlayerAvatar(Player))
+	{
+		// These AI have PlayerStates and run the authority validation component.
+		// No real client is allowed to substitute an authoritative pose.
+		for (const auto& Request : UpdateRequirements)
+			if (Request.Key.Get() != this && !Cast<UProject_JCombatHitValidationComponent>(Request.Key.Get())) return 0;
+		return RemoteCompactMode;
+	}
+#endif
+	return 0;
+}
+
 bool UProject_JBudgetedSkeletalMeshComponent::HasRemoteQualityGrant()
 {
 	// The world already protected local views, party and focus. Revalidate the

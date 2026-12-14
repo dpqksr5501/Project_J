@@ -18,6 +18,12 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 
 `UAF`와 `UAFAnimGraph`는 Editor·Game·Client에 포함된다. 포즈 노드의 기존 입력 연결을 유지해 전용 서버에서는 이전 평가를 사용할 수 있다. 주민용 `UAFMass`와 선택형 `UAFAnimGen`·Kimodo 제작 도구에는 각각 별도 실행 경로가 있다.
 
+### 서 있는 플레이어와 원격 표시
+
+기본 대기·걷기·달리기·스프린트는 [Neutral 이주와 수입 명세](Player_Animation_Library.md)를 따른다. 새 경량 경로도 동일한 선택 결과를 사용한다. 마스터의 머리·걷기·달리기 기울기 보정 3개는 별도 가산 입력이다. GASP 5.8에서 같은 축의 Neutral 걷기·머리 세트와 전후좌우 달리기 전체 세트를 확인하지 못했다. 가산 기준 자세와 샘플을 함께 검증하기 전에는 기본 이동 클립으로 치환하지 않는다.
+
+새 전신 공격을 검토할 때는 [원격 혼합 부하 시험](../../Performance/Reports/ProjectJ_MMO_Remote_Animation_2026-12-14.md)을 참고한다. `ProjectJ.AnimationBudget.RemoteCompact 2`는 원본을 출력하고 자격이 되는 매 포즈를 대조한다. `1`은 첫 대조 뒤 연속된 전신 공격만 직접 평가한다. `0`은 일반 그래프를 사용한다. 이동, 블렌드, 콤보·취소·회복, 장비 변경과 실시간 리타깃을 각각 확인한다. 본·커브의 단일 프레임 비교가 미래 노티파이, 접지나 복귀 품질까지 보증하지 않는다.
+
 ## 새 캐릭터·직업·탈것
 
 | 제작 변경 | 연결과 검증 |
