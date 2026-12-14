@@ -277,7 +277,21 @@ void DriveRenderedInput(AProject_JPlayerCharacter* Player,int32 Phase,double Age
 {
     // Complete three full round trips, then release input to settle on the floor.
     const bool bSettling = Phase == 4 && Age >= 6.0 && RenderedGroundCombat();
-    const float Direction=(Phase==3 || (Phase==4 && !bSettling)) ? (FMath::Fmod(Age,2.)<1.?1.f:-1.f):0.f;
+    float Direction=(Phase==3 || (Phase==4 && !bSettling)) ? (FMath::Fmod(Age,2.)<1.?1.f:-1.f):0.f;
+    if (Phase == 4 && Age < 4.)
+    {
+        // All three processes use their existing phase clock. Continue the last
+        // negative leg of phase 3. Both probes have zero net input over 4 s.
+        static const int32 Pattern = []()
+        {
+            int32 Value = 0;
+            if (FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedAirInput="), Value))
+                UE_LOG(LogProjectJDNetwork, Display, TEXT("RENDERED_AIR_INPUT pattern=%d"), Value);
+            return Value;
+        }();
+        if (Pattern == 1) Direction = Age < 2. ? -1.f : 1.f;
+        else if (Pattern == 2 && Age < 2.) Direction = FMath::Fmod(Age, .25) < .125 ? -1.f : 1.f;
+    }
     const FVector Local=FRotator(0,Player->GetControlRotation().Yaw,0).UnrotateVector(FVector(Direction,0,0));
     Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(Local.Y,Local.X));
     if (Phase==4 && !bJumpIssued) Player->Jump();

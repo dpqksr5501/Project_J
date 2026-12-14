@@ -45,6 +45,8 @@ param(
     [switch]$RenderedClientCSV,
     [switch]$RenderedClientTrace,
     [switch]$RenderedAssetLoadTrace,
+    [switch]$RenderedSkipSharedPlayerStream,
+    [ValidateSet('Default','Original','Steady','Rapid')][string]$RenderedAirInput = 'Default',
     [switch]$RenderedHeadlessViews,
     [switch]$RenderedServerTrace,
     [ValidateRange(-1,1)][int]$ServerMeleeWindow = -1,
@@ -167,6 +169,13 @@ if ($RenderedClientTrace -and !$RenderedCrowd) { throw 'RenderedClientTrace requ
 if ($RenderedAssetLoadTrace -and (!$RenderedClientTrace -or !$NoTrace -or $Executable)) {
     throw 'RenderedAssetLoadTrace requires an Editor RenderedClientTrace with NoTrace.'
 }
+$airPattern = @{Original=0;Steady=1;Rapid=2}[$RenderedAirInput]
+if ($null -ne $airPattern -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
+    throw 'Air input comparisons require mixed combat and a rendered client CSV.'
+}
+if ($RenderedSkipSharedPlayerStream -and (!$RenderedClientCSV -or !$RenderedGroundCombat -or $Executable)) {
+    throw 'Skipping the shared player request requires a dedicated Editor ground observer with client CSV.'
+}
 if ($RenderedAsyncPostLoad -and !$RenderedAsyncLoading) { throw 'RenderedAsyncPostLoad requires RenderedAsyncLoading.' }
 if (($RenderedAsyncLoading -or $RenderedFallPrediction -ge 0 -or $RenderedCompact -ge 0 -or $RenderedMotion -ge 0 -or $RenderedCrowdWork -ge 0 -or $RenderedHeight -ne 720) -and (!$RenderedGroundCombat -or !$RenderedCrowd -or $Executable)) {
     throw 'Visual prediction and resolution comparisons require dedicated rendered ground combat.'
@@ -248,6 +257,8 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedHeadlessViewsRequested=$(if($RenderedCrowd -and !$Executable){[bool]$RenderedHeadlessViews}else{$null})
     renderedMixedCombat=[bool]$RenderedMixedCombat
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
+    renderedSkipSharedPlayerStream=[bool]$RenderedSkipSharedPlayerStream;
+    renderedAirInput=$RenderedAirInput;
     renderedAsyncLoading=[bool]$RenderedAsyncLoading;
     renderedAssetLoadTrace=[bool]$RenderedAssetLoadTrace;
     renderedAsyncPostLoad=[bool]$RenderedAsyncPostLoad;
@@ -341,6 +352,7 @@ if ($CleaveFanout) { $common += "-ProjectJNPCCleaveFanout=$CleaveFanout" }
 if ($CleaveThreat) { $common += '-ProjectJNPCDamageThreatFixture' }
 if ($RenderedCrowd) { $common += '-ProjectJRenderedClientFixture' }
 if ($RenderedGroundCombat) { $common += '-ProjectJRenderedNetworkGroundCombat' }
+if ($null -ne $airPattern) { $common += "-ProjectJRenderedAirInput=$airPattern" }
 if ($RenderedMixedCombat) { $common += '-ProjectJNetworkMixedCombat' }
 if ($Quests) { $common += '-ProjectJQuestFixture' }
 if ($WorldClock) { $common += '-ProjectJWorldClockFixture' }
@@ -508,6 +520,8 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
         if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
+        if ($RenderedSkipSharedPlayerStream) { $policy+=',ProjectJ.World.StreamSharedPlayer 0,ProjectJ.World.StreamSharedPlayer' }
+        if ($null -ne $airPattern -and $RenderedCrowdWork -lt 0) { $clientCommon+='-ProjectJRenderedCrowdLocomotionMetrics' }
         if ($RenderedFallPrediction -ge 0) { $policy+=",ProjectJ.Mover.PreparedFallingPrediction $RenderedFallPrediction,ProjectJ.Mover.PreparedFallingPrediction" }
         if ($RenderedCompact -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteCompact $RenderedCompact,ProjectJ.AnimationBudget.RemoteCompact" }
         if ($RenderedMotion -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteMotion $RenderedMotion,ProjectJ.AnimationBudget.RemoteMotion" }
@@ -1592,6 +1606,21 @@ if ($RenderedAsyncLoading) {
         $renderedValidation.asyncPostLoad = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'AsyncLoading2 - Created: Async Loading Thread: true, Async Post Load: true' -Quiet
         $passed = $passed -and $renderedValidation.asyncPostLoad
     }
+}
+if ($null -ne $airPattern) {
+    $renderedValidation.airInput = $RenderedAirInput
+    $renderedValidation.airInputRoles = @(foreach ($role in 'Server','Client1','Client2') {
+        if (Select-String -LiteralPath "$runRoot/$role.log" -Pattern ("RENDERED_AIR_INPUT pattern=$airPattern\s*$") -Quiet) { $role }
+    })
+    $passed = $passed -and $renderedValidation.airInputRoles.Count -eq 3 -and
+        ($clientHeaders -contains 'ProjectJAirEntry') -and (Test-Path -LiteralPath "$runRoot/Client1/Rendered/pose_age.csv" -PathType Leaf)
+}
+if ($RenderedSkipSharedPlayerStream) {
+    # Reject a late console override if BeginPlay already enqueued the parent.
+    $renderedValidation.sharedStreamDisabled = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'ProjectJ\.World\.StreamSharedPlayer\s*=\s*"0"\s+LastSetBy:\s*Console' -Quiet
+    $renderedValidation.sharedStreamObserved = [bool]($clientCSVValidation.passed -and
+        (Select-String -LiteralPath $clientCSVValidation.capture -Pattern 'ProjectJ_SharedPlayer(Request|Ready|Unavailable)' -Quiet))
+    $passed = $passed -and $renderedValidation.sharedStreamDisabled -and !$renderedValidation.sharedStreamObserved
 }
 if ($RenderedCrowdWork -ge 0) {
     $renderedValidation.crowdWork = $RenderedCrowdWork

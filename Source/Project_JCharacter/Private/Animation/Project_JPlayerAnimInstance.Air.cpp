@@ -12,6 +12,7 @@
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "Engine/World.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 
 float ProjectJ::Animation::Air::ResolveLiveAngle(const FVector& Velocity, bool bHasInput, float InputAngle,
  float ActorYaw, float DesiredFacingYaw, EProject_JLocomotionRotationMode RotationMode)
@@ -150,6 +151,10 @@ void UProject_JPlayerAnimInstance::UpdateProjectAir(const FAnimUpdateContext&,co
  }
  if (!bEntry && !bReselect) return;
  TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocomotionAirSelection);
+#if !UE_BUILD_SHIPPING
+ if (bEntry) { CSV_CUSTOM_STAT_GLOBAL(ProjectJAirEntry, 1, ECsvCustomStatOp::Accumulate); }
+ else { CSV_CUSTOM_STAT_GLOBAL(ProjectJAirReselectAttempt, 1, ECsvCustomStatOp::Accumulate); }
+#endif
  FChooserEvaluationContext ChooserContext;
  ChooserContext.AddStructParam(Query);
  FChooserPlayerSettings PlayerSettings; ChooserContext.AddStructParam(PlayerSettings);
@@ -175,6 +180,9 @@ void UProject_JPlayerAnimInstance::UpdateProjectAir(const FAnimUpdateContext&,co
  PlayerBlendStackInputs.Loop=Query.State==EProject_JStateControllerPresentationState::InAirLoop;
  PlayerBlendStackInputs.BlendProfile=Output.BlendProfile;PlayerBlendStackInputs.Tags=MoveTemp(Output.Tags);
  UBlendStackAnimNodeLibrary::ForceBlendNextUpdate(Blend);
+#if !UE_BUILD_SHIPPING
+ if (bReselect) { CSV_CUSTOM_STAT_GLOBAL(ProjectJAirReselectBlend, 1, ECsvCustomStatOp::Accumulate); }
+#endif
  PlayerNoValidAnim = false;
  if (bReselect) { ++AirReselectionCount; LastAirReselectionFromTime=Playhead; LastAirReselectionToTime=Start; LastAirReselection=Frame.Seconds; }
  else { AirEntryStartTime=Start; LastAirReselection=-1.; }

@@ -523,6 +523,22 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not match'):
             report(4, block.replace(',12,4', ',22,4'))
 
+    def test_air_selection_separates_entry_attempt_and_blend(self):
+        path = self.root / 'air.csv'
+        group = [dict(gt_ms=i, frame_delta_ms=10+i, phase_game_s=t, locomotion_evaluated=10)
+                 for i, t in enumerate((0, .2, .9, 1.25), 1)]
+        path.write_text('EVENTS,GameThreadTime,FrameTime\n'
+                        ',1,11,3,0,0\n,2,12,0,2,1\n,3,13,0,1,0\n,4,14,0,0,0\n'
+                        'EVENTS,GameThreadTime,FrameTime,ProjectJAirEntry,ProjectJAirReselectAttempt,'
+                        'ProjectJAirReselectBlend\n[Metadata],foo\n')
+        result = crowd['event_scopes'](path, group, set(), 4)
+        self.assertEqual(result['launch']['metrics']['ProjectJAirEntry']['total'], 3)
+        self.assertEqual(result['launch']['metrics']['ProjectJAirReselectAttempt']['total'], 2)
+        self.assertEqual(result['full']['metrics']['ProjectJAirReselectAttempt']['total'], 3)
+        self.assertEqual(result['full']['metrics']['ProjectJAirReselectBlend']['total'], 1)
+        self.assertEqual(result['landing_window']['metrics']['ProjectJAirReselectBlend']['total'], 0)
+        self.assertNotIn('ProjectJFallWorker', result['full']['metrics'])
+
     def test_client_csv_joins_one_contiguous_attack_window(self):
         align = crowd['attack_cpu_scopes']
         path = self.root / 'cpu.csv'

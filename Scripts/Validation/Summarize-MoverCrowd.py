@@ -414,7 +414,8 @@ def event_scopes(path, group, captures, phase):
     fields = ('Exclusive/GameThread/AsyncLoading', 'Animation/AllWorkers/Cloth',
               'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
               'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly', 'ProjectJAirRecovery',
-              'ProjectJSecondCombatClock',
+              'ProjectJSecondCombatClock', 'ProjectJFallWorker', 'ProjectJFallGT',
+              'ProjectJAirEntry', 'ProjectJAirReselectAttempt', 'ProjectJAirReselectBlend',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
     # Include capture holes in alignment, exclude them from the statistics.
