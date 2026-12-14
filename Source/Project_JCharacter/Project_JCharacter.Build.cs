@@ -65,7 +65,7 @@ public class Project_JCharacter : ModuleRules
 		if (Target.bBuildEditor)
 		{
 			PublicDependencyModuleNames.Add("DataValidation");
-			PrivateDependencyModuleNames.AddRange(new[] { "MassCharacterTrajectory", "UAFMass" });
+			PrivateDependencyModuleNames.AddRange(new[] { "MassCharacterTrajectory", "UAFMass", "AssetRegistry" });
 		}
 	}
 }

@@ -343,9 +343,9 @@ void AProject_JPlayerCharacter::BeginPlay()
 	}
 
 	ApplyLocomotionProfile();
-	LogAnimationProfileConfiguration();
 	RefreshAbilitySystemDependentComponents();
 	ApplyPrototypeStartingEquipment();
+	if (!IsActorBeingDestroyed()) LogAnimationProfileConfiguration();
 	if (CombatAnimationLayerComponent)
 	{
 		CombatAnimationLayerComponent->PreloadLayerForCurrentWeapon();
@@ -1192,6 +1192,8 @@ void AProject_JPlayerCharacter::OnRep_CurrentCombatStyle()
 
 void AProject_JPlayerCharacter::ApplyCurrentCombatStyleReaction()
 {
+	// The class, advancement or equipped style can become available after BeginPlay.
+	if (HasActorBegunPlay()) LogAnimationProfileConfiguration();
 	// Both private callers retain the owner and validate their world/configuration after retirement.
 	if (UAbilitySystemComponent* ASC = GetAbilitySystemComponent())
 	{
@@ -1338,12 +1340,11 @@ float AProject_JPlayerCharacter::GetEffectiveCombatOutroMontagePlayRate() const
 
 bool AProject_JPlayerCharacter::ShouldPlayCombatIntroMontage() const
 {
-	if (const UProject_JCombatAnimProfile* EffectiveCombatAnimProfile = GetCombatAnimProfile())
-	{
-		return EffectiveCombatAnimProfile->bPlayIntroMontageWhenEnteringCombat;
-	}
-
-	return true;
+	// A shared combat profile can precede equipment replication. A missing
+	// optional presentation must not strand a toggle waiting for an end event.
+	const auto* Profile = GetCombatAnimProfile();
+	return (!Profile || Profile->bPlayIntroMontageWhenEnteringCombat) &&
+		CombatIntroComponent && IsValid(GetEffectiveCombatIntroMontage());
 }
 
 float AProject_JPlayerCharacter::GetEffectiveCombatAimAlpha() const
@@ -1623,7 +1624,7 @@ void AProject_JPlayerCharacter::ToggleCombatMode()
 
 void AProject_JPlayerCharacter::BeginCombatModeWithIntro()
 {
-	if (!CanToggleCombatMode())
+	if (!CanToggleCombatMode() || !ShouldPlayCombatIntroMontage())
 	{
 		return;
 	}

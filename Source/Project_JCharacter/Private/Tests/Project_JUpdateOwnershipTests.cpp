@@ -7,12 +7,17 @@
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JWeaponAnimProfile.h"
+#include "Animation/Project_JCombatAnimProfile.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "Combat/Project_JServerSideRewindComponent.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "Engine/Engine.h"
+#if WITH_EDITOR
+#include "AssetRegistry/AssetRegistryModule.h"
+#endif
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -64,13 +69,27 @@ constexpr auto RemoteHoldName = TEXT("ProjectJ.AnimationBudget.RemotePoseHold");
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPlayerBudgetSourcesTest, "ProjectJ.Animation.Budget.PlayerSources", UpdateTestFlags)
 bool FProjectJPlayerBudgetSourcesTest::RunTest(const FString&)
 {
-	for (const TCHAR* Path : {
-		TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"),
-		TEXT("/Game/Character_BPs/GreatSword/BP_Greatsword.BP_Greatsword_C") })
+	// Follow the authored parent, including indirect job BPs. No runtime
+	// scan, forced load of unrelated BPs or per-job optimization switch.
+	auto& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	Registry.WaitForCompletion();
+	const FTopLevelAssetPath Parent(TEXT("/Game/Character_BPs/BP_Player_Master.BP_Player_Master_C"));
+	TSet<FTopLevelAssetPath> Derived;
+	Registry.GetDerivedClassNames({Parent}, {}, Derived);
+	TArray<FString> Paths;
+	for (const auto& Child : Derived)
+		if (Child != Parent && Child.GetPackageName().ToString().StartsWith(TEXT("/Game/")))
+			Paths.Add(Child.ToString());
+	Paths.Sort();
+	if (!TestTrue(TEXT("Registry includes the two production children"),
+		Paths.Contains(TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C")) &&
+		Paths.Contains(TEXT("/Game/Character_BPs/GreatSword/BP_Greatsword.BP_Greatsword_C")))) return false;
+	for (const FString& Path : Paths)
 	{
 		FUpdateOwnershipWorld Scope;
-		auto* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, Path);
-		if (!TestNotNull(Path, Class)) return false;
+		auto* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, *Path);
+		if (!TestNotNull(*Path, Class)) return false;
+		if (Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated)) continue;
 		auto* Player = Scope.World->SpawnActor<AProject_JPlayerCharacter>(Class);
 		if (!TestNotNull(TEXT("Authored player spawns"), Player)) return false;
 		Scope.BeginPlay();
@@ -86,6 +105,13 @@ bool FProjectJPlayerBudgetSourcesTest::RunTest(const FString&)
 		if (!TestNotNull(TEXT("Budgeted leader"), Mesh) || !TestNotNull(TEXT("Project Mover"), Mover) ||
 			!TestNotNull(TEXT("Player animation graph"), Anim) || !TestNotNull(TEXT("Coordinator"), Coordinator)) return false;
 		TestTrue(TEXT("Leader uses the shared budget"), Mesh->bAllowProjectBudget && Coordinator->IsVisualBudgetEnabled());
+		const auto* Weapon = Player->GetWeaponAnimProfile();
+		const auto* Profile = Player->GetCombatAnimProfile();
+		const bool bHasIntro = Player->CombatIntroMontage || (Weapon && Weapon->CombatIntroMontage);
+		TestEqual(TEXT("Only a playable intro may delay combat entry"), Player->ShouldPlayCombatIntroMontage(),
+			bHasIntro && (!Profile || Profile->bPlayIntroMontageWhenEnteringCombat));
+		AddInfo(FString::Printf(TEXT("Style for %s configured=%d profile=%d intro=%d"),
+			*GetNameSafe(Class), Player->GetCombatStyleDefinition() != nullptr, Weapon != nullptr, bHasIntro));
 		TestFalse(TEXT("No early GT blueprint consumer"), Anim->GetClass()->IsFunctionImplementedInScript(TEXT("BlueprintUpdateAnimation")));
 	}
 	return !HasAnyErrors();
@@ -352,6 +378,23 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 		TestEqual(TEXT("No temporary visibility mode survives TickPose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 		bLastClock = bClock;
 	}
+	int32 Consecutive = 0, Longest = 0;
+	for (int32 Index = 0; Index < 9; ++Index)
+	{
+		Follower->SetLastRenderTime(World->GetTimeSeconds());
+		Mesh->RemoteEvaluationGrant = Budget->CrowdFrame = GFrameCounter + 1;
+		Budget->CrowdWork = 512 | 32;
+		Mesh->ObservedDistanceTier = 1.f;
+		const float Position = Anim->Montage_GetPosition(Attack);
+		Step(true);
+		Consecutive = Mesh->AdvancedMontageOnlyThisFrame() ? Consecutive + 1 : 0;
+		Longest = FMath::Max(Longest, Consecutive);
+		TestTrue(TEXT("Staggered pose always advances the montage"), Anim->Montage_GetPosition(Attack) > Position);
+		TestTrue(TEXT("Second clock still holds the matching bones"),
+			!Mesh->AdvancedMontageOnlyThisFrame() || Mesh->HeldRemoteVisualPoseThisFrame());
+	}
+	TestEqual(TEXT("Two short updates between evaluations"), Longest, 2);
+	Budget->CrowdWork = 0;
 	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::GameplayPose);
 	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
 	Step(true);

@@ -134,6 +134,7 @@ private:
 	uint64 RemoteEvaluationGrant = MAX_uint64;
 	uint64 AirEvaluationGrant = MAX_uint64;
 	uint64 AirEvaluationFrame = MAX_uint64;
+	float RemoteClockDelta = 0.f;
 	int32 AirEvaluationLOD = INDEX_NONE;
 	bool bEvaluatedAirborne = false;
 	bool CanReuseAirPose();

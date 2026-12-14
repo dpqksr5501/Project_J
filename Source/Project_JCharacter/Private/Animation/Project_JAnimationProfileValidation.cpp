@@ -83,7 +83,7 @@ void ValidateWeaponProfile(
 }
 
 void ValidateCombatProfile(
-	const UObject* Context,
+	const AProject_JPlayerCharacter* Context,
 	const UProject_JCombatAnimProfile* CombatProfile,
 	const UProject_JWeaponAnimProfile* WeaponProfile,
 	TArray<FString>& OutWarnings)
@@ -93,7 +93,12 @@ void ValidateCombatProfile(
 		return;
 	}
 
-	if (CombatProfile->bPlayIntroMontageWhenEnteringCombat && (!WeaponProfile || !WeaponProfile->CombatIntroMontage))
+	// No equipped/class style yet is valid for a bare avatar. Validate a
+	// resolved style against the same profile-then-character lookup as playback.
+	const auto& Configuration = Context->GetCombatConfiguration();
+	const bool bHasStyle = WeaponProfile || Configuration.AnimationStyle || Configuration.GameplayStyle;
+	if (bHasStyle && CombatProfile->bPlayIntroMontageWhenEnteringCombat &&
+		(!WeaponProfile || !WeaponProfile->CombatIntroMontage) && !Context->CombatIntroMontage)
 	{
 		AddWarning(Context, OutWarnings, TEXT("plays combat intro on enter but no effective CombatIntroMontage is assigned."));
 	}

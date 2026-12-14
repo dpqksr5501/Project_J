@@ -379,7 +379,6 @@ protected:
 	float GetEffectiveCombatIntroMontagePlayRate() const;
 	UAnimMontage* GetEffectiveCombatOutroMontage() const;
 	float GetEffectiveCombatOutroMontagePlayRate() const;
-	bool ShouldPlayCombatIntroMontage() const;
 	bool ShouldUseCombatRotationMode() const;
 	bool ShouldInterruptCombatIntroOnHit() const;
 	float GetMoveInputDeadZoneForAnimation() const;
@@ -506,6 +505,7 @@ public:
 	const UProject_JLocomotionProfile* GetLocomotionProfile() const;
 	const UProject_JWeaponAnimProfile* GetWeaponAnimProfile() const;
 	const UProject_JCombatAnimProfile* GetCombatAnimProfile() const;
+	bool ShouldPlayCombatIntroMontage() const;
 	const UProject_JCombatStyleDefinition* GetCombatStyleDefinition() const;
 	const FProject_JCombatConfiguration& GetCombatConfiguration() const;
 	virtual void OnProgressionChanged() override;

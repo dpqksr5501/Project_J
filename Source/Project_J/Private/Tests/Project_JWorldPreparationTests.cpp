@@ -83,6 +83,11 @@ bool FProjectJWorldPreparationLifetimeTest::RunTest(const FString&)
 	auto* GI = NewObject<UGameInstance>(GEngine); GI->InitializeStandalone();
 	auto* World = GI->GetWorld();
 	ON_SCOPE_EXIT { GI->Shutdown(); World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
+	auto* Arrival = World->GetSubsystem<UProject_JWorldArrivalSubsystem>();
+	if (!TestNotNull(TEXT("Production world arrival"), Arrival)) return false;
+	TestTrue(TEXT("Shared player class is configured"), Arrival->SharedPlayerClass.IsValid());
+	Arrival->BeginPlayerLoad(*World);
+	TestFalse(TEXT("Standalone preparation never speculatively loads the player"), Arrival->SharedPlayerLoad.IsValid());
 	auto* PC = World->SpawnActor<APlayerController>();
 	// Preparation consumes the controller's locality and pawn, not input or
 	// viewport subsystems. Socket tests exercise actual remote local players.

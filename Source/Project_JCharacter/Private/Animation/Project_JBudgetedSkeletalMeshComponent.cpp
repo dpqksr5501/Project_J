@@ -61,6 +61,30 @@ namespace Project_J::Anim
 		return false;
 	}
 
+	// A long gap, a missed grant or a transition always requires new bones.
+	// Only the immediately preceding short update may authorize a second
+	// one, with a hard bound in animation seconds as well as frames.
+	static bool CanStagger(uint64 Age, bool bPreviousUpdate, float PreviousDelta, float Delta,
+		uint64 Phase, bool bExtended)
+	{
+		if (!(Delta > 0.f) || Age < 1 || Age > 2) return false;
+		if (!bExtended) return Age == 1 && (Phase & 1u);
+		if (Phase % 3 == 0) return false;
+		return Age == 1 || (bPreviousUpdate && PreviousDelta > 0.f && PreviousDelta + Delta <= 1.f / 18.f);
+	}
+
+	// After a hitch, a single 50 ms cutoff used to force the entire crowd
+	// back into evaluation on the very next frame. Keep the normal cadence
+	// through 50 ms, then retire cohorts up to the 15 Hz hard stop. The
+	// phase bit must not select the retirement cohort as well.
+	static bool CanStaggerAir(float Delta, uint64 Frame, uint32 Key)
+	{
+		if (!(Delta > 0.f) || Delta >= 1.f / 15.f || ((Frame + Key) & 1u) == 0) return false;
+		if (Delta <= 1.f / 20.f) return true;
+		const uint32 Cohort = (Key >> 1) & 63u;
+		return Delta < FMath::Lerp(1.f / 20.f, 1.f / 15.f, (float(Cohort) + .5f) / 64.f);
+	}
+
 	static bool CanReuseRemoteFrame(const UWorld& World)
 	{
 		const float Delta = World.GetDeltaSeconds();
@@ -230,6 +254,7 @@ void UProject_JBudgetedSkeletalMeshComponent::BindAnimationEvents()
 	bCombatOverlap = false;
 	RemoteEvaluationGrant = LastRemoteEvaluation = LastRemotePoseDispatch = MAX_uint64;
 	AirEvaluationGrant = AirEvaluationFrame = MAX_uint64;
+	RemoteClockDelta = 0.f;
 	RemoteClockFrame = RemoteHoldFrame = InterpolationFrame = MAX_uint64;
 	RemoteMontageId = INDEX_NONE;
     RetireSharedPhysicsBounds();
@@ -362,15 +387,23 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 {
 	if (bAdvancingRemoteMontage || RemotePrimaryTick != GFrameCounter || LastRemotePoseDispatch == MAX_uint64 ||
 		LastRemotePoseDispatch + 1 != GFrameCounter || LastRemoteEvaluation == MAX_uint64 ||
-		LastRemoteEvaluation + 1 != GFrameCounter || !((GFrameCounter + GetTypeHash(FObjectKey(this))) & 1u) ||
+		LastRemoteEvaluation >= GFrameCounter ||
 		RemoteClockFrame == GFrameCounter || (!bHiddenInGame && IsVisible()) || bRecentlyRendered ||
 		DeltaSeconds <= 0 || DeltaSeconds > 1.f / 15.f ||
 		LastRemoteLOD != GetPredictedLODLevel() || !AreBoneTransformsValid() ||
 		VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones) return false;
 
+	const uint64 Age = GFrameCounter - LastRemoteEvaluation;
+	const bool bExtended = Service.IsValid() && (Service->GetCrowdWork() & 512) &&
+		ObservedDistanceTier.Get(0.f) >= 1.f && GetCurrentBoneTransformFrame() == uint32(LastRemoteEvaluation);
+	if (!Project_J::Anim::CanStagger(Age, RemoteClockFrame == GFrameCounter - 1,
+		RemoteClockDelta, DeltaSeconds, GFrameCounter + GetTypeHash(FObjectKey(this)), bExtended))
+		return false;
+
 	// A fading slot needs the graph underneath it on every update.
 	const auto* Action = GetBudgetedRemoteMontage();
 	if (!Action || !Action->IsActive() || Action->GetInstanceID() != RemoteMontageId ||
+		(Age > 1 && (Action->GetWeight() < .999f || Action->GetDesiredWeight() < .999f)) ||
 		!Project_J::Anim::CanReuseRemoteFrame(*GetWorld()) || !ShouldTickAnimation() || IsPlayingRootMotionFromEverything())
 		return false;
 
@@ -430,8 +463,14 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 	{
 		const auto* Current = GetBudgetedRemoteMontage();
 		if (Current && Current->IsActive() && Current->GetInstanceID() == RemoteMontageId &&
-			LastRemoteLOD == GetPredictedLODLevel() && LastRemoteEvaluation + 1 == GFrameCounter)
+			LastRemoteLOD == GetPredictedLODLevel() && LastRemoteEvaluation < GFrameCounter &&
+			GFrameCounter - LastRemoteEvaluation <= 2)
+		{
+			if (GFrameCounter - LastRemoteEvaluation == 2)
+				CSV_CUSTOM_STAT_GLOBAL(ProjectJSecondCombatClock, 1, ECsvCustomStatOp::Accumulate);
 			RemoteClockFrame = GFrameCounter;
+			RemoteClockDelta = DeltaTime;
+		}
 		else if (HasGameplayPoseDemand() || HasRemoteVisualPoseDemand())
 			TickAnimation(0.f, false); // A notify upgraded demand. Rebuild graph inputs without advancing time twice.
 	}
@@ -470,8 +509,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanReuseAirPose()
 	const bool bReuse = AirEvaluationGrant == GFrameCounter && AirEvaluationFrame != MAX_uint64 &&
 		AirEvaluationFrame + 1 == GFrameCounter && GetCurrentBoneTransformFrame() == uint32(AirEvaluationFrame) &&
 		LOD == AirEvaluationLOD && bInAir == bEvaluatedAirborne && AreBoneTransformsValid() &&
-		GetWorld()->GetDeltaSeconds() > 0.f && GetWorld()->GetDeltaSeconds() <= 1.f / 20.f &&
-		((GFrameCounter + GetTypeHash(FObjectKey(this))) & 1u) != 0;
+		Project_J::Anim::CanStaggerAir(GetWorld()->GetDeltaSeconds(), GFrameCounter, GetTypeHash(FObjectKey(this)));
 	if (!bReuse)
 	{
 		AirEvaluationFrame = GFrameCounter;
@@ -488,6 +526,10 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 	if (TickFunction == &PrimaryComponentTick && IsInGameThread() && CanReuseAirPose())
 	{
 		CSV_CUSTOM_STAT_GLOBAL(ProjectJAirUpdateOnly, 1, ECsvCustomStatOp::Accumulate);
+		if (GetWorld()->GetDeltaSeconds() > 1.f / 20.f)
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJAirRecovery, 1, ECsvCustomStatOp::Accumulate);
+		}
 		bPreparingUpdateOnly = true;
 		Super::DispatchParallelTickPose(TickFunction);
 		return;
@@ -956,11 +998,43 @@ void UProject_JBudgetedSkeletalMeshComponent::OnComponentDestroyed(bool bDestroy
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAirRecoveryTest, "ProjectJ.Animation.Budget.AirRecovery",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJAirRecoveryTest::RunTest(const FString&)
+{
+	using namespace Project_J::Anim;
+	for (uint64 Frame : {0ull, 1ull})
+	{
+		const auto Count = [Frame](float Delta)
+		{
+			int32 Skipped = 0;
+			for (uint32 Key = 0; Key < 128; ++Key)
+				Skipped += CanStaggerAir(Delta, Frame, Key);
+			return Skipped;
+		};
+		TestEqual(TEXT("Paused"), Count(0.f), 0);
+		TestEqual(TEXT("Normal cadence"), Count(.050f), 64);
+		TestEqual(TEXT("Crossing 50 ms does not wake the crowd"), Count(.05024f), 63);
+		TestEqual(TEXT("Only part of the crowd can reuse at midpoint"), Count(7.f / 120.f), 32);
+		TestEqual(TEXT("No reuse at 15 Hz"), Count(1.f / 15.f), 0);
+		for (uint32 Key = 0; Key < 128; ++Key)
+			if (CanStaggerAir(.05024f, Frame, Key) && CanStaggerAir(.06166f, Frame + 1, Key))
+				AddError(TEXT("Consecutive air holds after slow frames"));
+	}
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRemoteAnnotationTest, "ProjectJ.Animation.Budget.RemoteAnnotations",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJRemoteAnnotationTest::RunTest(const FString&)
 {
 	using namespace Project_J::Anim;
+	TestTrue(TEXT("Second short tick"), CanStagger(2, true, .025f, .025f, 2, true));
+	TestFalse(TEXT("No third hold"), CanStagger(3, true, .01f, .01f, 1, true));
+	TestFalse(TEXT("No missing predecessor"), CanStagger(2, false, .02f, .02f, 2, true));
+	TestFalse(TEXT("No accumulated slow frame"), CanStagger(2, true, .03f, .03f, 2, true));
+	TestFalse(TEXT("Cadence always refreshes the third phase"), CanStagger(1, false, 0.f, .01f, 3, true));
+	TestFalse(TEXT("Legacy cadence never holds twice"), CanStagger(2, true, .01f, .01f, 1, false));
 	FAnimTrack Track;
 	Track.AnimSegments.AddDefaulted();
 	TestTrue(TEXT("Unknown segment needs graph"), HasRuntimeSegmentEvents(Track));

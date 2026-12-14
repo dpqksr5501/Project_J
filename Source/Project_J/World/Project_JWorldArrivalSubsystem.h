@@ -19,7 +19,7 @@ struct FProjectJWorldArrivalExecutionStats
 };
 
 /** One production writer for prepared-arrival polling/commit, in each Game/PIE world. */
-UCLASS()
+UCLASS(Config=Game, DefaultConfig)
 class PROJECT_J_API UProject_JWorldArrivalSubsystem : public UTickableWorldSubsystem
 {
     GENERATED_BODY()
@@ -31,6 +31,7 @@ public:
     static constexpr double SoftFrameMilliseconds = .5;
     const FProjectJWorldArrivalExecutionStats& GetStats() const { return Stats; }
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    virtual void OnWorldBeginPlay(UWorld& InWorld) override;
     virtual void Deinitialize() override;
     virtual void OnWorldEndPlay(UWorld& World) override;
     virtual void Tick(float DeltaTime) override;
@@ -57,6 +58,11 @@ private:
     bool HasPreparationPermit(uint64 Token, const UProject_JWorldStreamingComponent* Component, uint64 Request) const;
     void Remove(uint64 Token);
     void Stop();
+    // One shared player parent per client connection, never the full job catalog.
+    UPROPERTY(Config)
+    FSoftClassPath SharedPlayerClass;
+    TSharedPtr<struct FStreamableHandle> SharedPlayerLoad;
+    void BeginPlayerLoad(UWorld& World);
     void OnTearDown(UWorld* World);
     TMap<uint64, FEntry> Entries;
     uint64 Head = 0, Cursor = 0, LastToken = 0, AdmissionFrontier = 0;

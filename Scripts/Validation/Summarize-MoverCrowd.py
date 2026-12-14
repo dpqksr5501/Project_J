@@ -328,8 +328,8 @@ def remote_receipts(path, roster, *, max_remote_age_ms=None):
     return result
 
 
-def client_csv_samples(path, group, measured, fields):
-    """Join a unique sequence of paired GT/frame times, not individual rounded durations."""
+def aligned_csv(path, window, *, before=False):
+    """Require a unique contiguous sequence, even for the first observation."""
     from collections import deque
     with path.open(encoding='utf-8-sig', newline='') as stream:
         # UE appends columns while recording. The final header precedes the metadata row.
@@ -337,16 +337,8 @@ def client_csv_samples(path, group, measured, fields):
     if len(tail) != 2 or tail[0].count('GameThreadTime') != 1 or tail[0].count('FrameTime') != 1:
         raise ValueError('Missing final UE CSV header')
     header = tail[0]
-    columns = {k: header.index(k) for k in fields if header.count(k) == 1}
-    if not columns:
-        raise ValueError('CSV lacks client timing scopes')
     gt, dt = (header.index(k) for k in ('GameThreadTime', 'FrameTime'))
-    eligible = {id(row) for row in measured}
-    indices = [i for i, row in enumerate(group) if id(row) in eligible]
-    first, last = indices[0], indices[-1]
-    # Include adjacent frames for an unambiguous join even for short overlaps.
-    start = max(0, first - 2)
-    window = group[start:last + 1]
+    prefix = []
     target = [(float(r['gt_ms']), float(r['frame_delta_ms'])) for r in window]
     if len(target) < 3:
         raise ValueError('Insufficient frames for client CSV alignment')
@@ -361,14 +353,48 @@ def client_csv_samples(path, group, measured, fields):
         for row in reader:
             if row == header or (row and row[0] == '[Metadata]'):
                 break
+            if before and match is None and len(recent) == len(target):
+                previous = recent[0]
+                prefix.append((float(previous[dt]), float(previous[gt]), previous[0]))
             recent.append(row)
             if len(recent) != len(target) or not all(same(r, pair) for r, pair in zip(recent, target)):
                 continue
             if match is not None:
                 raise ValueError('Ambiguous client CSV alignment')
-            match = [recent[i - start] for i in indices]
+            match = list(recent)
     if not match:
         raise ValueError('Client CSV does not match the observer sequence')
+    return header, match, prefix
+
+
+def connection_window(path, rows):
+    """Before the observer, the first profiler sample includes startup outside the world."""
+    _, _, prefix = aligned_csv(path, rows[:8], before=True)
+    if len(prefix) <= 1:
+        return None
+    samples = prefix[1:]
+    if any(not math.isfinite(x) or x < 0 for row in samples for x in row[:2]):
+        raise ValueError('Invalid connection timings')
+    def events(name):
+        return [i for i, row in enumerate(prefix) if any(x.partition('##')[0] == name for x in row[2].split(';'))]
+    return dict(samples=len(samples), max_frame_ms=max(r[0] for r in samples), max_gt_ms=max(r[1] for r in samples),
+                excess_ms=sum(max(0., r[0]-1000/30) for r in samples),
+                requests=events('ProjectJ_SharedPlayerRequest'), ready=events('ProjectJ_SharedPlayerReady'),
+                unavailable=events('ProjectJ_SharedPlayerUnavailable'))
+
+
+def client_csv_samples(path, group, measured, fields):
+    eligible = {id(row) for row in measured}
+    indices = [i for i, row in enumerate(group) if id(row) in eligible]
+    first, last = indices[0], indices[-1]
+    # Include adjacent frames for an unambiguous join even for short overlaps.
+    start = max(0, first - 2)
+    window = group[start:last + 1]
+    header, matched, _ = aligned_csv(path, window)
+    columns = {k: header.index(k) for k in fields if header.count(k) == 1}
+    if not columns:
+        raise ValueError('CSV lacks client timing scopes')
+    match = [matched[i - start] for i in indices]
     return {k: [float(row[n]) for row in match] for k, n in columns.items()
             if all(n < len(row) and row[n] != '' for row in match)}
 
@@ -387,7 +413,8 @@ def event_scopes(path, group, captures, phase):
     """Attribute waits to their enclosing group. This does not identify the blocking task."""
     fields = ('Exclusive/GameThread/AsyncLoading', 'Animation/AllWorkers/Cloth',
               'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
-              'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly',
+              'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly', 'ProjectJAirRecovery',
+              'ProjectJSecondCombatClock',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
     # Include capture holes in alignment, exclude them from the statistics.
@@ -501,7 +528,11 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     if network and len(rows) != check.get('frames'):
         raise ValueError('Observer frame count changed')
     work = manifest.get('renderedCrowdWork', -1) if network else -1
-    if type(work) is not int or not -1 <= work <= 255 or (network and check.get('crowdWork', -1) != work):
+    # Read historical bit 1024 experiments. Current runner permits only the retained bits.
+    for flag, proof in (('renderedAsyncLoading', 'asyncLoadingThread'), ('renderedAsyncPostLoad', 'asyncPostLoad')):
+        if network and manifest.get(flag, False) and check.get(proof) is not True:
+            raise ValueError('Missing client loading mode evidence')
+    if type(work) is not int or not -1 <= work <= 2047 or (network and check.get('crowdWork', -1) != work):
         raise ValueError('Crowd work request disagrees with observer verification')
     previous_time = -1.0
     for row in rows:
@@ -736,6 +767,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                   manifest=manifest, verification=verification)
     if network:
         result['observer_fps_limit'] = observer_fps
+        if events:
+            result['connection_window'] = connection_window(profiles[0], rows)
         # Legacy runs only logged the requested override. Absence of the
         # switch cannot establish the effective default on the NullRHI peer.
         if 'renderedHeadlessViewsRequested' in manifest or 'headlessViewsObserved' in check:

@@ -38,7 +38,7 @@ TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
 TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
-	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 reuse distant air poses."), ECVF_Scalability);
+	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 reuse distant air poses, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -204,8 +204,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		}
 	};
 	// The world startup lease is not a per-frame pose policy.
-	const uint8 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128) : 0;
-	const uint8 Work = GetCrowdWork() & RequestedWork;
+	const uint16 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128 | 256 | 512) : 0;
+	const uint16 Work = GetCrowdWork() & RequestedWork;
 	const int32 BaseAdmissions = bUseFollowerFreshness ?
 		FMath::Clamp(CVarVisibleFollowerAdmissions.GetValueOnGameThread(), 0, 16) : 0;
 	// Preserve the operator's explicit disable and the existing heap bound.

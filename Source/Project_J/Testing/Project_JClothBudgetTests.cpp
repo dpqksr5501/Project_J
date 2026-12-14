@@ -107,6 +107,11 @@ bool FProjectJClothLifecycleTest::RunTest(const FString&)
         !FBudget::DenseView(false,111) && FBudget::DenseView(false,112) &&
         FBudget::DenseView(true,80) && !FBudget::DenseView(true,79));
     auto& Launch = Coordinator->ClothMeshes[0];
+    TestTrue(TEXT("Dense local garment accepts the substep bound"),Launch.Apply(false,6,4,true) && Launch.bLocalSubstepBudget);
+    TestTrue(TEXT("Remote handoff relinquishes the local cap"),Launch.Apply(true) && !Launch.bLocalSubstepBudget);
+    TestTrue(TEXT("Local cap can be reacquired"),Launch.Apply(false,6,4,true) && Launch.bLocalSubstepBudget);
+    TestTrue(TEXT("User quality restores the authored subdivision count"),Launch.Apply(false) && !Launch.bLocalSubstepBudget &&
+        !Launch.ActiveLocalIterationCap && !Launch.ActiveLocalBaseCap);
     Launch.PrioritizeLaunch(true);
     TestTrue(TEXT("Native launch is prioritized on the managed garment"), Coordinator->HasPrioritizedClothLaunch());
     Launch.PrioritizeLaunch(false);

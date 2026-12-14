@@ -483,6 +483,26 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'body handoffs'):
             self.report()
 
+    def test_connection_window_is_strictly_before_observation(self):
+        group = [dict(gt_ms=i, frame_delta_ms=i+1) for i in range(1, 9)]
+        path = self.root / 'connection.csv'
+        header = 'EVENTS,GameThreadTime,FrameTime\n'
+        block = ''.join(f',{i},{i+1}\n' for i in range(1, 9))
+        prefix = (',9900,9000\nProjectJ_SharedPlayerRequest##0.1,16,20\n'
+                  'GC##0.3;ProjectJ_SharedPlayerReady##0.4,35,50\n')
+        def read(data):
+            path.write_text(header + data + header + '[Metadata],foo\n')
+            return crowd['connection_window'](path, group)
+        actual = read(prefix + block + ',500,700\n')
+        self.assertEqual((actual['samples'], actual['max_frame_ms'], actual['max_gt_ms']), (2, 50, 35))
+        self.assertEqual((actual['requests'], actual['ready'], actual['unavailable']), ([1], [2], []))
+        self.assertAlmostEqual(actual['excess_ms'], 50-1000/30)
+        self.assertIsNone(read(block))
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            read(prefix + block*2)
+        with self.assertRaisesRegex(ValueError, 'Invalid connection'):
+            read(prefix.replace(',16,20', ',nan,20') + block)
+
     def test_event_scopes_exclude_readback_and_preserve_missing_counters(self):
         path = self.root / 'cpu.csv'
         wait = 'Exclusive/GameThread/EventWait/EndPhysics'

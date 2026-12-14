@@ -1,11 +1,54 @@
 #include "World/Project_JWorldArrivalSubsystem.h"
 #include "World/Project_JWorldStreamingComponent.h"
 #include "Engine/World.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Guid.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UObject/StrongObjectPtr.h"
+
+namespace
+{
+TAutoConsoleVariable<int32> StreamPlayerParent(
+    TEXT("ProjectJ.World.StreamSharedPlayer"), 1,
+    TEXT("Request the configured shared player parent when entering a renderable client world."));
+}
+
+void UProject_JWorldArrivalSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+    Super::OnWorldBeginPlay(InWorld);
+    BeginPlayerLoad(InWorld);
+}
+
+void UProject_JWorldArrivalSubsystem::BeginPlayerLoad(UWorld& World)
+{
+    if (!bAccepting || &World != GetWorld() || World.bIsTearingDown || World.GetNetMode() != NM_Client ||
+        !FApp::CanEverRender() || SharedPlayerLoad || !SharedPlayerClass.IsValid() ||
+        StreamPlayerParent.GetValueOnGameThread() == 0 || SharedPlayerClass.ResolveClass()) return;
+
+    // The joining client's first replicated class can force a synchronous
+    // parent load. Start its shared dependencies during the connection.
+    // No tick, actor reference, gameplay gate or synchronous fallback here.
+    CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_SharedPlayerRequest"));
+    SharedPlayerLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(SharedPlayerClass,
+        FStreamableDelegate::CreateWeakLambda(this, [this]()
+        {
+            if (!bAccepting) return;
+            if (SharedPlayerClass.ResolveClass())
+            {
+                CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_SharedPlayerReady"));
+            }
+            else
+            {
+                CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_SharedPlayerUnavailable"));
+            }
+        }));
+}
 
 bool UProject_JWorldArrivalSubsystem::DoesSupportWorldType(EWorldType::Type Type) const
 {
@@ -161,6 +204,11 @@ void UProject_JWorldArrivalSubsystem::Stop()
 {
     check(IsInGameThread());
     bAccepting = false;
+    if (SharedPlayerLoad)
+    {
+        if (!SharedPlayerLoad->HasLoadCompleted()) SharedPlayerLoad->CancelHandle();
+        SharedPlayerLoad.Reset();
+    }
     auto Retiring = MoveTemp(Entries); Entries.Reset(); Head = Cursor = 0; Stats.Pending = 0;
     Stats.ActivePreparationPermits = 0; // Logical close, not a native-task/I/O completion fence.
     Stats.Retired += Retiring.Num();

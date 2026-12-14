@@ -11,6 +11,7 @@
 #include "ChaosCloth/ChaosClothConfig.h"
 #include "ChaosCloth/ChaosClothingSimulationInteractor.h"
 #include "HAL/IConsoleManager.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Rendering/SkeletalMeshRenderData.h"
 
 namespace
@@ -112,11 +113,11 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Bind(UProject_JM
     return true;
 }
 
-bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bReduce, int32 LocalIterationCap, int32 LocalBaseCap)
+bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bReduce, int32 LocalIterationCap, int32 LocalBaseCap, bool bLimitSubsteps)
 {
     if(!IsCurrent()) return false;
-    if(bReduce) LocalIterationCap=LocalBaseCap=0;
-    if(bReduced==bReduce && ActiveLocalIterationCap==LocalIterationCap && ActiveLocalBaseCap==LocalBaseCap &&
+    if(bReduce) { LocalIterationCap=LocalBaseCap=0; bLimitSubsteps=false; }
+    if(bReduced==bReduce && bLocalSubstepBudget==bLimitSubsteps && ActiveLocalIterationCap==LocalIterationCap && ActiveLocalBaseCap==LocalBaseCap &&
         (!bReduce || bAppliedDiscrete==Mesh->bAllowDiscreteRemoteClothCollision)) return true;
     // Validate the entire command batch before modifying any instance. Templates
     // remain read-only; interactor commands synchronize at the engine's safe point.
@@ -135,7 +136,13 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bRedu
                 (LocalIterationCap>0?FMath::Clamp(LocalIterationCap,Iterations,Shared->MaxIterationCount):Shared->MaxIterationCount);
             if(bReduced!=bReduce || ActiveLocalBaseCap!=LocalBaseCap) Simulation->SetNumIterations(Iterations);
             Simulation->SetMaxNumIterations(Maximum);
-            if(bReduced!=bReduce) Simulation->SetNumSubsteps(bReduce?1:Shared->SubdivisionCount);
+            if(bReduced!=bReduce || bLocalSubstepBudget!=bLimitSubsteps)
+            {
+                // Keep continuous collision detection and never raise an authored lower count.
+                const int32 Substeps=bReduce?1:(bLimitSubsteps?FMath::Min(2,Shared->SubdivisionCount):Shared->SubdivisionCount);
+                Simulation->SetNumSubsteps(Substeps);
+                CSV_CUSTOM_STAT_GLOBAL(ProjectJClothSubstepsCommand, Substeps, ECsvCustomStatOp::Set);
+            }
             Updated.Add(Simulation);
         }
         if(!bReduced && !bReduce) continue;
@@ -146,6 +153,7 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bRedu
     bReduced=bReduce;
     ActiveLocalIterationCap=LocalIterationCap;
     ActiveLocalBaseCap=LocalBaseCap;
+    bLocalSubstepBudget=bLimitSubsteps;
     bAppliedDiscrete=bReduce && Mesh->bAllowDiscreteRemoteClothCollision;
     return true;
 }
@@ -173,8 +181,9 @@ void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Restore(UActorCo
     ReleaseExecution();
     // An asset or simulation replacement owns a new configuration. Never write
     // the previous garment's defaults into that new simulation.
-    if((bReduced || ActiveLocalIterationCap>0 || ActiveLocalBaseCap>0) && IsCurrent()) Apply(false);
+    if((bReduced || bLocalSubstepBudget || ActiveLocalIterationCap>0 || ActiveLocalBaseCap>0) && IsCurrent()) Apply(false);
     ActiveLocalIterationCap=ActiveLocalBaseCap=0;
+    bLocalSubstepBudget=false;
     if(bAddedCoordinatorPrerequisite && Coordinator && Mesh.IsValid()) Mesh->RemoveTickPrerequisiteComponent(Coordinator);
     Bindings.Reset(); Mesh.Reset(); Asset.Reset(); bReduced=bAppliedDiscrete=false;
     MaxLODPhysicsVertices.Reset();
@@ -271,7 +280,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
     int32 LocalCap=bBudget && bLocal?FMath::Max(0,LocalClothIterationCap.GetValueOnGameThread()):0;
     int32 BaseCap=bBudget && bLocal?FMath::Max(0,LocalClothBaseCap.GetValueOnGameThread()):0;
     const auto* Budget = LocalCap > 0 && IsVisualBudgetEnabled() ? Source->Service.Get() : nullptr;
-    const uint8 Work = Budget ? Budget->GetCrowdWork() : 0;
+    const uint16 Work = Budget ? Budget->GetCrowdWork() : 0;
     if (Work & 2)
     {
         // Reuse the tested low-effects solver envelope under crowd pressure.
@@ -291,8 +300,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         Entry.PrioritizeLaunch((Work & 1) && !Mesh->bDisableClothSimulation && !Mesh->bWaitForParallelClothTask);
         // Full quality upgrades immediately, including possession and rollback.
         // Cosmetic downgrades wait briefly without adding another timer or tick.
-        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce,LocalCap,BaseCap);
-        else if(Entry.ActiveLocalIterationCap>0 || Entry.ActiveLocalBaseCap>0) Entry.Apply(false);
+        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce,LocalCap,BaseCap,(Work & 256)!=0);
+        else if(Entry.bLocalSubstepBudget || Entry.ActiveLocalIterationCap>0 || Entry.ActiveLocalBaseCap>0) Entry.Apply(false);
     }
     RefreshClothExecution(Source,DeltaTime);
 }

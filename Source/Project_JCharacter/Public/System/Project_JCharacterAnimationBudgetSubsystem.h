@@ -23,7 +23,7 @@ public:
 	int32 GetManagedCount() const;
 	int32 GetTrackedCount() const { return Meshes.Num(); }
 	/** Previous completed view observation, usable for one game frame. */
-	uint8 GetCrowdWork() const { return CrowdFrame == GFrameCounter ? CrowdWork : 0; }
+	uint16 GetCrowdWork() const { return CrowdFrame == GFrameCounter ? CrowdWork : 0; }
 	/** Sampled at client world startup, independently of per-frame pose grants. */
 	bool ShouldWarmNPCProviders() const;
 	static bool DenseView(bool bActive, int32 VisiblePlayers) { return VisiblePlayers >= (bActive ? 80 : 112); }
@@ -41,7 +41,7 @@ private:
 	};
 	TArray<FCameraScale, TInlineAllocator<2>> CameraScales;
 	uint64 CrowdFrame = MAX_uint64;
-	uint8 CrowdWork = 0;
+	uint16 CrowdWork = 0;
 
 	float RemotePressureDebt = 0.f;
 	bool bRemotePressure = false;

@@ -30,9 +30,9 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 
 [네트워크 혼합 전투의 경량 경로](../../Performance/Reports/ProjectJ_MMO_Network_Mixed_2026-12-14.md)는 단일 전신 슬롯으로 가려진 원격 리더에서 기본 `PoseSearchBranchIn`과 `PoseSearchBlockTransition`만 색인용 상태로 취급한다. 같은 이름을 붙인 사용자 알림이나 파생 클래스에 실행 로직이 있으면 일반 그래프를 유지한다. 신규 공격 세그먼트의 알림·동기 그룹·블렌드·루트 모션과 착지 구간을 함께 검수한다.
 
-[이륙·착지와 NPC 스트리밍](../../Performance/Reports/ProjectJ_MMO_Air_Streaming_2026-12-14.md)의 효과 중간 기본값은 `ProjectJ.AnimationBudget.CrowdWork 255`다. 63은 두 변경을 끄고 127은 공급자 준비만, 191은 공중 평가 분산만 추가한다. 0은 이 비트 정책을 끈다. 공급자 요청은 지원되는 클라이언트의 월드 시작 시점에 결정하므로 접속 전에 값을 선택한다. 새 NPC는 원본 메시·그래프·머티리얼·공급자 호환성을 점검하고 첫 월드 진입과 전투 시작의 지연을 따로 측정한다.
+[효과 중간의 밀집 화면 정책](../../Performance/Reports/ProjectJ_MMO_Client_2026-12-15.md)은 `ProjectJ.AnimationBudget.CrowdWork 1023`이다. 255는 [이륙·착지와 NPC 스트리밍](../../Performance/Reports/ProjectJ_MMO_Air_Streaming_2026-12-14.md)까지 적용하며, 128의 공중 재사용은 긴 프레임에서 단계적으로 중단한다. 255에 로컬 천 분할 제한만 더하면 511, 먼 원격 전투의 두 번째 몽타주 시간 갱신만 더하면 767이다. 63은 NPC 공급자 준비와 공중 평가 분산 이전의 기준이며 0은 전체 비트 정책을 끈다. 공급자 요청은 접속 전에 값을 선택한다. 새 NPC는 원본 메시·그래프·머티리얼·공급자 호환성을 점검하고 첫 월드 진입과 전투 시작의 지연을 따로 측정한다.
 
-새 직업은 `ProjectJ.Animation.Budget.PlayerSources`에서 사용하는 공통 리더·애니메이션 인스턴스·Mover·갱신 조정기 연결을 확인한다. 현재 생성 시험은 Spellblade와 Greatsword 두 종이다. 첫 이륙·착지 및 물리 모드가 바뀌는 프레임의 새 포즈, 겹치는 행동, 가까운 파티원과 대상, 캐릭터별 몸체 후처리와 실제 장착 의상의 손발·천 접촉을 검수한다.
+새 직업은 `ProjectJ.Animation.Budget.PlayerSources`에서 사용하는 공통 리더·애니메이션 인스턴스·Mover·갱신 조정기 연결을 확인한다. 에디터 생성 시험은 `/Game`에서 `BP_Player_Master`를 직접 또는 간접 상속하는 구체 BP를 자동으로 찾아 검사한다. 현재 Spellblade·Greatsword·Winger가 포함된다. 공통 부모를 옮기면 `DefaultGame.ini`의 `SharedPlayerClass`와 시험의 부모 경로를 함께 검토한다. 렌더링 클라이언트의 부모 준비는 접속 전 `ProjectJ.World.StreamSharedPlayer`로 독립 제어한다. 첫 이륙·착지 및 물리 모드가 바뀌는 프레임의 새 포즈, 겹치는 행동, 가까운 파티원과 대상, 캐릭터별 몸체 후처리와 실제 장착 의상의 손발·천 접촉을 검수한다.
 
 ## 새 캐릭터·직업·탈것
 
