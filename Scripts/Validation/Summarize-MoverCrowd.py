@@ -427,6 +427,9 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         rows = list(csv.DictReader(stream))
     if network and len(rows) != check.get('frames'):
         raise ValueError('Observer frame count changed')
+    work = manifest.get('renderedCrowdWork', -1) if network else -1
+    if type(work) is not int or not -1 <= work <= 15 or (network and check.get('crowdWork', -1) != work):
+        raise ValueError('Crowd work request disagrees with observer verification')
     previous_time = -1.0
     for row in rows:
         now = float(row['elapsed_s'])
@@ -527,6 +530,18 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         signals = ('attack_inputs', 'gameplay_pose_requests', 'timing_only_requests',
                    'locomotion_evaluated', 'remote_cloth_variants', 'cloth_qualified_native_frame_parts',
                    'skinned_cape_motion_actors', 'cloth_execution_parked_parts')
+        work_keys = ('priority_cloth', 'combat_overlap', 'invalid_crowd_owner')
+        if work >= 0 or any(k in group[0] for k in work_keys):
+            for row in group:
+                if not all((row.get(k) or '').isdecimal() for k in work_keys):
+                    raise ValueError('Missing crowd scheduling evidence')
+                priority, overlap, invalid = (int(row[k]) for k in work_keys)
+                # A request does not imply eligibility. Low density or a
+                # protected actor can legitimately prevent an optimization.
+                if (invalid or priority > 1 or overlap > (count-1 if network else 0)
+                        or (work >= 0 and ((priority and not work & 1) or (overlap and not work & 8)))):
+                    raise ValueError('Invalid crowd scheduling ownership')
+            signals += work_keys
         if 'remote_visual_pose_requests' in measured[0]:
             signals += ('remote_visual_pose_requests',)
         if 'early_visual_pose_requests' in measured[0]:
@@ -677,8 +692,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False):
         if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
             series = receipt_frames([r for r in rows if r['phase'] == '5'], receipts)
             result['attack_server_window'] = iris_attack_window(root, series)
-    if manifest.get('locomotionMetrics'):
-        result['pose_freshness_all_samples'] = pose_freshness(root/'pose_age.csv', count, rows)
+    if manifest.get('locomotionMetrics') or work >= 0:
+        result['pose_freshness_all_samples'] = pose_freshness(frames_root/'pose_age.csv', count, rows)
     if schedule:
         if not manifest.get('trace') or not manifest.get('standaloneRemoteVariants') or attackers != count:
             raise ValueError('Cloth schedule requires a traced standalone all-caster RemoteVariants run')

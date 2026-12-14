@@ -1,4 +1,5 @@
 #include "Testing/Project_JRenderedCrowdFixture.h"
+#include "ProfilingDebugging/TraceAuxiliary.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -191,8 +192,8 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 	{ Finish(false, TEXT("Ambient NPC pose experiment requires a far layout and an independent or shared noncombat cohort")); return; }
 	if ((!CrowdDistance.IsEmpty() && CrowdDistance != TEXT("Far")) ||
 		(!CrowdLocomotion.IsEmpty() && CrowdLocomotion != TEXT("OTM")) ||
-		(CrowdLayout.IsEmpty() && (!CrowdDistance.IsEmpty() || !CrowdLocomotion.IsEmpty() || bMeasureLocomotion)))
-	{ Finish(false, TEXT("Distance, locomotion and pose-age observations require an explicit crowd layout")); return; }
+		(CrowdLayout.IsEmpty() && (!CrowdDistance.IsEmpty() || !CrowdLocomotion.IsEmpty() || (bMeasureLocomotion && !bNetworkObserver))))
+	{ Finish(false, TEXT("Distance, locomotion and standalone pose-age observations require an explicit crowd layout")); return; }
 	if (!CrowdLayout.IsEmpty() && ((CrowdLayout != TEXT("Dense") && CrowdLayout != TEXT("Dispersed")) ||
 		(!bAmbientNPCOnly && CrowdCount != 50 && CrowdCount != 100 && CrowdCount != 200) || !bWithLocalPlayer || !bSimulateMovement || bNetworkObserver || bCloseView))
 	{ Finish(false, TEXT("Explicit layout requires 50, 100 or 200 characters in standalone rendered movement with local ownership")); return; }
@@ -292,6 +293,22 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 		Finish(false, TEXT("Weapon visibility must be -1, 0 or 1")); return;
 	}
     if (bLeaderBoundsProof) StartLeaderBoundsProof();
+	if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedFixtureTrace")))
+	{
+		// Bound the recording to this fixture. Do not append an earlier startup
+		// buffer, replace an active session, or truncate existing evidence.
+		const FString TracePath = Output / TEXT("Render.utrace");
+		FTraceAuxiliary::FOptions Options;
+		Options.bExcludeTail = true;
+		if (!bMeasureLocomotion || bNetworkObserver || FTraceAuxiliary::IsConnected() ||
+			IFileManager::Get().FileExists(*TracePath) || !FTraceAuxiliary::Start(FTraceAuxiliary::EConnectionType::File,
+				*TracePath, TEXT("cpu,frame,bookmark,counters"), &Options))
+		{
+			Finish(false, TEXT("Could not start isolated fixture trace"));
+			return;
+		}
+		OwnedTrace = FTraceAuxiliary::GetTraceDestinationString();
+	}
 	Handle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &ThisClass::Tick));
 #endif
 }
@@ -670,6 +687,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 GameplayRequests = 0, RemoteVisualRequests = 0, EarlyVisualRequests = 0, TimingOnly = 0, Evaluated = 0, RemoteVariants = 0;
 	int32 CompactCandidates = 0, CompactSlots = 0, CompactForecasts = 0, CompactAudits = 0, CompactMismatches = 0, CompactLocal = 0;
 	int32 GroundGraphs = 0, BodyAnchors = 0, SharedWrists = 0, FootProjections = 0, MotionLocal = 0;
+	int32 EarlyCloth = 0, CombatOverlap = 0, InvalidCrowdOwner = 0;
 	if (Phase == 5 && AttackSpreadMs && DispatchedAttackers < Attackers) DispatchCrowdAttack(PhaseAge);
 	if (!ObserveAmbientNPCs(PhaseAge)) { Finish(false, TEXT("Ambient NPC sharing or return to independent pose failed")); return false; }
 	FString NPCFailure;
@@ -711,6 +729,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			RemoteInterpolationRequests += Source->RequestedRemoteInterpolationThisFrame();
 			RemotePoseHolds += Source->HeldRemoteVisualPoseThisFrame();
 			RemoteClockTicks += Source->AdvancedMontageOnlyThisFrame();
+			CombatOverlap += Source->RanCombatOverlap();
+			InvalidCrowdOwner += Source->RanCombatOverlap() && (!bNetworkObserver || Index == 0);
 			EarlyVisualRequests += Source->HasRemoteVisualPoseDemand() && Source->PrimaryComponentTick.TickGroup < TG_PostUpdateWork;
 			TimingOnly += Source->HasTimingOnlyDemand();
 			if (Source->WasSkinnedCapeMotionApplied())
@@ -727,6 +747,11 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		if(const auto* Coordinator=Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())
 		{
 			ManagedCloths+=Coordinator->GetManagedClothCount();ReducedCloths+=Coordinator->GetReducedClothCount();
+			if (Coordinator->HasPrioritizedClothLaunch())
+			{
+				++EarlyCloth;
+				InvalidCrowdOwner += !bWithLocalPlayer || Index != 0;
+			}
 			int32 UnknownParts=0;
 			ClothVertexCost+=Coordinator->GetManagedClothVertexCost(UnknownParts);
 			UnknownClothCostParts+=UnknownParts;
@@ -1001,7 +1026,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 				const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Player->GetMesh());
 				const int32 DistanceTier = BudgetMesh ? int32(BudgetMesh->GetAnimationDistanceTier()) : INDEX_NONE;
 				PoseAgeRows += FString::Printf(TEXT("%d,%.6f,%llu,%d,%d,%d,%lld,%d,%d,%llu,%d\n"), Phase, PhaseAge, GFrameCounter, Index,
-					int32(Policy.Tier), Index == 0 || Index % 10 == 1, Age, WasInAir[Index], EvaluatedAir,
+					int32(Policy.Tier), bNetworkObserver ? -1 : int32(Index == 0 || Index % 10 == 1), Age, WasInAir[Index], EvaluatedAir,
 					GFrameCounter - LastPhysicalModeChangeFrame[Index], DistanceTier);
 			}
 #endif
@@ -1102,8 +1127,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
 		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
 	Rows.RemoveFromEnd(TEXT("\n"));
-	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
-		CompactAudits, CompactMismatches, CompactLocal, GroundGraphs, BodyAnchors, SharedWrists, FootProjections, MotionLocal);
+	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
+		CompactAudits, CompactMismatches, CompactLocal, GroundGraphs, BodyAnchors, SharedWrists, FootProjections, MotionLocal,
+		EarlyCloth, CombatOverlap, InvalidCrowdOwner);
 	if (bMixedWideView && Phase == 5)
 	{
 		int32 OnScreenNPCs = 0;
@@ -1500,6 +1526,11 @@ void UProject_JRenderedCrowdFixture::Deinitialize()
 	StopNetworkObservation();
 	ReleaseCanonicalProofDemands();
 	FTSTicker::GetCoreTicker().RemoveTicker(Handle);
+#if !UE_BUILD_SHIPPING
+	if (!OwnedTrace.IsEmpty() && FTraceAuxiliary::IsConnected() && FTraceAuxiliary::GetTraceDestinationString() == OwnedTrace)
+		FTraceAuxiliary::Stop();
+	OwnedTrace.Reset();
+#endif
 	Super::Deinitialize();
 }
 

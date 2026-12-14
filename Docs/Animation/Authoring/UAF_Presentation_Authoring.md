@@ -26,6 +26,8 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 
 [원격 이동·몸체 계산 실험](../../Performance/Reports/ProjectJ_MMO_Remote_Motion_2026-12-14.md)은 `ProjectJ.AnimationBudget.RemoteMotion 0`이 기본이다. 효과 중간의 원격 군중에서 개발용 7로 궤적·손바닥 기준·발 상승량을 기존 계산과 대조할 수 있다. 시간 비교에는 0과 3을 사용한다. 이 옵션은 Neutral 지상 선택기나 에셋 연결을 바꾸지 않는다. 새 체형이나 신발을 검수할 때는 장비 교체와 경사면, 양손 잡기·놓기, 착지 및 계단에서 직접 최종 포즈도 확인한다.
 
+[밀집 시 갱신 정책](../../Performance/Reports/ProjectJ_MMO_Crowd_Work_2026-12-14.md)은 효과 중간의 클라이언트에서 최근 표시된 플레이어 112명부터 적용하고 80명 미만이면 해제한다. 새 의상은 로컬 물리 반복 상한 4·최대 6에서 달리기와 급선회, 계단·착지의 관통을 확인한다. 원격 전신 공격은 판정 소켓과 노티파이, 카메라 진입 직후 포즈를 함께 확인한다. 개발 중 `ProjectJ.AnimationBudget.CrowdWork 7`은 전투 분산만 제외하고 0은 이 정책 전체를 끈다.
+
 ## 새 캐릭터·직업·탈것
 
 | 제작 변경 | 연결과 검증 |

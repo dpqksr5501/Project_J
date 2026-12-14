@@ -47,6 +47,7 @@ public:
 	/** Primary GT tick only. Does not change pose cadence, priority or montage ownership. */
 	int32 GetRemoteMotionMode();
 	bool HeldRemoteVisualPoseThisFrame() const { return RemoteHoldFrame == GFrameCounter; }
+	bool RanCombatOverlap() const { return CombatOverlapFrame == GFrameCounter; }
 	// Only during synchronous GT preparation. A later full refresh must query contacts again.
 	bool IsPreparingUpdateOnly() const { return bPreparingUpdateOnly; }
 	bool AdvancedMontageOnlyThisFrame() const { return RemoteClockFrame == GFrameCounter; }
@@ -121,6 +122,9 @@ private:
 	void RefreshAnimationUpdateRequirements();
 	void RefreshMontageUpdateRequirement();
 	void SetHiddenLeaderLateTick(bool bLate);
+
+	bool bCombatOverlap = false;
+	uint64 CombatOverlapFrame = MAX_uint64;
 	bool IsHiddenMontageOnlySafe(bool bAfterCamera);
 	bool bHiddenLeaderOffscreen = false;
 	// The world policy publishes a per-frame grant. A skipped policy pass

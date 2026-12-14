@@ -191,6 +191,7 @@ void UProject_JBudgetedSkeletalMeshComponent::BeginPlay()
 
 void UProject_JBudgetedSkeletalMeshComponent::BindAnimationEvents()
 {
+	bCombatOverlap = false;
 	RemoteEvaluationGrant = LastRemoteEvaluation = LastRemotePoseDispatch = MAX_uint64;
 	RemoteClockFrame = RemoteHoldFrame = InterpolationFrame = MAX_uint64;
 	RemoteMontageId = INDEX_NONE;
@@ -524,6 +525,8 @@ void UProject_JBudgetedSkeletalMeshComponent::TickComponent(float DeltaTime, ELe
 	}
 	TGuardValue<uint64> Primary(RemotePrimaryTick, ThisTickFunction == &PrimaryComponentTick &&
 		TickType == LEVELTICK_All && RemotePrimaryTick == MAX_uint64 ? GFrameCounter : MAX_uint64);
+	if (bCombatOverlap && RemotePrimaryTick == GFrameCounter && HasRemoteVisualPoseDemand() &&
+		ThisTickFunction->GetActualTickGroup() < TG_PostUpdateWork) CombatOverlapFrame = GFrameCounter;
 	bool bTimingOnly = false;
 	if (bGameplayPoseOverride && !bRemoteVisualOverride && !bRecentlyRendered && !bPauseAnims &&
 		OverrideSavedVisibility == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered &&
@@ -579,8 +582,17 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 		// IsHiddenMontageOnlySafe. Take that conservative branch early so pose
 		// workers can overlap the rest of the frame. Never infer invisibility
 		// from a stale view. A miss still goes through the post-camera proof.
+		// Stagger dispatch through the original visibility owner. Keep one
+		// stable cohort at the authored group while the others use the late
+		// camera test. Use a different hash bit from the alternating hold.
+		const bool bSplit = bModularSource && RemoteEvaluationGrant == GFrameCounter &&
+			Service.IsValid() && (Service->GetCrowdWork() & 8) && (GetTypeHash(FObjectKey(this)) & 2u) &&
+			!bManaged && bAllowProjectBudget && HasRemoteVisualPoseDemand() && UpdateRequirements.Num() == 1 &&
+			UpdateRequirements.Contains(this) && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
+			!ComponentTags.Contains(TEXT("NoVisualBudget")) && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
+			Coordinator->IsVisualBudgetEnabled() && !ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer);
 		bool bKnownVisible = false;
-		if (bModularSource && (Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
+		if (bModularSource && (bSplit || Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
 			(UProject_JPlayerGPUOutfitSubsystem::CoordinatesRemotePoses() && RemoteEvaluationGrant == GFrameCounter)))
 		{
 			for (const auto& Follower : GetFollowerPoseComponents())
@@ -595,6 +607,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 			}
 		}
 		const bool bNeedsLateView = bModularSource && !bKnownVisible;
+		bCombatOverlap = bSplit && bKnownVisible;
 		SetHiddenLeaderLateTick(bNeedsLateView);
 		if (!bNeedsLateView || Coordinator->HasUrgentRemoteAnimationUpdate()) bHiddenLeaderOffscreen = false;
 		const bool bVisibleSourceTiming = bRemoteProxy && bVisualSource
@@ -615,6 +628,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 	{
 		bHiddenLeaderOffscreen = false;
 		SetHiddenLeaderLateTick(false);
+		bCombatOverlap = false;
 		bMontageUpdateRequirement = false;
 		ReleaseAnimationUpdate(this);
 	}
@@ -671,7 +685,7 @@ void UProject_JBudgetedSkeletalMeshComponent::SetCombatCritical(bool bCritical)
 	bCombatCritical = bCritical;
 	if (bCritical && (bAmbientRepresentationActive || bInstancedMontageRendering) && GetWorld())
 		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->InterruptInstance(*this);
-	if (bCritical) { LeaveBudget(); }
+	if (bCritical) { bCombatOverlap = false; LeaveBudget(); }
 	// Rejoin only in the next policy pass, after all end/montage callbacks complete.
 }
 
@@ -710,6 +724,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 			bNeedsMontageTiming |= It.Value() == EProject_JAnimationUpdateRequirement::MontageTiming;
 		}
 	}
+	if (!bNeedsRemoteVisual || bNeedsGameplayPose || UpdateRequirements.Num() != 1) bCombatOverlap = false;
 	const bool bFullPose = bNeedsGameplayPose || bNeedsRemoteVisual;
 	const bool bWasFullPose = bGameplayPoseOverride || bRemoteVisualOverride;
 	// Visibility and notify dispatch share one lifetime. Presentation alone

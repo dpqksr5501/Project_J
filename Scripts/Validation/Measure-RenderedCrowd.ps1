@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName, [switch]$Trace, [string]$Executable, [switch]$DisableEditorPython, [switch]$LocalPlayer,
+param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName, [switch]$Trace, [switch]$FixtureTrace, [string]$Executable, [switch]$DisableEditorPython, [switch]$LocalPlayer,
  [ValidateRange(1,200)][int]$Count=200,[switch]$Movement,[switch]$CloseView,[ValidateSet('Default','Dense','Dispersed')][string]$CrowdLayout='Default',[switch]$SecondaryMotionBudgetExperiment,[switch]$CanonicalProof,[switch]$TrajectoryMetrics,[switch]$NPCMetrics,[string]$ConsoleCommands='',
  [ValidateSet('Near','Far')][string]$CrowdDistance='Near',[ValidateSet('Strafe','OTM')][string]$CrowdLocomotion='Strafe',[switch]$LocomotionMetrics,
  [ValidateSet('Independent','Shared')][string]$AmbientNPCMode,[ValidateRange(0,200)][int]$AmbientNPCCount=0,[switch]$AmbientNPCOnly,[switch]$AmbientNPCBaseline,[switch]$AmbientNPCUAF,
@@ -136,7 +136,10 @@ if ($PlayerPoseReadiness) { $arguments += '-ProjectJRenderedCrowdPlayerPoseReadi
 if ($LeaderBoundsProof) { $arguments += '-ProjectJRenderedCrowdLeaderBoundsProof' }
 if ($SharedPhysicsBoundsProof) { $arguments += '-ProjectJRenderedCrowdSharedPhysicsBoundsProof' }
 if ($CanonicalProof) { $arguments += @('-ProjectJRenderedCrowdCanonicalProof','-Deterministic','-FPS=60') }
-if($Trace){
+if($FixtureTrace){
+ if(!$Trace -or !$LocomotionMetrics -or $Executable){throw 'FixtureTrace requires an editor locomotion trace.'}
+ $arguments+=@('-traceautostart=0','-ProjectJRenderedFixtureTrace')
+}elseif($Trace){
  $traceChannels=if($LocomotionMetrics){'cpu,frame,bookmark,counters'}elseif($HairTrial -or $CrowdLayout -ne 'Default'){'cpu,frame,bookmark'}else{'cpu,frame,gpu,bookmark,region,counters,task'}
  $arguments+=@("-trace=$traceChannels","-tracefile=$out/Render.utrace")
 }
@@ -176,7 +179,7 @@ $files=@($files|Sort-Object -Unique)
 $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath "$root/$_").Hash}})
 [ordered]@{head=(& git -C $root -c core.fsmonitor=false rev-parse HEAD);cpu=(Get-CimInstance Win32_Processor).Name;gpu=(Get-CimInstance Win32_VideoController).Name;
  closeView=[bool]$CloseView; crowdLayout=$CrowdLayout; crowdDistance=$CrowdDistance; crowdLocomotion=$CrowdLocomotion;
- locomotionMetrics=[bool]$LocomotionMetrics; ambientNPCMode=$AmbientNPCMode; ambientNPCCount=$AmbientNPCCount; ambientNPCOnly=[bool]$AmbientNPCOnly; ambientNPCBaseline=[bool]$AmbientNPCBaseline; ambientNPCUAF=[bool]$AmbientNPCUAF;
+ fixtureTrace=[bool]$FixtureTrace; locomotionMetrics=[bool]$LocomotionMetrics; ambientNPCMode=$AmbientNPCMode; ambientNPCCount=$AmbientNPCCount; ambientNPCOnly=[bool]$AmbientNPCOnly; ambientNPCBaseline=[bool]$AmbientNPCBaseline; ambientNPCUAF=[bool]$AmbientNPCUAF;
  hairTrial=$HairTrial; cloakTrial=$CloakTrial; memoryReserveMiB=$MemoryReserveMiB;
  npcAuthoredPath=[bool]$NPCAuthoredPath;npcGameplayGeometry=if($NPCAuthoredPath){'Saved canonical mesh-local path mapped through observed physical-root endpoints'}else{'Legacy live finalized pose chord'};
  npcCombatCount=$NPCCombatCount;passiveNativeRecipients=$NPCCombatCount;npcCombatScope='Opt-in authored non-MM NPC and separate passive native recipients. Natural combat/animation budget lifecycle; no NPC Nav, networking or cosmetic playback qualification.';

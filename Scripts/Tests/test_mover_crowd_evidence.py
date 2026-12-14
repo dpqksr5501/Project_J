@@ -334,6 +334,30 @@ class ObserverEvidence(unittest.TestCase):
         log.write_text(applied.replace('"1"', '"0"'), encoding='utf-8')
         self.assertEqual(check(self.root, self.manifest), 0)
 
+    def test_crowd_work_requires_roles_and_matching_observer_evidence(self):
+        self.manifest.update(renderedCrowdWork=7)
+        with self.assertRaisesRegex(ValueError, 'observer verification'):
+            self.report()
+        self.verification['renderedValidation']['crowdWork'] = 7
+        with self.assertRaisesRegex(ValueError, 'scheduling evidence'):
+            self.report()
+        for row in self.rows:
+            row.update(priority_cloth=1, combat_overlap=0, invalid_crowd_owner=0)
+        age = self.frames.with_name('pose_age.csv')
+        with age.open('w', encoding='utf-8') as stream:
+            stream.write('phase,actor,frame,observer_distance_tier,pose_age_frames\n')
+            for phase in range(2, 7):
+                for actor in range(200):
+                    stream.write(f'{phase},{actor},{phase},1,0\n')
+        report = self.report()
+        self.assertIn('pose_freshness_all_samples', report)
+        self.assertEqual(report['phases']['attack']['observed_counts']['priority_cloth']['p50'], 1)
+        for field, value in (('invalid_crowd_owner', 1), ('priority_cloth', 2), ('combat_overlap', 1)):
+            self.rows[0][field] = value
+            with self.assertRaisesRegex(ValueError, 'scheduling ownership'):
+                self.report()
+            self.rows[0][field] = 0
+
     def test_montage_clock_requires_measured_remote_ownership(self):
         self.manifest.update(renderedMontageClock=True, renderedHoldPose=True, renderedRemotePosePopulation=32)
         for row in self.rows:

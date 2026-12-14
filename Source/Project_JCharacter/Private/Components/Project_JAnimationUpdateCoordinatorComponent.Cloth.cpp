@@ -1,4 +1,5 @@
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
+#include "System/Project_JCharacterAnimationBudgetSubsystem.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -149,8 +150,26 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bRedu
     return true;
 }
 
+void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::PrioritizeLaunch(bool bPromote)
+{
+    // Never promote the wait or traverse the owner's prerequisite chain.
+    // The tick manager reads this when it builds the next frame's tasks.
+    if (auto* Part = Mesh.Get())
+    {
+        auto& Launch = Part->ClothTickFunction;
+        if (bPromote && !Launch.bHighPriority)
+        {
+            Launch.bHighPriority = true;
+            bPromotedLaunch = true;
+        }
+        if (!bPromote && bPromotedLaunch) Launch.bHighPriority = false;
+    }
+    if (!bPromote) bPromotedLaunch = false;
+}
+
 void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Restore(UActorComponent* Coordinator)
 {
+    PrioritizeLaunch(false);
     ReleaseExecution();
     // An asset or simulation replacement owns a new configuration. Never write
     // the previous garment's defaults into that new simulation.
@@ -176,6 +195,14 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverClothMesh(USkeletalM
         if(Entry.bAddedCoordinatorPrerequisite) Part->AddTickPrerequisiteComponent(this);
         ClothMeshes.Add(MoveTemp(Entry));
     }
+}
+
+bool UProject_JAnimationUpdateCoordinatorComponent::HasPrioritizedClothLaunch() const
+{
+    return ClothMeshes.ContainsByPredicate([](const FClothMesh& Entry)
+    {
+        return Entry.bPromotedLaunch && Entry.Mesh.IsValid() && Entry.Mesh->ClothTickFunction.bHighPriority;
+    });
 }
 
 int32 UProject_JAnimationUpdateCoordinatorComponent::GetManagedClothCount() const
@@ -241,8 +268,16 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         return;
     }
     const bool bBudget=Source->bAllowProjectBudget && ClothBudgetEnabled.GetValueOnGameThread()!=0;
-    const int32 LocalCap=bBudget && bLocal?FMath::Max(0,LocalClothIterationCap.GetValueOnGameThread()):0;
-    const int32 BaseCap=bBudget && bLocal?FMath::Max(0,LocalClothBaseCap.GetValueOnGameThread()):0;
+    int32 LocalCap=bBudget && bLocal?FMath::Max(0,LocalClothIterationCap.GetValueOnGameThread()):0;
+    int32 BaseCap=bBudget && bLocal?FMath::Max(0,LocalClothBaseCap.GetValueOnGameThread()):0;
+    const auto* Budget = LocalCap > 0 && IsVisualBudgetEnabled() ? Source->Service.Get() : nullptr;
+    const uint8 Work = Budget ? Budget->GetCrowdWork() : 0;
+    if (Work & 2)
+    {
+        // Reuse the tested low-effects solver envelope under crowd pressure.
+        LocalCap = FMath::Min(LocalCap, 6);
+        BaseCap = BaseCap ? FMath::Min(BaseCap, 4) : 4;
+    }
     const bool bReduce=!bLocal && bBudget && !Source->HasFullClothQualityGrant();
     const double Now=GetWorld()->GetTimeSeconds();
     if(bReduce && ClothDowngradeSince<0) ClothDowngradeSince=Now;
@@ -253,6 +288,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         if(!Entry.IsCurrent() || !Mesh->bAllowClothQualityBudget || !Mesh->LeaderPoseComponent.IsValid() ||
             Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")))
         { Entry.Restore(this);ClothMeshes.RemoveAtSwap(Index);continue; }
+        Entry.PrioritizeLaunch((Work & 1) && !Mesh->bDisableClothSimulation && !Mesh->bWaitForParallelClothTask);
         // Full quality upgrades immediately, including possession and rollback.
         // Cosmetic downgrades wait briefly without adding another timer or tick.
         if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce,LocalCap,BaseCap);

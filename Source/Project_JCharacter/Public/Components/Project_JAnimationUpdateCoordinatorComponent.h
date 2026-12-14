@@ -60,6 +60,7 @@ public:
 	void RefreshVisualBudget(float DeltaTime);
 	bool IsVisualBudgetEnabled() const;
 	int32 GetManagedClothCount() const;
+	bool HasPrioritizedClothLaunch() const;
 	int32 GetReducedClothCount() const;
 	/** Cached per-part sum of each unique clothing asset's largest physics LOD; not CPU milliseconds. */
 	int64 GetManagedClothVertexCost(int32& OutUnknownParts) const;
@@ -119,6 +120,8 @@ private:
 		bool HasOwnedExecutionValues() const;
 		void ReleaseExecution(bool bDecline = false);
 		bool bReduced = false, bAppliedDiscrete = false, bAddedCoordinatorPrerequisite = false;
+		bool bPromotedLaunch = false;
+		PROJECT_JCHARACTER_API void PrioritizeLaunch(bool bPromote);
 		bool IsCurrent() const;
 		bool bSupportsSkinnedCapeMotion = false;
 		bool Bind(class UProject_JModularMeshComponent* Component);

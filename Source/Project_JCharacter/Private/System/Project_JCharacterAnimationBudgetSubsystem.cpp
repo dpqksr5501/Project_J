@@ -37,6 +37,8 @@ TAutoConsoleVariable<int32> CVarHeadlessViews(TEXT("ProjectJ.AnimationBudget.Hea
 TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.NearPosePriority"), 0,
 	TEXT("Prioritize viewed characters, engagements and visible party members within the existing Near animation budget."));
 // Effects quality can opt into a shared grant for interpolation, held pose or montage ticking.
+TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
+	TEXT("Dense low/medium views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -112,6 +114,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::UnregisterMesh(UProject_JBudge
 		if (auto* Coordinator=Mesh->GetOwner()->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())
 			Coordinator->ReleaseClothExecution();
 	if (Mesh) { Mesh->RemoteMotionGrant=MAX_uint64; Mesh->RemoteCompactGrant=MAX_uint64; Mesh->RemoteEvaluationGrant=MAX_uint64; Mesh->ObservedDistanceTier.Reset(); Mesh->ObservedFullClothQuality.Reset(); Mesh->LeaveBudget(); }
+
 	Meshes.RemoveAllSwap([Mesh](const auto& Entry) { return !Entry.IsValid() || Entry.Get() == Mesh; });
 }
 int32 UProject_JCharacterAnimationBudgetSubsystem::GetManagedCount() const
@@ -195,8 +198,17 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			return Score == Other.Score ? Id > Other.Id : Score < Other.Score;
 		}
 	};
-	const int32 AdmissionLimit = bUseFollowerFreshness ?
+	const uint8 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & 15 : 0;
+	const uint8 Work = GetCrowdWork() & RequestedWork;
+	const int32 BaseAdmissions = bUseFollowerFreshness ?
 		FMath::Clamp(CVarVisibleFollowerAdmissions.GetValueOnGameThread(), 0, 16) : 0;
+	// Preserve the operator's explicit disable and the existing heap bound.
+	const bool bDenseLeaders = BaseAdmissions > 0 && (Work & 4);
+	const int32 AdmissionLimit = bDenseLeaders ? FMath::Min(16, BaseAdmissions + 6) : BaseAdmissions;
+	// Waiting for 16 frames at Mid before admitting more leaders makes the
+	// extra slots alternate between empty and full. Start competing at 8.
+	const float DueScore = bDenseLeaders ? .5f : 1.f;
+	int32 VisiblePlayers = 0;
 	TArray<FVisibleSource, TInlineAllocator<16>> Overdue;
 	struct FPriorityView
 	{
@@ -277,6 +289,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		const bool bPreviouslyFull=Mesh->ObservedFullClothQuality.Get(false);
 		Mesh->ObservedFullClothQuality.Reset();
 		Mesh->ObservedDistanceTier.Reset();
+		TOptional<bool> RecentlyVisible;
 		double NearestSquared = TNumericLimits<double>::Max();
 		bool bValidScreenRange = false;
 		if (!Views.IsEmpty() && IsValid(Mesh->GetOwner()))
@@ -289,6 +302,12 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				if (FMath::IsFinite(Squared)) { NearestSquared = FMath::Min(NearestSquared, Squared); bHasFiniteDistance = true; }
 			}
 			const auto* Native = Cast<UProject_JCharacterAnimInstance>(Mesh->GetAnimInstance());
+			if (RequestedWork && bCompactWorld && VisiblePlayers < 112 && Native && Native->IsA<UProject_JPlayerAnimInstance>() &&
+				Mesh->IsRegistered() && !Mesh->LeaderPoseComponent.IsValid())
+			{
+				RecentlyVisible = Native->WasOwnerVisualRecentlyRendered(.25f);
+				VisiblePlayers += RecentlyVisible.GetValue();
+			}
 			const auto Settings = Native ? Native->GetEffectiveAnimationBudgetSettings() : FProject_JAnimationBudgetSettings();
 			bool bValidSettings = false;
 			Mesh->ObservedDistanceTier = ProjectJ::Animation::ResolveAnimationDistanceTier(
@@ -412,7 +431,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				const auto* Character = Cast<AProject_JBaseCharacter>(Mesh->GetOwner());
 				const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
 				if (Character && PlayerAnim && Character->GetMesh() == Mesh &&
-					Mesh->GetAttachmentRootActor() == Character && PlayerAnim->WasOwnerVisualRecentlyRendered(.25f))
+					Mesh->GetAttachmentRootActor() == Character &&
+					(RecentlyVisible.IsSet() ? RecentlyVisible.GetValue() : PlayerAnim->WasOwnerVisualRecentlyRendered(.25f)))
 				{
 					const float AgeBoost = ProjectJ::Animation::VisibleLeaderAgeBoost(
 						Tier, GFrameCounter, PlayerAnim->GetLastLocomotionEvaluationFrame());
@@ -420,7 +440,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 					// The actor-rendered predicate keeps these sources eligible
 					// without the "tick even if not rendered" override. Select
 					// only overdue sources, never promote an offscreen actor.
-					if (AdmissionLimit && AgeBoost >= 1.f && Mesh->GetShouldUseActorRenderedFlag() &&
+					if (AdmissionLimit && AgeBoost >= DueScore && Mesh->GetShouldUseActorRenderedFlag() &&
 						Character->WasRecentlyRendered())
 					{
 						const FVisibleSource Candidate{Mesh, Significance, Mesh->GetUniqueID()};
@@ -438,6 +458,9 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			++Managed;
 		}
 	}
+	const bool bFreshView = bCompactWorld && !Views.IsEmpty() && DenseView(Work != 0, VisiblePlayers);
+	CrowdWork = bFreshView ? RequestedWork : 0;
+	CrowdFrame = GFrameCounter + 1;
 	if (bRemotePolicy && RemotePoses.Num() >= RemoteThreshold)
 	{
 		for (const auto& Entry : RemotePoses)
@@ -446,6 +469,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				Source->RemoteEvaluationGrant = GFrameCounter + 1;
 			}
 	}
+
 	// Default significance above restores last frame's candidates. Regular
 	// ABA retains throttling and prerequisite ownership; no forced ticks.
 	int32 Admitted = 0;
@@ -544,6 +568,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::OnWorldCleanup(UWorld* World, 
 {
 	if (World != GetWorld() || bEnding) { return; }
 	bEnding = true;
+	CrowdWork = 0;
+
 	for (const auto& Entry:Meshes)
 		if (Entry.IsValid() && IsValid(Entry->GetOwner()))
 			if (auto* Coordinator=Entry->GetOwner()->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>())

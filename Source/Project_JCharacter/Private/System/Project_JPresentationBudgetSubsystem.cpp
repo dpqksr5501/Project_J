@@ -297,8 +297,10 @@ bool FProjectJBurstRenderTest::RunTest(const FString&)
 		TestTrue(TEXT("Same-frame registration counters"), Budget->GetStats().BurstGroups == 2 &&
 			Budget->GetStats().BurstJoins == 1 && Budget->GetStats().BurstReleases == 2);
 	}
-	GEngine->DestroyWorldContext(World);
+	World->BeginTearingDown();
+	World->EndPlay(EEndPlayReason::Quit);
 	World->DestroyWorld(false);
+	GEngine->DestroyWorldContext(World);
 	TestTrue(TEXT("World teardown retires outstanding slot"), !Groups[2].IsValid() || !Groups[2]->IsRegistered());
 	return true;
 }

@@ -22,6 +22,9 @@ public:
 	bool IsEnabledForWorld() const;
 	int32 GetManagedCount() const;
 	int32 GetTrackedCount() const { return Meshes.Num(); }
+	/** Previous completed view observation, usable for one game frame. */
+	uint8 GetCrowdWork() const { return CrowdFrame == GFrameCounter ? CrowdWork : 0; }
+	static bool DenseView(bool bActive, int32 VisiblePlayers) { return VisiblePlayers >= (bActive ? 80 : 112); }
 	void Refresh();
 	bool IsOutsideEveryLocalView(const FBoxSphereBounds& Bounds);
 private:
@@ -35,6 +38,9 @@ private:
 		double VerticalScale;
 	};
 	TArray<FCameraScale, TInlineAllocator<2>> CameraScales;
+	uint64 CrowdFrame = MAX_uint64;
+	uint8 CrowdWork = 0;
+
 	float RemotePressureDebt = 0.f;
 	bool bRemotePressure = false;
 	void OnPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds);

@@ -102,6 +102,15 @@ bool FProjectJClothLifecycleTest::RunTest(const FString&)
     auto* Coordinator=Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
     Coordinator->DiscoverVisualMeshes();
     if(!TestEqual(TEXT("Actual garment supports an instance binding"),Coordinator->GetManagedClothCount(),1))return false;
+    using FBudget = UProject_JCharacterAnimationBudgetSubsystem;
+    TestTrue(TEXT("Dense view uses separate entry and release thresholds"),
+        !FBudget::DenseView(false,111) && FBudget::DenseView(false,112) &&
+        FBudget::DenseView(true,80) && !FBudget::DenseView(true,79));
+    auto& Launch = Coordinator->ClothMeshes[0];
+    Launch.PrioritizeLaunch(true);
+    TestTrue(TEXT("Native launch is prioritized on the managed garment"), Coordinator->HasPrioritizedClothLaunch());
+    Launch.PrioritizeLaunch(false);
+    TestFalse(TEXT("Releasing priority does not retain a grant"), Coordinator->HasPrioritizedClothLaunch());
     TestFalse(TEXT("Execution actuation needs separate explicit garment permission"),Cape->IsClothExecutionBudgetAllowed());
     Cape->SetClothExecutionBudgetAllowed(true);
     Coordinator->PrepareClothExecutionDemand(false,false);
