@@ -44,6 +44,7 @@
     [switch]$RenderedTaskTrace,
     [switch]$RenderedGpuTrace,
     [ValidateSet('Inherit','Baseline','64','1024')][string]$RenderedTranslateLimit = 'Inherit',
+    [ValidateSet('Inherit','HZB')][string]$RenderedOcclusionMethod = 'Inherit',
     [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedDeliveryTiming,
     [switch]$RenderedNoScreenshots,
@@ -172,6 +173,9 @@ if ($RenderedOfflineAudio -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) 
     throw 'Offline mixer observation requires a mixed combat observer with client CSV.'
 }
 if ($RenderedGpuTrace -and !$RenderedTaskTrace) { throw 'GPU tracing requires the short combat task capture.' }
+if ($RenderedOcclusionMethod -eq 'HZB' -and $RenderedTranslateLimit -ne 'Baseline') {
+    throw 'Compare HZB only at the unmodified translation limit.'
+}
 if ($RenderedTranslateLimit -ne 'Inherit' -and (!$RenderedMixedCombat -or !$RenderedClientCSV -or $Executable)) {
     throw 'Compare command list translation only on the mixed Editor observer.'
 }
@@ -296,6 +300,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedTaskTrace=[bool]$RenderedTaskTrace
     renderedGpuTrace=[bool]$RenderedGpuTrace
     renderedTranslateLimit=$RenderedTranslateLimit
+    renderedOcclusionMethod=$RenderedOcclusionMethod
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -580,6 +585,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
         if ($RenderedTranslateLimit -ne 'Inherit') {
             $limitName='r.RHICmd.ParallelTranslate.MaxCommandsPerTranslate'
+            if ($RenderedOcclusionMethod -eq 'HZB') { $policy+=',r.HZBOcclusion 1' }
             if ($RenderedTranslateLimit -ne 'Baseline') { $policy+=",$limitName $RenderedTranslateLimit" }
             $policy+=",$limitName,r.RHICmd.ParallelTranslate.Enable,r.RHICmd.ParallelTranslate.BatchSubmissions,r.NumBufferedOcclusionQueries,r.AllowOcclusionQueries,r.HZBOcclusion,r.RDG.ParallelExecute,rhi.UseSubmissionThread"
         }

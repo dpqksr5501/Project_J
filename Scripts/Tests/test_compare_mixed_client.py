@@ -26,6 +26,11 @@ class MixedPairTests(unittest.TestCase):
         limit = baseline.replace('256','64').replace('Constructor','Console')
         self.assertEqual(verify(common+[baseline], 'Baseline'), 256)
         self.assertEqual(verify(common+[limit], '64'), 64)
+        hzb = [r for r in common if 'HZBOcclusion' not in r]+['[time][0]r.HZBOcclusion = "1" LastSetBy: Console']
+        self.assertEqual(verify(hzb+[baseline], 'Baseline', 'HZB'), 256)
+        for rows, variant in ((hzb+[limit], '64'), (common+[baseline], 'Baseline')):
+            with self.assertRaises(ValueError):
+                verify(rows, variant, 'HZB')
         for rows in (common, common+[baseline], common+[limit,baseline], common+['Cmd: '+limit],
                      common+[limit, common[2].replace('"1"','"2"')]):
             with self.assertRaises(ValueError):

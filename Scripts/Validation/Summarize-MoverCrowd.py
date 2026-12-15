@@ -789,6 +789,18 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                 for label, (start, end) in JUMP_WINDOWS.items():
                     windows[label] = [r for r in windows['full'] if start <= float(r['phase_game_s']) < end]
             phases[name]['distribution'] = {k: frame_distribution(v) for k, v in windows.items() if v}
+        if events and phase in (3, 4, 5) and manifest.get('renderedTranslateLimit', 'Inherit') != 'Inherit':
+            # A hardware query can stall a worker while HZB can stall the RT itself.
+            # Align each entire phase separately, including onset; phase boundaries have gaps.
+            if captures:
+                raise ValueError('Render synchronization comparisons require no screenshot readbacks')
+            fields = ('Exclusive/RenderThread/EventWait/Visibility', 'RenderThreadIdle/GPUQuery')
+            timing = client_csv_samples(profile, group, group, fields)
+            if not all(k in timing for k in fields):
+                raise ValueError('Incomplete GPU query or visibility wait data')
+            phases[name]['render_sync'] = {k: stats(v) for k, v in timing.items()}
+            phases[name]['render_sync'].update({k: stats(float(r[k]) for r in group)
+                                               for k in ('frame_delta_ms', 'render_ms', 'rhi_ms', 'gpu_ms')})
         if network and manifest.get('renderedClientCSV') is True and (phase == 5 or (events and phase == 4)):
             profiles = list((root / 'Client1User/Saved/Profiling/CSV').glob('*.csv'))
             if len(profiles) != 1:

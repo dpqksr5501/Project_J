@@ -94,7 +94,7 @@ def verify_priority(lines, variant):
         raise ValueError('Unexpected automatic priority change')
 
 
-def verify_translation(lines, variant):
+def verify_translation(lines, variant, method='Inherit'):
     """Read console replies, never the echoed command line. Keep visibility policy fixed."""
     limit = 'r.RHICmd.ParallelTranslate.MaxCommandsPerTranslate'
     expected = {
@@ -109,7 +109,13 @@ def verify_translation(lines, variant):
         match = pattern.match(line)
         if match and match[1] in expected:
             found.add(match.groups())
-    required = {(k, v, 'Console' if k == limit and variant != 'Baseline' else 'Constructor')
+    override = {limit} if variant != 'Baseline' else set()
+    if method == 'HZB' and variant == 'Baseline':
+        expected['r.HZBOcclusion'] = '1'
+        override.add('r.HZBOcclusion')
+    elif method != 'Inherit':
+        raise ValueError('Expected a separate HZB comparison')
+    required = {(k, v, 'Console' if k in override else 'Constructor')
                 for k, v in expected.items()}
     if found != required or variant not in ('Baseline', '64', '1024'):
         raise ValueError(f'Unverified translation or occlusion settings: {found ^ required}')
@@ -119,9 +125,14 @@ def verify_translation(lines, variant):
 def describe(root, run, axis):
     manifest = run['manifest']
     variant = effective = contrast(manifest, axis)[axis]
-    if axis == 'renderedTranslateLimit':
+    render_trial = axis in ('renderedTranslateLimit', 'renderedOcclusionMethod')
+    if render_trial:
+        limit, method = manifest['renderedTranslateLimit'], manifest.get('renderedOcclusionMethod', 'Inherit')
         with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
-            effective = verify_translation(log, variant)
+            actual = verify_translation(log, limit, method)
+        if axis == 'renderedOcclusionMethod' and limit != 'Baseline':
+            raise ValueError('Expected a fixed translation policy')
+        effective = method if axis == 'renderedOcclusionMethod' else actual
         if manifest['renderedEvaluationPriority'] != 'Dense':
             raise ValueError('Expected automatic dense evaluation for translation tests')
         with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
@@ -165,10 +176,13 @@ def describe(root, run, axis):
         'RHI/DrawCalls', 'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'GameThread/ProjectJModularBounds',
         'ProjectJBoundsNativeFirst') if k in scopes}
     durations = [float(row['trajectory_gt_ms_interval']) for row in rows]
-    if axis == 'renderedTranslateLimit':
+    if render_trial:
         tasks = scopes['AnimationParallelEvaluation/NumberOfTasks']
         if tasks['minimum'] != 232 or tasks['maximum'] != 232:
             raise ValueError('Mixed evaluation count changed')
+        for phase in ('move_pivot', 'jump_land', 'attack'):
+            for k, sample in run['phases'][phase]['render_sync'].items():
+                costs.update({f'{phase}.{k}.{s}': sample[s] for s in ('mean', 'p95', 'maximum')})
         for k in ('Exclusive/RenderThread/EventWait/Visibility', 'RenderThreadIdle/GPUQuery',
                   'Exclusive/RenderThread/InitViews_Scene', 'Exclusive/RenderThread/EventWait'):
             if k in scopes:
