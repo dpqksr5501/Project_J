@@ -1,6 +1,7 @@
 """Role-specific validation of saved observer evidence without starting Unreal."""
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
@@ -13,6 +14,36 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_mixed_statistics_preserve_separate_populations(self):
+        stats = crowd['stats']
+        client, server, actors = stats([11., 10., 12.]), stats([33., 34.]), stats([201.])
+        frame = dict(frame_delta_ms=client)
+        run = dict(manifest={'run': 'case'},
+                   phases={'move_pivot': {'distribution': {'steady': frame}},
+                           'jump_land': {'distribution': {'full': frame, 'launch': frame, 'landing_window': frame}}},
+                   mixed_combat={'profile': {'after_last_montage': frame,
+                       'mixed': dict(frame, gt_ms=client, render_ms=client, rhi_ms=client, gpu_ms=client),
+                       'scopes': {'PhysicalUsedMB': client}}},
+                   remote_receipts={'attack_max_age_ms': actors},
+                   attack_server_window={'server_phase_frame_ms': server, 'server_phase_scopes': {}},
+                   local_delivery_timing={'5': {'actor_peak_gaps_ms': {'decode': None},
+                       'decode_minus_batch_end_ms': stats([-.1]), 'observation_after_decode_ms': actors}})
+        stream = io.StringIO()
+        write = crowd['write_mixed_statistics']
+        write([run], stream)
+        rows = {(r['window'], r['counter']): r for r in csv.DictReader(io.StringIO(stream.getvalue()))}
+        self.assertEqual(rows['mixed', 'frame_delta_ms']['samples'], '3')
+        self.assertEqual(rows['server', 'server_phase_frame_ms']['samples'], '2')
+        self.assertEqual(rows['remote', 'attack_max_age_ms']['samples'], '1')
+        self.assertEqual(rows['delivery', 'decode_minus_batch_end_ms']['mean'], '-0.100000')
+        self.assertNotIn(('delivery', 'decode_max_gap_ms'), rows)
+        self.assertEqual(rows['mixed', 'gt_ms']['p95'], '12.000000')
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            write([run, run], io.StringIO())
+        run['mixed_combat']['profile']['after_last_montage'] = None
+        with self.assertRaisesRegex(ValueError, 'recovery'):
+            write([run], io.StringIO())
+
     def test_mixer_thread_set_counters_are_not_summed(self):
         peak = crowd['mixer_peak_samples']
         fields = ['Audio/NumActiveSources', 'GameThreadTime', 'Audio/NumActiveSources']

@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -583,6 +584,11 @@ def mixed_profile(path, attack, selected):
               'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
               'Audio/PeakSourceSample',
               'GameThread/ProjectJModularBounds', 'ProjectJBoundsNativeFirst', 'ProjectJDenseEvaluationPriority',
+              'ProjectJPoseQueries', 'ProjectJPoseQueryMs',
+              'Animation/AllWorkers/Cloth', 'Exclusive/GameThread/Effects', 'Exclusive/GameThread/UI',
+              'Exclusive/GameThread/GarbageCollection', 'Exclusive/GameThread/RenderAssetStreaming',
+              'Exclusive/GameThread/WorldTickMisc', 'Exclusive/GameThread/WorldPreActorTick',
+              'Exclusive/GameThread/TickActors', 'Exclusive/GameThread/EndOfFrameUpdates',
               'ProjectJOwnerCompletion', 'ProjectJProxyCompletion', 'ProjectJNPCCompletion',
               'ProjectJOtherCompletion', 'ProjectJProxyPostProcessEnabled',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
@@ -1321,6 +1327,56 @@ def validate_remote_cohort(root, *, max_remote_age_ms=None):
     return metrics
 
 
+def mixed_statistics(run):
+    """Keep frame, server-tick and per-actor distributions on their own sample sets."""
+    if not (run.get('mixed_combat', {}).get('profile') and run.get('attack_server_window')
+            and run.get('remote_receipts', {}).get('attack_max_age_ms')):
+        raise ValueError('Expected a mixed client profile with server and remote receipt evidence')
+    mixed = run['mixed_combat']
+    profile = mixed['profile']
+    window = profile['mixed']
+    phases = run['phases']
+    for name, dist in [('move_steady', phases['move_pivot']['distribution']['steady']),
+                       *phases['jump_land']['distribution'].items(),
+                       ('mixed', window), ('recovery', profile['after_last_montage'])]:
+        if not dist:
+            raise ValueError(f'Missing required client window: {name}')
+        yield name, 'frame_delta_ms', dist['frame_delta_ms']
+    for key in ('gt_ms', 'render_ms', 'rhi_ms', 'gpu_ms'):
+        yield 'mixed', key, window[key]
+    for key, values in profile['scopes'].items():
+        yield 'client_csv', key, values
+    for key, values in run['remote_receipts'].items():
+        if key in ('attack_max_age_ms', 'attack_onset_age_ms', 'first_montage_ms'):
+            yield 'remote', key, values
+    server = run['attack_server_window']
+    yield 'server', 'server_phase_frame_ms', server['server_phase_frame_ms']
+    for key, values in server['server_phase_scopes'].items():
+        yield 'server_csv', key, values
+    timing = run.get('local_delivery_timing', {}).get('5')
+    if timing:
+        for key, values in timing['actor_peak_gaps_ms'].items():
+            if values is not None:
+                yield 'delivery', key + '_max_gap_ms', values
+        for key in ('decode_minus_batch_end_ms', 'observation_after_decode_ms'):
+            yield 'delivery', key, timing[key]
+
+
+def write_mixed_statistics(runs, stream):
+    writer = csv.writer(stream, lineterminator='\n')
+    columns = ('samples', 'mean', 'minimum', 'maximum', 'p50', 'p95', 'p99')
+    writer.writerow(('run', 'window', 'counter', *columns))
+    seen = set()
+    for run in runs:
+        name = run['manifest']['run']
+        if name in seen:
+            raise ValueError(f'Duplicate run: {name}')
+        seen.add(name)
+        for window, key, values in mixed_statistics(run):
+            writer.writerow((name, window, key, values['samples'],
+                             *(format(values[k], '.6f') for k in columns[1:])))
+
+
 def check_event_limits(runs, limits):
     """CI budgets apply to each verified run, never an average across repetitions."""
     bounds = {}
@@ -1354,6 +1410,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runs', type=Path, nargs='+')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--mixed-statistics', action='store_true',
+                        help='Write per-run mixed combat, movement, client, server and delivery statistics as CSV')
     parser.add_argument('--limit', action='append', metavar='METRIC=MAX',
                         help='Repeatable per-run event budget, e.g. mixed_combat.profile.mixed.frame_delta_ms.p95=25')
     parser.add_argument('--event-scopes', action='store_true',
@@ -1365,6 +1423,8 @@ if __name__ == '__main__':
     parser.add_argument('--max-remote-age-ms', type=float,
                         help='With --receipts-only, fail if any observed jump or combat state exceeds this local age')
     args = parser.parse_args()
+    if args.mixed_statistics and (not args.event_scopes or not args.output or args.output.suffix.lower() != '.csv'):
+        parser.error('--mixed-statistics requires --event-scopes and a CSV output path')
     if args.limit and not args.event_scopes:
         parser.error('--limit requires --event-scopes')
     if args.max_remote_age_ms is not None and (not args.receipts_only or not math.isfinite(args.max_remote_age_ms)
@@ -1396,7 +1456,19 @@ if __name__ == '__main__':
             result['budgets'] = check_event_limits(result['runs'], args.limit)
         except ValueError as error:
             parser.error(str(error))
-    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    if args.mixed_statistics:
+        stream = io.StringIO()
+        try:
+            write_mixed_statistics(result['runs'], stream)
+        except ValueError as error:
+            parser.error(str(error))
+        try:
+            with args.output.open('x', newline='', encoding='utf-8') as out:
+                out.write(stream.getvalue())
+        except FileExistsError:
+            parser.error('Choose a new CSV output path to preserve prior measurements')
+    else:
+        args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
     if args.limit and not result['budgets']['passed']:
         print(json.dumps(result['budgets'], allow_nan=False))
         raise SystemExit(1)
