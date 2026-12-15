@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$RunName,
     [ValidateRange(2,8)][int]$ClientCount = 2,
     [ValidateRange(100,2048)][int]$NPCCount = 100,
@@ -733,6 +733,7 @@ if ($RenderedClientCSV) {
                 $clientFinalHeader=$clientHeaderRows[-1]
                 if($clientFinalHeader -ge 2 -and $clientFinalHeader+2 -eq $clientLines.Count -and $clientLines[$clientFinalHeader+1] -match '^\[HasHeaderRowAtEnd\],1(?:,|$)'){
                     $clientMetadataValid=$true
+                    Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction SilentlyContinue
                     $clientHeaderReader=[Microsoft.VisualBasic.FileIO.TextFieldParser]::new([IO.StringReader]::new($clientLines[$clientFinalHeader]))
                     $clientHeaderReader.SetDelimiters(',');$clientHeaderReader.HasFieldsEnclosedInQuotes=$true
                     try{$clientHeaders=@($clientHeaderReader.ReadFields())}finally{$clientHeaderReader.Dispose()}

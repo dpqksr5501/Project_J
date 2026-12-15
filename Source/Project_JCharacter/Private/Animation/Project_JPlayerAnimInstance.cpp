@@ -537,10 +537,10 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		return;
 	}
 	UAnimInstance::NativeUpdateAnimation(DeltaSeconds);
-	UpdateNativeConsoleVariables();
 	BindLocomotionSource(Mover);
 	if (NeedsOwnerReferenceRefresh()) CacheOwnerReferences();
 	if (IsPrimaryMeshAnimInstance()) ApplyOptimizationPolicy(BuildOptimizationPolicy());
+	UpdateNativeConsoleVariables();
 	FProject_JAnimThreadSafeData Data;
 	Data.DeltaTime = DeltaSeconds;
 	// Read this command once. Publish values, never pointers into Mover's

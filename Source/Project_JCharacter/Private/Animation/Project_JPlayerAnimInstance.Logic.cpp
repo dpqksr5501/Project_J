@@ -1,4 +1,6 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JAnimationQualityPolicy.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimClassInterface.h"
@@ -27,6 +29,9 @@ TAutoConsoleVariable<int32> CVarReuseLocomotionSamples(TEXT("ProjectJ.Locomotion
 
 TAutoConsoleVariable<int32> CVarSkipSettledOTMAimSpring(TEXT("ProjectJ.Locomotion.SkipSettledOTMAimSpring"), 1,
 	TEXT("Skip the exact-equilibrium aim spring calculation in Orient To Movement. 0 always evaluates the spring."));
+
+TAutoConsoleVariable<int32> CVarRemoteMidFootPlacement(TEXT("ProjectJ.AnimationQuality.RemoteMidFootPlacement"), 0,
+	TEXT("0 disables CR_ProjectJ_Manny_FootPlacement on Mid/Far/Hidden remote avatars (>=25m) while preserving Local, Near (<25m), and GameplayPose. 1 keeps legacy global CVar behavior."));
 
 double AccumulateTrajectoryFacing(const FTransformTrajectory& Trajectory, TConstArrayView<float> Times,
 	const FRotator& RootFacing, FRotator& LastFacing)
@@ -186,6 +191,25 @@ void UProject_JPlayerAnimInstance::UpdateNativeConsoleVariables()
  PlayerFootPlacementMode=Controls[2]?Controls[2]->GetInt():0;
  PlayerFootPlacementEnable=Controls[3] && Controls[3]->GetBool();
  PlayerFootPlacementDebug=Controls[4] && Controls[4]->GetBool();
+ bool bSuppressFootPlacement = IsDedicatedServerAnimationContext()
+  || CurrentOptimizationPolicy.Tier == EProject_JAnimBudgetTier::Hidden;
+ if (!bSuppressFootPlacement && CVarRemoteMidFootPlacement.GetValueOnGameThread() == 0)
+ {
+  const APawn* OwnerPawn = TryGetPawnOwner();
+  if (!ProjectJ::Animation::IsLocalPlayerAvatar(OwnerPawn))
+  {
+   const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(GetSkelMeshComponent());
+   const bool bGameplayPose = BudgetMesh && BudgetMesh->HasGameplayPoseDemand();
+   const bool bMidOrFar = CurrentOptimizationPolicy.Tier >= EProject_JAnimBudgetTier::Mid
+    || (BudgetMesh && BudgetMesh->GetAnimationDistanceTier() >= 1.f);
+   bSuppressFootPlacement = !bGameplayPose && bMidOrFar;
+  }
+ }
+ if (bSuppressFootPlacement)
+ {
+  PlayerFootPlacementMode = 0;
+  PlayerFootPlacementEnable = false;
+ }
 }
 
 bool UProject_JPlayerAnimInstance::EvaluateIsMoving()

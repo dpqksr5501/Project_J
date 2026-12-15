@@ -32,6 +32,8 @@ namespace
 {
 TAutoConsoleVariable<int32> SecondaryMotionBudget(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.Enabled"), 1,
 	TEXT("Accessory-only BoolAlpha policy for explicitly opted-in body graphs. 0 restores their previous policy; source gameplay pose/contact/cadence is unchanged."));
+TAutoConsoleVariable<int32> SecondaryMotionMinDisableTier(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.MinDisableTier"), 1,
+	TEXT("Observed distance tier at or above which opted-in remote accessory RigidBody simulation yields (1=Mid >=25m, 2=Far >=60m). Local and Near (<25m) stay full."));
 }
 
 void UProject_JRetargetAnimInstance::BeginDestroy()
@@ -284,6 +286,15 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		Secondary.DistanceTier = Budgeted->GetObservedAnimationDistanceTier();
 	}
 	bEnableSecondaryMotion = ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary);
+	if (bEnableSecondaryMotion && Secondary.bEnabled && !Secondary.bLocal && !Secondary.bOptOut && Secondary.DistanceTier.IsSet())
+	{
+		const float MinDisableTier = static_cast<float>(FMath::Clamp(SecondaryMotionMinDisableTier.GetValueOnGameThread(), 1, 3));
+		const float Tier = Secondary.DistanceTier.GetValue();
+		if (FMath::IsFinite(Tier) && Tier >= MinDisableTier)
+		{
+			bEnableSecondaryMotion = false;
+		}
+	}
 	}
 	if ((!bDirectBody && !bEnableFollowerRetarget) || !bTierAllowsHandIK || CurrentQualityTier == EProject_JAnimBudgetTier::Hidden)
 	{

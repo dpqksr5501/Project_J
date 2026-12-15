@@ -316,6 +316,8 @@ protected:
 
 	// 기본 착지 이벤트 오버라이드(모션매칭)
 	virtual void Landed(const FHitResult& Hit) override;
+	virtual void HandleSimulatedPhysicalJump(uint32 Sequence, const FVector& LaunchVelocity) override;
+	virtual void HandleSimulatedPhysicalLanding(uint32 Sequence, const FVector& ImpactVelocity, bool bWasJumpLanding) override;
 
 	void PlayCombatIntroMontage();
 	void PlayCombatOutroMontage();

@@ -149,6 +149,209 @@ static bool PlanResize(const uint32* Current, uint32 NumBits, const uint32* Prev
     return true;
 }
 
+struct FResizeAlignment
+{
+    uint32 Split1 = 0U;
+    uint32 Split2 = 0U;
+    int32 MidShift = 0;
+    bool bUseMidShift = false;
+};
+
+static constexpr uint32 MidShiftBits = 7U;
+static constexpr int32 MidShiftBias = 64;
+static constexpr int32 MinMidShift = -64;
+static constexpr int32 MaxMidShift = 63;
+
+static int32 AlignedBitOffset(uint32 WordIndex, uint32 NumBits, uint32 PrevBits, const FResizeAlignment& Align)
+{
+    const int32 Base = int32(WordIndex * 32U);
+    if (!Align.bUseMidShift)
+    {
+        return Base + (WordIndex < Align.Split1 ? 0 : int32(PrevBits) - int32(NumBits));
+    }
+    if (WordIndex < Align.Split1) return Base;
+    if (WordIndex < Align.Split2) return Base + Align.MidShift;
+    return Base + int32(PrevBits) - int32(NumBits);
+}
+
+static bool AlignBaselineResized(const uint32* Prev, uint32 PrevBits, uint32 NumBits, const FResizeAlignment& Align, uint32* Out)
+{
+    if (!Prev || !Out || !PrevBits || PrevBits > MaxBlobBits || !NumBits || NumBits > MaxBlobBits) return false;
+    const uint32 Count = (NumBits + 31U) / 32U;
+    if (Align.Split1 > Count || (Align.bUseMidShift && (Align.Split2 > Count || Align.Split1 > Align.Split2 ||
+        Align.MidShift < MinMidShift || Align.MidShift > MaxMidShift))) return false;
+    for (uint32 I = 0; I < Count; ++I)
+    {
+        Out[I] = BaselineWord(Prev, PrevBits, AlignedBitOffset(I, NumBits, PrevBits, Align));
+    }
+    return true;
+}
+
+static bool PlanResizeTwoSplit(const uint32* Current, uint32 NumBits, const uint32* Prev, uint32 PrevBits,
+                               FResizeAlignment& Align, FPlan& Plan)
+{
+    uint32 SingleSplit = 0U;
+    if (!PlanResize(Current, NumBits, Prev, PrevBits, SingleSplit, Plan)) return false;
+    Align = FResizeAlignment{SingleSplit, SingleSplit, 0, false};
+    Plan.EncodedBits += 1U; // bUseMidShift header flag
+
+    const uint32 Count = (NumBits + 31U) / 32U;
+    const uint32 HeaderBase = Count + 1U + SplitWidth(NumBits);
+    const uint32 TwoSplitHeader = Count + 1U + 2U * SplitWidth(NumBits) + MidShiftBits;
+    // Only search for an intermediate bit shift when two independent field resizes leave substantial residual bits.
+    if (Count > 64U || Plan.EncodedBits <= TwoSplitHeader + 16U || Plan.EncodedBits <= HeaderBase + 64U)
+    {
+        return true;
+    }
+
+    uint32 Widths[64];
+    uint32 Masks[64];
+    int32 PrefixSum[65];
+    int32 SuffixSum[65];
+    PrefixSum[0] = 0;
+    const int32 TailShift = int32(PrevBits) - int32(NumBits);
+    for (uint32 I = 0; I < Count; ++I)
+    {
+        Widths[I] = SignificantBitsInWord(NumBits, I);
+        Masks[I] = SignificantMask(Widths[I]);
+        const int32 Start = int32(I * 32U);
+        const uint32 PC = DeltaCost((Current[I] ^ BaselineWord(Prev, PrevBits, Start)) & Masks[I], Widths[I]);
+        PrefixSum[I + 1] = PrefixSum[I] + int32(PC);
+    }
+    SuffixSum[Count] = 0;
+    for (int32 I = int32(Count) - 1; I >= 0; --I)
+    {
+        const int32 Start = I * 32 + TailShift;
+        const uint32 SC = DeltaCost((Current[I] ^ BaselineWord(Prev, PrevBits, Start)) & Masks[I], Widths[I]);
+        SuffixSum[I] = SuffixSum[I + 1] + int32(SC);
+    }
+
+    int32 BestBody = int32(Plan.EncodedBits) - int32(TwoSplitHeader);
+    int32 BestShift = 0;
+    uint32 BestS1 = 0U;
+    uint32 BestS2 = 0U;
+    bool bFoundBetter = false;
+
+    for (int32 Shift = MinMidShift; Shift <= MaxMidShift; ++Shift)
+    {
+        if (Shift == 0 || Shift == TailShift) continue;
+        int32 MidSum = 0;
+        int32 BestPrefMinusMid = PrefixSum[0] - MidSum;
+        uint32 CandidateS1 = 0U;
+        for (uint32 K = 0; K < Count; ++K)
+        {
+            const uint32 MC = DeltaCost((Current[K] ^ BaselineWord(Prev, PrevBits, int32(K * 32U) + Shift)) & Masks[K], Widths[K]);
+            MidSum += int32(MC);
+            const int32 PrefMinusMid = PrefixSum[K + 1] - MidSum;
+            if (PrefMinusMid < BestPrefMinusMid)
+            {
+                BestPrefMinusMid = PrefMinusMid;
+                CandidateS1 = K + 1;
+            }
+            const int32 TotalBody = BestPrefMinusMid + MidSum + SuffixSum[K + 1];
+            if (TotalBody < BestBody)
+            {
+                BestBody = TotalBody;
+                BestShift = Shift;
+                BestS1 = CandidateS1;
+                BestS2 = K + 1;
+                bFoundBetter = true;
+            }
+        }
+    }
+
+    if (!bFoundBetter) return true;
+
+    Align = FResizeAlignment{BestS1, BestS2, BestShift, true};
+    Plan = FPlan{};
+    Plan.EncodedBits = TwoSplitHeader;
+    for (uint32 I = 0; I < Count; ++I)
+    {
+        const uint32 Predictor = BaselineWord(Prev, PrevBits, AlignedBitOffset(I, NumBits, PrevBits, Align));
+        const uint32 Delta = (Current[I] ^ Predictor) & Masks[I];
+        if (Delta != 0U)
+        {
+            Plan.ChangedWordMask[I / 32U] |= 1U << (I % 32U);
+            Plan.EncodedBits += DeltaCost(Delta, Widths[I]);
+        }
+    }
+    return true;
+}
+
+static bool WriteResized(FNetBitStreamWriter& Writer, const uint32* Current, const uint32* Prev,
+                         uint32 NumBits, const FPlan& Plan, uint32 PrevBits, const FResizeAlignment& Align)
+{
+    if (!Current || !Prev || NumBits == 0U || NumBits > MaxBlobBits || !PrevBits || PrevBits > MaxBlobBits)
+    {
+        return false;
+    }
+    const uint32 WordCount = (NumBits + 31U) / 32U;
+    Writer.WriteBitStream(Plan.ChangedWordMask, 0U, WordCount);
+    for (uint32 Base = 0U; Base < WordCount && !Writer.IsOverflown(); Base += 32U)
+    {
+        uint32 Mask = Plan.ChangedWordMask[Base / 32U] & SignificantMask(FMath::Min(32U, WordCount - Base));
+        while (Mask && !Writer.IsOverflown())
+        {
+            const uint32 WordIndex = Base + FPlatformMath::CountTrailingZeros(Mask);
+            Mask &= Mask - 1U;
+            const uint32 WordBits = SignificantBitsInWord(NumBits, WordIndex);
+            const uint32 Predictor = BaselineWord(Prev, PrevBits, AlignedBitOffset(WordIndex, NumBits, PrevBits, Align));
+            const uint32 Delta = Current[WordIndex] ^ Predictor;
+            if (WordBits == 32U)
+            {
+                const auto Window = FXorWindow::ForDelta(Delta);
+                if (Writer.WriteBool(Window.IsCompact()))
+                {
+                    Writer.WriteBits((Window.Shift / 4U) | ((Window.Width / 4U - 1U) << 3U), 6U);
+                    Writer.WriteBits(Delta >> Window.Shift, Window.Width);
+                    continue;
+                }
+            }
+            Writer.WriteBits(Delta, WordBits);
+        }
+    }
+    return !Writer.IsOverflown();
+}
+
+static bool ReadResized(FNetBitStreamReader& Reader, const uint32* Prev, uint32 NumBits, uint32* Out,
+                        uint32 PrevBits, const FResizeAlignment& Align)
+{
+    if (!Prev || !Out || Out == Prev || NumBits == 0U || NumBits > MaxBlobBits || !PrevBits || PrevBits > MaxBlobBits)
+    {
+        return false;
+    }
+    const uint32 WordCount = (NumBits + 31U) / 32U;
+    uint32 ChangedWordMask[MaxMaskWords] = {};
+    Reader.ReadBitStream(ChangedWordMask, WordCount);
+    if (Reader.IsOverflown())
+    {
+        return false;
+    }
+    const uint32 Last = WordCount - 1U;
+    ChangedWordMask[Last / 32U] &= SignificantMask(Last % 32U + 1U);
+    if (!AlignBaselineResized(Prev, PrevBits, NumBits, Align, Out)) return false;
+    for (uint32 Base = 0U; Base < WordCount; Base += 32U)
+    {
+        for (uint32 Mask = ChangedWordMask[Base / 32U]; Mask; Mask &= Mask - 1U)
+        {
+            const uint32 WordIndex = Base + FPlatformMath::CountTrailingZeros(Mask);
+            const uint32 WordBits = SignificantBitsInWord(NumBits, WordIndex);
+            if (WordBits == 32U && Reader.ReadBool())
+            {
+                const uint32 Header = Reader.ReadBits(6U);
+                const uint32 Shift = (Header & 7U) * 4U;
+                const uint32 Width = ((Header >> 3U) + 1U) * 4U;
+                if (Width > 24U || Shift + Width > 32U) return false;
+                Out[WordIndex] ^= Reader.ReadBits(Width) << Shift;
+            }
+            else Out[WordIndex] ^= Reader.ReadBits(WordBits);
+            if (Reader.IsOverflown()) return false;
+        }
+    }
+    Out[Last] &= SignificantMask(SignificantBitsInWord(NumBits, Last));
+    return !Reader.IsOverflown();
+}
+
 // The caller selects this only if Plan.EncodedBits < NumBits. Otherwise full.
 // Length/mode/common exports are outside this body and identical for both modes.
 static bool Write(FNetBitStreamWriter& Writer, const uint32* Current, const uint32* Prev,

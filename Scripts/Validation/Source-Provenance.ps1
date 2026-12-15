@@ -14,7 +14,7 @@ function Get-ProjectJSourceProvenance {
  $binaries=@(Get-ChildItem -LiteralPath "$ProjectRoot/Binaries/Win64" -File -ErrorAction Stop|Where-Object{$_.Extension -in @('.exe','.dll','.modules','.target')}|Sort-Object Name|ForEach-Object{[ordered]@{path="Binaries/Win64/$($_.Name)";sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}})
  foreach($plugin in (Get-ChildItem -LiteralPath "$ProjectRoot/Plugins" -Directory -ErrorAction SilentlyContinue)){
   $binaries+=@(Get-ChildItem -LiteralPath "$($plugin.FullName)/Binaries/Win64" -File -ErrorAction SilentlyContinue|Where-Object{$_.Extension -in @('.dll','.modules')}|Sort-Object Name|ForEach-Object{
-   [ordered]@{path=[IO.Path]::GetRelativePath($ProjectRoot,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+   [ordered]@{path="Plugins/$($plugin.Name)/Binaries/Win64/$($_.Name)";sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
   })
  }
  foreach($runtime in $RuntimePaths){

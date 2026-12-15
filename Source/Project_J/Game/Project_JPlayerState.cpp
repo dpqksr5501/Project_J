@@ -9,6 +9,7 @@
 #include "CharacterClass/Project_JProgressionComponent.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
 #include "Net/UnrealNetwork.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Components/Project_JInventoryComponent.h"
 #include "Components/Project_JEquipmentManagerComponent.h"
 #include "Components/Project_JCommandBudgetComponent.h"
@@ -251,15 +252,22 @@ void AProject_JPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
-	DOREPLIFETIME_CONDITION(AProject_JPlayerState, AccountId, COND_OwnerOnly);
-	DOREPLIFETIME_CONDITION(AProject_JPlayerState, CharacterId, COND_OwnerOnly);
-	DOREPLIFETIME(AProject_JPlayerState, PublicClassId);
-	DOREPLIFETIME(AProject_JPlayerState, PublicCharacterLevel);
-	DOREPLIFETIME_CONDITION(AProject_JPlayerState, PartyRoster, COND_OwnerOnly);
-	DOREPLIFETIME(AProject_JPlayerState, PartyId);
-	DOREPLIFETIME(AProject_JPlayerState, GuildId);
-	DOREPLIFETIME(AProject_JPlayerState, PartyLeaderCharacterId);
-	DOREPLIFETIME(AProject_JPlayerState, GuildLeaderCharacterId);
+	FDoRepLifetimeParams OwnerParams;
+	OwnerParams.Condition = COND_OwnerOnly;
+	OwnerParams.bIsPushBased = true;
+
+	FDoRepLifetimeParams PublicParams;
+	PublicParams.bIsPushBased = true;
+
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, AccountId, OwnerParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, CharacterId, OwnerParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, PublicClassId, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, PublicCharacterLevel, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, PartyRoster, OwnerParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, PartyId, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, GuildId, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, PartyLeaderCharacterId, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerState, GuildLeaderCharacterId, PublicParams);
 }
 
 void AProject_JPlayerState::SetIdentity(const FProject_JAccountId& InAccountId, const FProject_JCharacterId& InCharacterId)
@@ -293,6 +301,8 @@ void AProject_JPlayerState::SetIdentity(const FProject_JAccountId& InAccountId, 
 	if (IsActorBeingDestroyed() || !HasAuthority() || AccountId.Value != PreviousAccount.Value || CharacterId.Value != PreviousCharacter.Value) return;
 	AccountId = RequestedAccount;
 	CharacterId = RequestedCharacter;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, AccountId, this);
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, CharacterId, this);
 	if (RequestedCharacter.Value != PreviousCharacter.Value && OnlineProfileRevision > 0)
 	{
 		OnlineInventoryRevision = 0;
@@ -344,6 +354,10 @@ void AProject_JPlayerState::SetSocialState(
 	GuildId = InGuildId;
 	PartyLeaderCharacterId = InPartyLeaderCharacterId;
 	GuildLeaderCharacterId = InGuildLeaderCharacterId;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PartyId, this);
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, GuildId, this);
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PartyLeaderCharacterId, this);
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, GuildLeaderCharacterId, this);
 	ForceNetUpdate();
 }
 
@@ -362,6 +376,8 @@ void AProject_JPlayerState::SetPublicCharacterSnapshot(FName InClassId, int32 In
 
 	PublicClassId = InClassId;
 	PublicCharacterLevel = ClampedLevel;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PublicClassId, this);
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PublicCharacterLevel, this);
 	ForceNetUpdate();
 	QueuePartySummary();
 }

@@ -182,6 +182,59 @@ bool FProjectJNPBlobWordCodecTest::RunTest(const FString&)
     FNetBitStreamReader EmptyReader;
     EmptyReader.InitBits(Encoded, 0U);
     TestFalse(TEXT("Cannot write to baseline"), Read(EmptyReader, Prev, 32U, Prev));
+
+    // Verify dual-split middle-shift compression when two independent fields resize in one tick
+    // (e.g. Velocity shrinks by 15 bits near the start while Lifecycle grows by 87 bits near the end).
+    {
+        const uint32 OldBits = 608U;
+        const uint32 NewBits = 680U;
+        const uint32 OldWords = (OldBits + 31U) / 32U;
+        const uint32 NewWords = (NewBits + 31U) / 32U;
+        for (uint32 I = 0; I < OldWords; ++I) Prev[I] = 0x517CC1B7U * (I + 3U);
+        FMemory::Memzero(Current, NewWords * sizeof(uint32));
+        auto SetBit = [&](uint32* Buf, uint32 Pos, uint32 Val) { if (Val) Buf[Pos / 32U] |= 1U << (Pos % 32U); };
+        auto GetBit = [&](const uint32* Buf, uint32 Pos) -> uint32 { return (Buf[Pos / 32U] >> (Pos % 32U)) & 1U; };
+        for (uint32 I = 0; I < 140U; ++I) SetBit(Current, I, GetBit(Prev, I));
+        for (uint32 I = 140U; I < 157U; ++I) SetBit(Current, I, (I * 7U) & 1U);
+        for (uint32 I = 157U; I < 505U; ++I) SetBit(Current, I, GetBit(Prev, I + 15U));
+        for (uint32 I = 505U; I < 607U; ++I) SetBit(Current, I, ((I * 13U) >> 1U) & 1U);
+        for (uint32 I = 607U; I < NewBits; ++I) SetBit(Current, I, GetBit(Prev, I + OldBits - NewBits));
+
+        uint32 SingleSplit = 0U;
+        FPlan SinglePlan{};
+        TestTrue(TEXT("Single-split resize plan"), PlanResize(Current, NewBits, Prev, OldBits, SingleSplit, SinglePlan));
+        FResizeAlignment TwoAlign{};
+        FPlan TwoPlan{};
+        TestTrue(TEXT("Dual-split resize plan"), PlanResizeTwoSplit(Current, NewBits, Prev, OldBits, TwoAlign, TwoPlan));
+        TestTrue(TEXT("Dual-split activates on double-shift resize"), TwoAlign.bUseMidShift);
+        TestTrue(TEXT("Dual-split saves >150 bits vs single-split"), TwoPlan.EncodedBits + 150U < SinglePlan.EncodedBits);
+
+        FNetBitStreamWriter Writer;
+        Writer.InitBytes(Encoded, sizeof(Encoded));
+        const uint32 SplitBits = SplitWidth(NewBits);
+        Writer.WriteBool(TwoAlign.bUseMidShift);
+        Writer.WriteBits(TwoAlign.Split1, SplitBits);
+        Writer.WriteBits(TwoAlign.Split2, SplitBits);
+        Writer.WriteBits(uint32(TwoAlign.MidShift + MidShiftBias), MidShiftBits);
+        TestTrue(TEXT("Dual-split write"), WriteResized(Writer, Current, Prev, NewBits, TwoPlan, OldBits, TwoAlign));
+        Writer.CommitWrites();
+        TestEqual(TEXT("Dual-split exact planned bits"), Writer.GetPosBits(), TwoPlan.EncodedBits);
+
+        FNetBitStreamReader Reader;
+        Reader.InitBits(Encoded, Writer.GetPosBits());
+        FResizeAlignment DecAlign{};
+        DecAlign.bUseMidShift = Reader.ReadBool();
+        DecAlign.Split1 = Reader.ReadBits(SplitBits);
+        DecAlign.Split2 = Reader.ReadBits(SplitBits);
+        DecAlign.MidShift = int32(Reader.ReadBits(MidShiftBits)) - MidShiftBias;
+        TestTrue(TEXT("Dual-split read"), ReadResized(Reader, Prev, NewBits, Result, OldBits, DecAlign));
+        TestEqual(TEXT("Dual-split fully consumed"), Reader.GetBitsLeft(), 0U);
+        for (uint32 I = 0; I < NewWords; ++I)
+        {
+            TestEqual(TEXT("Dual-split exact reconstruction"), Result[I], Current[I] & SignificantMask(SignificantBitsInWord(NewBits, I)));
+        }
+    }
+
     return !HasAnyErrors();
 }
 
@@ -297,11 +350,11 @@ bool FProjectJNPBlobInlineSerializerTest::RunTest(const FString&)
                         const bool bSparseMode = FrameReader.ReadBool();
                         TestEqual(TEXT("Framed length matches the source blob"), WrittenLength, Current.NumDataBits);
                         ProjectJNPBlobDelta::FPlan Plan{};
-                        uint32 Split = 0;
+                        ProjectJNPBlobDelta::FResizeAlignment ResizeAlign{};
                         const bool bPlanned = Current.NumDataBits == Prev.NumDataBits ?
                             ProjectJNPBlobDelta::BuildPlan(Current.DataBitsStorage.GetData(), Prev.DataBitsStorage.GetData(), WrittenLength, Plan) :
-                            (Mode == 2 && ProjectJNPBlobDelta::PlanResize(Current.DataBitsStorage.GetData(), WrittenLength,
-                                Prev.DataBitsStorage.GetData(), Prev.NumDataBits, Split, Plan));
+                            (Mode == 2 && ProjectJNPBlobDelta::PlanResizeTwoSplit(Current.DataBitsStorage.GetData(), WrittenLength,
+                                Prev.DataBitsStorage.GetData(), Prev.NumDataBits, ResizeAlign, Plan));
                         const bool bExpectedSparse = Mode != 0 && WrittenLength == Current.NumDataBits && bPlanned && Plan.EncodedBits < WrittenLength;
                         TestEqual(TEXT("Encoder chooses delta exactly when strictly smaller"), bSparseMode, bExpectedSparse);
                         if (bSparseMode && bExpectedSparse) TestEqual(TEXT("Sparse body uses the exact planned bits"), FrameReader.GetBitsLeft(), Plan.EncodedBits);

@@ -20,5 +20,6 @@ namespace ProjectJ::Network
     // 25: compact, lossless Mover episode IDs and landing state.
     // 26: bounded XOR windows inside acknowledged NP word deltas.
     // 27: stable Mover locomotion block and built-in mode codes.
-    inline constexpr uint32 RealtimeProtocolVersion = 27;
+    // 28: dual-split middle-shift alignment for resized NetworkPrediction word deltas.
+    inline constexpr uint32 RealtimeProtocolVersion = 28;
 }

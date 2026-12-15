@@ -1,5 +1,8 @@
 #include "Animation/Project_JAnimNode_FootClearance.h"
+#include "Animation/Project_JAnimationQualityPolicy.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JRetargetAnimInstance.h"
+#include "HAL/IConsoleManager.h"
 #include "Movement/Project_JMovementQueries.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -11,6 +14,9 @@
 
 namespace
 {
+TAutoConsoleVariable<int32> CVarRemoteMidFootClearance(TEXT("ProjectJ.AnimationQuality.RemoteMidFootClearance"), 0,
+	TEXT("0 disables synchronous GT FootClearance ground raycasts and sole IK on Mid/Far remote avatars (>=25m) while preserving Local, Near (<25m), and GameplayPose. 1 keeps legacy behavior."));
+
 float AccumulateRequiredLift(float Required, const FVector& Position, const FPlane& Plane, float Clearance)
 {
 	return FMath::Max(Required, Clearance - float(Plane.PlaneDot(Position)));
@@ -63,6 +69,14 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 	auto* World=Mesh?Mesh->GetWorld():nullptr;
 	if(!Body || !Mesh || !Pawn || !World || World->GetNetMode()==NM_DedicatedServer ||
 		!Body->bTierAllowsFootIK || Body->CurrentQualityTier==EProject_JAnimBudgetTier::Hidden)return;
+	if (CVarRemoteMidFootClearance.GetValueOnGameThread() == 0 && !ProjectJ::Animation::IsLocalPlayerAvatar(Pawn))
+	{
+		const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Mesh);
+		const bool bGameplayPose = BudgetMesh && BudgetMesh->HasGameplayPoseDemand();
+		const bool bMidOrFar = Body->CurrentQualityTier >= EProject_JAnimBudgetTier::Mid
+			|| (BudgetMesh && BudgetMesh->GetAnimationDistanceTier() >= 1.f);
+		if (!bGameplayPose && bMidOrFar) return;
+	}
 	// Physical movement owns contact admission. The main animation snapshot can
 	// still describe the airborne frame when this post-process prepares landing.
 	const auto Physical=Project_J::Movement::ReadPhysicalFrame(Pawn);

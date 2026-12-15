@@ -6,6 +6,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "UObject/StrongObjectPtr.h"
 
 void FProject_JPartyRosterArray::PostReplicatedReceive(const FPostReplicatedReceiveParameters&)
@@ -62,6 +63,7 @@ bool AProject_JPlayerState::ApplyPartyRoster(const TArray<FProject_JPartyMemberS
     }
     if (bChanged)
     {
+        MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PartyRoster, this);
         ForceNetUpdate();
         NotifyPartyRosterChanged(); // The complete array is installed before any local UI callback.
     }
@@ -157,5 +159,6 @@ void AProject_JPlayerState::RetirePartyRoster()
     bPartyRosterEnding = true;
     StopPartySummaryObservation();
     PartyRoster.Items.Reset(); PartyRoster.OwnerState = nullptr;
+    if (HasAuthority()) { MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerState, PartyRoster, this); }
     OnPartyRosterChanged.Clear();
 }

@@ -68,6 +68,8 @@ protected:
  UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Movement|Jump", meta=(DisplayName="Non-Player Jump Launch Speed", ClampMin="1.0", Units="cm/s"))
  float JumpLaunchSpeed=500.f;
  virtual void Landed(const FHitResult& Hit);
+ virtual void HandleSimulatedPhysicalJump(uint32 Sequence, const FVector& LaunchVelocity) {}
+ virtual void HandleSimulatedPhysicalLanding(uint32 Sequence, const FVector& ImpactVelocity, bool bWasJumpLanding) {}
  UFUNCTION(BlueprintImplementableEvent, meta=(DisplayName="On Landed")) void K2_OnLanded(const FHitResult& Hit);
  void PopulateMoverInput(FMoverInputCmdContext& InputCmd, FVector WorldIntent, bool bUseStrafe, bool bUseSprint, float Speed, bool bAllowJump=true, bool bUseVelocityInput=true,float AnalogAmount=-1.f,bool bLockFacing=false);
 private:

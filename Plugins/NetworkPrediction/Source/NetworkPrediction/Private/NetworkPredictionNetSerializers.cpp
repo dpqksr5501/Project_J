@@ -856,7 +856,7 @@ void FReplicationProxyNetSerializer::SerializeDelta(FNetSerializationContext& Co
 	ProjectJNPBlobDelta::FPlan Plan{};
 	const bool bEncodeEnabled = Mode > 0;
 	const bool bResized = NumBits != Prev.NumDataBits;
-	uint32 Split = 0U;
+	ProjectJNPBlobDelta::FResizeAlignment ResizeAlign{};
 	const uint32* Base = Prev.DataBitsStorage.GetData();
 	bool bWordDelta = false;
 	if (bEncodeEnabled && NumBits <= ProjectJNPBlobDelta::MaxBlobBits &&
@@ -868,8 +868,8 @@ void FReplicationProxyNetSerializer::SerializeDelta(FNetSerializationContext& Co
 			bWordDelta = ProjectJNPBlobDelta::BuildPlan(Value.DataBitsStorage.GetData(), Base, NumBits, Plan);
 		else if (Mode >= 2)
 		{
-			bWordDelta = ProjectJNPBlobDelta::PlanResize(Value.DataBitsStorage.GetData(), NumBits, Base,
-				Prev.NumDataBits, Split, Plan);
+			bWordDelta = ProjectJNPBlobDelta::PlanResizeTwoSplit(Value.DataBitsStorage.GetData(), NumBits, Base,
+				Prev.NumDataBits, ResizeAlign, Plan);
 		}
 		bWordDelta = bWordDelta && Plan.EncodedBits < NumBits;
 	}
@@ -887,11 +887,22 @@ void FReplicationProxyNetSerializer::SerializeDelta(FNetSerializationContext& Co
 	{
 		if (bResized)
 		{
-			Writer->WriteBits(Split, ProjectJNPBlobDelta::SplitWidth(NumBits));
+			const uint32 SplitBits = ProjectJNPBlobDelta::SplitWidth(NumBits);
+			Writer->WriteBool(ResizeAlign.bUseMidShift);
+			Writer->WriteBits(ResizeAlign.Split1, SplitBits);
+			if (ResizeAlign.bUseMidShift)
+			{
+				Writer->WriteBits(ResizeAlign.Split2, SplitBits);
+				Writer->WriteBits(uint32(ResizeAlign.MidShift + ProjectJNPBlobDelta::MidShiftBias), ProjectJNPBlobDelta::MidShiftBits);
+			}
 			CSV_CUSTOM_STAT(ProjectJNPBlobDelta, ResizedWordAttemptCount, 1, ECsvCustomStatOp::Accumulate);
+			ProjectJNPBlobDelta::WriteResized(*Writer, Value.DataBitsStorage.GetData(), Base, NumBits, Plan,
+				Prev.NumDataBits, ResizeAlign);
 		}
-		ProjectJNPBlobDelta::Write(*Writer, Value.DataBitsStorage.GetData(), Base, NumBits, Plan,
-			bResized ? Prev.NumDataBits : 0U, Split);
+		else
+		{
+			ProjectJNPBlobDelta::Write(*Writer, Value.DataBitsStorage.GetData(), Base, NumBits, Plan, 0U, 0U);
+		}
 	}
 	else
 	{
@@ -1006,17 +1017,36 @@ void FReplicationProxyNetSerializer::DeserializeDelta(FNetSerializationContext& 
 		uint32 Decoded[ProjectJNPBlobDelta::MaxWords];
 		const uint32* Base = Prev.DataBitsStorage.GetData();
 		const bool bResized = NumBits != Prev.NumDataBits;
-		uint32 Split = 0;
+		bool bDecodedOk = false;
 		if (bResized)
 		{
-			Split = Reader->ReadBits(ProjectJNPBlobDelta::SplitWidth(NumBits));
-			if (Reader->IsOverflown() || Split > WordCount)
+			ProjectJNPBlobDelta::FResizeAlignment ResizeAlign{};
+			const uint32 SplitBits = ProjectJNPBlobDelta::SplitWidth(NumBits);
+			ResizeAlign.bUseMidShift = Reader->ReadBool();
+			ResizeAlign.Split1 = Reader->ReadBits(SplitBits);
+			if (ResizeAlign.bUseMidShift)
+			{
+				ResizeAlign.Split2 = Reader->ReadBits(SplitBits);
+				const uint32 EncodedShift = Reader->ReadBits(ProjectJNPBlobDelta::MidShiftBits);
+				ResizeAlign.MidShift = int32(EncodedShift) - ProjectJNPBlobDelta::MidShiftBias;
+			}
+			else
+			{
+				ResizeAlign.Split2 = ResizeAlign.Split1;
+			}
+			if (Reader->IsOverflown() || ResizeAlign.Split1 > WordCount ||
+				(ResizeAlign.bUseMidShift && (ResizeAlign.Split2 > WordCount || ResizeAlign.Split1 > ResizeAlign.Split2)))
 			{
 				Context.SetError(Reader->IsOverflown() ? GNetError_BitStreamOverflow : GNetError_InvalidValue);
 				return;
 			}
+			bDecodedOk = ProjectJNPBlobDelta::ReadResized(*Reader, Base, NumBits, Decoded, Prev.NumDataBits, ResizeAlign);
 		}
-		if (!ProjectJNPBlobDelta::Read(*Reader, Base, NumBits, Decoded, bResized ? Prev.NumDataBits : 0U, Split))
+		else
+		{
+			bDecodedOk = ProjectJNPBlobDelta::Read(*Reader, Base, NumBits, Decoded, 0U, 0U);
+		}
+		if (!bDecodedOk)
 		{
 			Context.SetError(Reader->IsOverflown() ? GNetError_BitStreamOverflow : GNetError_InvalidValue);
 			return;

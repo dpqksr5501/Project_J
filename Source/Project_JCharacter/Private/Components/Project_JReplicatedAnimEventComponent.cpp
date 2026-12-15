@@ -7,6 +7,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "Project_JPlayerCharacter.h"
 
@@ -48,7 +49,10 @@ UProject_JReplicatedAnimEventComponent::UProject_JReplicatedAnimEventComponent()
 void UProject_JReplicatedAnimEventComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME_CONDITION(UProject_JReplicatedAnimEventComponent, ReplicatedAnimEvents, COND_SkipOwner);
+	FDoRepLifetimeParams Params;
+	Params.Condition = COND_SkipOwner;
+	Params.bIsPushBased = true;
+	DOREPLIFETIME_WITH_PARAMS_FAST(UProject_JReplicatedAnimEventComponent, ReplicatedAnimEvents, Params);
 }
 
 void UProject_JReplicatedAnimEventComponent::Initialize(
@@ -228,6 +232,7 @@ void UProject_JReplicatedAnimEventComponent::ApplyLandingCancel()
 
 void UProject_JReplicatedAnimEventComponent::ReplicateLatestState(bool bMulticast)
 {
+	MARK_PROPERTY_DIRTY_FROM_NAME(UProject_JReplicatedAnimEventComponent, ReplicatedAnimEvents, this);
 	if (AActor* Owner = GetOwner())
 	{
 		if (bMulticast)

@@ -13,6 +13,7 @@
 #include "GameFramework/Controller.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JPlayerLocomotionTypes.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "Chooser.h"
@@ -165,7 +166,31 @@ void AProject_JMoverPawn::FinalizePhysicalLifecycle(const FMoverSyncState& State
   ConsumedLanding=LandingId;
   LastLandingVelocity=LandingVelocity;
   if (bGameplayRecipient)
+  {
    if (const auto* Mode=Cast<UProject_JFallingMode>(Mover->MovementModes.FindRef(DefaultModeNames::Falling))) Landed(Mode->GetLastLandingHit());
+  }
+ }
+ if (!bGameplayRecipient && GetLocalRole() == ROLE_SimulatedProxy && !IsActorBeingDestroyed())
+ {
+  // FMoverSyncState::Interpolate advances MovementMode to To->MovementMode at Pct > 0,
+  // while FProject_JMoverLifecycle::Interpolate steps at Pct >= 0.5. Wake ABA exactly once
+  // when MovementMode crosses OnGround <-> InAir relative to the last evaluated pose.
+  if (const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh ? Mesh->GetAnimInstance() : nullptr))
+  {
+   if (PlayerAnim->GetLastLocomotionEvaluationFrame() != MAX_uint64)
+   {
+    const bool bNowAirborne = Mover && Mover->IsAirborne();
+    const bool bEvaluatedAirborne = PlayerAnim->GetLastLocomotionEvaluationMode() == EProject_JPlayerMovementMode::InAir;
+    if (bNowAirborne && !bEvaluatedAirborne)
+    {
+     HandleSimulatedPhysicalJump(ConsumedJumpSequence, GetVelocity());
+    }
+    else if (!bNowAirborne && bEvaluatedAirborne)
+    {
+     HandleSimulatedPhysicalLanding(ConsumedLanding, LandingVelocity, bJumpLanding);
+    }
+   }
+  }
  }
 }
 

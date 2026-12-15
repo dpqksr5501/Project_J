@@ -28,18 +28,31 @@ void UProject_JWorldArrivalSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 void UProject_JWorldArrivalSubsystem::BeginPlayerLoad(UWorld& World)
 {
     if (!bAccepting || &World != GetWorld() || World.bIsTearingDown || World.GetNetMode() != NM_Client ||
-        !FApp::CanEverRender() || SharedPlayerLoad || !SharedPlayerClass.IsValid() ||
-        StreamPlayerParent.GetValueOnGameThread() == 0 || SharedPlayerClass.ResolveClass()) return;
+        !FApp::CanEverRender() || SharedPlayerLoad || StreamPlayerParent.GetValueOnGameThread() == 0) return;
+
+    TArray<FSoftObjectPath> Targets;
+    if (SharedPlayerClass.IsValid() && !SharedPlayerClass.ResolveClass())
+    {
+        Targets.AddUnique(SharedPlayerClass);
+    }
+    for (const FSoftClassPath& ClassPath : PrestreamPlayerClasses)
+    {
+        if (ClassPath.IsValid() && !ClassPath.ResolveClass())
+        {
+            Targets.AddUnique(ClassPath);
+        }
+    }
+    if (Targets.IsEmpty()) return;
 
     // The joining client's first replicated class can force a synchronous
-    // parent load. Start its shared dependencies during the connection.
+    // FlushAsyncLoading stall. Start async streaming during the connection.
     // No tick, actor reference, gameplay gate or synchronous fallback here.
     CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_SharedPlayerRequest"));
-    SharedPlayerLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(SharedPlayerClass,
+    SharedPlayerLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Targets),
         FStreamableDelegate::CreateWeakLambda(this, [this]()
         {
             if (!bAccepting) return;
-            if (SharedPlayerClass.ResolveClass())
+            if (!SharedPlayerClass.IsValid() || SharedPlayerClass.ResolveClass())
             {
                 CSV_EVENT_GLOBAL_NOLOG(TEXT("ProjectJ_SharedPlayerReady"));
             }

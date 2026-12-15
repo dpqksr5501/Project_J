@@ -61,6 +61,9 @@ private:
     // One shared player parent per client connection, never the full job catalog.
     UPROPERTY(Config)
     FSoftClassPath SharedPlayerClass;
+    // Active concrete player classes to stream asynchronously alongside the shared parent on client arrival.
+    UPROPERTY(Config)
+    TArray<FSoftClassPath> PrestreamPlayerClasses;
     TSharedPtr<struct FStreamableHandle> SharedPlayerLoad;
     void BeginPlayerLoad(UWorld& World);
     void OnTearDown(UWorld* World);

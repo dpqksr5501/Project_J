@@ -6,6 +6,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "Project_JPlayerCharacter.h"
@@ -20,10 +21,10 @@ void UProject_JReplicatedJumpStateComponent::GetLifetimeReplicatedProps(
 	TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME_CONDITION(
-		UProject_JReplicatedJumpStateComponent,
-		JumpState,
-		COND_SkipOwner);
+	FDoRepLifetimeParams Params;
+	Params.Condition = COND_SkipOwner;
+	Params.bIsPushBased = true;
+	DOREPLIFETIME_WITH_PARAMS_FAST(UProject_JReplicatedJumpStateComponent, JumpState, Params);
 }
 
 void UProject_JReplicatedJumpStateComponent::Initialize(
@@ -57,6 +58,7 @@ void UProject_JReplicatedJumpStateComponent::RecordServerConfirmedJump(
 		}
 	}
 	JumpState.LaunchVelocity = LaunchVelocity;
+	MARK_PROPERTY_DIRTY_FROM_NAME(UProject_JReplicatedJumpStateComponent, JumpState, this);
 	// Dedicated servers publish the same confirmation through OnRep_JumpState.
 	// Avoid a second full payload when a crowd takes off in the same tick.
 	if (Owner->GetNetMode() != NM_DedicatedServer)

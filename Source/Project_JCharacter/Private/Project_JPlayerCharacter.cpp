@@ -74,6 +74,7 @@
 #include "UI/Project_JCharacterViewModel.h"
 #include "InputCoreTypes.h"
 #include "Net/UnrealNetwork.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Engine/World.h"
 #include "Engine/NetDriver.h"
 #include "Net/Iris/ReplicationSystem/ReplicationSystemUtil.h"
@@ -90,6 +91,11 @@ TAutoConsoleVariable<int32> CVarProjectJCombatPresentationDebug(
 	TEXT("p.ProjectJ.CombatPresentation.Debug"),
 	0,
 	TEXT("Combat draw presentation replication trace. 0: off, 1: log local start, server receipt, replication, and remote montage playback."));
+
+TAutoConsoleVariable<int32> CVarMoverLifecycleOwnsRemoteAirEvents(
+	TEXT("ProjectJ.Network.MoverLifecycleOwnsRemoteAirEvents"),
+	1,
+	TEXT("When 1, dedicated-server Mover pawns deliver remote jump/landing presentation through FProject_JMoverLifecycle instead of dirtying separate ReplicatedJumpState/ReplicatedAnimEvent subobjects."));
 
 bool ShouldLogCombatPresentationTrace()
 {
@@ -182,12 +188,20 @@ AProject_JPlayerCharacter::AProject_JPlayerCharacter(const FObjectInitializer& O
 void AProject_JPlayerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(AProject_JPlayerCharacter, SummonedMount);
-	DOREPLIFETIME(AProject_JPlayerCharacter, CurrentCombatStyle);
-	DOREPLIFETIME(AProject_JPlayerCharacter, CurrentWeaponPresentationProfile);
-	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, bReplicatedCombatModePresentation, COND_SkipOwner);
-	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, bReplicatedCombatIntroPresentation, COND_SkipOwner);
-	DOREPLIFETIME_CONDITION(AProject_JPlayerCharacter, DodgePresentationStart, COND_SkipOwner);
+
+	FDoRepLifetimeParams PublicParams;
+	PublicParams.bIsPushBased = true;
+
+	FDoRepLifetimeParams SkipOwnerParams;
+	SkipOwnerParams.Condition = COND_SkipOwner;
+	SkipOwnerParams.bIsPushBased = true;
+
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, SummonedMount, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, CurrentCombatStyle, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, CurrentWeaponPresentationProfile, PublicParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, bReplicatedCombatModePresentation, SkipOwnerParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, bReplicatedCombatIntroPresentation, SkipOwnerParams);
+	DOREPLIFETIME_WITH_PARAMS_FAST(AProject_JPlayerCharacter, DodgePresentationStart, SkipOwnerParams);
 }
 
 ELifetimeCondition AProject_JPlayerCharacter::AllowActorComponentToReplicate(const UActorComponent* ComponentToReplicate) const
@@ -772,6 +786,7 @@ void AProject_JPlayerCharacter::OnSummonedMountDestroyed(AActor* DestroyedActor)
 {
 	if (SummonedMount != DestroyedActor) return;
 	SummonedMount = nullptr;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, SummonedMount, this);
 	OnRep_SummonedMount();
 	ForceNetUpdate();
 }
@@ -859,7 +874,11 @@ void AProject_JPlayerCharacter::UseMountItemAuthority(FGuid ItemInstanceId)
 	}
 	// Destroy() precedes garbage collection; a non-null UObject pointer is not
 	// sufficient evidence that the previous summoned actor is still usable.
-	SummonedMount = nullptr;
+	if (SummonedMount != nullptr)
+	{
+		SummonedMount = nullptr;
+		MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, SummonedMount, this);
+	}
 
 	const TSubclassOf<AProject_JMountCharacter> MountClass = MountItem->MountClass.Get();
 	if (MountClass && PendingMountClassLoadHandle)
@@ -921,6 +940,7 @@ void AProject_JPlayerCharacter::UseMountItemAuthority(FGuid ItemInstanceId)
 	const FVector SpawnLocation = GetActorLocation() + GetActorForwardVector() * MountItem->SpawnDistance;
 	AProject_JMountCharacter* Mount = GetWorld()->SpawnActor<AProject_JMountCharacter>(MountClass, SpawnLocation, GetActorRotation(), SpawnParameters);
 	SummonedMount = IsValid(Mount) && !Mount->IsActorBeingDestroyed() ? Mount : nullptr;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, SummonedMount, this);
 	if (SummonedMount)
 	{
 		SummonedMount->OnDestroyed.AddUniqueDynamic(this, &AProject_JPlayerCharacter::OnSummonedMountDestroyed);
@@ -1059,6 +1079,8 @@ void AProject_JPlayerCharacter::OnCombatStateTagChanged(const FGameplayTag Callb
 			// The gameplay tag is applied after the local draw montage. Clear the
 			// earlier cosmetic transition once that authoritative state arrives.
 			bReplicatedCombatIntroPresentation = false;
+			MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, bReplicatedCombatModePresentation, this);
+			MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, bReplicatedCombatIntroPresentation, this);
 			if (bIsCombatModeActive)
 			{
 				SetCombatTransitionState(false);
@@ -1105,6 +1127,7 @@ void AProject_JPlayerCharacter::PresentGameplayDodge(FVector Direction, const UA
 	if (HasAuthority())
 	{
 		DodgePresentationStart = Start;
+		MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, DodgePresentationStart, this);
 		ForceNetUpdate();
 	}
 	UProject_JDodgeWakeComponent::Play(*this, Start);
@@ -1500,6 +1523,11 @@ void AProject_JPlayerCharacter::SetCurrentEquipmentConfiguration(
 	// Existing replicated properties and Blueprint setter signatures stay intact.
 	CurrentCombatStyle = InCombatStyle;
 	CurrentWeaponPresentationProfile = InPresentationProfile;
+	if (HasAuthority())
+	{
+		if (bStyleChanged) { MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, CurrentCombatStyle, this); }
+		if (bProfileChanged) { MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, CurrentWeaponPresentationProfile, this); }
+	}
 	const auto CanContinue = [this, OriginalWorld, InCombatStyle, InPresentationProfile]
 	{
 		return !IsActorBeingDestroyed() && GetWorld() == OriginalWorld.Get() &&
@@ -1536,7 +1564,9 @@ void AProject_JPlayerCharacter::OnJumped_Implementation()
 		Foley->PlayJump(GetVelocity().Size2D());
 	}
 
-	if (HasAuthority() && ReplicatedJumpStateComponent)
+	const bool bMoverOwnsDedicatedRemoteAir = GetNetMode() == NM_DedicatedServer && GetMover() != nullptr
+		&& CVarMoverLifecycleOwnsRemoteAirEvents.GetValueOnGameThread() != 0;
+	if (HasAuthority() && ReplicatedJumpStateComponent && !bMoverOwnsDedicatedRemoteAir)
 	{
 		ReplicatedJumpStateComponent->RecordServerConfirmedJump(GetVelocity());
 	}
@@ -1653,6 +1683,7 @@ void AProject_JPlayerCharacter::ServerSetCombatIntroPresentation_Implementation(
 		return;
 	}
 	bReplicatedCombatIntroPresentation = bNextShowingIntro;
+	MARK_PROPERTY_DIRTY_FROM_NAME(AProject_JPlayerCharacter, bReplicatedCombatIntroPresentation, this);
 	SetCombatTransitionState(bReplicatedCombatIntroPresentation);
 	if (GetNetMode() == NM_ListenServer && !IsLocallyControlled())
 	{
@@ -1933,13 +1964,47 @@ void AProject_JPlayerCharacter::Landed(const FHitResult& Hit)
 		}
 	}
 
-	if (HasAuthority() && ReplicatedAnimEventComponent)
+	const bool bMoverOwnsDedicatedRemoteAir = GetNetMode() == NM_DedicatedServer && GetMover() != nullptr
+		&& CVarMoverLifecycleOwnsRemoteAirEvents.GetValueOnGameThread() != 0;
+	if (HasAuthority() && ReplicatedAnimEventComponent && !bMoverOwnsDedicatedRemoteAir)
 	{
 		ReplicatedAnimEventComponent->DispatchLandingStarted(
 			ImpactFallSpeed,
 			bWasMovingAtLanding,
 			bWasSprintingAtLanding,
 			bWasHeavyLanding);
+	}
+}
+
+void AProject_JPlayerCharacter::HandleSimulatedPhysicalJump(uint32 /*Sequence*/, const FVector& /*LaunchVelocity*/)
+{
+	if (GetLocalRole() != ROLE_SimulatedProxy || CVarMoverLifecycleOwnsRemoteAirEvents.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	if (AnimationUpdateCoordinator)
+	{
+		const float Duration = LocomotionProfile
+			? LocomotionProfile->AirPolicy.RemoteJumpUrgentAnimationUpdateDuration
+			: 0.10f;
+		AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(
+			Duration, UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose::Takeoff);
+	}
+}
+
+void AProject_JPlayerCharacter::HandleSimulatedPhysicalLanding(uint32 /*Sequence*/, const FVector& /*ImpactVelocity*/, bool /*bWasJumpLanding*/)
+{
+	if (GetLocalRole() != ROLE_SimulatedProxy || CVarMoverLifecycleOwnsRemoteAirEvents.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	if (AnimationUpdateCoordinator)
+	{
+		const float Duration = LocomotionProfile
+			? LocomotionProfile->RemoteVisualPolicy.UrgentOneShotAnimationUpdateDuration
+			: 0.10f;
+		AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(
+			Duration, UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose::Landing);
 	}
 }
 
