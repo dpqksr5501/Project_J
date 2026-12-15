@@ -25,12 +25,12 @@
 
 3. **Nanite 리더 `LOD 0`에 따른 원격 PostProcessAnimBlueprint 비활성화 및 NPC ControlRig LOD 게이트 (`PerfDec202`~`PerfDec204`)**
    - `SK_Spellblade_Leader`를 Nanite로 전환하자 원격 199명의 `GetPredictedLODLevel()`이 `0`으로 보고되면서 `PostProcessAnimBlueprint`(`ABP_Spellblade_Body`)가 원격 전원에게 다시 실행됐다(`PerfDec196 → PerfDec198` `NativeUpdate +0.62ms`).
-   - `Project_JBudgetedSkeletalMeshComponent.h/.cpp` · `Project_JCharacterAnimationBudgetSubsystem.cpp`: `ProjectJ.AnimationQuality.RemoteMidPostProcess`(기본 `0`)와 `ApplyRemotePostProcessPolicy()`를 추가해 HandIK·FootClearance·SecondaryMotion이 이미 꺼진 `Mid/Far(≥25m)` 비로컬·비게임플레이 원격 프록시에서만 `SetDisablePostProcessBlueprint(true)`를 적용하고 근거리·게임플레이 복귀 및 등록 해제 시 원래 값을 복원한다.
+   - `Project_JBudgetedSkeletalMeshComponent.h/.cpp` · `Project_JCharacterAnimationBudgetSubsystem.cpp` · `Project_JBodyAnimInstance.cpp` · `Project_JAnimNode_FootClearance.cpp` · `Project_JAnimationQualityPolicy.h`: `ProjectJ.AnimationQuality.RemoteMidPostProcess`(기본 `0`), `ApplyRemotePostProcessPolicy()`, `CanSkipRemoteBodyPostProcess()`, `KeepRemoteMidFootClearance()`를 구성해 `bAllowSecondaryMotionBudget`에 옵트인된 몸체 그래프가 HandIK·FootClearance·SecondaryMotion이 모두 비활성인 `Mid/Far(≥25m)` 비로컬·비게임플레이 원격 프록시일 때만 `SetDisablePostProcessBlueprint(true)`를 적용하도록 했다. 후처리 그래프가 일시 중지된 상태에서도 `SecondaryMotionBudget.*`·`RemoteMidHandIK`·`RemoteMidFootClearance`의 실시간 CVar 변경이나 코디네이터 옵트아웃을 매 프레임 재평가해 즉시 그래프를 깨우며, 근거리·게임플레이 복귀 및 등록 해제 시 원래 값을 복원한다.
    - `Project_JCharacterAnimInstance.h/.cpp` · `Project_JPlayerAnimInstance.h`: `ABP_NPC_Mover_Unarmed` 등 비플레이어 AnimInstance의 `FAnimNode_ControlRig`에 `ProjectJ.AnimationQuality.RemoteMidNPCControlRig`(기본 `0`)를 적용해 전용 서버·`Hidden`·비게임플레이 `Mid/Far(≥25m)` 원격 NPC에서 `LODThreshold = -2`로 ControlRig 평가를 생략하고 근거리·종료 시 원래 임계값을 복원한다. 혼합 전투 `AW/ControlRigEvaluate`가 `4.36 → 0.11ms(-97.5%)`로 감소했다.
 
 4. **접속 시 중복 Cloth 생성 제거 (`399 → 200`) (`PerfDec202`~`PerfDec204`)**
    - 기존에는 원격 폰 199명이 `OnRegister()`에서 기본 `SK_Spellblade_cloak` Cloth 액터를 먼저 만든 뒤, `BeginPlay()`에서 `PlayerState` 도착을 기다렸다가 `SK_Spellblade_cloak_remote`로 교체하면서 총 `399`회 Cloth 액터를 생성·파괴했다.
-   - `Project_JModularMeshComponent.h/.cpp`: `NM_Client`의 `ROLE_SimulatedProxy` 원격 폰은 `PlayerState` 대기 없이 원격 메시로 판정하고, `OnRegister()`에서 이미 로드된 원격 망토가 있으면 `Super::OnRegister()` 전에 즉시 교체하며, 최초 비동기 로드 전에는 `bDeferredAuthoredClothForRemote`로 임시 Cloth 생성을 유예했다가 실제 메시 적용 시 `SetAllowClothActors(true)` 및 `RefreshSharedPoseTick()`으로 복원한다.
+   - `Project_JModularMeshComponent.h/.cpp`: `NM_Client`의 `ROLE_SimulatedProxy` 원격 폰은 `PlayerState` 대기 없이 원격 메시로 판정하고, `OnRegister()`에서 이미 로드된 원격 망토가 있으면 `Super::OnRegister()` 전에 즉시 교체한다. 원격 메시가 아직 미로드(`!LoadedRemote`)일 때만 `bDeferredAuthoredClothForRemote`로 임시 Cloth 생성을 유예해 이미 로드된 비호환 원격 메시에서는 원본 Cloth를 끄지 않으며, `RestoreDeferredAuthoredCloth()`를 통해 원격 메시 미지정·비동기 로드 실패/거절/스켈레톤 불일치·로컬 복귀 등 모든 종료 경로에서 `SetAllowClothActors(true)`, `RecreateClothingActors()`, `RefreshSharedPoseTick()`으로 원본 Cloth를 안전하게 복구한다.
    - 결과: 접속 Cloth 생성 `399 → 200`(플레이어당 정확히 1회), 로컬 `cloth_tick_parts = 1.0`, `local_cloth_reduced_parts = 0.0`, `local_cloth_iterations = 3.08` 유지.
 
 5. **Spellblade 근접 타격 궤적 26종 재베이크 및 전투/장비 PushModel 전환 (`PerfDec202`~`PerfDec204`)**
@@ -69,11 +69,11 @@
 ## 수행 검증과 미검증 범위
 
 - **수행 검증**
-  - 직접 `UnrealBuildTool.exe` `Project_JEditor Win64 Development` 빌드 성공(오류·경고 0건).
-  - C++ 자동화 회귀 `Scripts/Validation/Run-PlayerLocomotionRegression.ps1 -RunName DirectBodyOptFinal2`: **184/184 통과**, 경고 0건, 실패 0건(`ProjectJ.Animation.BodyMontageTiming`, `ProjectJ.Combat.DedicatedLiveSocketWindows`, `ProjectJ.Animation.ClothPolicy.Allocation`, `ProjectJ.PlayerLocomotion.ModularSharedPhysicsBounds`, `ProjectJ.Warnings.ServerMaterialExports` 포함).
+  - 직접 `UnrealBuildTool.exe` `Project_JEditor Win64 Development` 빌드 최신 상태 확인(`Target is up to date`, 오류·경고 0건).
+  - C++ 자동화 회귀 `Scripts/Validation/Run-PlayerLocomotionRegression.ps1 -RunName DirectBodyOptFix1`: **184/184 통과**, 경고 0건, 실패 0건(`ProjectJ.Animation.BodyMontageTiming`의 후처리 CVar·옵트아웃 복귀 검증 및 `ProjectJ.PlayerLocomotion.ModularClothTickLifecycle`의 유예 Cloth 복원 검증 포함, 직전 `DirectBodyOptFinal2` 184/184도 통과).
   - Python 단위 테스트 `python -B -m unittest discover -s Scripts/Tests -p "test_*.py" -q`: **126/126 통과**(skipped=5, 오류·실패 0건).
   - Spellblade 근접 공격 26종 재베이크 및 별도 프로세스 Data Validation 검증(`Saved/Validation/BakeCheck_20261215/Verified.json`, 26/26 `VALID`).
-  - 동일 조건 200인 네트워크 교차 측정 3회(`PerfDec202`, `PerfDec203`, `PerfDec204`).
+  - 동일 조건 200인 네트워크 교차 측정 3회(`PerfDec202`, `PerfDec203`, `PerfDec204` — 후속 버그 수정 2건은 직전 200인 측정 이후 반영되어 184개 C++ 자동화 회귀로 검증했으며 200인 네트워크 재측정은 미수행).
 - **원복·보관 자료**
   - `Saved/Validation/Stage2Backup_20261215/`: `SK_Spellblade_Leader.uasset`, `MT_Body.uasset` 및 롤백 완료된 Head 관련 에셋의 SHA-256 백업.
   - `Saved/Validation/BakeCheck_20261215/Backups.json`: 재베이크 전 Spellblade 공격 DA 26종 원본 백업 및 SHA-256 매니페스트.

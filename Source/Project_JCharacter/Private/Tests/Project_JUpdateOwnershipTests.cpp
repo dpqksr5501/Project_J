@@ -5,6 +5,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JWeaponAnimProfile.h"
@@ -231,6 +232,41 @@ bool FProjectJBodyMontageTimingTest::RunTest(const FString&)
 	using enum EVisibilityBasedAnimTickOption;
 	TestTrue(TEXT("The saved primary mesh is visible"), !Mesh->bHiddenInGame && Mesh->IsVisible() && Mesh->bUseVisibleLeaderBudget);
 	TestEqual(TEXT("The actual saved source drives full pose by default"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	{
+		auto* Body = Cast<UProject_JBodyAnimInstance>(Mesh->GetPostProcessInstance());
+		if (!TestNotNull(TEXT("Production body post process"), Body)) return false;
+		const FScopedCVar<int32> Post(TEXT("ProjectJ.AnimationQuality.RemoteMidPostProcess"), 0);
+		const FScopedCVar<int32> Secondary(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.Enabled"), 1);
+		const FScopedCVar<int32> Mid(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.MinDisableTier"), 1);
+		const auto OriginalDistance = Mesh->ObservedDistanceTier;
+		Mesh->ObservedDistanceTier = 1.f;
+		const bool bOriginalMotion = Body->bEnableSecondaryMotion;
+		Body->bEnableSecondaryMotion = false;
+		{
+			TGuardValue<bool> OptOut(Body->bAllowSecondaryMotionBudget, false);
+			Mesh->ApplyRemotePostProcessPolicy(true);
+			TestFalse(TEXT("Body graph opt-out survives the mesh budget"), Mesh->GetDisablePostProcessBlueprint());
+		}
+		Mesh->ApplyRemotePostProcessPolicy(true);
+		TestTrue(TEXT("Eligible mid body still suppresses unused work"), Mesh->GetDisablePostProcessBlueprint());
+		{
+			const FScopedCVar<int32> Restore(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.MinDisableTier"), 2);
+			Mesh->ApplyRemotePostProcessPolicy(true);
+			TestFalse(TEXT("Changed motion threshold wakes the suspended graph"), Mesh->GetDisablePostProcessBlueprint());
+		}
+		for (const TCHAR* Key : {TEXT("ProjectJ.AnimationQuality.RemoteMidHandIK"), TEXT("ProjectJ.AnimationQuality.RemoteMidFootClearance")})
+		{
+			Body->bEnableSecondaryMotion = false;
+			Mesh->ApplyRemotePostProcessPolicy(true);
+			TestTrue(TEXT("Budget reapplies between independent overrides"), Mesh->GetDisablePostProcessBlueprint());
+			const FScopedCVar<int32> ForceContact(Key, 1);
+			Mesh->ApplyRemotePostProcessPolicy(true);
+			TestFalse(TEXT("Contact opt-in wakes the suspended graph"), Mesh->GetDisablePostProcessBlueprint());
+		}
+		Mesh->ApplyRemotePostProcessPolicy(false);
+		Mesh->ObservedDistanceTier = OriginalDistance;
+		Body->bEnableSecondaryMotion = bOriginalMotion;
+	}
 	const ETickingGroup InitialTickGroup = Mesh->PrimaryComponentTick.TickGroup.GetValue();
 	UProject_JModularMeshComponent* Follower = nullptr;
 	for (auto* Component : Player->GetComponents())

@@ -103,6 +103,8 @@ private:
 	uint64 RemotePresentationLoad = 0;
 	bool bRemoteAdmissionDeferred = false;
 	bool bDeferredAuthoredClothForRemote = false;
+	friend class FProjectJModularClothTick;
+	void RestoreDeferredAuthoredCloth();
 	FSoftObjectPath RequestedPresentation;
 	void RefreshClientPart();
 	bool WantsRemotePresentationMesh() const;

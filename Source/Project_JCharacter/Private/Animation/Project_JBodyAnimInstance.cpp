@@ -37,6 +37,25 @@ TAutoConsoleVariable<int32> CVarRemoteMidHandIK(TEXT("ProjectJ.AnimationQuality.
 	TEXT("0 disables expensive GT weapon grip snapshot and worker HandIK on Mid/Far remote avatars (>=25m) while preserving Local, Near (<25m), and GameplayPose. 1 keeps legacy behavior."));
 }
 
+bool ProjectJ::Animation::CanSkipRemoteBodyPostProcess(UProject_JBudgetedSkeletalMeshComponent& Mesh)
+{
+	// A mesh budget does not authorize disabling an arbitrary post-process graph.
+	const auto* Body = Cast<UProject_JBodyAnimInstance>(Mesh.GetPostProcessInstance());
+	if (!Body || !Body->bAllowSecondaryMotionBudget || Body->bEnableSecondaryMotion ||
+		CVarRemoteMidHandIK.GetValueOnGameThread() != 0 || KeepRemoteMidFootClearance()) return false;
+
+	// A disabled graph cannot refresh its last bEnableSecondaryMotion snapshot.
+	// Use the current observation and the same opt-out rules as the body update.
+	const auto* Coordinator = Mesh.GetCachedAnimationUpdateCoordinator();
+	FSecondaryMotionObservation Input;
+	Input.bAssetOptIn = true;
+	Input.bEnabled = SecondaryMotionBudget.GetValueOnGameThread() != 0;
+	Input.MinDisableTier = SecondaryMotionMinDisableTier.GetValueOnGameThread();
+	Input.DistanceTier = Mesh.GetObservedAnimationDistanceTier();
+	Input.bOptOut = !Coordinator || !Coordinator->IsVisualBudgetEnabled();
+	return !ResolveSecondaryMotionQuality(Input);
+}
+
 void UProject_JBodyAnimInstance::BeginDestroy()
 {
 	if (CachedPresentationComp.IsValid())

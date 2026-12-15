@@ -926,16 +926,9 @@ void UProject_JBudgetedSkeletalMeshComponent::ApplyRemoteCompletionPolicy(bool b
 }
 void UProject_JBudgetedSkeletalMeshComponent::ApplyRemotePostProcessPolicy(bool bDisable)
 {
-	bool bWant = bDisable && Project_J::Anim::CVarRemoteMidPostProcess.GetValueOnGameThread() == 0 &&
-		!bCombatCritical && !HasGameplayPoseDemand() && !IsSimulatingPhysics();
-	if (bWant)
-	{
-		if (const auto* Body = Cast<UProject_JBodyAnimInstance>(GetPostProcessInstance());
-			Body && Body->bAllowSecondaryMotionBudget && Body->bEnableSecondaryMotion)
-		{
-			bWant = false;
-		}
-	}
+	const bool bWant = bDisable && Project_J::Anim::CVarRemoteMidPostProcess.GetValueOnGameThread() == 0 &&
+		!bCombatCritical && !HasGameplayPoseDemand() && !IsSimulatingPhysics() &&
+		ProjectJ::Animation::CanSkipRemoteBodyPostProcess(*this);
 	if (bWant == bRemotePostProcessDisabled) { return; }
 	if (bWant)
 	{

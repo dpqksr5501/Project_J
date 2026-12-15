@@ -1,6 +1,7 @@
 #pragma once
 #include "Animation/Project_JAnimationBudgetTypes.h"
 class APawn;
+class UProject_JBudgetedSkeletalMeshComponent;
 
 namespace ProjectJ::Animation
 {
@@ -66,6 +67,9 @@ struct FSecondaryMotionObservation
 };
 /** Accessory-only RigidBody admission. Never changes source pose, contact controls, visibility or cadence. */
 bool ResolveSecondaryMotionQuality(const FSecondaryMotionObservation& Input);
+// Read the live overrides even while the post-process instance is not updating.
+bool KeepRemoteMidFootClearance();
+bool CanSkipRemoteBodyPostProcess(UProject_JBudgetedSkeletalMeshComponent& Mesh);
 float ResolveVisualInterval(bool bProtected, bool bHidden, float Significance, bool bSourceThrottled);
 float ResolveAnimationDistanceTier(double DistanceSquared, const FProject_JAnimationBudgetSettings& Settings, bool* bValidRange = nullptr);
 

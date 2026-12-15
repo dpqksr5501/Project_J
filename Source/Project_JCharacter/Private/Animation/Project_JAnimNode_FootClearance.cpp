@@ -49,6 +49,11 @@ void FProject_JAnimNode_FootClearance::FPreparedLeg::AppendPoint(const TArray<FP
 	}
 }
 
+bool ProjectJ::Animation::KeepRemoteMidFootClearance()
+{
+	return CVarRemoteMidFootClearance.GetValueOnGameThread() != 0;
+}
+
 void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Instance, uint8 Mode)
 {
 	ContactMode = Mode;
@@ -69,7 +74,7 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 	auto* World=Mesh?Mesh->GetWorld():nullptr;
 	if(!Body || !Mesh || !Pawn || !World || World->GetNetMode()==NM_DedicatedServer ||
 		!Body->bTierAllowsFootIK || Body->CurrentQualityTier==EProject_JAnimBudgetTier::Hidden)return;
-	if (CVarRemoteMidFootClearance.GetValueOnGameThread() == 0 && !ProjectJ::Animation::IsLocalPlayerAvatar(Pawn))
+	if (!ProjectJ::Animation::KeepRemoteMidFootClearance() && !ProjectJ::Animation::IsLocalPlayerAvatar(Pawn))
 	{
 		const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(Mesh);
 		const bool bGameplayPose = BudgetMesh && BudgetMesh->HasGameplayPoseDemand();

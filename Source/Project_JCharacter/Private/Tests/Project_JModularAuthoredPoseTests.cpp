@@ -144,6 +144,18 @@ bool FProjectJModularClothTick::RunTest(const FString&)
 		TestFalse(TEXT("Cloth unregister cannot recreate rigid physics after the engine destroyed it"), Part->IsPhysicsStateCreated());
 		Part->RegisterComponent();
 		TestEqual(TEXT("Re-registration restores cloth policy"), Part->IsComponentTickEnabled(), bExpectedTick);
+		if (bExpectedTick)
+		{
+			Part->AuthoredPresentationMesh = Cloak;
+			Part->bDeferredAuthoredClothForRemote = true;
+			Part->SetAllowClothActors(false);
+			Part->RefreshSharedPoseTick();
+			TestFalse(TEXT("Deferred original has no cloth tick"), Part->IsComponentTickEnabled());
+			Part->RefreshRemotePresentationMesh();
+			TestTrue(TEXT("Unavailable remote restores the original cloth permission and tick"),
+				!Part->bDeferredAuthoredClothForRemote && Part->GetAllowClothActors() && Part->IsComponentTickEnabled());
+			Part->AuthoredPresentationMesh = nullptr;
+		}
 		Part->SetSkeletalMeshAsset(Body);
 		TestFalse(TEXT("Changing to a non-cloth mesh removes the extra tick"), Part->IsComponentTickEnabled());
 		Part->SetSkeletalMeshAsset(Cloak);
@@ -151,6 +163,7 @@ bool FProjectJModularClothTick::RunTest(const FString&)
 		Part->UnregisterComponent();
 		Part->SetAllowClothActors(false);
 		Part->RegisterComponent();
+		Part->RestoreDeferredAuthoredCloth();
 		TestFalse(TEXT("An authored creation opt-out stays disabled across registration"), Part->GetAllowClothActors());
 		TestFalse(TEXT("Opted-out shared cloth does not retain a component tick"), Part->IsComponentTickEnabled());
 		Part->Deactivate(); Part->Activate(true);

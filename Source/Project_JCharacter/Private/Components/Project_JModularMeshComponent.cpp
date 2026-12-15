@@ -556,7 +556,7 @@ void UProject_JModularMeshComponent::OnRegister()
    {
     Super::SetSkeletalMesh(LoadedRemote, false);
    }
-   else if (GetAllowClothActors())
+   else if (!LoadedRemote && GetAllowClothActors())
    {
     bDeferredAuthoredClothForRemote = true;
     SetAllowClothActors(false);
@@ -639,6 +639,8 @@ void UProject_JModularMeshComponent::ApplyPresentationMesh(USkeletalMesh* NewMes
 		if (auto* GPU = GetWorld()->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->RestorePart(*this);
 	ReleaseClothExecutionLease();
 	ResetClothNativeObservation();
+	if (bDeferredAuthoredClothForRemote && NewMesh == AuthoredPresentationMesh && GetSkeletalMeshAsset() == NewMesh)
+		RestoreDeferredAuthoredCloth();
 	if (bDeferredAuthoredClothForRemote)
 	{
 		bDeferredAuthoredClothForRemote = false;
@@ -739,6 +741,23 @@ void UProject_JModularMeshComponent::RefreshClientPart()
 		}, &bRemoteAdmissionDeferred);
 }
 
+void UProject_JModularMeshComponent::RestoreDeferredAuthoredCloth()
+{
+	if (!bDeferredAuthoredClothForRemote) return;
+	bDeferredAuthoredClothForRemote = false;
+	SetAllowClothActors(true);
+	const UWorld* World = GetWorld();
+	if (IsRegistered() && !IsBeingDestroyed() && World && !World->bIsTearingDown &&
+		IsValid(GetOwner()) && !GetOwner()->IsActorBeingDestroyed() &&
+		AuthoredPresentationMesh && GetSkeletalMeshAsset() == AuthoredPresentationMesh)
+	{
+		// SetAllowClothActors only restores permission. Registration deferred
+		// creation, so the unchanged original also needs its solver and tick.
+		RecreateClothingActors();
+		if (LeaderPoseComponent.IsValid()) RefreshSharedPoseTick();
+	}
+}
+
 void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 {
 	bRemoteAdmissionDeferred = false;
@@ -747,21 +766,17 @@ void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 		RefreshClientPart();
 		return;
 	}
-	if (!AuthoredPresentationMesh || RemotePresentationMesh.IsNull()) return;
+	if (!AuthoredPresentationMesh || RemotePresentationMesh.IsNull())
+	{
+		ReleaseRemotePresentationLoad();
+		RestoreDeferredAuthoredCloth();
+		return;
+	}
 	if (!GetOwner() || !GetOwner()->HasActorBegunPlay()) return;
 	if (!WantsRemotePresentationMesh())
 	{
 		ReleaseRemotePresentationLoad();
-		if (bDeferredAuthoredClothForRemote)
-		{
-			bDeferredAuthoredClothForRemote = false;
-			SetAllowClothActors(true);
-			if (IsRegistered() && GetSkeletalMeshAsset() == AuthoredPresentationMesh)
-			{
-				RecreateClothingActors();
-				RefreshSharedPoseTick();
-			}
-		}
+		RestoreDeferredAuthoredCloth();
 		if (GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get())
 			ApplyPresentationMesh(AuthoredPresentationMesh, false);
 		return;
@@ -777,14 +792,20 @@ void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 				if (!Part) return;
 				Part->ReleaseRemotePresentationLoad();
 				auto* Variant = Cast<USkeletalMesh>(Object);
-				if (Variant && Variant != Part->AuthoredPresentationMesh && Variant == Part->RemotePresentationMesh.Get() &&
+				if (Variant && Part->AuthoredPresentationMesh && Variant != Part->AuthoredPresentationMesh && Variant == Part->RemotePresentationMesh.Get() &&
 					Variant->GetSkeleton() == Part->AuthoredPresentationMesh->GetSkeleton() &&
 					Part->GetSkeletalMeshAsset() == Part->AuthoredPresentationMesh && Part->WantsRemotePresentationMesh())
 				{
 					Part->ApplyPresentationMesh(Variant, false);
 				}
+				else
+				{
+					Part->RestoreDeferredAuthoredCloth();
+				}
 			}, &bRemoteAdmissionDeferred);
 	}
+	// A capacity deferral is retried. Rejection, failure or no loader is terminal.
+	if (!RemotePresentationLoad && !bRemoteAdmissionDeferred) RestoreDeferredAuthoredCloth();
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
