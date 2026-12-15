@@ -65,7 +65,7 @@ struct FWeaponClassLoadFixture
 		auto* Definition = NewObject<UProject_JWeaponPresentationProfile>(Component);
 		Definition->WeaponActorClass = TSoftClassPtr<AActor>(ClassPath);
 		Definition->DrawnSocketName = TEXT("pelvis"); Definition->SheathedSocketName = TEXT("root");
-		Definition->bPreferVisualFollowerSockets = false;
+
 		Component->OwnerPresentationProfile = Definition;
 		return Component;
 	}
@@ -238,7 +238,7 @@ bool FProjectJWeaponPresentationIdentityTest::RunTest(const FString&)
  auto* Style = NewObject<UProject_JCombatStyleDefinition>(World);
  auto* Profile = NewObject<UProject_JWeaponPresentationProfile>(World);
  Profile->WeaponActorClass = ACameraActor::StaticClass();
- Profile->DrawnSocketName = Profile->SheathedSocketName = TEXT("root"); Profile->bPreferVisualFollowerSockets = false;
+ Profile->DrawnSocketName = Profile->SheathedSocketName = TEXT("root");
  auto* Item = NewObject<UProject_JEquipmentItemDefinition>(World);
  Item->CombatStyleDefinition = Style; Item->WeaponPresentationProfile = Profile;
  int32 Spawned = 0;
@@ -278,7 +278,7 @@ bool FProjectJWeaponPresentationIdentityTest::RunTest(const FString&)
 
  auto* OtherProfile = NewObject<UProject_JWeaponPresentationProfile>(World);
  OtherProfile->WeaponActorClass = ACameraActor::StaticClass();
- OtherProfile->DrawnSocketName = OtherProfile->SheathedSocketName = TEXT("root"); OtherProfile->bPreferVisualFollowerSockets = false;
+ OtherProfile->DrawnSocketName = OtherProfile->SheathedSocketName = TEXT("root");
  Pawn->SetCurrentWeaponPresentationProfile(OtherProfile);
  TestEqual(TEXT("Changed profile rebuilds once"), Spawned, 3);
  TestTrue(TEXT("Changed profile removes previous actor"), !IsValid(Second) || Second->IsActorBeingDestroyed());

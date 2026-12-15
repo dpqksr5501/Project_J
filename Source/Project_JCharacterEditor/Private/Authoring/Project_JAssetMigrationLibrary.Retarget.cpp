@@ -9,7 +9,6 @@
 #include "AnimGraphNode_LinkedInputPose.h"
 #include "AnimGraphNode_LocalToComponentSpace.h"
 #include "AnimGraphNode_ModifyBone.h"
-#include "AnimGraphNode_RetargetPoseFromMesh.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_SequencePlayer.h"
 #include "Animation/AnimBlueprint.h"
@@ -34,94 +33,6 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "LODUtilities.h"
 #include "Rendering/SkeletalMeshRenderData.h"
-
-bool UProject_JAssetMigrationLibrary::ConfigureRetargetFollower(
-    UAnimBlueprint* Blueprint, USkeletalMesh* Target, UIKRetargeter* Retargeter,
-    UAnimSequence* Overlay, FName OverlayRoot)
-{
-    if (!Blueprint || !Target || !Target->GetSkeleton() || !Retargeter ||
-        Blueprint->TargetSkeleton != Target->GetSkeleton() ||
-        (Overlay && (Overlay->GetSkeleton() != Target->GetSkeleton() ||
-            Target->GetRefSkeleton().FindBoneIndex(OverlayRoot) <= 0)))
-    {
-        return false;
-    }
-
-    TArray<UEdGraph*> Graphs;
-    Blueprint->GetAllGraphs(Graphs);
-    UEdGraph* const* FoundGraph = Graphs.FindByPredicate([](const UEdGraph* Candidate)
-    {
-        return Candidate && Candidate->GetFName() == TEXT("AnimGraph");
-    });
-    UEdGraph* Graph = FoundGraph ? *FoundGraph : nullptr;
-    if (!Graph || Graph->Nodes.Num() != 1)
-    {
-        return false;
-    }
-    auto* Root = Cast<UAnimGraphNode_Root>(Graph->Nodes[0]);
-    if (!Root || Root->Pins.Num() != 1 || !Root->Pins[0]->LinkedTo.IsEmpty())
-    {
-        return false;
-    }
-    const auto* RetargetProperty = FindFProperty<FStructProperty>(
-        UAnimGraphNode_RetargetPoseFromMesh::StaticClass(), TEXT("Node"));
-    if (!RetargetProperty || RetargetProperty->Struct != FAnimNode_RetargetPoseFromMesh::StaticStruct())
-    {
-        return false;
-    }
-
-    Blueprint->Modify();
-    Graph->Modify();
-    FGraphNodeCreator<UAnimGraphNode_RetargetPoseFromMesh> RetargetCreator(*Graph);
-    auto* Retarget = RetargetCreator.CreateNode();
-    RetargetProperty->ContainerPtrToValuePtr<FAnimNode_RetargetPoseFromMesh>(Retarget)->IKRetargeterAsset = Retargeter;
-    Retarget->NodePosX = -620;
-    RetargetCreator.Finalize();
-    UEdGraphPin* FinalPose = Retarget->FindPin(TEXT("Pose"), EGPD_Output);
-
-    if (Overlay)
-    {
-        FGraphNodeCreator<UAnimGraphNode_SequencePlayer> PlayerCreator(*Graph);
-        auto* Player = PlayerCreator.CreateNode();
-        Player->SetAnimationAsset(Overlay);
-        Player->NodePosX = -620;
-        Player->NodePosY = 200;
-        PlayerCreator.Finalize();
-
-        FGraphNodeCreator<UAnimGraphNode_LayeredBoneBlend> BlendCreator(*Graph);
-        auto* Blend = BlendCreator.CreateNode();
-        Blend->NodePosX = -320;
-        if (Blend->Node.BlendPoses.IsEmpty())
-        {
-            Blend->Node.AddPose();
-        }
-        Blend->Node.BlendWeights[0] = 1.0f;
-        FBranchFilter& Filter = Blend->Node.LayerSetup[0].BranchFilters.AddDefaulted_GetRef();
-        Filter.BoneName = OverlayRoot;
-        Filter.BlendDepth = 0;
-        BlendCreator.Finalize();
-        UEdGraphPin* BasePose = Blend->FindPin(TEXT("BasePose"), EGPD_Input);
-        UEdGraphPin* OverlayPose = Blend->FindPin(TEXT("BlendPoses_0"), EGPD_Input);
-        UEdGraphPin* SequencePose = Player->FindPin(TEXT("Pose"), EGPD_Output);
-        if (!FinalPose || !BasePose || !OverlayPose || !SequencePose)
-        {
-            return false;
-        }
-        FinalPose->MakeLinkTo(BasePose);
-        SequencePose->MakeLinkTo(OverlayPose);
-        FinalPose = Blend->FindPin(TEXT("Pose"), EGPD_Output);
-    }
-
-    if (!FinalPose)
-    {
-        return false;
-    }
-    FinalPose->MakeLinkTo(Root->Pins[0]);
-    Blueprint->SetPreviewMesh(Target);
-    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
-    FKismetEditorUtilities::CompileBlueprint(Blueprint);
-    return Blueprint->Status != BS_Error;
-}
 
 bool UProject_JAssetMigrationLibrary::InstallWingerWingMotions(
     UAnimBlueprint* Blueprint, USkeletalMesh* Target, const TArray<UAnimSequence*>& Motions,

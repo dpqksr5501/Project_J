@@ -1,5 +1,7 @@
 # 작업 인계
 
+**2026-12-14 · [밀집 전투 최적화와 다음 GPU·CPU 실험](ProjectJ_MMO_Performance_2026-12-14.md)** · 로컬 코드 기준 `7cbf85bc`까지의 채택·철회 근거, 200캐릭터 실측, 재현 조건과 새 채팅 첫 메시지를 모았다.
+
 현재 작업을 재개할 때는 [검토 목차의 통합 기준과 유지·보류 범위](../Review/README.md)를 먼저 읽는다. 아래 문서들은 당시 브랜치·요청·미완료 목록을 보존한 인계이며, 이미 끝난 구현이나 보류한 성능 조사를 자동으로 다시 시작하는 지시가 아니다.
 
 애니메이션의 당시 인계는 [GASP 자연스러움](../Animation/Planning/GASP_Naturalness_Handoff_2026-10-12.md)·[200명 최적화](../Animation/Planning/Animation_Optimization_Handoff_2026-10-13.md), 실제 채택 결과는 [애니메이션 구현 이력](../Animation/Planning/README.md)에서 구분한다.

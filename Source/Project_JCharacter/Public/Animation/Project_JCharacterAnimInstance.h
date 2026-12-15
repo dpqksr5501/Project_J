@@ -91,6 +91,7 @@ public:
  UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Animation|Air")
  EProject_JStateControllerFoot StateControllerNoPhaseFootFallback=EProject_JStateControllerFoot::Left;
 protected:
+ virtual bool ShouldManageGenericControlRigLOD() const { return true; }
  FProject_JAnimThreadSafeData ThreadSafeData;
  void FillMontageThreadSafeData(FProject_JAnimThreadSafeData& Data) const;
  const UProject_JLocomotionProfile* GetLocomotionProfile() const;
@@ -103,16 +104,21 @@ protected:
 	EProject_JStateControllerFootSelectionReason& OutReason) const;
 
 private:
+ struct FManagedControlRigGate
+ {
+	int32* LODThresholdPtr = nullptr;
+	int32 AuthoredLODThreshold = INDEX_NONE;
+ };
+ TArray<FManagedControlRigGate, TInlineAllocator<2>> ManagedControlRigGates;
+ void CacheManagedControlRigGates();
+ void UpdateManagedControlRigGates();
+ void RestoreManagedControlRigGates();
  friend class UProject_JAnimationUpdateCoordinatorComponent;
  friend class UProject_JCharacterAnimationBudgetSubsystem;
  friend class FProjectJPlayerLocomotionSnapshotBoundaryTest;
  friend class FProjectJPlayerLocomotionMoverAimPublication;
  friend class FProjectJAnimationProxyLifetimeTest;
  friend class FProjectJPlaybackObservationLifetimeTest;
- void ReleaseFollowerTickOverride(bool bRestoreTick=true);
- TWeakObjectPtr<USkeletalMeshComponent> FallbackFollowerTickMesh;
- bool bSavedFollowerTick=true;
- bool bAppliedFollowerRetarget=true;
  bool bHasStateControllerFootContactCurves=false;
  bool bHasStateControllerFootPhaseHistory=false;
  float CachedStateControllerLeftFootContact=0.f;

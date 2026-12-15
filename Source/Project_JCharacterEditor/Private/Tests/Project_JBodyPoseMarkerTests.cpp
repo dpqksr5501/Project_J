@@ -1,7 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "AnimGraphNode_Root.h"
@@ -21,7 +21,7 @@ bool FProjectJBodyPoseMarkerContract::RunTest(const FString&)
  auto* Mesh=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
  if(!TestNotNull(TEXT("Fixture skeleton"),Mesh))return false;
  auto* Factory=NewObject<UAnimBlueprintFactory>();Factory->TargetSkeleton=Mesh->GetSkeleton();
- Factory->ParentClass=UProject_JRetargetAnimInstance::StaticClass();
+ Factory->ParentClass=UProject_JBodyAnimInstance::StaticClass();
  auto* BP=Cast<UAnimBlueprint>(Factory->FactoryCreateNew(UAnimBlueprint::StaticClass(),GetTransientPackage(),
   MakeUniqueObjectName(GetTransientPackage(),UAnimBlueprint::StaticClass(),TEXT("MarkerContract")),RF_Transient,nullptr,GWarn));
  if(!TestNotNull(TEXT("Isolated body blueprint"),BP))return false;

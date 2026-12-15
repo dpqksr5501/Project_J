@@ -9,12 +9,10 @@
 #include "Animation/Project_JCharacterAnimProfile.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JPresentationMeshResolver.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
-#include "Animation/Project_JRetargetBodyProfile.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Components/Project_JCombatPresentationComponent.h"
 #include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
@@ -136,7 +134,11 @@ void UProject_JWeaponPresentationComponent::TickComponent(float DeltaTime, ELeve
 	else
 	{
 		if (bContactRecoveryActive) { UpdateContactRecovery(GetWorld()->GetTimeSeconds()); }
-		UpdateGripTargets();
+		// Avoid duplicating UpdateGripTargets() on the same frame when BodyAnimInstance already pulled it.
+		if (AnimationGripTargetsFrame != GFrameCounter)
+		{
+			UpdateGripTargets();
+		}
 	}
 
 	if (Project_J::WeaponPresentation::IsDebugEnabled())
@@ -261,7 +263,7 @@ void UProject_JWeaponPresentationComponent::AttachWeaponToSheathedSocket()
 	TStrongObjectPtr<const UProject_JWeaponPresentationProfile> Profile(GetCurrentPresentationProfile());
 	if (Profile.IsValid())
 	{
-		AttachWeaponToSocket(Profile->SheathedSocketName, Profile->VisualSheathedSocketName, TEXT("Sheathe"));
+		AttachWeaponToSocket(Profile->SheathedSocketName, TEXT("Sheathe"));
 	}
 	if (CanCreatePresentation()) { UpdateGripTargets(); }
 }
@@ -277,7 +279,7 @@ void UProject_JWeaponPresentationComponent::AttachWeaponToDrawnSocket()
 	TStrongObjectPtr<const UProject_JWeaponPresentationProfile> Profile(GetCurrentPresentationProfile());
 	if (Profile.IsValid())
 	{
-		AttachWeaponToSocket(Profile->DrawnSocketName, Profile->VisualDrawnSocketName, TEXT("Draw"), true);
+		AttachWeaponToSocket(Profile->DrawnSocketName, TEXT("Draw"), true);
 	}
 	if (CanCreatePresentation()) { UpdateGripTargets(); }
 }
@@ -324,12 +326,11 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 		&& AppliedCharacterMesh.Get() == Mesh && AppliedSkeletalMesh.Get() == Mesh->GetSkeletalMeshAsset())
 	{
 		// Preserve notify-owned motion and weapon-local VFX on repeated callbacks.
-		// A follower can become available after the weapon actor was spawned.
+		// The character body can change after the visual actor was spawned.
 		if (!bIndependentMotionActive && !bContactRecoveryActive)
 		{
 			const bool bDrawn = CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn;
 			const FName SourceSocket = bDrawn ? PresentationProfile->DrawnSocketName : PresentationProfile->SheathedSocketName;
-			const FName VisualSocket = bDrawn ? PresentationProfile->VisualDrawnSocketName : PresentationProfile->VisualSheathedSocketName;
 			const auto* Weapon = Cast<AProject_JWeaponPresentationActor>(SpawnedWeapon);
 			const bool bVariantMismatch = Weapon && Weapon->IsPresentationDrawn() != bDrawn;
 			const FProject_JResolvedWeaponAttachment Desired = ResolveAttachment(bDrawn);
@@ -341,7 +342,7 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 					!SpawnedWeapon->GetRootComponent()->GetRelativeTransform().Equals(Desired.Relative) ||
 					bPrimaryContactAttachment != Desired.bPrimaryContact)))
 			{
-				AttachWeaponToSocket(SourceSocket, VisualSocket, TEXT("Refresh"), bDrawn);
+				AttachWeaponToSocket(SourceSocket, TEXT("Refresh"), bDrawn);
 				if (OwnerIsCurrent() && GetCurrentPresentationProfile() == PinnedProfile.Get() &&
 					Project_J::Movement::FindPoseSource(OwnerCharacter) == PinnedMesh.Get()) { UpdateGripTargets(); }
 			}
@@ -449,17 +450,12 @@ FProject_JResolvedWeaponAttachment UProject_JWeaponPresentationComponent::Resolv
 	if (!Character) { Result.Reason = TEXT("MissingOwner"); return Result; }
 	if (!Profile) { Result.Reason = TEXT("MissingWeaponProfile"); return Result; }
 	const FName SourceSocket = bDrawn ? Profile->DrawnSocketName : Profile->SheathedSocketName;
-	const FName VisualSocket = bDrawn ? Profile->VisualDrawnSocketName : Profile->VisualSheathedSocketName;
-	Result.Mesh = Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceSocket, VisualSocket,
-		Profile->bPreferVisualFollowerSockets, Result.Socket);
+	Result.Mesh = Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceSocket, Result.Socket);
 	Result.Reason = bDrawn ? TEXT("ConfiguredSocket") : TEXT("SheathedSocket");
 	if (!Result.IsValid()) { Result.Reason = TEXT("MissingAttachmentSocket"); }
 	if (!bDrawn || Profile->DrawnAttachmentMode != EProject_JDrawnAttachmentMode::PrimaryGripContact) { return Result; }
-	// Prefer the actual rendered body even when it has no legacy Visual socket.
-	USkeletalMeshComponent* Body = Profile->bPreferVisualFollowerSockets
-		? Project_J::Animation::FindVisualFollower(*Character) : Project_J::Movement::FindPoseSource(Character);
-	if (!Body) { Body = Project_J::Movement::FindPoseSource(Character); }
-	const UProject_JRetargetAnimInstance* Anim = Project_J::Animation::FindBodyContactController(Body);
+	USkeletalMeshComponent* Body = Project_J::Movement::FindPoseSource(Character);
+	const UProject_JBodyAnimInstance* Anim = Project_J::Animation::FindBodyContactController(Body);
 	const FProject_JHandGripCalibration Calibration = Anim ? Anim->GetHandGripCalibration()
 		: Project_J::Animation::ResolveHandGripCalibration(Character, nullptr);
 	// Contact mounting requires a real Palm; wrist-origin compatibility is for old IK graphs only.
@@ -497,7 +493,7 @@ FProject_JResolvedWeaponAttachment UProject_JWeaponPresentationComponent::Resolv
 	return Result;
 }
 
-bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSocketName, FName VisualSocketName,
+bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSocketName,
 	const TCHAR* Context, bool bDrawn)
 {
 	// Replicated combat exits and montage callbacks also run without a cosmetic
@@ -530,8 +526,8 @@ bool UProject_JWeaponPresentationComponent::AttachWeaponToSocket(FName SourceSoc
 	{
 		LogAttachmentTrace(TEXT("AttachFailed"), true, static_cast<int32>(bDrawn ? EProject_JWeaponPresentationSocket::Drawn : EProject_JWeaponPresentationSocket::Sheathed));
 		UE_LOG(LogProjectJWeaponPresentation, Warning,
-			TEXT("[ProjectJ][WeaponPresentation] %s failed: no presentation mesh owns source socket '%s' or visual socket '%s'. Owner=%s"),
-			Context, *SourceSocketName.ToString(), *VisualSocketName.ToString(), *GetNameSafe(OwnerCharacter));
+			TEXT("[ProjectJ][WeaponPresentation] %s failed: no presentation mesh owns source socket '%s'. Owner=%s"),
+			Context, *SourceSocketName.ToString(), *GetNameSafe(OwnerCharacter));
 		RestoreVisualVariant();
 		return false;
 	}
@@ -889,7 +885,7 @@ void UProject_JWeaponPresentationComponent::EndIndependentMotion()
 				ContactRecoveryWeaponInSourceSocket = WeaponRoot->GetComponentTransform().GetRelativeTransform(SourceSocketWorld);
 				ContactRecoveryGripInSourceSocket = ExitGrip.PrimaryGripWorldTransform.GetRelativeTransform(SourceSocketWorld);
 			}
-			const UProject_JRetargetAnimInstance* Anim = Project_J::Animation::FindBodyContactController(ReturnMesh);
+			const UProject_JBodyAnimInstance* Anim = Project_J::Animation::FindBodyContactController(ReturnMesh);
 			ContactRecoveryPrimaryAlpha = ExitGrip.bHasPrimaryGrip
 				? FMath::Clamp(Anim ? Anim->RightGripAlpha : ExitGrip.PrimaryIKAlpha, 0.0f, 1.0f) : 0.0f;
 			ContactRecoverySecondaryAlpha = ExitGrip.bHasSecondaryGrip
@@ -951,7 +947,7 @@ void UProject_JWeaponPresentationComponent::UpdateContactRecovery(double NowSeco
 		{
 			const FTransform SourceWorld = ContactRecoveryWeaponInSourceSocket *
 				SourceMesh->GetSocketTransform(ContactRecoverySourceSocket, RTS_World);
-			// Recompute after the follower evaluation in the late tick as well.
+			// Recompute after the body evaluation in the late tick as well.
 			// The hand goal below only reads SourceMesh, so this introduces no
 			// primary-hand -> weapon -> primary-hand feedback loop.
 			Relative.Blend(SourceWorld.GetRelativeTransform(Mesh->GetSocketTransform(ContactRecoverySocket, RTS_World)),
@@ -1086,7 +1082,7 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 	if (!FMath::IsFinite(DeltaTime) || DeltaTime < 0.f) return;
 	// Source notifies can dispatch after a direct post process has consumed its
 	// goals. Keep the committed motion for that pose; the new intent is evaluated
-	// at the next animation pull. The same contract also serves retarget followers.
+	// at the next animation pull.
 	if (AnimationGripTargetsFrame == GFrameCounter) return;
 	if (bAutoAttackMotionActive && ActiveMotionDurationSeconds > UE_KINDA_SMALL_NUMBER)
 	{
@@ -1563,8 +1559,34 @@ bool UProject_JWeaponPresentationComponent::TryGetGroundCorrection(float DeltaTi
 
 void UProject_JWeaponPresentationComponent::UpdateTickState()
 {
+	bool bNeedsAttackPoll = false;
+	if (SpawnedWeapon && ActiveAttackPresentationTag.IsValid())
+	{
+		const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
+		if (Profile && Profile->MotionPresentation.bSupportsIndependentMotion)
+		{
+			const AProject_JPlayerCharacter* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+			const AProject_JBaseCharacter* Base = Cast<AProject_JBaseCharacter>(GetOwner());
+			const UProject_JCombatStyleDefinition* Style = Player ? Player->GetCombatStyleDefinition()
+				: (PresentationCombatStyle ? PresentationCombatStyle.Get() : (Base ? Base->GetClassCombatStyleDefinition() : nullptr));
+			if (Style)
+			{
+				if (ResolvedAttackPresentationTag != ActiveAttackPresentationTag || ResolvedAttackStyle.Get() != Style)
+				{
+					ResolvedAttackPresentationTag = ActiveAttackPresentationTag;
+					ResolvedAttackStyle = Style;
+					const UProject_JAttackSet* AttackSet = Style->GetRuntimeAttackSet();
+					ResolvedAttackDefinition = AttackSet ? AttackSet->FindAttack(ActiveAttackPresentationTag) : nullptr;
+				}
+				const UProject_JAttackDefinition* Attack = ResolvedAttackDefinition.Get();
+				bNeedsAttackPoll = Attack && Attack->bMontageDriven && Attack->Montage &&
+					Attack->WeaponDrive != EProject_JAttackWeaponDrive::VisualHand &&
+					(Attack->WeaponDrive != EProject_JAttackWeaponDrive::WeaponDefault || Profile->MotionPresentation.bSourceDrivenMontageAttacks);
+			}
+		}
+	}
 	SetComponentTickEnabled(CanCreatePresentation() && (bIndependentMotionActive || bContactRecoveryActive ||
-		(SpawnedWeapon && ActiveAttackPresentationTag.IsValid()) ||
+		bNeedsAttackPoll ||
 		(SpawnedWeapon && Project_J::WeaponPresentation::IsGripTraceEnabled()) ||
 		(SpawnedWeapon && Project_J::WeaponPresentation::IsDebugEnabled())));
 }
@@ -1611,11 +1633,11 @@ FProject_JWeaponGripTargets UProject_JWeaponPresentationComponent::GetWeaponGrip
 	return AnimationGripTargets;
 }
 
-void UProject_JWeaponPresentationComponent::RegisterRetargetAnimInstance(UProject_JRetargetAnimInstance* InAnimInstance)
+void UProject_JWeaponPresentationComponent::RegisterBodyAnimInstance(UProject_JBodyAnimInstance* InAnimInstance)
 {
 	if (InAnimInstance)
 	{
-		RegisteredRetargetAnimInstances.AddUnique(InAnimInstance);
+		RegisteredBodyAnimInstances.AddUnique(InAnimInstance);
 		// NativeInitialize may precede assignment to Mesh->AnimScriptInstance.
 		// Resolve the new body override on the next animation pull, not recursively here.
 		bAttachmentRefreshRequested = true;
@@ -1629,9 +1651,9 @@ void UProject_JWeaponPresentationComponent::RegisterRetargetAnimInstance(UProjec
 	}
 }
 
-void UProject_JWeaponPresentationComponent::UnregisterRetargetAnimInstance(UProject_JRetargetAnimInstance* InAnimInstance)
+void UProject_JWeaponPresentationComponent::UnregisterBodyAnimInstance(UProject_JBodyAnimInstance* InAnimInstance)
 {
-	RegisteredRetargetAnimInstances.Remove(InAnimInstance);
+	RegisteredBodyAnimInstances.Remove(InAnimInstance);
 }
 
 void UProject_JWeaponPresentationComponent::NotifyWeaponTargetChanged(USceneComponent* InWeaponComponent)
@@ -1639,9 +1661,9 @@ void UProject_JWeaponPresentationComponent::NotifyWeaponTargetChanged(USceneComp
 	const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
 	const FName PrimarySocket = Profile ? Profile->MotionPresentation.PrimaryGripSocketName : TEXT("WeaponGrip_R");
 
-	for (auto It = RegisteredRetargetAnimInstances.CreateIterator(); It; ++It)
+	for (auto It = RegisteredBodyAnimInstances.CreateIterator(); It; ++It)
 	{
-		if (UProject_JRetargetAnimInstance* AnimInst = It->Get())
+		if (UProject_JBodyAnimInstance* AnimInst = It->Get())
 		{
 			AnimInst->UpdateWeaponTarget(InWeaponComponent, PrimarySocket);
 		}
@@ -1651,21 +1673,16 @@ void UProject_JWeaponPresentationComponent::NotifyWeaponTargetChanged(USceneComp
 		}
 	}
 
-	if (RegisteredRetargetAnimInstances.IsEmpty())
+	if (RegisteredBodyAnimInstances.IsEmpty())
 	{
 		if (const APawn* OwnerChar = Cast<APawn>(GetOwner()))
 		{
-			TInlineComponentArray<USkeletalMeshComponent*> SkeletalMeshes;
-			OwnerChar->GetComponents(SkeletalMeshes);
-			for (USkeletalMeshComponent* MeshComp : SkeletalMeshes)
+			if (const auto* Mesh = Project_J::Movement::FindPoseSource(OwnerChar))
 			{
-				if (MeshComp && MeshComp != Project_J::Movement::FindPoseSource(OwnerChar))
+				auto* Body = Project_J::Animation::FindBodyContactController(Mesh);
+				if (IsValid(Body) && Body->IsInitialized())
 				{
-					if (UProject_JRetargetAnimInstance* RetargetInst = Cast<UProject_JRetargetAnimInstance>(MeshComp->GetAnimInstance()))
-					{
-						RegisteredRetargetAnimInstances.AddUnique(RetargetInst);
-						RetargetInst->UpdateWeaponTarget(InWeaponComponent, PrimarySocket);
-					}
+					Body->UpdateWeaponTarget(InWeaponComponent, PrimarySocket);
 				}
 			}
 		}

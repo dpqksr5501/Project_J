@@ -5,15 +5,15 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/SkeletalMeshSocket.h"
 #include "Animation/Project_JHandGripProfile.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JCharacterAnimProfile.h"
 #include "Project_JPlayerCharacter.h"
 
-const UProject_JRetargetAnimInstance* Project_J::Animation::FindBodyContactController(const USkeletalMeshComponent* Mesh)
+UProject_JBodyAnimInstance* Project_J::Animation::FindBodyContactController(const USkeletalMeshComponent* Mesh)
 {
 	if (!Mesh) return nullptr;
-	if (const auto* Main=Cast<UProject_JRetargetAnimInstance>(Mesh->GetAnimInstance())) return Main;
-	return Cast<UProject_JRetargetAnimInstance>(Mesh->GetPostProcessInstance());
+	if (auto* Main=Cast<UProject_JBodyAnimInstance>(Mesh->GetAnimInstance())) return Main;
+	return Cast<UProject_JBodyAnimInstance>(Mesh->GetPostProcessInstance());
 }
 
 namespace

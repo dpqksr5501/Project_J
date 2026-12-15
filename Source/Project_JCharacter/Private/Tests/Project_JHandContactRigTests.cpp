@@ -5,7 +5,7 @@
 #include "Animation/Project_JGuidedArmChain.h"
 #include "Animation/Project_JGuidedArmSolver.h"
 #include "Animation/Project_JAnimNode_GuidedHandIK.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -133,7 +133,7 @@ bool FProjectJHandContactRigTest::RunTest(const FString&)
 	FCompactPose Compact;
 	Compact.SetBoneContainer(&Bones);
 	Compact.ResetToRefPose();
-	UProject_JRetargetAnimInstance* Instance = NewObject<UProject_JRetargetAnimInstance>(Mesh);
+	UProject_JBodyAnimInstance* Instance = NewObject<UProject_JBodyAnimInstance>(Mesh);
 	FAnimInstanceProxy Proxy(Instance);
 	FComponentSpacePoseContext Output(&Proxy);
 	Output.Pose.InitPose(MoveTemp(Compact));

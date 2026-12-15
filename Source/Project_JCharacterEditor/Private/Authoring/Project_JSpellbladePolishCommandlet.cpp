@@ -20,7 +20,7 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JHandGripProfile.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JWeaponAnimProfile.h"
 #include "AnimationBlueprintLibrary.h"
 #include "AnimationRuntime.h"
@@ -64,6 +64,12 @@
 #include "Materials/MaterialInterface.h"
 #include "Math/RotationMatrix.h"
 #include "MeshDescription.h"
+#include "Project_JPlayerCharacter.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "Engine/SCS_Node.h"
+#include "Components/Project_JModularMeshComponent.h"
+#include "Materials/Material.h"
+#include "SkeletalMeshEditorSubsystem.h"
 #include "Misc/PackageName.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
@@ -137,9 +143,7 @@ bool AuditSpellbladeAnimationGraphs()
 {
 	const TCHAR* Paths[] = {
 		TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Body"),
-		TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Retarget"),
 		TEXT("/Game/Animation_Logic/ABPs/Spellblade/ABP_Spellblade"),
-		TEXT("/Game/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme")
 	};
 	auto& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
 	Registry.SearchAllAssets(true);
@@ -1329,6 +1333,41 @@ bool PrepareAttackRecoveryPoseGraph(bool bApply)
 
 int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 {
+	// Mesh duplication can materialize repeated socket pointers as distinct
+	// subobjects. Only consolidate byte-equivalent authored transforms.
+	if (FParse::Param(*Params, TEXT("ValidateBodySockets")))
+	{
+		auto* Mesh = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
+		if (!Mesh) return 82;
+		USkinnedAsset* Assets[] = {Mesh};
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(Assets);
+		auto& Sockets = Mesh->GetMeshOnlySocketList();
+		TMap<FName, const USkeletalMeshSocket*> Unique;
+		TArray<int32> Repeated;
+		for (int32 Index = 0; Index < Sockets.Num(); ++Index)
+		{
+			const USkeletalMeshSocket* Socket = Sockets[Index];
+			if (!Socket || Socket->SocketName.IsNone() || Mesh->GetRefSkeleton().FindBoneIndex(Socket->BoneName)==INDEX_NONE)
+				return 82;
+			const USkeletalMeshSocket* Previous = Unique.FindRef(Socket->SocketName);
+			if (!Previous) { Unique.Add(Socket->SocketName, Socket); continue; }
+			if (Previous->BoneName!=Socket->BoneName || Previous->RelativeLocation!=Socket->RelativeLocation ||
+				Previous->RelativeRotation!=Socket->RelativeRotation || Previous->RelativeScale!=Socket->RelativeScale ||
+				Previous->bForceAlwaysAnimated!=Socket->bForceAlwaysAnimated)
+			{
+				UE_LOG(LogTemp, Error, TEXT("Conflicting socket %s"), *Socket->SocketName.ToString());
+				return 82;
+			}
+			Repeated.Add(Index);
+		}
+		UE_LOG(LogTemp,Display,TEXT("Body sockets unique=%d repeated=%d"),Unique.Num(),Repeated.Num());
+		if (Repeated.IsEmpty()) return 0;
+		if (!FParse::Param(*Params,TEXT("Apply"))) return 82;
+		for (int32 I=Repeated.Num()-1; I>=0; --I) Sockets.RemoveAt(Repeated[I]);
+		Mesh->PostEditChange();
+		FSkinnedAssetCompilingManager::Get().FinishCompilation(Assets);
+		return Save(Mesh) ? 0 : 82;
+	}
 	if (FParse::Param(*Params, TEXT("PrepareAttackRecoveryPoseGraph")))
 	{
 		return PrepareAttackRecoveryPoseGraph(FParse::Param(*Params, TEXT("Apply"))) ? 0 : 70;

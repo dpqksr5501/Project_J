@@ -982,7 +982,7 @@ bool FProjectJCrowdEffectsTest::RunTest(const FString&)
 	auto* WeaponProfile = NewObject<UProject_JWeaponPresentationProfile>(Async->InterleavedWeapon.Get());
 	WeaponProfile->WeaponActorClass = ACameraActor::StaticClass();
 	WeaponProfile->DrawnSocketName = WeaponProfile->SheathedSocketName = TEXT("root");
-	WeaponProfile->bPreferVisualFollowerSockets = false; Async->InterleavedWeapon->OwnerPresentationProfile = WeaponProfile;
+	Async->InterleavedWeapon->OwnerPresentationProfile = WeaponProfile;
 	TestTrue(TEXT("Real current initial weapon request joins shared FIFO"), Async->Budget->Request(Async->InterleavedWeapon.Get(), 0));
 	Async->Presentations[3]->BeginAttackPresentation(CrowdAttackTag); Async->Presentations[3]->PlayCue(CrowdCueTag);
 	FActorSpawnParameters ViewSpawn; ViewSpawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;

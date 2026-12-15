@@ -1,5 +1,5 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JAnimGraphNode_HandContactGoals.h"
 #include "Animation/Project_JAnimGraphNode_GuidedHandIK.h"
 #include "Animation/AnimBlueprint.h"
@@ -22,7 +22,7 @@ bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprin
 {
  if ((GEditor && GEditor->PlayWorld) || !Blueprint || !Blueprint->TargetSkeleton || !Rig || !Rig->GetPreviewMesh() ||
      Rig->GetPreviewMesh()->GetSkeleton()!=Blueprint->TargetSkeleton || !Blueprint->ParentClass ||
-     !Blueprint->ParentClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass())) return false;
+     !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass())) return false;
  UAnimGraphNode_LinkedInputPose* Input=nullptr;UProject_JAnimGraphNode_GuidedHandIK* Guides[2]={};
  TArray<UEdGraph*> Graphs;Blueprint->GetAllGraphs(Graphs);
  for(auto* Graph:Graphs)for(UEdGraphNode* Node:Graph->Nodes)
@@ -72,7 +72,7 @@ bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprin
  }
  Add(Solve);
  FGraphNodeCreator<UK2Node_VariableGet> Creator(*Graph);auto* Active=Creator.CreateNode();
- Active->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,bHasActiveHandContact));Creator.Finalize();Added.Add(Active);
+ Active->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,bHasActiveHandContact));Creator.Finalize();Added.Add(Active);
  const auto* Schema=Graph->GetSchema();auto Connect=[&](UEdGraphPin* A,UEdGraphPin* B){return A && B && Schema->TryCreateConnection(A,B);};
  if(!Connect(CS->FindPin(TEXT("ComponentPose"),EGPD_Output),Publish->FindPin(TEXT("ComponentPose"))) ||
     !Connect(Publish->FindPin(TEXT("Pose"),EGPD_Output),Local->FindPin(TEXT("ComponentPose"))) ||

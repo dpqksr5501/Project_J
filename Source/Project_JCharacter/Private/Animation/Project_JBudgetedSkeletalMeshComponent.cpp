@@ -8,8 +8,10 @@
 #include "Animation/AnimMontage.h"
 #include "Project_JBaseCharacter.h"
 #include "Project_JPlayerCharacter.h"
+#include "Project_JNPCCharacter.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "PoseSearch/PoseSearchAnimNotifies.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -127,6 +129,16 @@ namespace Project_J::Anim
 		TEXT("Experiment only. Keep a recently drawn modular proxy at its original full-pose tick group. "
 			"Only uncertain visibility needs a post-camera offscreen decision."), ECVF_Default);
 
+	static TAutoConsoleVariable<int32> CVarRemoteCompletionOptimizations(
+		TEXT("ProjectJ.AnimationBudget.RemoteCompletionOptimizations"), 1,
+		TEXT("Skip redundant overlap scans and defer kinematic bone updates during CompleteParallelAnimationEvaluation on non-local remote SimulatedProxy meshes."),
+		ECVF_Default);
+
+	static TAutoConsoleVariable<int32> CVarRemoteMidPostProcess(
+		TEXT("ProjectJ.AnimationQuality.RemoteMidPostProcess"), 0,
+		TEXT("0 disables redundant PostProcessAnimBlueprint evaluation on Mid/Far (>=25m) non-local, non-gameplay remote SimulatedProxy meshes (where HandIK, FootClearance, and SecondaryMotion are already disabled). 1 keeps legacy behavior."),
+		ECVF_Default);
+
 	bool GetBudgetTickWhenNotRendered()
 	{
 		return CVarBudgetTickWhenNotRendered.GetValueOnGameThread() != 0;
@@ -215,6 +227,9 @@ UProject_JAnimationUpdateCoordinatorComponent* UProject_JBudgetedSkeletalMeshCom
 }
 void UProject_JBudgetedSkeletalMeshComponent::OnUnregister()
 {
+	if (bVisibleCadence) LeaveBudget();
+	ApplyRemoteCompletionPolicy(false);
+	ApplyRemotePostProcessPolicy(false);
     const TStrongObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Keep(IsGarbageCollecting()?nullptr:this);
     RetireSharedPhysicsBounds();TGuardValue<bool> Changing(bChangingSharedBoundsSource,true);
     Super::OnUnregister();RetireSharedPhysicsBounds();
@@ -436,6 +451,8 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNeedsValidRootMotion)
 {
 	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderTickPose);
+	const bool bTrackExternalAnim = !bManaged && bUseVisibleLeaderBudget && Service.IsValid() && IsInGameThread();
+	const double ExternalStart = bTrackExternalAnim ? FPlatformTime::Seconds() : 0.0;
 	if (bNeedsValidRootMotion) RequiredRootMotionFrame = GFrameCounter;
 	const auto Normal = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 	const auto Clock = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
@@ -474,12 +491,22 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 		else if (HasGameplayPoseDemand() || HasRemoteVisualPoseDemand())
 			TickAnimation(0.f, false); // A notify upgraded demand. Rebuild graph inputs without advancing time twice.
 	}
+	if (bTrackExternalAnim && Service.IsValid())
+	{
+		Service->RecordExternalVisibleAnimationTimeMs(float((FPlatformTime::Seconds() - ExternalStart) * 1000.0));
+	}
 }
 
 void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation)
 {
 	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderCompletion);
+	const bool bTrackExternalAnim = !bManaged && bUseVisibleLeaderBudget && Service.IsValid() && IsInGameThread();
+	const double ExternalStart = bTrackExternalAnim ? FPlatformTime::Seconds() : 0.0;
 	Super::CompleteParallelAnimationEvaluation(bDoPostAnimEvaluation);
+	if (bTrackExternalAnim && Service.IsValid())
+	{
+		Service->RecordExternalVisibleAnimationTimeMs(float((FPlatformTime::Seconds() - ExternalStart) * 1000.0));
+	}
 }
 
 bool UProject_JBudgetedSkeletalMeshComponent::CanReuseAirPose()
@@ -606,17 +633,17 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshBoneTransforms(FActorCompon
 	EnableExternalTickRateControl(false);
 }
 
-void UProject_JBudgetedSkeletalMeshComponent::SetHiddenLeaderLateTick(bool bLate)
+void UProject_JBudgetedSkeletalMeshComponent::SetLateMontageTick(bool bLate)
 {
-	if (bLate && !HiddenLeaderSavedTickGroup.IsSet())
+	if (bLate && !SavedMontageTickGroup.IsSet())
 	{
-		HiddenLeaderSavedTickGroup = PrimaryComponentTick.TickGroup;
+		SavedMontageTickGroup = PrimaryComponentTick.TickGroup;
 		SetTickGroup(TG_PostUpdateWork);
 	}
-	else if (!bLate && HiddenLeaderSavedTickGroup.IsSet())
+	else if (!bLate && SavedMontageTickGroup.IsSet())
 	{
-		SetTickGroup(HiddenLeaderSavedTickGroup.GetValue());
-		HiddenLeaderSavedTickGroup.Reset();
+		SetTickGroup(SavedMontageTickGroup.GetValue());
+		SavedMontageTickGroup.Reset();
 	}
 }
 
@@ -666,13 +693,27 @@ bool UProject_JBudgetedSkeletalMeshComponent::IsHiddenMontageOnlySafe(bool bAfte
 void UProject_JBudgetedSkeletalMeshComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	FActorComponentTickFunction* ThisTickFunction)
 {
-	if (HiddenLeaderSavedTickGroup.IsSet())
+	if (bVisibleCadence && ThisTickFunction == &PrimaryComponentTick && TickType == LEVELTICK_All)
+	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		const double Elapsed = Now - LastVisibleUpdate;
+		LastVisibleUpdate = Now;
+		LastVisibleUpdateFrame = GFrameCounter;
+		if (Elapsed > DeltaTime && GetOwner() && GetOwner()->CustomTimeDilation == 1.f)
+			DeltaTime = float(Elapsed);
+	}
+	if (SavedMontageTickGroup.IsSet())
 	{
 		// UE updates local cameras before TG_PostUpdateWork. Use the actual
 		// frame's tick group because a new montage can start during a tick.
-		bHiddenLeaderOffscreen = IsHiddenMontageOnlySafe(ThisTickFunction
+		const bool bNewOffscreen = (bHiddenInGame || !IsVisible() || (Service.IsValid() && Service->HasNoRenderViews())) &&
+			IsHiddenMontageOnlySafe(ThisTickFunction
 			&& ThisTickFunction->GetActualTickGroup() >= TG_PostUpdateWork);
-		RefreshMontageUpdateRequirement();
+		if (bNewOffscreen != bMontageOffscreen)
+		{
+			bMontageOffscreen = bNewOffscreen;
+			RefreshMontageUpdateRequirement();
+		}
 	}
 	TGuardValue<uint64> Primary(RemotePrimaryTick, ThisTickFunction == &PrimaryComponentTick &&
 		TickType == LEVELTICK_All && RemotePrimaryTick == MAX_uint64 ? GFrameCounter : MAX_uint64);
@@ -724,8 +765,14 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 			&& RemotePlayer && RemotePlayer->GetLocalRole() == ROLE_SimulatedProxy && !RemotePlayer->IsLocallyControlled()
 			&& RemotePlayer->GetMesh() == this && bAllowProjectBudget
 			&& Project_J::Anim::CVarRemoteProxyMontageTimingOnly.GetValueOnGameThread() != 0;
-		const bool bVisualSource = IsVisible() && !bHiddenInGame;
-		const auto* Coordinator = bRemoteProxy && !bVisualSource ? GetCachedAnimationUpdateCoordinator() : nullptr;
+		// Mesh visibility is authored data. It does not imply a renderer on a
+		// headless game client. Use the same camera contract as the followers.
+		// Keep the late proof, explicit gameplay demands and local owner untouched.
+		const bool bNoDisplay = bRemoteProxy && Service.IsValid() && Service->HasNoRenderViews() &&
+			!GetFollowerPoseComponents().IsEmpty();
+		const bool bVisualSource = IsVisible() && !bHiddenInGame && !bNoDisplay;
+		const bool bBudgetVisibleSource = bUseVisibleLeaderBudget && bRemoteProxy && bVisualSource && !GetFollowerPoseComponents().IsEmpty();
+		const auto* Coordinator = bRemoteProxy && (!bVisualSource || bBudgetVisibleSource) ? GetCachedAnimationUpdateCoordinator() : nullptr;
 		const bool bModularSource = Coordinator && !IsSimulatingPhysics() && !LeaderPoseComponent.IsValid()
 			&& Anim->RootMotionMode != ERootMotionMode::RootMotionFromEverything
 			&& Baseline == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -742,8 +789,8 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 			UpdateRequirements.Contains(this) && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
 			!ComponentTags.Contains(TEXT("NoVisualBudget")) && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 			Coordinator->IsVisualBudgetEnabled() && !ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer);
-		bool bKnownVisible = false;
-		if (bModularSource && (bSplit || Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
+		bool bKnownVisible = bBudgetVisibleSource;
+		if (!bKnownVisible && bModularSource && (bSplit || Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
 			(UProject_JPlayerGPUOutfitSubsystem::CoordinatesRemotePoses() && RemoteEvaluationGrant == GFrameCounter)))
 		{
 			for (const auto& Follower : GetFollowerPoseComponents())
@@ -757,17 +804,37 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 				}
 			}
 		}
-		const bool bNeedsLateView = bModularSource && !bKnownVisible;
-		bCombatOverlap = bSplit && bKnownVisible;
-		SetHiddenLeaderLateTick(bNeedsLateView);
-		if (!bNeedsLateView || Coordinator->HasUrgentRemoteAnimationUpdate()) bHiddenLeaderOffscreen = false;
+		bool bNeedsLateView = bModularSource && !bKnownVisible;
+		// Keep on-screen demand at full visibility. Split visible remote combat
+		// sources 50/50 between TG_PrePhysics and TG_PostUpdateWork so worker
+		// evaluation overlaps with physics and actor ticks instead of stalling
+		// all 199 completions at EndOfFrameUpdates.
+		const bool bEarlyVisibleCombatCohort = bBudgetVisibleSource && bModularSource && !bCombatCritical &&
+			!HasGameplayPoseDemand() && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
+			Coordinator->IsVisualBudgetEnabled() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
+			!ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer) && !ComponentTags.Contains(TEXT("NoVisualBudget")) &&
+			Service.IsValid() && (Service->GetCrowdWork() & 8) &&
+			((GetTypeHash(FObjectKey(this)) & 2u) != 0);
+		if (bBudgetVisibleSource && bModularSource && !bSplit && !bEarlyVisibleCombatCohort &&
+			!bCombatCritical && !HasGameplayPoseDemand() &&
+			!EndPhysicsTickFunction.IsTickFunctionRegistered() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
+			Coordinator->IsVisualBudgetEnabled() && !ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer) &&
+			!ComponentTags.Contains(TEXT("NoVisualBudget"))) bNeedsLateView = true;
+		bCombatOverlap = (bSplit || bEarlyVisibleCombatCohort) && bKnownVisible;
+		SetLateMontageTick(bNeedsLateView);
+		if (!bNeedsLateView || Coordinator->HasUrgentRemoteAnimationUpdate()) bMontageOffscreen = false;
 		const bool bVisibleSourceTiming = bRemoteProxy && bVisualSource
 			&& (Baseline == EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered
 				|| Baseline == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered);
+		const bool bRemoteClientNPC = World && World->GetNetMode() == NM_Client
+			&& !RemotePlayer && Cast<AProject_JNPCCharacter>(GetOwner())
+			&& GetOwner()->GetLocalRole() == ROLE_SimulatedProxy && bAllowProjectBudget
+			&& !IsSimulatingPhysics() && !LeaderPoseComponent.IsValid()
+			&& Anim->RootMotionMode != ERootMotionMode::RootMotionFromEverything;
 		const EProject_JAnimationUpdateRequirement Requirement =
-			((World && World->GetNetMode() == NM_DedicatedServer) || bVisibleSourceTiming || bHiddenLeaderOffscreen)
+			((World && World->GetNetMode() == NM_DedicatedServer) || bVisibleSourceTiming || bMontageOffscreen)
 				? EProject_JAnimationUpdateRequirement::MontageTiming
-				: bModularSource ? EProject_JAnimationUpdateRequirement::RemoteVisualPose
+				: (bModularSource || bRemoteClientNPC) ? EProject_JAnimationUpdateRequirement::RemoteVisualPose
 				: EProject_JAnimationUpdateRequirement::GameplayPose;
 		if (!bMontageUpdateRequirement || UpdateRequirements.FindRef(this) != Requirement)
 		{
@@ -777,8 +844,8 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 	}
 	else if (bMontageUpdateRequirement)
 	{
-		bHiddenLeaderOffscreen = false;
-		SetHiddenLeaderLateTick(false);
+		bMontageOffscreen = false;
+		SetLateMontageTick(false);
 		bCombatOverlap = false;
 		bMontageUpdateRequirement = false;
 		ReleaseAnimationUpdate(this);
@@ -817,8 +884,85 @@ void UProject_JBudgetedSkeletalMeshComponent::EnterBudget()
 	}
 }
 
+void UProject_JBudgetedSkeletalMeshComponent::ApplyVisibleCadenceDecision(bool bShouldTick, double Now)
+{
+	if (!bVisibleCadence)
+	{
+		LeaveBudget();
+		bSavedURO = bEnableUpdateRateOptimizations;
+		bEnableUpdateRateOptimizations = false;
+		bVisibleCadence = true;
+		LastVisibleUpdate = Now;
+		LastVisibleUpdateFrame = GFrameCounter;
+	}
+	PrimaryComponentTick.SetTickFunctionEnable(bShouldTick);
+	if (!bShouldTick) CSV_CUSTOM_STAT_GLOBAL(ProjectJVisibleCadenceDeferred, 1, ECsvCustomStatOp::Accumulate);
+}
+void UProject_JBudgetedSkeletalMeshComponent::ApplyRemoteCompletionPolicy(bool bRemoteProxy)
+{
+	const bool bWant = bRemoteProxy && Project_J::Anim::CVarRemoteCompletionOptimizations.GetValueOnGameThread() != 0 &&
+		!IsSimulatingPhysics();
+	if (bWant == bRemoteCompletionOptimized) { return; }
+	if (bWant)
+	{
+		bSavedUpdateOverlapsOnAnimFinalize = bUpdateOverlapsOnAnimationFinalize;
+		bSavedDeferKinematicBoneUpdate = bDeferKinematicBoneUpdate;
+		bSavedSkipKinematicWhenInterpolating = bSkipKinematicUpdateWhenInterpolating;
+		bSavedSkipBoundsWhenInterpolating = bSkipBoundsUpdateWhenInterpolating;
+		bUpdateOverlapsOnAnimationFinalize = false;
+		bDeferKinematicBoneUpdate = true;
+		bSkipKinematicUpdateWhenInterpolating = true;
+		bSkipBoundsUpdateWhenInterpolating = true;
+		bRemoteCompletionOptimized = true;
+	}
+	else
+	{
+		bUpdateOverlapsOnAnimationFinalize = bSavedUpdateOverlapsOnAnimFinalize;
+		bDeferKinematicBoneUpdate = bSavedDeferKinematicBoneUpdate;
+		bSkipKinematicUpdateWhenInterpolating = bSavedSkipKinematicWhenInterpolating;
+		bSkipBoundsUpdateWhenInterpolating = bSavedSkipBoundsWhenInterpolating;
+		bRemoteCompletionOptimized = false;
+	}
+}
+void UProject_JBudgetedSkeletalMeshComponent::ApplyRemotePostProcessPolicy(bool bDisable)
+{
+	bool bWant = bDisable && Project_J::Anim::CVarRemoteMidPostProcess.GetValueOnGameThread() == 0 &&
+		!bCombatCritical && !HasGameplayPoseDemand() && !IsSimulatingPhysics();
+	if (bWant)
+	{
+		if (const auto* Body = Cast<UProject_JBodyAnimInstance>(GetPostProcessInstance());
+			Body && Body->bAllowSecondaryMotionBudget && Body->bEnableSecondaryMotion)
+		{
+			bWant = false;
+		}
+	}
+	if (bWant == bRemotePostProcessDisabled) { return; }
+	if (bWant)
+	{
+		bSavedDisablePostProcessBlueprint = GetDisablePostProcessBlueprint();
+		if (!bSavedDisablePostProcessBlueprint)
+		{
+			SetDisablePostProcessBlueprint(true);
+		}
+		bRemotePostProcessDisabled = true;
+	}
+	else
+	{
+		if (!bSavedDisablePostProcessBlueprint)
+		{
+			SetDisablePostProcessBlueprint(false);
+		}
+		bRemotePostProcessDisabled = false;
+	}
+}
 void UProject_JBudgetedSkeletalMeshComponent::LeaveBudget()
 {
+	if (bVisibleCadence)
+	{
+		bVisibleCadence = false;
+		bEnableUpdateRateOptimizations = bSavedURO;
+		PrimaryComponentTick.SetTickFunctionEnable(bRequestedTick && !bAmbientRepresentationActive);
+	}
 	if (!bManaged) { return; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CharacterABA_Unregister);
 	if (auto* World = GetWorld())
@@ -908,12 +1052,12 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 		const bool bRestoreFull = bWasFullPose && (VisibilityBasedAnimTickOption == AlwaysTickPoseAndRefreshBones ||
 			(bAdvancingRemoteMontage && bClock));
 		const bool bRestoreClock = bMontageTimingOverride && bClock && (!bNeedsMontageTiming ||
-			(!bHiddenLeaderOffscreen && OverrideSavedVisibility != OnlyTickPoseWhenRendered));
+			(!bMontageOffscreen && OverrideSavedVisibility != OnlyTickPoseWhenRendered));
 		if (bRestoreFull || bRestoreClock)
 		{
 			VisibilityBasedAnimTickOption = OverrideSavedVisibility;
 		}
-		if (bNeedsMontageTiming && (VisibilityBasedAnimTickOption == OnlyTickPoseWhenRendered || bHiddenLeaderOffscreen))
+		if (bNeedsMontageTiming && (VisibilityBasedAnimTickOption == OnlyTickPoseWhenRendered || bMontageOffscreen))
 		{
 			VisibilityBasedAnimTickOption = OnlyTickMontagesWhenNotRendered;
 		}
@@ -977,8 +1121,8 @@ void UProject_JBudgetedSkeletalMeshComponent::DetachService()
 	LeaveBudget();
 	UpdateRequirements.Reset();
 	bMontageUpdateRequirement = false;
-	bHiddenLeaderOffscreen = false;
-	SetHiddenLeaderLateTick(false);
+	bMontageOffscreen = false;
+	SetLateMontageTick(false);
 	RefreshAnimationUpdateRequirements();
 	if (Service.IsValid()) { Service->UnregisterMesh(this); }
 	Service.Reset();

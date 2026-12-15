@@ -2,6 +2,8 @@
 
 ## 현재 제작 구조
 
+외형 선택의 서버 권한과 장비 표시, 가시 몸체·최소 리더의 성능 비교는 [포즈 소스와 외형 교체](../../Animation/Architecture/Pose_Owner_And_Wardrobe_2026-12-15.md)에 정리했다. 시험용 BP와 기본 캐릭터 BP를 구분한다.
+
 ```text
 AProject_JMoverPawn → AProject_JBaseCharacter → AProject_JPlayerCharacter
   └─ /Game/Character_BPs/BP_Player_Master
@@ -15,7 +17,7 @@ UProject_JPlayerAnimInstance
 
 캐릭터와 ABP의 상속 트리를 일대일로 복제하지 않는다. 플레이어의 공통 컴포넌트와 기본값은 `BP_Player_Master`, 공통 포즈 흐름은 `ABP_Player_Master`가 제공한다. 직업·장비·몸체 차이는 기존 프로필과 레이어로 공급한다. 사람형 NPC는 필요한 애니메이션 계약을 공유할 수 있지만 플레이어 입력·카메라·PlayerState 소유권까지 상속하지 않는다. 동물·탈것을 이 플레이어 부모 아래로 이동하지 않는다.
 
-Master ABP는 상태와 재생, 공격 슬롯, 직업·탑승 레이어를 유지한다. 호환 포즈의 기본 UAF 평가는 마스터의 소스 메시에서 실행된다. 별도 골격은 그 포즈를 기존 Family/Body 리타깃과 몸체 후처리로 받는다. 새 외형과 직업·라이더의 실제 연결은 [UAF 제작 가이드](../../Animation/Authoring/UAF_Presentation_Authoring.md)를 따른다.
+Master ABP는 상태와 재생, 공격 슬롯, 직업·탑승 레이어를 유지한다. 호환 포즈의 기본 UAF 평가는 마스터의 소스 메시에서 실행된다. 새 플레이어도 UE5 공유 본과 접촉 계약을 검증한 몸체에서만 직접 재생한다. 새 외형과 직업·라이더의 실제 연결은 [UAF 제작 가이드](../../Animation/Authoring/UAF_Presentation_Authoring.md)를 따른다.
 
 일반 점프의 발사 속도는 `AProject_JPlayerCharacter::GetEffectiveJumpLaunchSpeed`에서 612.37244cm/s로 정한다. 이 값은 기존 Spellblade BP 값과 같다. 플레이어 자식 BP의 직렬화된 이전 값은 런타임 점프에 사용되지 않는다. Mover 초기화가 같은 값을 서버 권위와 클라이언트 예측에 적용한다. NPC 등 비플레이어의 점프는 기존 `Non-Player Jump Launch Speed`를 사용한다. 스킬 루트 모션, 공중 제약, 중력 및 점프 수락 조건은 기존 경로에서 처리한다. 배포 시 서버와 클라이언트의 이동 튜닝 버전을 함께 갱신한다.
 
@@ -23,7 +25,7 @@ Master ABP는 상태와 재생, 공격 슬롯, 직업·탑승 레이어를 유�
 
 ## 책임과 데이터
 
-2026-10-26 원격 Cloth 비용은 기존 월드 animation-budget subsystem의 거리 관측과 animation-update coordinator에서 제어한다. 필수 source pose·직접 ABP/명시적 리타깃 경로와 별개의 cosmetic 인스턴스 예산이며, 공통 Master BP/ABP를 수정하지 않았다. 로컬 authored 품질·LOD0를 보존하고 지원하지 않는 의상/외부 interactor writer는 원본 유지/opt-out한다. 피부 body의 파생 LOD와 숨은 producer/표시 소비자의 역할, 실제 200명 결과·복구 수명·남은 한계는 [후속 보고서](../../Performance/Reports/ProjectJ_Cloth_Budget_200_2026-10-25.md)를 따른다. 아래 이전 리깅 검증을 새 성능·모든 원격 의상 품질 승인으로 재사용하지 않는다.
+2026-10-26 원격 Cloth 비용은 기존 월드 animation-budget subsystem의 거리 관측과 animation-update coordinator에서 제어한다. 필수 source pose·직접 ABP 경로와 별개의 cosmetic 인스턴스 예산이며, 공통 Master BP/ABP를 수정하지 않았다. 로컬 authored 품질·LOD0를 보존하고 지원하지 않는 의상/외부 interactor writer는 원본 유지/opt-out한다. 피부 body의 파생 LOD와 숨은 producer/표시 소비자의 역할, 실제 200명 결과·복구 수명·남은 한계는 [후속 보고서](../../Performance/Reports/ProjectJ_Cloth_Budget_200_2026-10-25.md)를 따른다. 아래 이전 리깅 검증을 새 성능·모든 원격 의상 품질 승인으로 재사용하지 않는다.
 
 | 위치 | 책임 |
 | --- | --- |
@@ -40,7 +42,7 @@ Master ABP는 상태와 재생, 공격 슬롯, 직업·탑승 레이어를 유�
 
 ## 의상 포즈 연결
 
-기존 `UProject_JModularMeshComponent`의 `bFollowAttachParentPose`를 켠 authored 파츠는 등록 시 skeletal attach parent를 LeaderPose로 사용한다. 현재 Spellblade는 `CharacterMesh0`에 `/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader`를 직접 설치한다. 공통 마스터와 몸체 Post Process가 만든 318본 최종 포즈를 Body·Head·의상 8개가 공유한다. 별도의 Manny 메시와 `GreatSwordPose` 컴포넌트는 현재 BP에서 사용하지 않는다. 등록 해제·재등록·부모 교체·분리에서도 이전 LeaderPose를 해제하고 현재 부모를 사용한다. BP Construction Script의 연결 호출을 다시 추가하지 않는다. 공유 파츠의 bone pose 평가는 끄며, 일반 파츠의 component Tick도 끈다. **독립 Chaos Cloth가 연결된 파츠는 예외적으로 component Tick이 필요하다.** 활성 cloth 메타데이터/리소스로 판단하고 전용 파츠 이름이나 두 번째 예산 시스템을 만들지 않는다. Dedicated Server에서는 cosmetic cloth Tick을 켜지 않는다.
+기존 `UProject_JModularMeshComponent`의 `bFollowAttachParentPose`를 켠 authored 파츠는 등록 시 skeletal attach parent를 LeaderPose로 사용한다. 현재 Spellblade는 `CharacterMesh0`에 `/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader`를 직접 설치한다. 공통 마스터와 몸체 Post Process가 만든 318본 최종 포즈를 Head·의상 8개가 공유한다. 별도의 Manny 메시와 `GreatSwordPose` 컴포넌트는 현재 BP에서 사용하지 않는다. 등록 해제·재등록·부모 교체·분리에서도 이전 LeaderPose를 해제하고 현재 부모를 사용한다. BP Construction Script의 연결 호출을 다시 추가하지 않는다. 공유 파츠의 bone pose 평가는 끄며, 일반 파츠의 component Tick도 끈다. **독립 Chaos Cloth가 연결된 파츠는 예외적으로 component Tick이 필요하다.** 활성 cloth 메타데이터/리소스로 판단하고 전용 파츠 이름이나 두 번째 예산 시스템을 만들지 않는다. Dedicated Server에서는 cosmetic cloth Tick을 켜지 않는다.
 
 공통 본만 따라가는 파츠에는 LeaderPose를 사용한다. 파츠 자체의 추가 뼈를 독립적으로 평가해야 하면 자동 LeaderPose를 끄고 기존 `AttachAndCopyPose`와 해당 Post Process를 사용한다. `AttachAndSetLeader`로 생성한 장비도 동일한 수명 정책을 사용한다. 같은 source에 다시 연결할 때 강제 갱신하지 않아 물리 상태 재생성을 피한다. 장비의 mesh/pose source를 설치한 **뒤에** 등록하여 cloth/Post Process가 빈 source로 시작하지 않게 한다. 슬롯 교체는 기존 visual revision·lease 취소/해제 계약을 유지하고 표시 몸체의 AnimInstance나 전체 물리를 초기화하지 않는다. LeaderPose만으로 draw call이나 머티리얼 비용까지 제거되지는 않는다.
 
@@ -50,36 +52,35 @@ Master ABP는 상태와 재생, 공격 슬롯, 직업·탑승 레이어를 유�
 
 2026-10-24의 렌더링 시험에서는 망토를 제외한 의상7개만 스켈레탈 Nanite로 저장했다. 몸체는 눈 장식의 투명 재질 때문에 fallback하여 원본으로 복원했고, Manny source·몸체 LOD0–2·LeaderPose·망토 Cloth는 유지한다. 실제 Nanite 렌더 객체와 비용 비교는 [스켈레탈 Nanite 보고서](../../Performance/Reports/ProjectJ_Character_Nanite_2026-10-24.md)를 따른다. 포즈 평가 소유권과 렌더 경로를 같은 기능으로 취급하지 않는다.
 
-두 제작 경로는 몸체 구성에서 명시적으로 선택한다. 본 개수나 클래스 이름으로 실행 중 추정 전환하지 않는다.
+기본 Mesh는 화면에 보이는 몸체다. `SK_Spellblade_Leader`는 기존 참조를 유지한 몸체 패키지 이름이다. 장비와 체형 변경은 [기본 몸체 전환과 혼합 부하 검증](../../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)을 따른다.
 
-기존 `UProject_JRetargetAnimInstance`는 두 경로의 손 접촉·품질 snapshot 컨트롤러로 재사용한다. 이름만으로 리타깃 실행을 뜻하지 않는다. 실제 리타깃 평가는 follower 그래프의 `RetargetPoseFromMesh`가 소유하며, 직접 몸체의 InputPose 그래프에는 이 노드나 retarget processor가 없다. 이름을 바꾸기 위한 새 런타임 컨트롤러·중복 상태는 만들지 않는다.
+`UProject_JBodyAnimInstance`와 전용 프록시가 손발 접촉·보조 동작을 관리한다. 마스터와 후처리는 같은 메시에서 순서대로 평가한다.
 
 | 경로 | 포즈 생산자 | 몸체 최종 처리 | 의상 소비 |
 | --- | --- | --- | --- |
 | 검증된 UE5 호환 몸체 | 실제 몸체 + 공통 `ABP_Player_Master` | 추가 처리가 필요할 때만 `InputPose` 기반 몸체 Post Process | 최종 몸체의 LeaderPose/필요한 파츠만 CopyPose |
-| 호환 계약을 맞출 수 없는 몸체 | canonical source + 공통 마스터 | 명시적 Family/Body의 retarget follower | 최종 follower의 LeaderPose/필요한 파츠만 CopyPose |
 
-새 몸체를 연결할 때 source와 follower 양쪽에 같은 손·물리 그래프를 중복 설치하지 않는다. follower 그래프가 이 처리를 소유하면 해당 컴포넌트의 중복 Post Process는 비활성화한다. 현재 비호환 Bip01 경로의 대상 메시에는 직접 재생용 Post Process를 설치하지 않는다. Complete의 Post Process는 직접 재생용이며, 보존한 UE5 retarget 실험 그래프를 같은 메시에서 재현할 때는 컴포넌트의 Disable Post Process Blueprint를 명시적으로 켜야 한다.
+같은 손·물리 그래프를 두 번 설치하지 않는다. 새로운 골격은 임포트 단계에서 공유 본과 바인드, 접촉 마커와 장비 소켓을 검증한다.
 
-현재 대검은 첫 경로다. `ABP_GreatSword_Body`는 InputPose → 선택적 밑창 보정 → 필요한 입력 marker → 손목 목표 전달 → 일반 몸체 접촉 IK → 양손 GuidedHandIK → 헤어·치마 **RigidBody 두 개**를 평가하며 Retarget Pose From Mesh가 없다. Complete 메시가 이 Post Process 하나만 사용하고 CharacterAnimProfile의 RetargetBodyProfile은 None이다. 얼굴·헤어·치마·망토 등 추가 본은 유지한다. 이전 `ABP_GreatSword_Secondary`는 제작·비교 사본, `ABP_GreatSword_Retarget`와 Family/Body는 두 번째 경로의 제작·회귀 자산으로 보존한다. 공통 `Project_JRetargetAnimInstance`는 기존 이름을 유지하는 손 접촉/worker snapshot 컨트롤러이며, 실제 리타깃 유무는 그래프가 소유한다.
+현재 `ABP_Spellblade_Body`는 입력 포즈, 밑창 보정, 입력 마커, 손목 목표, 접촉 IK와 양손 GuidedHandIK, 헤어·의상 RigidBody 두 개를 평가한다. 기본 몸체에 후처리가 한 번 연결된다.
 
-직접 재생 시 독립 무기 궤적을 보정된 손에서 다시 읽지 않는다. 현재 GreatSword Post Process의 입력에서는 명시적 wrist-reference 계약으로 CopyBone 다섯 개가 FK 손발을 비변형 IK helper로 복사한다. 새 몸체에 항상 다섯 복사를 요구하는 규칙이 아니며 authored 손발/무기 목표를 보존할 몸체에는 같은 제작기를 일괄 적용하지 않는다. 공통 마스터에는 이 몸체용 writer를 넣지 않으며, 기존 BlendStack/래그돌 경로의 발 CopyBone 네 개는 보존하지만 이번 조회에서 translation/rotation/scale 복사가 꺼진 placeholder였으며 활성 writer 네 개로 해석하지 않는다. Complete의 source Drawn 소켓은 `ik_hand_gun` 아래에 원래 reference-world transform을 보존해 연결한다. 무기를 손에 장착한 상태의 소유자는 실제 손이며, 독립 무기 동작/복귀에서는 보정 전 helper가 소유한다. Presentation이 제공한 상대 grip을 GT에서 Palm→Wrist로 한 번 변환하고 GuidedHandIK가 같은 평가의 입력 본으로 해결한다. 자기 팔 아래의 목표는 거절하며 해제·재초기화·대상 소실에서 snapshot을 비운다. follower는 이 직접 재생용 상대 프레임을 사용하지 않고 기존 component-space 계약을 유지한다. Basic 무기·몽타주·노티파이·공격 권위는 공통 소비자를 사용한다.
+직접 재생 시 독립 무기 궤적을 보정된 손에서 다시 읽지 않는다. 현재 GreatSword Post Process의 입력에서는 명시적 wrist-reference 계약으로 CopyBone 다섯 개가 FK 손발을 비변형 IK helper로 복사한다. 새 몸체에 항상 다섯 복사를 요구하는 규칙이 아니며 authored 손발/무기 목표를 보존할 몸체에는 같은 제작기를 일괄 적용하지 않는다. 공통 마스터에는 이 몸체용 writer를 넣지 않으며, 기존 BlendStack/래그돌 경로의 발 CopyBone 네 개는 보존하지만 이번 조회에서 translation/rotation/scale 복사가 꺼진 placeholder였으며 활성 writer 네 개로 해석하지 않는다. Complete의 source Drawn 소켓은 `ik_hand_gun` 아래에 원래 reference-world transform을 보존해 연결한다. 무기를 손에 장착한 상태의 소유자는 실제 손이며, 독립 무기 동작/복귀에서는 보정 전 helper가 소유한다. Presentation이 제공한 상대 grip을 GT에서 Palm→Wrist로 한 번 변환하고 GuidedHandIK가 같은 평가의 입력 본으로 해결한다. 자기 팔 아래의 목표는 거절하며 해제·재초기화·대상 소실에서 snapshot을 비운다. Basic 무기·몽타주·노티파이·공격 권위는 공통 소비자를 사용한다.
 
 두 경로의 기존 RigidBody는 동일한 `bEnableSecondaryMotion` snapshot을 사용한다. 서버에서는 source pose tick을 보존하면서 cosmetic solve를 끄고, 클라이언트는 기존 품질 정책을 따른다. 별도의 예산 관리자나 장비 상태를 만들지 않는다.
 
 직접 재생의 `HandContactGoals`는 현재 입력 포즈의 손과 독립 기준 본에서 손목 목표를 계산하고 기존 손 가중치를 한 번 적용한다. 손 부착 모드의 보조손은 전달된 주손 목표를 따라간다. 목표를 비변형 `ik_hand_r/l`에 전달한 뒤 기존 `IK_GreatSword_Contact`의 일반 전신 IK가 몸통·쇄골도 참여시킨다. 발은 들어온 위치·회전에 고정한다. 이후 두 GuidedHandIK가 같은 목표로 손목을 정밀하게 맞춘다. 이 두 단계는 이미 가중된 목표를 사용하므로 가중치를 다시 곱하지 않는다. `bHasActiveHandContact`는 기존 두 손 가중치에서 유도한 실행 조건이며 별도 블렌드 시계가 아니다. 목표 소켓은 해당 비변형 본을 LOD 평가에 유지한다.
 
-무기 표현의 애니메이션 목표는 엔진 프레임당 한 번 값으로 전달한다. 소비 뒤의 모션 노티파이는 다음 평가의 의도를 갱신하지만 늦은 Tick이 이미 소비된 무기 변환을 다시 바꾸지 않는다. 복귀도 같은 경계를 사용한다. 장착·복귀·진단은 `FindBodyContactController`로 main/follower 또는 source Post Process의 실제 컨트롤러를 찾아 같은 보정 프로필·가중치를 읽는다. 장비 제거는 전달된 값과 프레임을 함께 비운다.
+무기 표현의 애니메이션 목표는 엔진 프레임당 한 번 값으로 전달한다. 소비 뒤의 모션 노티파이는 다음 평가의 의도를 갱신하지만 늦은 Tick이 이미 소비된 무기 변환을 다시 바꾸지 않는다. 복귀도 같은 경계를 사용한다. 장착·복귀·진단은 `FindBodyContactController`로 기본 메시의 main 또는 Post Process의 실제 컨트롤러를 찾아 같은 보정 프로필·가중치를 읽는다. 장비 제거는 전달된 값과 프레임을 함께 비운다.
 
-`IK_GreatSword_Contact`는 몸통·쇄골을 포함한 일반 무기 접촉 리그다. 발의 위치·회전 stiffness 1은 들어온 포즈를 보존한다. 직접 재생은 입력 포즈의 손목 목표를 사용하며, 보존한 UE5 retarget 실험 그래프도 같은 리그 정의를 재사용한다. `InstallDirectBodyContactIK`는 직접 재생의 목표 전달·접촉·팔 정밀 보정을 연결하고, `InstallHandContactBodyIK`는 기존 retarget 그래프의 제작 도구다. `InstallBodyPoseMarkers`는 직접 몸체의 입력 helper, `BindBodySecondaryMotion`은 몸체 물리 노드의 품질 연결을 담당한다. 도구들은 PIE·중복/충돌 writer를 preflight하고 자동 저장하지 않는다.
+`IK_GreatSword_Contact`는 몸통·쇄골을 포함한 일반 무기 접촉 리그다. 발의 위치·회전 stiffness 1은 들어온 포즈를 보존한다. 직접 재생은 입력 포즈의 손목 목표를 사용한다. `InstallDirectBodyContactIK`는 직접 재생의 목표 전달·접촉·팔 정밀 보정을 연결한다. `InstallBodyPoseMarkers`는 직접 몸체의 입력 helper, `BindBodySecondaryMotion`은 몸체 물리 노드의 품질 연결을 담당한다. 도구들은 PIE·중복/충돌 writer를 preflight하고 자동 저장하지 않는다.
 
 새 물리 사본 `PA_GreatSword_Hair`, `PA_GreatSword_Skirt`, `PA_GreatSword_ClothCollision`은 새 메시와 함께 재배치된 legacy 가지의 bone-local 형상·관절 frame을 유지하고 이름을 매핑한다. 초기 USkeleton ref 값에서 추정했던 -90도 mesh basis는 실제 SkeletalMesh bind pose와 불일치한 근거였고 후속 비교에서 폐기했다. `RebaseCompatiblePhysics`의 bone-local 보존 모드는 identity mesh basis만 허용한다. 질량·감쇠·충돌 제외·관절 제한은 유지한다. 손 보정 프로필은 표준 `upperarm → lowerarm → hand`와 새 legacy 손 기준에서 환산한 PalmGrip을 사용한다. Bip01 보존 가지는 표준 관절 아래에 있으므로 기존 Bip01 세 본을 표준 IK 체인으로 재사용하지 않는다.
 
 새 메시의 실제 pelvis 높이는 110.17cm 대 Manny 95.90cm, foot_l 높이는 15.95cm 대 8.24cm다. 초기 Skeleton 값 107.24cm를 실제 mesh bind로 간주하지 않는다. 발목→발볼 기울기도 약 35.5도 달라 실제 접지를 검증한다. 공통 발 Control Rig의 `bSetRefPoseFromSkeleton`(Set Initial Transforms From Mesh)을 켜 실제 owner mesh의 기준 포즈/사지 길이로 초기화한다. 체형 차이만으로 실시간 리타깃을 필수로 판정하지 않는다. source/의상 컴포넌트 높이로 오차를 가리지 않는다.
 
-리타깃 경로의 숨은 producer는 같은 actor의 등록된 LeaderPose 소비자가 보이는 동안 평가를 유지한다. 기존 `AnimationUpdateCoordinator`에서 현재 LeaderPose/메시/가시성을 확인하며 소비자 숨김·해제·leader 교체, authored tick-disabled 및 group의 Hidden 정책을 존중한다. 직접 재생의 숨은 source도 기존 gameplay pose/시각 소비 계약을 사용한다. 별도 timer나 두 번째 예산 시스템을 추가하지 않는다.
+서버·화면 밖·가려진 캐릭터의 몽타주 시간과 게임플레이에 필요한 포즈는 기존 예산 정책이 처리한다. 파츠의 공유 포즈와 별도 Cloth 수명을 구분한다.
 
-망토는 `Cloak`의 독립 Chaos Cloth가 표면을 계산한다. 새 망토에는 엔진 factory로 기존과 같은 3개 섹션/674·633·1227개 물리 정점, 패널별 고정점과 12cm 밑단 마스크를 생성하고 기존 Chaos 설정을 복사한다. 망토 RigidBody를 추가하지 않으며 의상 자체에는 별도 AnimInstance가 없다. 원본 `GreatSword_Woman`, runtime ABP, PA·리타깃 자산은 이전 제작·검증 경로를 위해 보존하며 새 생산 BP가 실행하는 포즈 경로에 중복 연결하지 않는다.
+망토는 `Cloak`의 독립 Chaos Cloth가 표면을 계산한다. 새 망토에는 엔진 factory로 기존과 같은 3개 섹션/674·633·1227개 물리 정점, 패널별 고정점과 12cm 밑단 마스크를 생성하고 기존 Chaos 설정을 복사한다. 망토 RigidBody를 추가하지 않으며 의상 자체에는 별도 AnimInstance가 없다.
 
 2026-10-21에는 이전 실험의 embedded Chaos Cloth 세 개가 RigidBody와 함께 실행되어 별도 보관 후 제거했다. 당시 원본은 `Saved/Validation/SecondaryPhysics_20261021/Backup/cloak.uasset`와 Git 이력에 남긴다. **2026-10-24의 표면 Cloth는 이 옛 데이터를 복원한 것이 아니라, 망토 RigidBody를 제거한 뒤 엔진 factory로 새로 만든 단일 소유 경로다.** 골격·skin weights·머티리얼·LOD 수를 유지한다. 로컬 백업을 실행·테스트·패키징 의존성으로 사용하지 않는다.
 
@@ -142,7 +143,7 @@ native 회귀의 경고 0개와 GUI 세션 전체를 구분한다. 상세 관측
 
 `GreatSwordUE5_20261025`/`GreatSwordFix_20261025`의 03–10시 결과와 native 46/48개는 이전 직접 재생·Manny-source 실시간 리타깃 실험의 이력이다. 특히 `LiveContacts_102156.json`의 1.72/3.36cm는 이전 리타깃 경로 수치이며 현재 직접 재생의 증거가 아니다. 최초 새 몸체 시험의 blend profile 이름 누락, 숨은 producer tick, Skeleton/mesh bind 불일치와 부정확했던 basis 추정의 실패 자료도 보존한다.
 
-`ABP_GreatSword_Secondary`는 초기 direct-source 제작·비교 사본으로, `ABP_GreatSword_Retarget`·Family/Body는 UE5 리타깃 실험/제작 자산으로 유지한다. 현재 Complete에는 직접 몸체 Post Process만 연결한다. 비호환 원본 Bip01 경로와 원본 메시·PA는 제작·회귀 소비자가 있어 보존한다. Blender 비교 장면 분리 저장의 내부 접근 오류는 crash log를 보존하고 일반 저장으로 복구·재열기를 확인했다. Desktop 원본과 수정된 제작 blend를 충돌 과정에서 덮어쓰지 않았다.
+과거 Bip01 및 Manny 실험은 아래 기록으로만 참조한다. 현재 제작에서는 UE5 호환 기본 몸체를 사용한다.
 
 
 ### 몸통 관통 보완 (2026-10-23)

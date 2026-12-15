@@ -1,5 +1,7 @@
 #include "Animation/Project_JCharacterAnimInstance.h"
+#include "Animation/AnimClassInterface.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "Animation/Project_JCombatAnimProfile.h"
@@ -11,24 +13,80 @@
 #include "Mount/Project_JFlyingMountCharacter.h"
 #include "Mount/Project_JMountMoverComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "MoverDataModelTypes.h"
 
+namespace
+{
+TAutoConsoleVariable<int32> CVarRemoteMidNPCControlRig(
+	TEXT("ProjectJ.AnimationQuality.RemoteMidNPCControlRig"), 0,
+	TEXT("0 disables generic FAnimNode_ControlRig (e.g. NPC foot placement) on DedicatedServer, Hidden, and non-gameplay Mid/Far remote NPCs (>=25m) while preserving Near (<25m) and GameplayPose. 1 keeps legacy always-on behavior."));
+}
+
 UProject_JCharacterAnimInstance::UProject_JCharacterAnimInstance() { bUseMultiThreadedAnimationUpdate=true; }
 void UProject_JCharacterAnimInstance::NativeInitializeAnimation()
 {
- ReleaseFollowerTickOverride();
  ThreadSafeData={};
  bHasStateControllerFootContactCurves=bHasStateControllerFootPhaseHistory=false;
  CachedStateControllerLeftFootContact=CachedStateControllerRightFootContact=0.f;
  StateControllerFootPhaseHistory=EProject_JStateControllerFoot::None;
+ RestoreManagedControlRigGates();
+ CacheManagedControlRigGates();
  Super::NativeInitializeAnimation();
 }
 void UProject_JCharacterAnimInstance::NativeUninitializeAnimation()
 {
- ReleaseFollowerTickOverride();
+ RestoreManagedControlRigGates();
  Super::NativeUninitializeAnimation();
+}
+void UProject_JCharacterAnimInstance::CacheManagedControlRigGates()
+{
+ ManagedControlRigGates.Reset();
+ if (!ShouldManageGenericControlRigLOD()) return;
+ const IAnimClassInterface* AnimClass = IAnimClassInterface::GetFromClass(GetClass());
+ if (!AnimClass) return;
+ static const FName ControlRigStructName(TEXT("AnimNode_ControlRig"));
+ static const FName LODThresholdPropName(TEXT("LODThreshold"));
+ for (const FStructProperty* NodeProp : AnimClass->GetAnimNodeProperties())
+ {
+  if (!NodeProp || !NodeProp->Struct || NodeProp->Struct->GetFName() != ControlRigStructName) continue;
+  if (const FIntProperty* LODProp = CastField<FIntProperty>(NodeProp->Struct->FindPropertyByName(LODThresholdPropName)))
+  {
+   void* NodeAddr = NodeProp->ContainerPtrToValuePtr<void>(this);
+   if (int32* ThresholdPtr = LODProp->ContainerPtrToValuePtr<int32>(NodeAddr))
+   {
+    ManagedControlRigGates.Add({ ThresholdPtr, *ThresholdPtr });
+   }
+  }
+ }
+}
+void UProject_JCharacterAnimInstance::RestoreManagedControlRigGates()
+{
+ for (const FManagedControlRigGate& Gate : ManagedControlRigGates)
+ {
+  if (Gate.LODThresholdPtr) *Gate.LODThresholdPtr = Gate.AuthoredLODThreshold;
+ }
+ ManagedControlRigGates.Reset();
+}
+void UProject_JCharacterAnimInstance::UpdateManagedControlRigGates()
+{
+ if (ManagedControlRigGates.IsEmpty()) return;
+ bool bSuppress = IsDedicatedServerAnimationContext()
+  || CurrentOptimizationPolicy.Tier == EProject_JAnimBudgetTier::Hidden;
+ if (!bSuppress && CVarRemoteMidNPCControlRig.GetValueOnGameThread() == 0)
+ {
+  const auto* BudgetMesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(GetSkelMeshComponent());
+  const bool bGameplayPose = BudgetMesh && BudgetMesh->HasGameplayPoseDemand();
+  const bool bMidOrFar = CurrentOptimizationPolicy.Tier >= EProject_JAnimBudgetTier::Mid
+   || (BudgetMesh && BudgetMesh->GetAnimationDistanceTier() >= 1.f);
+  bSuppress = !bGameplayPose && bMidOrFar;
+ }
+ for (const FManagedControlRigGate& Gate : ManagedControlRigGates)
+ {
+  if (Gate.LODThresholdPtr) *Gate.LODThresholdPtr = bSuppress ? -2 : Gate.AuthoredLODThreshold;
+ }
 }
 void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
@@ -36,6 +94,7 @@ void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
  Super::NativeUpdateAnimation(DeltaSeconds);
  if (NeedsOwnerReferenceRefresh()) CacheOwnerReferences();
  if (IsPrimaryMeshAnimInstance()) ApplyOptimizationPolicy(BuildOptimizationPolicy());
+ UpdateManagedControlRigGates();
  FProject_JAnimThreadSafeData Data;
  Data.DeltaTime=DeltaSeconds;
  if (OwningCharacter)

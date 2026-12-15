@@ -1,7 +1,7 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/Skeleton.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "AnimGraphNode_LinkedInputPose.h"
 #include "AnimGraphNode_RetargetPoseFromMesh.h"
 #include "AnimGraphNode_CopyBone.h"
@@ -15,7 +15,7 @@
 bool UProject_JPlayerLocomotionLibrary::InstallBodyPoseMarkers(UAnimBlueprint* Blueprint, bool RebuildWeaponReferenceFromHand)
 {
  if ((GEditor && GEditor->PlayWorld) || !Blueprint || !Blueprint->TargetSkeleton || !Blueprint->ParentClass ||
-     !Blueprint->ParentClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass())) return false;
+     !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass())) return false;
  const TPair<FName,FName> Pairs[]={{TEXT("hand_r"),TEXT("ik_hand_gun")},{TEXT("hand_l"),TEXT("ik_hand_l")},
   {TEXT("hand_r"),TEXT("ik_hand_r")},{TEXT("foot_l"),TEXT("ik_foot_l")},{TEXT("foot_r"),TEXT("ik_foot_r")}};
  TArray<UEdGraph*> Graphs; Blueprint->GetAllGraphs(Graphs); UAnimGraphNode_LinkedInputPose* InputPose=nullptr;

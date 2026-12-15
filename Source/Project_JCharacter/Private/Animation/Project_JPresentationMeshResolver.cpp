@@ -1,6 +1,6 @@
 #include "Animation/Project_JPresentationMeshResolver.h"
 
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -34,93 +34,24 @@ bool Project_J::Animation::WasCharacterVisualRecentlyRendered(const APawn& Chara
 	return false;
 }
 
-USkeletalMeshComponent* Project_J::Animation::FindVisualFollower(const APawn& Character, bool bRequireMeshAsset)
-{
-	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_VisualFollowerResolve);
-	const USkeletalMeshComponent* SourceMesh = Project_J::Movement::FindPoseSource(&Character);
-	if (!IsValid(SourceMesh))
-	{
-		return nullptr;
-	}
-
-	USkeletalMeshComponent* RetargetFollower = nullptr;
-	USkeletalMeshComponent* ExplicitFollower = nullptr;
-	bool bAmbiguousExplicit = false, bAmbiguousRetarget = false;
-	for (USceneComponent* Child : SourceMesh->GetAttachChildren())
-	{
-		USkeletalMeshComponent* Candidate = Cast<USkeletalMeshComponent>(Child);
-		if (!IsValid(Candidate) || Candidate->GetOwner() != &Character || !Candidate->IsRegistered() ||
-			Candidate->IsA<UProject_JModularMeshComponent>())
-		{
-			continue;
-		}
-
-		if (Candidate->ComponentTags.Contains(TEXT("VisualFollower")) || Candidate->ComponentTags.Contains(TEXT("RetargetFollower")))
-		{
-			bAmbiguousExplicit |= ExplicitFollower && ExplicitFollower != Candidate;
-			ExplicitFollower = Candidate;
-			continue;
-		}
-
-		if (bRequireMeshAsset && !Candidate->GetSkeletalMeshAsset()) continue;
-		const UAnimInstance* AnimInstance = Candidate->GetAnimInstance();
-		const UClass* AnimClass = Candidate->GetAnimClass();
-		const UAnimInstance* PostProcess = Candidate->GetPostProcessInstance();
-		if (
-			((AnimInstance && AnimInstance->IsA<UProject_JRetargetAnimInstance>()) ||
-				(AnimClass && AnimClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass())) ||
-				(PostProcess && PostProcess->IsA<UProject_JRetargetAnimInstance>())))
-		{
-			bAmbiguousRetarget |= RetargetFollower && RetargetFollower != Candidate;
-			RetargetFollower = Candidate;
-		}
-	}
-
-	if (bAmbiguousExplicit) return nullptr;
-	// An explicit body waiting for its asset keeps the role. Do not let an
-	// already-loaded retargeted garment take its hand/equipment consumers.
-	if (ExplicitFollower) return !bRequireMeshAsset || ExplicitFollower->GetSkeletalMeshAsset() ? ExplicitFollower : nullptr;
-	return bAmbiguousRetarget ? nullptr : RetargetFollower;
-}
-
 USkeletalMeshComponent* Project_J::Animation::ResolveEquipmentPoseSource(const APawn& Character,
 	const USkeletalMesh& EquipmentMesh, bool bCopyPose)
 {
-	if (!EquipmentMesh.GetSkeleton())
+	const auto CanDrivePart = [&](const USkeletalMeshComponent* Candidate)
 	{
-		return nullptr;
-	}
-
-	if (USkeletalMeshComponent* Follower = FindVisualFollower(Character))
-	{
-		if (const USkeletalMesh* FollowerAsset = Follower->GetSkeletalMeshAsset();
-			FollowerAsset && (FollowerAsset->GetSkeleton() == EquipmentMesh.GetSkeleton() ||
-				(bCopyPose && UProject_JModularMeshComponent::CanCopyBasePose(FollowerAsset,&EquipmentMesh))))
-		{
-			return Follower;
-		}
-	}
-
-	USkeletalMeshComponent* Source = Project_J::Movement::FindPoseSource(&Character);
-	return IsValid(Source) && Source->GetSkeletalMeshAsset() &&
-		(Source->GetSkeletalMeshAsset()->GetSkeleton() == EquipmentMesh.GetSkeleton() ||
-			(bCopyPose && UProject_JModularMeshComponent::CanCopyBasePose(Source->GetSkeletalMeshAsset(),&EquipmentMesh))) ? Source : nullptr;
+		if (!IsValid(Candidate)) return false;
+		const auto* Asset = Candidate->GetSkeletalMeshAsset();
+		return bCopyPose ? UProject_JModularMeshComponent::CanCopyBasePose(Asset, &EquipmentMesh)
+			: UProject_JModularMeshComponent::CanShareLeaderPose(Asset, &EquipmentMesh);
+	};
+	auto* Source = Project_J::Movement::FindPoseSource(&Character);
+	return CanDrivePart(Source) ? Source : nullptr;
 }
 
 USkeletalMeshComponent* Project_J::Animation::ResolveWeaponAttachmentMesh(const APawn& Character,
-	FName SourceSocket, FName VisualSocket, bool bPreferVisualFollower, FName& OutSocket)
+	FName SourceSocket, FName& OutSocket)
 {
 	OutSocket = NAME_None;
-	const FName EffectiveVisualSocket = VisualSocket.IsNone() ? SourceSocket : VisualSocket;
-	if (USkeletalMeshComponent* Follower = bPreferVisualFollower ? FindVisualFollower(Character) : nullptr)
-	{
-		if (!EffectiveVisualSocket.IsNone() && Follower->DoesSocketExist(EffectiveVisualSocket))
-		{
-			OutSocket = EffectiveVisualSocket;
-			return Follower;
-		}
-	}
-
 	USkeletalMeshComponent* Source = Project_J::Movement::FindPoseSource(&Character);
 	if (IsValid(Source) && !SourceSocket.IsNone() && Source->DoesSocketExist(SourceSocket))
 	{

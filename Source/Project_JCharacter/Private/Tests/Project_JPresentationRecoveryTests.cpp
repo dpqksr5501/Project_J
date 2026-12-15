@@ -541,7 +541,7 @@ bool FProjectJPresentationRecoveryTest::RunTest(const FString& Parameters)
 		StyleA->CombatPresentationSet = S.Set; StyleB->CombatPresentationSet = S.Set;
 		auto* Skin = NewObject<UProject_JWeaponPresentationProfile>(Player.Get());
 		Skin->WeaponActorClass = ACameraActor::StaticClass();
-		Skin->DrawnSocketName = Skin->SheathedSocketName = TEXT("root"); Skin->bPreferVisualFollowerSockets = false;
+		Skin->DrawnSocketName = Skin->SheathedSocketName = TEXT("root");
 		if (!TestEqual(TEXT("Independent loader starts without another owner's leases"), S.Assets->GetLeaseCount(), 0) ||
 			!TestEqual(TEXT("Independent loader starts without another owner's requests"), S.Assets->GetStats().Accepted, uint64(0))) { return false; }
 		Player->SetCurrentEquipmentConfiguration(StyleA, Skin);
@@ -645,7 +645,7 @@ bool FProjectJPresentationRecoveryTest::RunTest(const FString& Parameters)
 		{
 			WeaponProfile->WeaponActorClass = FixtureWeaponClass.Get();
 			WeaponProfile->DrawnSocketName = WeaponProfile->SheathedSocketName = TEXT("root");
-			WeaponProfile->bPreferVisualFollowerSockets = false;
+
 		}
 		Player->CurrentWeaponPresentationProfile = FirstWeaponProfile; Player->OnRep_CurrentWeaponPresentationProfile();
 		AActor* PreviousWeapon = Weapon->GetSpawnedWeapon();

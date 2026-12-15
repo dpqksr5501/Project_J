@@ -320,15 +320,6 @@ void AProject_JPlayerCharacter::BeginPlay()
 		// montages/notifies still tick, and active non-baked attacks promote via ProtectAttackPose().
 		GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
 		GetMesh()->SetDisablePostProcessBlueprint(true);
-		if (const auto* AnimBase = Cast<UProject_JCharacterAnimInstanceBase>(GetMesh()->GetAnimInstance()))
-		{
-			if (USkeletalMeshComponent* Follower = AnimBase->GetRuntimeRetargetFollowerMesh())
-			{
-				Follower->SetComponentTickEnabled(false);
-				Follower->SetDisablePostProcessBlueprint(true);
-				Follower->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
-			}
-		}
 	}
 	RefreshRemotePresentationParts();
 

@@ -14,6 +14,15 @@ def local_world():
     return worlds[0]
 
 
+def evaluated_body(pawn):
+    """Observe the visible UE5 character body once, independently of any clothes."""
+    body = pawn.get_source_mesh()
+    assert body and body.get_anim_instance(), 'No evaluated character body'
+    assert not body.get_editor_property('hidden_in_game') and body.is_visible(), 'Expected a visible pose owner'
+    assert all(body.get_bone_index(bone) >= 0 for bone in ('calf_l', 'calf_r')), 'Missing UE5 knees'
+    return body
+
+
 def local_inputs(world):
     """Resolve inputs in the tested PIE world, never another client's subsystem."""
     pawn = unreal.GameplayStatics.get_player_pawn(world, 0)

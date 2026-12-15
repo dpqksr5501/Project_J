@@ -35,11 +35,6 @@ public:
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Physics")
     static int32 RemoveEmptyPhysicsAssetBodies(UPhysicsAsset* Asset);
 
-    /** Author a new visual follower graph. Optional animation is limited to one target subtree. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
-    static bool ConfigureRetargetFollower(UAnimBlueprint* Blueprint, USkeletalMesh* Target, UIKRetargeter* Retargeter,
-        UAnimSequence* Overlay, FName OverlayRoot);
-
     /** Layer Winger motion over the body input pose. Optionally use phase-matched run and sprint samples. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
     static bool InstallWingerWingMotions(UAnimBlueprint* Blueprint, USkeletalMesh* Target, const TArray<UAnimSequence*>& Motions,

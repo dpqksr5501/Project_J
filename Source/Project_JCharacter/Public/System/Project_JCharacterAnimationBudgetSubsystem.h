@@ -28,9 +28,13 @@ public:
 	bool ShouldWarmNPCProviders() const;
 	static bool DenseView(bool bActive, int32 VisiblePlayers) { return VisiblePlayers >= (bActive ? 80 : 112); }
 	void Refresh();
+	/** A renderless game cannot consume poses from the visible source or its followers.
+	 * NullRHI diagnostics may deliberately opt back into the camera proof. */
+	bool HasNoRenderViews() const;
 	bool IsOutsideEveryLocalView(const FBoxSphereBounds& Bounds);
+	void RecordExternalVisibleAnimationTimeMs(float TimeMs) { PendingExternalVisibleAnimMs += FMath::Max(0.f, TimeMs); }
 private:
-	friend class FProjectJHiddenLeaderMontageTimingTest;
+	friend class FProjectJBodyMontageTimingTest;
 	void RefreshMontageViews();
 	uint64 MontageViewsFrame = MAX_uint64;
 	TArray<FConvexVolume, TInlineAllocator<2>> MontageViews;
@@ -44,6 +48,8 @@ private:
 	uint16 CrowdWork = 0;
 
 	float RemotePressureDebt = 0.f;
+	float PendingExternalVisibleAnimMs = 0.f;
+	float SmoothedFrameSeconds = 1.f / 60.f;
 	bool bRemotePressure = false;
 	void OnPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds);
 	void RestoreAllocatorIfUnused();

@@ -64,7 +64,7 @@ bool UProject_JFoleyComponent::PrepareLocalAudio()
 void UProject_JFoleyComponent::HandleAnimNotify(USkeletalMeshComponent* Mesh, const FProject_JFoleyEvent& Event)
 {
 	const APawn* Character = Cast<APawn>(GetOwner());
-	// Retarget followers and modular clothes cannot create a second contact stream.
+	// Modular clothes cannot create a second contact stream.
 	if (!Character || Mesh != Project_J::Movement::FindPoseSource(Character)) { return; }
 	if (bUseMovementEventsForJumpAndLand && (Event.Event == Project_J::Foley::Jump || Event.Event == Project_J::Foley::Land)) { return; }
 	PlayFoleyEvent(Event);
@@ -103,14 +103,6 @@ FVector UProject_JFoleyComponent::ResolveContactLocation(const UProject_JFoleyAu
 		const bool bLeft = Side == EProject_JFoleySide::Left;
 		const FName SourceBone = bSocket ? Definition->ContactSocket :
 			(bHand ? (bLeft ? Profile.SourceLeftHand : Profile.SourceRightHand) : (bLeft ? Profile.SourceLeftFoot : Profile.SourceRightFoot));
-		const FName VisualBone = bSocket ? SourceBone :
-			(bHand ? (bLeft ? Profile.VisualLeftHand : Profile.VisualRightHand) : (bLeft ? Profile.VisualLeftFoot : Profile.VisualRightFoot));
-		USkeletalMeshComponent* Visual = Project_J::Animation::FindVisualFollower(*Character);
-		const FName EffectiveVisualBone = VisualBone.IsNone() ? SourceBone : VisualBone;
-		if (Visual && Visual->IsRegistered() && Visual->WasRecentlyRendered(0.2f) && Visual->DoesSocketExist(EffectiveVisualBone))
-		{
-			return Visual->GetSocketLocation(EffectiveVisualBone);
-		}
 		const USkeletalMeshComponent* Source = Project_J::Movement::FindPoseSource(Character);
 		if (Source && Source->IsRegistered() && Source->WasRecentlyRendered(0.2f) && Source->DoesSocketExist(SourceBone))
 		{

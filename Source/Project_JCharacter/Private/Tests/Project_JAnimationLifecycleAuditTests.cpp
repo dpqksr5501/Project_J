@@ -1,7 +1,7 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Project_JSpellbladeCharacter.h"
@@ -12,9 +12,9 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRetargetQualitySourceLifetime,
- "ProjectJ.Animation.RetargetQualitySourceLifetime", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FProjectJRetargetQualitySourceLifetime::RunTest(const FString&)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJBodyQualitySourceLifetime,
+ "ProjectJ.Animation.BodyQualitySourceLifetime", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJBodyQualitySourceLifetime::RunTest(const FString&)
 {
  auto* World=UWorld::CreateWorld(EWorldType::Game,false);
  ON_SCOPE_EXIT { World->DestroyWorld(false); };
@@ -29,16 +29,14 @@ bool FProjectJRetargetQualitySourceLifetime::RunTest(const FString&)
  Native->NativeUpdateAnimation(1.f/60.f);
  auto* Visual=NewObject<USkeletalMeshComponent>(Pawn);
  Visual->SetupAttachment(Source);Visual->RegisterComponent();
- auto* Retarget=NewObject<UProject_JRetargetAnimInstance>(Visual);
- Retarget->NativeInitializeAnimation();Retarget->NativeUpdateAnimation(1.f/60.f);
- TestEqual(TEXT("Follower captures the unrendered source's policy"),Retarget->CurrentQualityTier,EProject_JAnimBudgetTier::Hidden);
- TestFalse(TEXT("Hidden source disables the follower"),Retarget->bEnableFollowerRetarget);
+ auto* BodyAnim=NewObject<UProject_JBodyAnimInstance>(Source);
+ BodyAnim->NativeInitializeAnimation();BodyAnim->NativeUpdateAnimation(1.f/60.f);
+ TestEqual(TEXT("Body captures the unrendered source's policy"),BodyAnim->CurrentQualityTier,EProject_JAnimBudgetTier::Hidden);
  Source->SetAnimInstanceClass(nullptr);
- Retarget->NativeUpdateAnimation(1.f/60.f);
- TestEqual(TEXT("A missing policy producer uses standalone quality, not the previous producer's tier"),Retarget->CurrentQualityTier,EProject_JAnimBudgetTier::Local);
- TestTrue(TEXT("Missing producer cannot strand retarget/hand/foot IK in Hidden"),Retarget->bEnableFollowerRetarget && Retarget->bTierAllowsHandIK && Retarget->bTierAllowsFootIK && Retarget->bTierAllowsRetargetIK);
- TestEqual(TEXT("Standalone retarget restores its LOD contract"),Retarget->RetargetLODThreshold,-1);
- Retarget->NativeUninitializeAnimation();
+ BodyAnim->NativeUpdateAnimation(1.f/60.f);
+ TestEqual(TEXT("A missing policy producer uses standalone quality, not the previous producer's tier"),BodyAnim->CurrentQualityTier,EProject_JAnimBudgetTier::Local);
+ TestTrue(TEXT("Missing producer cannot strand hand/foot IK in Hidden"),BodyAnim->bTierAllowsHandIK && BodyAnim->bTierAllowsFootIK);
+ BodyAnim->NativeUninitializeAnimation();
  return true;
 }
 

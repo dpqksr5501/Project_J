@@ -206,7 +206,8 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 	const bool bEnabled = Player && Mesh && !IsDedicatedServerAnimationContext()
 		&& AttackRecoveryPresentation.GetValueOnGameThread() > 0
 		&& Mesh->GetPredictedLODLevel() <= 1
-		&& (Data.bIsLocallyControlled || RemoteLocomotionLOD <= EProject_JRemoteLocomotionLOD::NearCompactMM)
+		&& (Data.bIsLocallyControlled || (CurrentOptimizationPolicy.Tier <= EProject_JAnimBudgetTier::Near
+			&& RemoteLocomotionLOD <= EProject_JRemoteLocomotionLOD::NearCompactMM))
 		&& Data.LocomotionMode == EProject_JAnimationLocomotionMode::OnFoot && Combat.bIsCombatMode
 		&& !Combat.bIsDodging && !Combat.bIsHitReacting && !Combat.bIsPlayingCombatIntro && !Combat.bIsPlayingCombatOutro
 		&& !Player->IsDead_Implementation() && !Data.Movement.bMovementDashTravel;

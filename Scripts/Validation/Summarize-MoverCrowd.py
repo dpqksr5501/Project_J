@@ -236,7 +236,7 @@ def cloth_schedule(path, frames, count):
                 sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
-def observer_events(root, rows, passed):
+def observer_events(root, rows, passed, expected_attackers=200):
     """Keep failure evidence outside the successful frame-time distribution."""
     attack = [r for r in rows if r['phase'] == '5']
     if not attack:
@@ -275,13 +275,13 @@ def observer_events(root, rows, passed):
                               or first['actor'] >= 200 or first['role'] not in (1, 2)):
         raise ValueError('Airborne marker disagrees with observer frames')
     return dict(run=root.name, diagnostic_only=True, original_passed=passed,
-                attack_peak=max(counts), first_full_s=next((t for t,c in zip(times,counts) if c == 200), None),
+                attack_peak=max(counts), first_full_s=next((t for t,c in zip(times,counts) if c == expected_attackers), None),
                 airborne_frames=None if air is None else sum(n > 0 for n in air),
                 first_airborne_s=None if i is None else times[i], first_airborne=first,
                 niagara_compile_log=compiles)
 
 
-def remote_receipts(path, roster, *, max_remote_age_ms=None):
+def remote_receipts(path, roster, *, max_remote_age_ms=None, attackers=200):
     """One bounded aggregate per SP, with equal actor weighting and no RTT claims."""
     with roster.open(encoding='utf-8-sig', newline='') as f:
         roles = list(csv.DictReader(f))
@@ -303,16 +303,20 @@ def remote_receipts(path, roster, *, max_remote_age_ms=None):
         if (r['stable'] != '1' or r['role'] != '1' or not 2 <= distinct <= observed <= n
                 or not 0 <= over <= observed or ended not in (0,1) or ended > over or coalesced < 0
                 or (age > 250.000001 and not over) or (age < 250. and over)
-                or not all(math.isfinite(x) and x >= 0 for x in (age, gap, onset))):
+                or not all(math.isfinite(x) and x >= 0 for x in (age, gap))
+                or not math.isfinite(onset) or (onset < 0 and onset != -1)):
             raise ValueError('Invalid remote receipt evidence')
         ages.append(age)
         gaps.append(gap)
-        starts.append(onset * 1000)
+        if onset >= 0:
+            starts.append(onset * 1000)
         stale += over > 0
         pending += ended
         skipped += coalesced
         unobserved += n - observed
-    result = dict(actors=199, actor_max_age_ms=stats(ages), actor_max_gap_ms=stats(gaps),
+    if type(attackers) is not int or not 2 <= attackers <= 200 or len(starts) != attackers - 1:
+        raise ValueError('Expected one local and the requested number of remote attackers')
+    result = dict(actors=199, remote_attackers=len(starts), actor_max_age_ms=stats(ages), actor_max_gap_ms=stats(gaps),
                 actors_over_250ms=stale, actors_stale_at_end=pending, pre_receipt_samples=unobserved,
                 coalesced_serials=skipped, first_montage_ms=stats(starts), onset_spread_ms=max(starts)-min(starts))
     combat = ('attack_samples', 'attack_changes', 'onset_age_ms', 'attack_max_age_ms')
@@ -323,6 +327,10 @@ def remote_receipts(path, roster, *, max_remote_age_ms=None):
                 raise ValueError('Incomplete combat receipt')
             n, changed = int(r['attack_samples']), int(r['attack_changes'])
             first, peak = float(r['onset_age_ms']), float(r['attack_max_age_ms'])
+            if float(r['first_montage_s']) == -1:
+                if (n, changed, first, peak) != (0, 0, -1., 0.):
+                    raise ValueError('Combat receipt for a non-attacker')
+                continue
             if not (0 <= changed < n and 0 <= first <= peak and math.isfinite(peak)):
                 raise ValueError('Invalid combat receipt')
             onset_age.append(first)
@@ -440,7 +448,7 @@ def event_scopes(path, group, captures, phase):
               'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
               'GameThread/ProjectJLeaderTickPose', 'ProjectJAirUpdateOnly', 'ProjectJAirRecovery',
               'ProjectJSecondCombatClock', 'ProjectJFallWorker', 'ProjectJFallGT',
-              'ProjectJAirEntry', 'ProjectJAirReselectAttempt', 'ProjectJAirReselectBlend', 'ProjectJAirCompleted',
+              'ProjectJAirEntry', 'ProjectJAirReselectAttempt', 'ProjectJAirReselectBlend', 'ProjectJAirCompleted', 'ProjectJVisibleCadenceDeferred',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
     # Include capture holes in alignment, exclude them from the statistics.
@@ -489,7 +497,7 @@ def screen_policy(root, manifest):
     return requested
 
 
-def mixed_network_combat(frames_root, frames):
+def mixed_network_combat(frames_root, frames, attackers=200):
     """Match simultaneous work on the observer's engine frame, including onset."""
     def read(name):
         with (frames_root/name).open(encoding='utf-8-sig', newline='') as stream:
@@ -506,7 +514,7 @@ def mixed_network_combat(frames_root, frames):
                 or effects['view_match'] != '1' or row['capture_requested'] != '0'):
             raise ValueError('Unmatched mixed network frame or camera')
         previous = frame
-        if (camera['players'] == row['rendered_actors'] == row['montages'] == effects['player_montages'] == '200'
+        if (camera['players'] == row['rendered_actors'] == '200' and row['montages'] == effects['player_montages'] == str(attackers)
                 and camera['npcs'] == effects['npc_montages'] == '32'
                 and effects['leases'] == effects['components'] == effects['distinct'] == '132'
                 and int(effects['active']) >= 128):
@@ -576,7 +584,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     if diagnose_observer:
         if not ground:
             raise ValueError('Diagnosis requires a ground attack observer')
-        return observer_events(root, rows, verification.get('passed') is True and check.get('passed') is True)
+        return observer_events(root, rows, verification.get('passed') is True and check.get('passed') is True,
+                               manifest.get('attackers', 200))
     attackers = 0 if manifest.get('crowdLocomotion') == 'OTM' else manifest.get('attackers', count)
     if type(attackers) is not int or not 0 <= attackers <= count:
         raise ValueError('Invalid caster count')
@@ -618,7 +627,7 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                                     for key in ('frame_delta_ms', 'gt_ms', 'gpu_ms')})
             if network:
                 # Neither observer-side input dispatch nor all-visible overlap is assumed.
-                partial = [r for i,r in enumerate(group) if i not in captures and 0 < int(r['montages']) < count]
+                partial = [r for i,r in enumerate(group) if i not in captures and 0 < int(r['montages']) < attackers]
                 attack_active['partial_overlap_frames'] = len(partial)
                 attack_active['partial_frame_ms'] = stats(float(r['frame_delta_ms']) for r in partial) if partial else None
                 active = [r for r in active if int(r['rendered_actors']) == count]
@@ -822,7 +831,7 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                       for end in ('start', 'end')]
             if any(probes[0][key] != probes[1][key] for key in ('observer_slot', 'observer_pawn_actor_id', 'connection_id')):
                 raise ValueError('Delivery timing observer changed')
-            cohort = {int(r['actor_id']): (int(r['distinct']), 1 + int(r['attack_changes'])) for r in receipts}
+            cohort = {int(r['actor_id']): (int(r['distinct']), (1 + int(r['attack_changes']) if int(r['attack_samples']) else 0)) for r in receipts}
             result['local_delivery_timing'] = delivery_timing(flush, decode, probes[0]['observer_slot'], cohort)
         if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
             series = receipt_frames([r for r in rows if r['phase'] == '5'], receipts)
@@ -830,7 +839,7 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     if network and manifest.get('renderedMixedCombat'):
         if check.get('mixedCombat') is not True or not ground or not manifest.get('renderedNoScreenshots'):
             raise ValueError('Missing mixed authority or FX retirement evidence')
-        result['mixed_combat'] = mixed_network_combat(frames_root, rows)
+        result['mixed_combat'] = mixed_network_combat(frames_root, rows, attackers)
         if 'mixedFrames' in check and check['mixedFrames'] != result['mixed_combat']['frames']:
             raise ValueError('Observer and verification disagree about simultaneous mixed frames')
     air_trial = network and manifest.get('renderedAirInput', 'Default') != 'Default'
@@ -898,7 +907,7 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
                 (serial, sent, decoded, sampled, int(row['last_packet']) - packet))
     result = {}
     for phase, actors in samples.items():
-        if set(actors) != set(cohort):
+        if set(actors) != {actor for actor, counts in cohort.items() if counts[phase - 4]}:
             raise ValueError('Incomplete SP delivery cohort')
         peaks, offsets, waits, packets = [], [], [], []
         sums = [0., 0., 0.]
@@ -1090,7 +1099,8 @@ def validate_remote_cohort(root, *, max_remote_age_ms=None):
     combat = options.get('combatReceipts') is True
     if max_remote_age_ms is not None and not combat:
         raise ValueError('Remote age check requires a run with combatReceipts enabled')
-    metrics = remote_receipts(receipts, client / 'rendered-roster.csv', max_remote_age_ms=max_remote_age_ms)
+    attackers = options.get('attackers', 200)
+    metrics = remote_receipts(receipts, client / 'rendered-roster.csv', max_remote_age_ms=max_remote_age_ms, attackers=attackers)
     if combat:
         if 'attack_samples' not in metrics:
             raise ValueError('Missing combat receipt window')
@@ -1099,7 +1109,7 @@ def validate_remote_cohort(root, *, max_remote_age_ms=None):
             attacks = [int(r['montages']) for r in attack_rows]
         with receipts.open(encoding='utf-8-sig', newline='') as f:
             actors = list(csv.DictReader(f))
-            counts_by_actor = [int(r['attack_samples']) for r in actors]
+            counts_by_actor = [int(r['attack_samples']) for r in actors if int(r['attack_samples']) > 0]
         if attack_rows and any(k.startswith('receipt_') for k in attack_rows[0]):
             trace = receipt_frames(attack_rows, actors)
             metrics['attack_stale_frame_count'] = sum(1 for r in trace if r[3])
@@ -1107,8 +1117,9 @@ def validate_remote_cohort(root, *, max_remote_age_ms=None):
             metrics['attack_observations_over250'] = sum(r[3] for r in trace)
             metrics['attack_observations'] = sum(r[1] for r in trace)
         # The local actor may contribute one montage to any nonempty frame.
-        if not attacks or min(counts_by_actor) < attacks.count(200) or max(counts_by_actor) > sum(n > 0 for n in attacks) or not (
-                sum(max(0, n - 1) for n in attacks) <= sum(counts_by_actor) <= sum(min(n, 199) for n in attacks)):
+        if (not attacks or max(attacks) != attackers or len(counts_by_actor) != attackers - 1 or
+                min(counts_by_actor) < attacks.count(attackers) or max(counts_by_actor) > sum(n > 0 for n in attacks)) or not (
+                sum(max(0, n - 1) for n in attacks) <= sum(counts_by_actor) <= sum(min(n, attackers - 1) for n in attacks)):
             raise ValueError('Combat receipts disagree with observed montages')
     with (data / 'motion-observer-phase4.csv').open(encoding='utf-8-sig', newline='') as f:
         observers = [r for r in csv.DictReader(f) if r['role'] == '1']

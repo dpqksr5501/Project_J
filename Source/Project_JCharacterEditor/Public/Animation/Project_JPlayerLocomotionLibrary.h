@@ -40,9 +40,6 @@ public:
  /** Publish four final-pose limb markers before direct-body contact. Preserve authored ik_hand_gun by default; explicitly derive it from hand_r only for a wrist-reference contract. Keeps marker writers out of the common master. Refuses PIE/conflicting writers/retarget graphs; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool InstallBodyPoseMarkers(UAnimBlueprint* Blueprint, bool RebuildWeaponReferenceFromHand=false);
- /** Insert the standard IK Rig solve between a visual retargeter and its hand refinement. Uses existing wrist targets/alphas and pins both feet to the incoming pose. Refuses PIE, duplicate solves and mismatched goals; never saves. */
- UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
- static bool InstallHandContactBodyIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig);
  /** Copy the existing named blend/slot contract to a separately validated compatible body. Shared parents must match; refuses conflicting authored profiles and PIE. Never saves or changes the source skeleton. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool PrepareCompatibleBody(USkeletalMesh* Source, USkeletalMesh* Target);

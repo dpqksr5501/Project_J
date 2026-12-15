@@ -1,7 +1,7 @@
 #include "Animation/Project_JAnimNode_FootClearance.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "HAL/IConsoleManager.h"
 #include "Movement/Project_JMovementQueries.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -63,7 +63,7 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 		Leg.DebugRequiredLift=Leg.DebugAppliedLift=-1.f;
 #endif
 	}
-	const auto* Body=Cast<UProject_JRetargetAnimInstance>(Instance);
+	const auto* Body=Cast<UProject_JBodyAnimInstance>(Instance);
 	auto* Mesh=Instance?Instance->GetSkelMeshComponent():nullptr;
 	auto* Pawn=Mesh?Cast<APawn>(Mesh->GetOwner()):nullptr;
 	auto* World=Mesh?Mesh->GetWorld():nullptr;

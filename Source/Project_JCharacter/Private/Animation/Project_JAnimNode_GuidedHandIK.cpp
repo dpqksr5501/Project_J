@@ -3,8 +3,8 @@
 #include "Animation/Project_JGuidedArmSolver.h"
 #include "Animation/Project_JGuidedHandIKTrace.h"
 #include "Animation/AnimInstanceProxy.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
-#include "Animation/Project_JRetargetAnimInstanceProxy.h"
+#include "Animation/Project_JBodyAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstanceProxy.h"
 #include "Animation/Project_JHandContact.h"
 #include "Components/SkeletalMeshComponent.h"
 
@@ -66,17 +66,17 @@ void FProject_JAnimNode_GuidedHandIK::PreUpdate(const UAnimInstance* InAnimInsta
 	bProfileArmValid = false;
 	if (ArmDefinitionSource != EProject_JGuidedArmDefinitionSource::NodeSettings)
 	{
-		const UProject_JRetargetAnimInstance* Retarget = Cast<UProject_JRetargetAnimInstance>(InAnimInstance);
+		const UProject_JBodyAnimInstance* Body = Cast<UProject_JBodyAnimInstance>(InAnimInstance);
 		const USkeletalMeshComponent* Mesh = InAnimInstance ? InAnimInstance->GetSkelMeshComponent() : nullptr;
-		if (Retarget && Mesh)
+		if (Body && Mesh)
 		{
-			ContactProxy = &Retarget->GetRetargetProxyOnGameThread();
-			const FProject_JHandGripCalibration Calibration = Retarget->GetHandGripCalibration();
+			ContactProxy = &Body->GetBodyProxyOnGameThread();
+			const FProject_JHandGripCalibration Calibration = Body->GetHandGripCalibration();
 			const bool bPrimary = ArmDefinitionSource == EProject_JGuidedArmDefinitionSource::PrimaryBodyProfile;
 			ProfileArmSnapshot = bPrimary ? Calibration.PrimaryArm : Calibration.SecondaryArm;
 			ProfileStabilitySnapshot = bPrimary ? Calibration.PrimaryBendStability : Calibration.SecondaryBendStability;
 			ProfileReachabilitySnapshot = Calibration.OffHandReachability;
-			const Project_J::Animation::FResolvedHandContact Contact = Retarget->GetBodyHandContact(bPrimary, Calibration);
+			const Project_J::Animation::FResolvedHandContact Contact = Body->GetBodyHandContact(bPrimary, Calibration);
 			ProfileArmSnapshot.Hand = Contact.Hand;
 			bProfileArmValid = Contact.IsValid() && !Contact.Hand.IsNone() && ProfileStabilitySnapshot.IsValid();
 		}

@@ -6,7 +6,7 @@ class USkeletalMeshComponent;
 class USkeletalMesh;
 class APawn;
 class UProject_JHandGripProfile;
-class UProject_JRetargetAnimInstance;
+class UProject_JBodyAnimInstance;
 struct FProject_JHandGripCalibration;
 struct FProject_JGripArmBones;
 
@@ -18,7 +18,7 @@ namespace Project_J::Animation
 	inline constexpr TCHAR CastUpperBodySlot[] = TEXT("CastUpperBody");
 
 	/** Runtime contact owner in either pose route: body main instance, otherwise body post process. */
-	PROJECT_JCHARACTER_API const UProject_JRetargetAnimInstance* FindBodyContactController(const USkeletalMeshComponent* Mesh);
+	PROJECT_JCHARACTER_API UProject_JBodyAnimInstance* FindBodyContactController(const USkeletalMeshComponent* Mesh);
 	/** One precedence rule for visual animation and normal weapon mounting. Game thread only. */
 	PROJECT_JCHARACTER_API FProject_JHandGripCalibration ResolveHandGripCalibration(
 		const APawn* Character, const UProject_JHandGripProfile* VisualOverride);

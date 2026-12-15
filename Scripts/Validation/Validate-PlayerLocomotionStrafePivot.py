@@ -13,7 +13,7 @@ from pathlib import Path
 import unreal
 
 sys.path.insert(0, str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_world, local_inputs, output_file
+from PlayerLocomotionRegression import evaluated_body, local_world, local_inputs, output_file
 
 world = local_world()
 pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
@@ -42,11 +42,7 @@ report = {'cases': cases, 'samples': []}
 start = unreal.GameplayStatics.get_time_seconds(world)
 finished = False
 running = False
-meshes = []
-for mesh in pawn.get_components_by_class(unreal.SkeletalMeshComponent):
-    bones = [b for b in ['calf_l', 'calf_r', 'Bip01-L-Calf', 'Bip01-R-Calf'] if mesh.get_bone_index(b) >= 0]
-    if bones:
-        meshes.append((mesh, bones))
+meshes = [(evaluated_body(pawn), ('calf_l', 'calf_r'))]
 
 
 def validate():

@@ -17,7 +17,8 @@
 #include "Net/Iris/ReplicationSystem/EngineReplicationBridge.h"
 #include "Iris/ReplicationSystem/NetRefHandle.h"
 #include "Testing/Project_JAuthoredAnimationFixture.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
+#include "UObject/UnrealType.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Components/Project_JCombatHitValidationComponent.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
@@ -541,6 +542,21 @@ void UProject_JRenderedCrowdFixture::RestoreClothExecutionOverrides()
 	FFileHelper::SaveStringToFile(FString::Printf(TEXT("{\"parts\":%d,\"restored\":%d,\"missing\":%d,\"mismatches\":%d}"),
 		Previous.Num(),Restored,Missing,Mismatches),*(Output/TEXT("cloth-execution-restore.json")));
 }
+int32 UProject_JRenderedCrowdFixture::CountRetargetNodes(const UAnimInstance* Instance)
+{
+	if (!Instance) return 0;
+	const UClass* Class = Instance->GetClass();
+	const FObjectKey Key(Class);
+	if (const int32* Cached = RetargetNodeCounts.Find(Key)) return *Cached;
+	// Counts compiled graph nodes, not calls of the IK Retarget processor.
+	static const FName RetargetPose(TEXT("AnimNode_RetargetPoseFromMesh"));
+	int32 Count = 0;
+	for (TFieldIterator<FStructProperty> Prop(Class); Prop; ++Prop)
+		Count += Prop->Struct->GetFName() == RetargetPose;
+	RetargetNodeCounts.Add(Key, Count);
+	return Count;
+}
+
 void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerCharacter* Player, int32 Index)
 {
 	if(bClothExecutionExperiment)
@@ -575,7 +591,7 @@ void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerChar
         // Registration-time metadata only. Keep the original eight route fields;
         // UObject names/asset paths use the existing unquoted, comma-free CSV contract.
         // HasActiveClothingAssets covers any bound LOD, not current-LOD execution.
-        PoseRoutes+=FString::Printf(TEXT("%d,%s,%s,%s,%s,%s,%d,%d,%s,%.9g,%d,%d,%d,%s,%s,%s,%s,%.9g,%d,%d,%d\n"),Index,*Mesh->GetName(),
+        PoseRoutes+=FString::Printf(TEXT("%d,%s,%s,%s,%s,%s,%d,%d,%s,%.9g,%d,%d,%d,%s,%s,%s,%s,%.9g,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"),Index,*Mesh->GetName(),
             *GetPathNameSafe(Asset),*GetPathNameSafe(Main?Main->GetClass():nullptr),
             *GetPathNameSafe(Post?Post->GetClass():nullptr),*GetNameSafe(Mesh->LeaderPoseComponent.Get()),
             Asset?Asset->GetRefSkeleton().GetNum():0,bModular,
@@ -584,7 +600,9 @@ void UProject_JRenderedCrowdFixture::RegisterObservedPlayer(AProject_JPlayerChar
             *GetPathNameSafe(Mesh->GetPhysicsAsset()),*GetPathNameSafe(Leader?Leader->GetSkinnedAsset():nullptr),
             *GetPathNameSafe(Leader?Leader->GetPhysicsAsset():nullptr),*GetPathNameSafe(Leader?Leader->GetClass():nullptr),
             Leader?Leader->BoundsScale:0.f,Leader && Leader->bComponentUseFixedSkelBounds?1:0,
-            Mesh->GetRelativeTransform().Equals(FTransform::Identity)?1:0,Asset && Asset->HasActiveClothingAssets()?1:0);
+            Mesh->GetRelativeTransform().Equals(FTransform::Identity)?1:0,Asset && Asset->HasActiveClothingAssets()?1:0,
+            Mesh->GetNumLODs(),CountRetargetNodes(Main),CountRetargetNodes(Post),Mesh->bHiddenInGame?1:0,
+            Mesh->bCastHiddenShadow?1:0,Mesh->GetMeshObject() && Mesh->GetMeshObject()->IsNaniteMesh()?1:0);
 	}
 	PreviousPositions.Add(Player->GetActorLocation());TravelDistances.Add(0.);Reversals.Add(0);Landings.Add(0);WasInAir.Add(false);LastDirection.Add(0.f);
 	if (bMeasureLocomotion) LastPhysicalModeChangeFrame.Add(GFrameCounter);
@@ -849,8 +867,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			Body=Mesh;
 		}
 		if (!Body) { Finish(false,TEXT("No body contact pose producer"));return false; }
-		auto* Contact = Cast<UProject_JRetargetAnimInstance>(Body->GetPostProcessInstance());
-		if (!Contact) Contact = Cast<UProject_JRetargetAnimInstance>(Body->GetAnimInstance());
+		auto* Contact = Project_J::Animation::FindBodyContactController(Body);
 		if (Contact)
 		{
 			// Diagnostic clones only, after external static proof. This does not save
@@ -903,9 +920,11 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
             }
 
 		}
-		RetargetBodies+=Cast<UProject_JRetargetAnimInstance>(Body->GetAnimInstance())!=nullptr;
-		DirectBodies+=Cast<UProject_JPlayerAnimInstance>(Body->GetAnimInstance())!=nullptr &&
-			Project_J::Animation::FindBodyContactController(Body)==Body->GetPostProcessInstance();
+		const bool bHasRetarget = CountRetargetNodes(Body->GetAnimInstance()) > 0 ||
+			CountRetargetNodes(Body->GetPostProcessInstance()) > 0;
+		RetargetBodies += bHasRetarget;
+		DirectBodies += !bHasRetarget && Cast<UProject_JPlayerAnimInstance>(Body->GetAnimInstance()) != nullptr &&
+			Contact == Body->GetPostProcessInstance();
 		const int32 BodyLOD=Body->GetPredictedLODLevel();
 		if(BodyLOD>=0 && BodyLOD<3) ++BodyLODs[BodyLOD];
 		if(bWithLocalPlayer && Player==Players[0]) LocalLOD=BodyLOD;
@@ -1022,7 +1041,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 				CompactMismatches += Result == ERoute::Mismatch;
 				CompactLocal += Result != ERoute::Full && bWithLocalPlayer && Index == 0;
 				GroundGraphs += Anim->UsedGroundGraph();
-				const auto* Post = Cast<UProject_JRetargetAnimInstance>(Player->GetMesh()->GetPostProcessInstance());
+				const auto* Post = Cast<UProject_JBodyAnimInstance>(Player->GetMesh()->GetPostProcessInstance());
 				const uint8 Work = Post && Post->GetGripPoseEvaluationFrame() == GFrameCounter ? Post->GetRemoteContactWork() : 0;
 				BodyAnchors += (Work & 1) != 0;
 				SharedWrists += (Work & 2) != 0;
@@ -1047,7 +1066,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 				LocalActors += Policy.Tier == EProject_JAnimBudgetTier::Local;
 				MaxNearViewDistanceSquared = FMath::Max(MaxNearViewDistanceSquared, FVector::DistSquared(NearViewLocation, Player->GetActorLocation()));
 			}
-			if(Anim->IsAnyMontagePlaying() && (!Policy.bEnableHandIK || !Policy.bEnableFootIK || !Policy.bEnableRetargetIK || !Policy.bEnableFollowerRetarget))
+			if(Anim->IsAnyMontagePlaying() && (!Policy.bEnableHandIK || !Policy.bEnableFootIK))
 			{ Finish(false,TEXT("An active montage lost source IK/retarget quality"));return false; }
 		}
 	}
@@ -1175,7 +1194,8 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	}
 	if (bCloakGroundAttack && Phase == 5)
 	{
-		GroundAttackFrames += Montages == CrowdCount && AirborneMontages == 0;
+		const int32 Expected = bNetworkObserver ? ProjectJAuthoredAnimationFixture::NetworkAttackers() : CrowdCount;
+		GroundAttackFrames += Montages == Expected && AirborneMontages == 0;
 		AirborneAttackFrames += AirborneMontages > 0;
 	}
  PreviousTrajectoryCalls = TrajectoryCalls; PreviousTrajectoryCycles = TrajectoryCycles;
@@ -1441,6 +1461,11 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 {
 	if (bFinished) return;
 	bFinished = true;
+#if WITH_EDITOR
+	// End of sampling precedes replicated actor retirement. StopNetworkObservation
+	// can run after pawns have already been destroyed by their server.
+	if (!OmittedSections.IsEmpty()) ReleaseObserverOutfits();
+#endif
 	if (bNetworkObserver && bTrajectoryMetrics)
 	{
 		const auto Read = [](const TCHAR* Name)
@@ -1467,6 +1492,7 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 	CleanupNPCCombatCohort();
 	RestoreClothExecutionOverrides();
 	ReleaseCanonicalProofDemands();
+	const bool bReachedWorkloadEnd = bSuccess;
 	FString WorkloadFailureDetails;
 	FFileHelper::SaveStringToFile(PoseRoutes,*(Output/TEXT("pose_routes.csv")));
 	if (bSimulateMovement)
@@ -1478,7 +1504,7 @@ void UProject_JRenderedCrowdFixture::Finish(bool bSuccess, const TCHAR* Reason)
 			Work+=FString::Printf(TEXT("%d,%.3f,%d,%d\n"),Index,TravelDistances[Index],Reversals[Index],Landings[Index]);
 			bSuccess &= TravelDistances[Index]>100.f && Reversals[Index]>0 && Landings[Index]>0;
 			FailedTravel+=!(TravelDistances[Index]>100.f); FailedReversals+=Reversals[Index]<=0; FailedLandings+=Landings[Index]<=0;
-			if (bNetworkObserver && (!NetworkSawJump.IsValidIndex(Index) || !NetworkSawJump[Index] || WasInAir[Index]))
+			if (bReachedWorkloadEnd && bNetworkObserver && (!NetworkSawJump.IsValidIndex(Index) || !NetworkSawJump[Index] || WasInAir[Index]))
 			{ bSuccess=false; Reason=TEXT("A real replicated Avatar did not exhibit phase4 air and final landing"); }
 		}
 		FFileHelper::SaveStringToFile(Work,*(Output/TEXT("workload.csv")));
@@ -1883,6 +1909,16 @@ bool UProject_JRenderedCrowdFixture::BindNetworkPlayers(const TArray<AProject_JP
         if (Bodies!=1) return false;
     }
     for (int32 I=0; I<Actors.Num(); ++I) { Players.Add(Actors[I]); RegisterObservedPlayer(Actors[I], I); NetworkSawJump.Add(false); }
+#if WITH_EDITOR
+    FString OmittedMaterial;
+    if (FParse::Value(FCommandLine::Get(), TEXT("ProjectJRenderedOmitMaterial="), OmittedMaterial) &&
+        (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedMergeOutfits")) || !OmitObserverMaterial(Actors, FName(*OmittedMaterial))))
+    {
+        ReleaseObserverOutfits();
+        Finish(false, TEXT("Material diagnostic requires exactly one matching visible single-LOD section per remote player"));
+        return false;
+    }
+#endif
     if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedMergeOutfits")) && !MergeObserverOutfits(Actors))
     {
         ReleaseObserverOutfits();

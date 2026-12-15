@@ -1,5 +1,5 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimClassInterface.h"
 #include "AnimGraphNode_RigidBody.h"
@@ -35,9 +35,9 @@ FString UProject_JPlayerLocomotionLibrary::InspectSecondaryMotionAsset(
     Result->SetStringField(TEXT("blueprint"), Blueprint->GetPathName());
     Result->SetStringField(TEXT("mesh"), Mesh->GetPathName());
     if (Blueprint->Status != BS_UpToDate || !Blueprint->GeneratedClass ||
-        !Blueprint->GeneratedClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass()))
-    { Error(TEXT("Existing compiled UpToDate RetargetAnimInstance class is required; no compile is performed.")); return Finish(); }
-    const auto* Defaults = Cast<UProject_JRetargetAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject());
+        !Blueprint->GeneratedClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass()))
+    { Error(TEXT("Existing compiled UpToDate BodyAnimInstance class is required; no compile is performed.")); return Finish(); }
+    const auto* Defaults = Cast<UProject_JBodyAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject());
     if (!Defaults) { Error(TEXT("Missing native body defaults.")); return Finish(); }
     Result->SetBoolField(TEXT("asset_opt_in"), Defaults->bAllowSecondaryMotionBudget);
     const auto& Skeleton = Mesh->GetRefSkeleton();
@@ -75,7 +75,7 @@ FString UProject_JPlayerLocomotionLibrary::InspectSecondaryMotionAsset(
     if (Bodies.IsEmpty() || Bodies.Num() > 8) { Error(TEXT("Expected 1..8 existing accessory RigidBody nodes.")); return Finish(); }
     TSet<FName> DynamicOwners;
     TMap<const UPhysicsAsset*, int32> GraphAssets;
-    const FName Enable = GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance, bEnableSecondaryMotion);
+    const FName Enable = GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance, bEnableSecondaryMotion);
     for (auto* Body : Bodies)
     {
         const auto Row = MakeShared<FJsonObject>(); Rows.Add(MakeShared<FJsonValueObject>(Row));
@@ -149,7 +149,7 @@ FString UProject_JPlayerLocomotionLibrary::InspectSecondaryMotionAsset(
         Error(TEXT("Compiled and authored RigidBody counts/assets differ; inherited/custom writers require separate inspection."));
     for (const auto& Pair : GraphAssets) if (CompiledAssets.FindRef(Pair.Key) != Pair.Value)
         Error(TEXT("Compiled physics asset differs from the authored node."));
-    Result->SetStringField(TEXT("engine_output_contract"), TEXT("UE5.8 AnimNode_RigidBody.cpp893-977 emits only simulated-body output transforms; protected descendants are checked transitively."));
+    Result->SetStringField(TEXT("engine_output_contract"), TEXT("FAnimNode_RigidBody::EvaluateSkeletalControl_AnyThread writes simulated bodies only. Protected descendants are checked transitively."));
     Result->SetStringField(TEXT("limitation"), TEXT("Static output isolation is required but does not prove visible quality, physics re-entry continuity, runtime linked-layer substitution or 200-character performance."));
     return Finish();
 }

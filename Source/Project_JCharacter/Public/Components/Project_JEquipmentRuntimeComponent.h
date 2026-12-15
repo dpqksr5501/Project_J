@@ -94,6 +94,8 @@ protected:
 	void OnEquipmentUnequipped(EProject_JEquipmentSlot Slot, UProject_JEquipmentItemDefinition* ItemDef);
 
 private:
+	friend class UProject_JAvatarAppearanceComponent;
+	friend class FProjectJAppearanceContract;
 	friend class FProjectJEquipmentPrivacyTest;
 	friend class FProjectJEquipmentLoadLifecycleTest;
 	friend class FProjectJEquipmentRetryTest;

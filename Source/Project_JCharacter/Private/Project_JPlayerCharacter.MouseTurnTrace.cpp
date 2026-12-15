@@ -130,7 +130,7 @@ void AProject_JPlayerCharacter::RecordMouseTurnFrame(float DeltaTime)
 
 	const auto Physical = Project_J::Movement::ReadPhysicalFrame(this);
 	const auto* Anim = GetMesh() ? Cast<UProject_JPlayerAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
-	USkeletalMeshComponent* Visual = Project_J::Animation::FindVisualFollower(*this);
+	USkeletalMeshComponent* Visual = GetMesh();
 	const FName VisualRoot = Visual && Visual->GetNumBones() > 0 ? Visual->GetBoneName(0) : NAME_None;
 	const FString Playback = Anim ? Anim->InspectFoundationPlayback() : TEXT("No GASP 5.8 source");
 	UE_LOG(LogProjectJPlayer, Display,

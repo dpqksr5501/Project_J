@@ -10,17 +10,17 @@
 
 ## 1. 먼저 고정할 제작 계약
 
-| 결정 | 직접 재생 | 실시간 리타깃 |
-| --- | --- | --- |
-| 대상 | 공유 본의 이름·계층·축·기준 포즈/재생 계약을 검증한 UE5 호환 SKM | 직접 호환 계약을 맞추기 어려운 몸체 |
-| 공통 이동/전투 포즈 | 실제 몸체의 공통 master ABP | canonical source의 같은 master ABP |
-| 몸체의 입력 | 공통 master 출력. 추가 처리가 필요할 때만 InputPose Post Process | 명시적 Family/Body의 RetargetPoseFromMesh |
-| 손 접촉·추가 본 | 몸체 최종 단계가 한 번 소유 | follower 최종 단계가 한 번 소유 |
-| 일반 의상 | 최종 몸체의 LeaderPose | 최종 follower의 LeaderPose |
+| 결정 | 직접 재생 |
+| --- | --- |
+| 대상 | 공유 본의 이름·계층·축·기준 포즈/재생 계약을 검증한 UE5 호환 SKM |
+| 공통 이동/전투 포즈 | 실제 몸체의 공통 master ABP |
+| 몸체의 입력 | 공통 master 출력. 추가 처리가 필요할 때만 InputPose Post Process |
+| 손 접촉·추가 본 | 몸체 최종 단계가 한 번 소유 |
+| 일반 의상 | 최종 몸체의 LeaderPose |
 
-리깅이 검증된 새 UE5 SKM은 같은 직접 재생 입구를 사용한다. master ABP/캐릭터 부모에 메시 이름별 조건을 추가하지 않는다. 자식 캐릭터는 source·표시 파츠 구성, 프로필은 체형/접촉 값, 몸체 Post Process는 추가 뼈와 몸체 처리, 무기 정의는 무기 Grip과 궤적을 소유한다. 골격 이름이나 본 개수만으로 런타임에서 두 경로를 자동 전환하지 않는다.
+리깅이 검증된 새 UE5 SKM은 같은 직접 재생 입구를 사용한다. master ABP/캐릭터 부모에 메시 이름별 조건을 추가하지 않는다. 자식 캐릭터는 source·표시 파츠 구성, 프로필은 체형/접촉 값, 몸체 Post Process는 추가 뼈와 몸체 처리, 무기 정의는 무기 Grip과 궤적을 소유한다. 골격 이름이나 본 개수만으로 호환성을 승인하지 않는다.
 
-`UProject_JRetargetAnimInstance`는 역사적 이름을 가진 기존 접촉·품질 컨트롤러다. 이 클래스를 부모로 사용한다는 사실은 리타깃 실행의 증거가 아니다. 그래프 노드와 실제 processor 생성 여부를 검사한다. 직접 몸체에는 리타깃 노드/processor가 없어야 한다.
+몸체 후처리가 필요한 경우 부모 클래스는 `UProject_JBodyAnimInstance`다. [실제 연결과 검증](../../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)에서 소켓과 파츠, 후처리와 예산 적용 조건을 확인한다.
 
 ### 앞으로 임포트하는 에셋 종류별 계약
 
@@ -28,7 +28,7 @@
 
 | 에셋 | 비교/연결 기준 | 고려할 분리·교체 조건 |
 | --- | --- | --- |
-| 전체 인간형 캐릭터 | 프로젝트의 실제 UE5 코어와 몸체 계약 | 외형·비율·추가 본 차이, 직접/리타깃 선택, gameplay source는 하나 |
+| 전체 인간형 캐릭터 | 프로젝트의 실제 UE5 코어와 몸체 계약 | 외형·비율·추가 본 차이, 직접 재생 검증, gameplay source는 하나 |
 | 머리·손·맨발 등 분리 신체 | 최종 몸체의 공유 본·bind·가중치 | 표시/숨김 경계, seam·겹침, face/morph 보존, 신발이 없는 상태 |
 | 스킨 갑옷·장갑·신발 | 현재 몸체가 생산하는 pose와 본 대응 | 장비 자체 bind/shape, 교체한 메시의 실제 지지/파지 형상, 탈착 시 남는 보정 |
 | 소켓 부착 무기·방패·장식 | 부모 본/소켓과 장비 local anchor | static/rigid 자산에는 불필요한 Skeleton 호환·리타깃을 추가하지 않음, L/R grip·수납·독립 동작 |
@@ -58,7 +58,7 @@
 
 반대로 의도적으로 제작한 pose-driven corrective bone/morph를 UE Post Process에서 평가하는 것은 정상적인 변형 feature일 수 있다. 교정 형상/driver·적용 포즈·LOD·소유권을 제작하고 검수했는지로 판단한다. 후처리 사용 여부나 보정량 하나만으로 좋은/나쁜 리깅을 판정하지 않는다.
 
-환경/장비 적응 보정은 선택적이다. 적용 이유·대상·입력 공간·다른 writer와의 순서·품질/LOD 조건·상한과 실패 시 동작을 기존 제작 데이터에 명시한다. 보정이 계속 상한에 걸리거나 원래 정상인 포즈를 망가뜨리면 원인 단계로 돌아간다. 리깅 결함 때문에 실패한 직접 재생을 실시간 리타깃으로 숨겨 승인하지 않는다. 리타깃 경로도 대상의 skin/bind/변형 검수를 통과해야 한다.
+환경/장비 적응 보정은 선택적이다. 적용 이유·대상·입력 공간·다른 writer와의 순서·품질/LOD 조건·상한과 실패 시 동작을 기존 제작 데이터에 명시한다. 보정이 계속 상한에 걸리거나 원래 정상인 포즈를 망가뜨리면 원인 단계로 돌아간다. 리깅 결함 때문에 실패한 직접 재생을 실시간 리타깃으로 숨겨 승인하지 않는다.
 
 ## 2. 원본을 보존하고 비교 기준을 준비한다
 
@@ -146,7 +146,7 @@ GreatSword는 38개 메시의 정점·웨이트 SHA-256이 수정 전후 같았�
 - 공통 master의 이동 선택·Slot·전투/탑승 레이어·기존 시각 예산 계약을 유지한다.
 - 공통 발 Rig는 `bSetRefPoseFromSkeleton`으로 실제 owner mesh의 초기 transform/사지 길이를 사용한다. 기존 Rig의 editor default와 런타임 override가 둘 다 맞는지도 확인한다.
 - 입력 FK에서 목표를 재구성하기로 정한 몸체만 사지 marker 4개를 필요할 때 `InstallBodyPoseMarkers(Blueprint, false)`로 해당 Post Process가 소유한다. 이 API의 기본값은 authored `ik_hand_gun`을 보존하지만 사지 marker 4개는 재작성한다. authored 손발 목표를 유지할 몸체에는 이 도구를 일괄 호출하지 않는다. 현재 GreatSword처럼 보정 전 오른손을 독립 기준으로 사용하는 몸체만 `true`를 명시해 다섯 번째 복사를 만든다. 제작 도구 소유의 4/5개 체인 전환만 허용하고, 충돌 writer·불명확한 연결은 거절한다. 기존 component-space 변환을 재사용한다. 보존 모드는 아티스트의 gun writer를 덮지 않지만, 임의의 downstream bone-control/부모 공간 변경까지 접촉 품질을 자동 승인하지 않는다. gun은 hand helper의 부모일 수 있으므로 각 작성 단계의 최종 goal과 동일 평가의 grip을 검수한다. 공통 master에 몸체용 최종 CopyBone writer를 계속 추가하지 않는다.
-- 직접 몸체의 RetargetBodyProfile은 비워 두고, 비호환 follower는 명시적 Family/Body를 쓴다. follower가 접촉/물리를 소유하면 같은 mesh의 중복 Post Process를 끈다.
+- 보이는 기본 몸체가 접촉과 보조 본을 한 번 처리한다. 파츠와 중복된 물리 또는 접촉 노드를 설치하지 않는다.
 - 일반 모듈러 파츠는 LeaderPose를 공유한다. 독립 추가 본은 명시적 CopyPose/해당 Post Process, 표면 Cloth는 별도 cloth 소유권을 사용한다.
 
 전신 공격에서 무릎이 앞뒤로 튀면 같은 플레이헤드에서 원본·변환본의 굽힘, 실제 몸체의 발목 위치와 밑창 보정량을 함께 확인한다. 평지에서 발은 거의 고정된 채 무릎만 움직이면, 에디터의 임시 후처리 A/B로 증폭이 시작된 단계를 좁힌다. 공용 Skeleton을 공유해도 다리 길이와 밑창이 다르면 전신 클립의 접지가 달라질 수 있다. Spellblade에서는 지상 공격을 실제 레퍼런스 몸체로 다시 베이크하고, 공중 검 동작은 기존 상체 슬롯을 사용해 Mover의 점프·착지에 합성했다. [Spellblade 검증 기록](Spellblade_CombatKit.md)
@@ -271,7 +271,7 @@ Blender 재검사에서는 `foot_00`의 Armature modifier가 하나였고 밑창
 
 | 단계 | 통과 기준/다음 작업 |
 | --- | --- |
-| 입구 조사 | 실제 source·몸체·장비·물리 소유권 확인, 직접/리타깃 경로 결정 |
+| 입구 조사 | 실제 source·몸체·장비·물리 소유권 확인, 직접 재생 호환성 검증 |
 | Blender 비교 | 실제 UE export overlay, 공유 계층/축/rest/단위와 체형 차이 표 |
 | 리깅 수정 | helper 역할별 추종/독립 목표, 의도한 skin/bind 변경과 비대상 보존, FK/IK 조건별 확인 |
 | FBX 왕복 | 예상 root/scale/본/geometry/weights와 실제 mesh bind, 공유 Skeleton 차이의 의도·소비 정책 확인 |

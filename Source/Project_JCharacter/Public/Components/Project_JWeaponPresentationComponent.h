@@ -256,11 +256,11 @@ public:
 	/** Returns the visual component that owns a weapon-local socket for attached cosmetic effects. */
 	USceneComponent* GetWeaponVFXAttachmentComponent(FName SocketName) const;
 
-	/** Registers a retarget anim instance for event-driven weapon target push. */
-	void RegisterRetargetAnimInstance(class UProject_JRetargetAnimInstance* InAnimInstance);
+	/** Registers a body anim instance for event-driven weapon target push. */
+	void RegisterBodyAnimInstance(class UProject_JBodyAnimInstance* InAnimInstance);
 
-	/** Unregisters a retarget anim instance on teardown. */
-	void UnregisterRetargetAnimInstance(class UProject_JRetargetAnimInstance* InAnimInstance);
+	/** Unregisters a body anim instance on teardown. */
+	void UnregisterBodyAnimInstance(class UProject_JBodyAnimInstance* InAnimInstance);
 
 private:
 	void InvalidateOwnerWeaponPresentationCache() const;
@@ -303,7 +303,7 @@ private:
 	USceneComponent* FindWeaponSocketComponent(FName SocketName) const;
 	bool TryGetGroundCorrection(float DeltaTime, FVector& OutComponentSpaceCorrection);
 	FProject_JResolvedWeaponAttachment ResolveAttachment(bool bDrawn) const;
-	bool AttachWeaponToSocket(FName SourceSocketName, FName VisualSocketName, const TCHAR* Context, bool bDrawn = false);
+	bool AttachWeaponToSocket(FName SourceSocketName, const TCHAR* Context, bool bDrawn = false);
 	void DestroyWeaponPresentation();
 	void UpdateTickState();
 	void LogWeaponPresentationDebug(const TCHAR* Context) const;
@@ -320,7 +320,7 @@ private:
 	mutable TMap<FName, TWeakObjectPtr<USceneComponent>> CachedSocketComponents;
 	mutable TSet<FName> MissingSocketNames;
 
-	TArray<TWeakObjectPtr<class UProject_JRetargetAnimInstance>> RegisteredRetargetAnimInstances;
+	TArray<TWeakObjectPtr<class UProject_JBodyAnimInstance>> RegisteredBodyAnimInstances;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Combat|Weapon", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<AActor> SpawnedWeapon = nullptr;

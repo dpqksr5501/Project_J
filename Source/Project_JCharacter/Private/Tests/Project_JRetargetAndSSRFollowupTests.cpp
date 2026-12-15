@@ -5,7 +5,7 @@
 #include "Combat/Project_JAttackDefinition.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JAnimNotifyState_MeleeHit.h"
 #include "Animation/Project_JAnimationBudgetTypes.h"
 #include "Engine/World.h"
@@ -769,24 +769,42 @@ bool FProjectJStableGripTargetsTest::RunTest(const FString&)
 	TestEqual(TEXT("Teardown: Secondary Alpha reset to 0.0"), Targets.SecondaryIKAlpha, 0.0f);
 	TestTrue(TEXT("Teardown: socket component cache invalidated"), Presentation->CachedSocketComponents.IsEmpty());
 	TestTrue(TEXT("Teardown: missing socket cache invalidated"), Presentation->MissingSocketNames.IsEmpty());
-	auto* Retarget = NewObject<UProject_JRetargetAnimInstance>(VisualFollower);
+	// The body can initialize before presentation is available. Its post process
+	// must receive the first event without a second owner of the subscription.
+	auto* LateOwner = World->SpawnActor<ACharacter>(Params);
+	auto* DirectMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
+	LateOwner->GetMesh()->SetSkeletalMeshAsset(DirectMesh);
+	auto* Post = Cast<UProject_JBodyAnimInstance>(LateOwner->GetMesh()->GetPostProcessInstance());
+	if (TestNotNull(TEXT("Direct post process is initialized"), Post))
+	{
+		auto* Late = NewObject<UProject_JWeaponPresentationComponent>(LateOwner);
+		Late->RegisterComponent();
+		Post->PrimaryGripSocketName = TEXT("BeforeNotification");
+		Late->NotifyWeaponTargetChanged(nullptr);
+		TestEqual(TEXT("Unsubscribed direct body receives the socket"), Post->PrimaryGripSocketName, FName(TEXT("WeaponGrip_R")));
+		TestTrue(TEXT("One-shot delivery never installs an unowned subscription"), Late->RegisteredBodyAnimInstances.IsEmpty());
+		Post->NativeUpdateAnimation(1.f / 60.f);
+		TestTrue(TEXT("The body owns the eventual subscription"), Late->RegisteredBodyAnimInstances.Contains(Post));
+	}
+	auto* Retarget = NewObject<UProject_JBodyAnimInstance>(VisualFollower);
 	Retarget->NativeInitializeAnimation();
-	TestTrue(TEXT("Initialized retarget subscribes to its presentation owner"), Presentation->RegisteredRetargetAnimInstances.Contains(Retarget));
+	TestTrue(TEXT("Initialized retarget subscribes to its presentation owner"), Presentation->RegisteredBodyAnimInstances.Contains(Retarget));
 	Retarget->NativePostEvaluateAnimation();
 	Retarget->NativeUninitializeAnimation();
-	TestFalse(TEXT("Uninitialize releases subscription before garbage collection"), Presentation->RegisteredRetargetAnimInstances.Contains(Retarget));
+	TestFalse(TEXT("Uninitialize releases subscription before garbage collection"), Presentation->RegisteredBodyAnimInstances.Contains(Retarget));
 	TestEqual(TEXT("An uninitialized body cannot report an evaluated grip pose"), Retarget->GetGripPoseEvaluationFrame(), MAX_uint64);
 	Retarget->NativeInitializeAnimation();
-	TestTrue(TEXT("A retained body can subscribe again"), Presentation->RegisteredRetargetAnimInstances.Contains(Retarget));
+	TestTrue(TEXT("A retained body can subscribe again"), Presentation->RegisteredBodyAnimInstances.Contains(Retarget));
 	auto* NextOwner = World->SpawnActor<ACharacter>();
 	auto* NextPresentation = NewObject<UProject_JWeaponPresentationComponent>(NextOwner);
 	NextPresentation->RegisterComponent();
 	Retarget->Rename(nullptr, NextOwner->GetMesh(), REN_DontCreateRedirectors | REN_NonTransactional);
 	Retarget->NativeUpdateAnimation(1.f / 60.f);
-	TestFalse(TEXT("A retained body releases the previous live presentation owner"), Presentation->RegisteredRetargetAnimInstances.Contains(Retarget));
-	TestTrue(TEXT("A changed owner establishes the same subscription as initialization"), NextPresentation->RegisteredRetargetAnimInstances.Contains(Retarget));
+	TestFalse(TEXT("A retained body releases the previous live presentation owner"), Presentation->RegisteredBodyAnimInstances.Contains(Retarget));
+	TestTrue(TEXT("A changed owner establishes the same subscription as initialization"), NextPresentation->RegisteredBodyAnimInstances.Contains(Retarget));
 	Retarget->NativeUninitializeAnimation();
-	TestFalse(TEXT("Uninitialize releases the replacement owner"), NextPresentation->RegisteredRetargetAnimInstances.Contains(Retarget));
+	TestFalse(TEXT("Uninitialize releases the replacement owner"), NextPresentation->RegisteredBodyAnimInstances.Contains(Retarget));
 
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);
@@ -803,185 +821,43 @@ bool FProjectJAnimationQualityTierTest::RunTest(const FString&)
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	ACharacter* Character = World->SpawnActor<ACharacter>(Params);
 
-	UProject_JRetargetAnimInstance* RetargetAnim = NewObject<UProject_JRetargetAnimInstance>(Character->GetMesh());
+	UProject_JBodyAnimInstance* BodyAnim = NewObject<UProject_JBodyAnimInstance>(Character->GetMesh());
 
-	// 1. Verify default values of UProject_JRetargetAnimInstance
-	TestTrue(TEXT("Default: allows Follower Retarget"), RetargetAnim->bEnableFollowerRetarget);
-	TestTrue(TEXT("Default: allows Hand IK"), RetargetAnim->bTierAllowsHandIK);
-	TestTrue(TEXT("Default: allows Foot IK"), RetargetAnim->bTierAllowsFootIK);
-	TestTrue(TEXT("Default: allows Retarget IK"), RetargetAnim->bTierAllowsRetargetIK);
-	TestEqual(TEXT("Default: RetargetLODThreshold is -1"), RetargetAnim->RetargetLODThreshold, -1);
-	TestEqual(TEXT("Default: Quality Tier is Local"), RetargetAnim->CurrentQualityTier, EProject_JAnimBudgetTier::Local);
+	// 1. Verify default values of UProject_JBodyAnimInstance
+	TestTrue(TEXT("Default: allows Hand IK"), BodyAnim->bTierAllowsHandIK);
+	TestTrue(TEXT("Default: allows Foot IK"), BodyAnim->bTierAllowsFootIK);
+	TestEqual(TEXT("Default: Quality Tier is Local"), BodyAnim->CurrentQualityTier, EProject_JAnimBudgetTier::Local);
 
 	// 2. Verify Policy structures for each tier
 	FProject_JAnimOptimizationPolicy PolicyLocal;
 	PolicyLocal.Tier = EProject_JAnimBudgetTier::Local;
 	PolicyLocal.bEnableHandIK = true;
 	PolicyLocal.bEnableFootIK = true;
-	PolicyLocal.bEnableRetargetIK = true;
-	PolicyLocal.bEnableFollowerRetarget = true;
-	PolicyLocal.RetargetIKLODThreshold = 0;
-	PolicyLocal.RetargetLODThreshold = -1;
 	TestTrue(TEXT("Local policy: Hand IK on"), PolicyLocal.bEnableHandIK);
-	TestTrue(TEXT("Local policy: Follower retarget on"), PolicyLocal.bEnableFollowerRetarget);
-	TestEqual(TEXT("Local policy: RetargetLODThreshold is -1"), PolicyLocal.RetargetLODThreshold, -1);
 
 	FProject_JAnimOptimizationPolicy PolicyNear;
 	PolicyNear.Tier = EProject_JAnimBudgetTier::Near;
 	PolicyNear.bEnableHandIK = true;
 	PolicyNear.bEnableFootIK = true;
-	PolicyNear.bEnableRetargetIK = true;
-	PolicyNear.bEnableFollowerRetarget = true;
-	PolicyNear.RetargetIKLODThreshold = 1;
-	PolicyNear.RetargetLODThreshold = -1;
-	TestTrue(TEXT("Near policy: Retarget IK on"), PolicyNear.bEnableRetargetIK);
-	TestEqual(TEXT("Near policy: RetargetLODThreshold is -1"), PolicyNear.RetargetLODThreshold, -1);
 
 	FProject_JAnimOptimizationPolicy PolicyMid;
 	PolicyMid.Tier = EProject_JAnimBudgetTier::Mid;
 	PolicyMid.bEnableHandIK = false;
 	PolicyMid.bEnableFootIK = true;
-	PolicyMid.bEnableRetargetIK = false;
-	PolicyMid.bEnableFollowerRetarget = true;
-	PolicyMid.RetargetIKLODThreshold = 0;
-	PolicyMid.RetargetLODThreshold = -1;
 	TestFalse(TEXT("Mid policy: Hand IK off"), PolicyMid.bEnableHandIK);
-	TestFalse(TEXT("Mid policy: Retarget IK off"), PolicyMid.bEnableRetargetIK);
-	TestTrue(TEXT("Mid policy: Follower retarget on"), PolicyMid.bEnableFollowerRetarget);
-	TestEqual(TEXT("Mid policy: RetargetLODThreshold is -1"), PolicyMid.RetargetLODThreshold, -1);
 
 	FProject_JAnimOptimizationPolicy PolicyFar;
 	PolicyFar.Tier = EProject_JAnimBudgetTier::Far;
 	PolicyFar.bEnableHandIK = false;
 	PolicyFar.bEnableFootIK = false;
-	PolicyFar.bEnableRetargetIK = false;
-	PolicyFar.bEnableFollowerRetarget = true;
-	PolicyFar.RetargetIKLODThreshold = 0;
-	PolicyFar.RetargetLODThreshold = 2;
 	TestFalse(TEXT("Far policy: Foot IK off"), PolicyFar.bEnableFootIK);
 	TestFalse(TEXT("Far policy: Hand IK off"), PolicyFar.bEnableHandIK);
-	TestEqual(TEXT("Far policy: RetargetLODThreshold is 2"), PolicyFar.RetargetLODThreshold, 2);
 
 	FProject_JAnimOptimizationPolicy PolicyHidden;
 	PolicyHidden.Tier = EProject_JAnimBudgetTier::Hidden;
 	PolicyHidden.bEnableHandIK = false;
 	PolicyHidden.bEnableFootIK = false;
-	PolicyHidden.bEnableRetargetIK = false;
-	PolicyHidden.bEnableFollowerRetarget = false;
-	PolicyHidden.RetargetIKLODThreshold = 0;
-	PolicyHidden.RetargetLODThreshold = 0;
-	TestFalse(TEXT("Hidden policy: Follower retarget off"), PolicyHidden.bEnableFollowerRetarget);
 	TestFalse(TEXT("Hidden policy: Hand IK off"), PolicyHidden.bEnableHandIK);
-	TestEqual(TEXT("Hidden policy: RetargetLODThreshold is 0"), PolicyHidden.RetargetLODThreshold, 0);
-
-	World->DestroyWorld(false);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJHiddenLeaderVisibleFollowerTest, "ProjectJ.Animation.HiddenLeaderVisibleFollower",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FProjectJHiddenLeaderVisibleFollowerTest::RunTest(const FString&)
-{
-	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AProject_JMoverPawn* Character = World->SpawnActor<AProject_JMoverPawn>(Params);
-
-	USkeletalMeshComponent* LeaderMesh = Character->GetMesh();
-	LeaderMesh->SetHiddenInGame(true);
-
-	// Create FollowerMesh as child of LeaderMesh with RetargetAnimInstance
-	USkeletalMeshComponent* FollowerMesh = NewObject<USkeletalMeshComponent>(Character, TEXT("FollowerVisualMesh"));
-	FollowerMesh->SetupAttachment(LeaderMesh);
-	Character->AddInstanceComponent(FollowerMesh);
-	FollowerMesh->RegisterComponent();
-	FollowerMesh->SetHiddenInGame(false);
-
-	UProject_JRetargetAnimInstance* RetargetAnim = NewObject<UProject_JRetargetAnimInstance>(FollowerMesh);
-	FollowerMesh->AnimScriptInstance = RetargetAnim;
-
-	UProject_JCharacterAnimInstance* LeaderAnim = NewObject<UProject_JCharacterAnimInstance>(LeaderMesh);
-	LeaderMesh->AnimScriptInstance = LeaderAnim;
-	LeaderAnim->InitializeAnimation();
-
-	// 1. Verify FollowerMesh is properly identified by LeaderAnim
-	TestEqual(TEXT("FollowerMesh identified by GetRuntimeRetargetFollowerMesh"),
-		LeaderAnim->GetRuntimeRetargetFollowerMesh(), FollowerMesh);
-
-	// 2. Mark FollowerMesh as recently rendered
-	const float Now = World->GetTimeSeconds();
-	FollowerMesh->SetLastRenderTime(Now);
-
-	// LeaderMesh is bHiddenInGame = true, but FollowerMesh is rendered -> WasOwnerVisualRecentlyRendered must be true!
-	TestTrue(TEXT("WasOwnerVisualRecentlyRendered is true when Follower is rendered"),
-		LeaderAnim->WasOwnerVisualRecentlyRendered(1.0f));
-
-	FProject_JAnimOptimizationPolicy Policy = LeaderAnim->BuildOptimizationPolicy();
-	TestNotEqual(TEXT("Tier is NOT Hidden when Follower is rendered"),
-		Policy.Tier, EProject_JAnimBudgetTier::Hidden);
-	TestTrue(TEXT("Policy enables Follower Retarget"), Policy.bEnableFollowerRetarget);
-
-	World->DestroyWorld(false);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJHiddenToVisibleFollowerRestoreTest, "ProjectJ.Animation.HiddenToVisibleFollowerRestore",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FProjectJHiddenToVisibleFollowerRestoreTest::RunTest(const FString&)
-{
-	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	AProject_JMoverPawn* Character = World->SpawnActor<AProject_JMoverPawn>(Params);
-
-	USkeletalMeshComponent* LeaderMesh = Character->GetMesh();
-	LeaderMesh->SetHiddenInGame(true);
-
-	USkeletalMeshComponent* FollowerMesh = NewObject<USkeletalMeshComponent>(Character, TEXT("FollowerVisualMesh"));
-	FollowerMesh->SetupAttachment(LeaderMesh);
-	Character->AddInstanceComponent(FollowerMesh);
-	FollowerMesh->RegisterComponent();
-	FollowerMesh->SetHiddenInGame(false);
-
-	UProject_JRetargetAnimInstance* RetargetAnim = NewObject<UProject_JRetargetAnimInstance>(FollowerMesh);
-	FollowerMesh->AnimScriptInstance = RetargetAnim;
-
-	UProject_JCharacterAnimInstance* LeaderAnim = NewObject<UProject_JCharacterAnimInstance>(LeaderMesh);
-	LeaderMesh->AnimScriptInstance = LeaderAnim;
-	FollowerMesh->SetLastRenderTime(World->GetTimeSeconds());
-	LeaderAnim->InitializeAnimation();
-	FollowerMesh->SetComponentTickEnabled(true);
-
-	TestTrue(TEXT("Initial: Follower tick enabled"), FollowerMesh->IsComponentTickEnabled());
-
-	// 1. Transition to Hidden: Follower not rendered (far past time)
-	FollowerMesh->SetLastRenderTime(-100.0f);
-
-	TestFalse(TEXT("WasOwnerVisualRecentlyRendered is false when off-screen"),
-		LeaderAnim->WasOwnerVisualRecentlyRendered(1.0f));
-
-	FProject_JAnimOptimizationPolicy HiddenPolicy = LeaderAnim->BuildOptimizationPolicy();
-	TestEqual(TEXT("Tier becomes Hidden"), HiddenPolicy.Tier, EProject_JAnimBudgetTier::Hidden);
-	TestFalse(TEXT("HiddenPolicy disables follower retarget"), HiddenPolicy.bEnableFollowerRetarget);
-
-	LeaderAnim->ApplyOptimizationPolicy(HiddenPolicy);
-	TestFalse(TEXT("Follower tick disabled after entering Hidden tier"), FollowerMesh->IsComponentTickEnabled());
-
-	// 2. Transition back to Visible: camera looks at character, Follower becomes rendered
-	const float Now = World->GetTimeSeconds();
-	FollowerMesh->SetLastRenderTime(Now);
-
-	TestTrue(TEXT("WasOwnerVisualRecentlyRendered recovers to true"),
-		LeaderAnim->WasOwnerVisualRecentlyRendered(1.0f));
-
-	FProject_JAnimOptimizationPolicy RestoredPolicy = LeaderAnim->BuildOptimizationPolicy();
-	TestNotEqual(TEXT("Restored tier is not Hidden"), RestoredPolicy.Tier, EProject_JAnimBudgetTier::Hidden);
-	TestTrue(TEXT("Restored policy enables follower retarget"), RestoredPolicy.bEnableFollowerRetarget);
-
-	LeaderAnim->ApplyOptimizationPolicy(RestoredPolicy);
-	TestTrue(TEXT("Follower tick restored after exiting Hidden tier"), FollowerMesh->IsComponentTickEnabled());
 
 	World->DestroyWorld(false);
 	return true;
@@ -1004,8 +880,8 @@ bool FProjectJModularMeshIsolationTest::RunTest(const FString&)
 	FollowerMesh->SetupAttachment(LeaderMesh);
 	Character->AddInstanceComponent(FollowerMesh);
 	FollowerMesh->RegisterComponent();
-	UProject_JRetargetAnimInstance* RetargetAnim = NewObject<UProject_JRetargetAnimInstance>(FollowerMesh);
-	FollowerMesh->AnimScriptInstance = RetargetAnim;
+	UProject_JBodyAnimInstance* BodyAnim = NewObject<UProject_JBodyAnimInstance>(FollowerMesh);
+	FollowerMesh->AnimScriptInstance = BodyAnim;
 
 	// 2. Create Modular Mesh (e.g. Armor/Helmet)
 	UProject_JModularMeshComponent* ModularArmorMesh = NewObject<UProject_JModularMeshComponent>(Character, TEXT("ModularArmorMesh"));
@@ -1023,20 +899,17 @@ bool FProjectJModularMeshIsolationTest::RunTest(const FString&)
 	TestTrue(TEXT("Initial: FollowerMesh tick enabled"), FollowerMesh->IsComponentTickEnabled());
 	TestTrue(TEXT("Initial: ModularArmorMesh tick enabled"), ModularArmorMesh->IsComponentTickEnabled());
 
-	// 3. Apply Hidden policy (bEnableFollowerRetarget = false)
 	FProject_JAnimOptimizationPolicy HiddenPolicy;
 	HiddenPolicy.Tier = EProject_JAnimBudgetTier::Hidden;
-	HiddenPolicy.bEnableFollowerRetarget = false;
 	LeaderAnim->ApplyOptimizationPolicy(HiddenPolicy);
 
-	// FollowerMesh must be disabled, BUT ModularArmorMesh must NOT be disabled!
-	TestFalse(TEXT("FollowerMesh tick disabled in Hidden tier"), FollowerMesh->IsComponentTickEnabled());
+	// The pose source never owns child tick settings.
+	TestTrue(TEXT("Independent mesh retains its own tick policy"), FollowerMesh->IsComponentTickEnabled());
 	TestTrue(TEXT("ModularArmorMesh tick preserved in Hidden tier (isolated)"), ModularArmorMesh->IsComponentTickEnabled());
 
 	// 4. Restore to Visible policy
 	FProject_JAnimOptimizationPolicy VisiblePolicy;
 	VisiblePolicy.Tier = EProject_JAnimBudgetTier::Near;
-	VisiblePolicy.bEnableFollowerRetarget = true;
 	LeaderAnim->ApplyOptimizationPolicy(VisiblePolicy);
 
 	TestTrue(TEXT("FollowerMesh tick restored in Visible tier"), FollowerMesh->IsComponentTickEnabled());
@@ -1209,14 +1082,14 @@ bool FProjectJTwoHandIKTransitionAndCurveTest::RunTest(const FString&)
 	Presentation->SpawnedWeapon = MockWeapon;
 	Presentation->UpdateSocketComponentCache();
 
-	// 3. Setup Follower Mesh and UProject_JRetargetAnimInstance
+	// 3. Setup Follower Mesh and UProject_JBodyAnimInstance
 	USkeletalMeshComponent* FollowerMesh = NewObject<USkeletalMeshComponent>(Character);
 	FollowerMesh->SetupAttachment(Character->GetMesh());
 	FollowerMesh->RegisterComponent();
 
-	UProject_JRetargetAnimInstance* RetargetAnim = NewObject<UProject_JRetargetAnimInstance>(FollowerMesh);
-	FollowerMesh->AnimScriptInstance = RetargetAnim;
-	Presentation->RegisterRetargetAnimInstance(RetargetAnim);
+	UProject_JBodyAnimInstance* BodyAnim = NewObject<UProject_JBodyAnimInstance>(FollowerMesh);
+	FollowerMesh->AnimScriptInstance = BodyAnim;
+	Presentation->RegisterBodyAnimInstance(BodyAnim);
 
 	// Test A: Sheathed / Non-combat
 	Presentation->CurrentPresentationSocket = EProject_JWeaponPresentationSocket::Sheathed;

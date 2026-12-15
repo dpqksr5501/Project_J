@@ -9,7 +9,7 @@ if($conflicts.Count){throw 'Wait for the active engine/build processes to finish
 $out=Join-Path $root "Saved/Validation/PlayerLocomotion/$RunName"
 if(Test-Path -LiteralPath $out){throw 'Choose a new RunName to preserve previous evidence.'}
 New-Item -ItemType Directory -Path $out | Out-Null
-$tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+ProjectJ.Warnings+ProjectJ.Foley+ProjectJ.RuntimeOwnership.SprintMovePrediction+ProjectJ.RuntimeOwnership.AnimationProxyPinsQueuedAssets+ProjectJ.RuntimeOwnership.LocomotionTagLease+ProjectJ.SourceAudit2.RemoteJumpDeadline+ProjectJ.Integrated.NativeNavMovement+ProjectJ.Integrated.MovingTargetPursuit+ProjectJ.Retarget'
+$tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+ProjectJ.Warnings+ProjectJ.Foley+ProjectJ.RuntimeOwnership.SprintMovePrediction+ProjectJ.RuntimeOwnership.AnimationProxyPinsQueuedAssets+ProjectJ.RuntimeOwnership.LocomotionTagLease+ProjectJ.SourceAudit2.RemoteJumpDeadline+ProjectJ.Integrated.NativeNavMovement+ProjectJ.Integrated.MovingTargetPursuit+ProjectJ.Animation.VisualBudget.Lifecycle'
 $tests+='+System.Core.Experimental.UnifiedError.CreateErrorMessage+Core.Logging.StructuredLogFormat'
 $tests+='+ProjectJ.Internal.Updates.UrgentAnimationWindow'
 $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundation.Network.RealtimeProtocolAdmission'
@@ -20,7 +20,7 @@ $serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.Gov
 $tests+='+'+($serverTests -join '+')
 $ownershipTests=@('ProjectJ.Components.AnimationDemandComposition','ProjectJ.RuntimeOwnership.MontageBlendOutDrainsBeforeBudget')
 $tests+='+'+($ownershipTests -join '+')
-$tests+='+ProjectJ.Architecture.Handover.PlayerCharacterSerialization+ProjectJ.AssetArchitecture.AuthoredCombatInterface+ProjectJ.Reaudit.AuthoredFollowerRole'
+$tests+='+ProjectJ.Architecture.Handover.PlayerCharacterSerialization+ProjectJ.AssetArchitecture.AuthoredCombatInterface+ProjectJ.Reaudit.AuthoredBodyRole'
 $tests+='+ProjectJ.Modernization.EquipmentLoadLifecycle+ProjectJ.GroupA.EquipmentRetry+ProjectJ.Continuation.VisualAssetAdmissions'
 $tests+='+ProjectJ.RuntimeOwnership.QuestRetirement+ProjectJ.PlayerMaturity.Mount.+ProjectJ.Internal.Mount+ProjectJ.Maturity.Mount.LandingRecovery'
 $tests+='+ProjectJ.Animation+ProjectJ.Presentation+ProjectJ.Combat.Canonical+ProjectJ.Combat.SSR+ProjectJ.Maturity.Combat.HitWindowOwnership+ProjectJ.Continuation.QueuedInputOrigin+ProjectJ.Continuation.MoveIntentOrder+ProjectJ.Internal.Input+ProjectJ.GroupB.AnimationContractAudit+ProjectJ.SourceAudit3'
@@ -41,8 +41,8 @@ if (Select-String -LiteralPath "$out/Run.log" -Quiet -Pattern 'LogPythonScriptPl
 $report=Get-Content -LiteralPath "$out/Automation/index.json" -Raw | ConvertFrom-Json
 if($report.failed -or $report.notRun -or $report.succeededWithWarnings -or $report.succeeded -lt 87){throw "Incomplete, warning-bearing or failed regression: $out"}
 $required=@('ProjectJ.Mover.RepossessPreservesAttributes','ProjectJ.Mover.FlightSolverReplicationOrder','ProjectJ.Mover.PresentationQualityAdmission','ProjectJ.PlayerLocomotion.ConfirmedLandingWithoutSampling','ProjectJ.RuntimeOwnership.QuestRetirement')
-$required+=@('ProjectJ.PlayerLocomotion.StrafeDirectionPolicy','ProjectJ.PlayerLocomotion.StrafeInputFamily','ProjectJ.PlayerLocomotion.SourceBindingLifetime','ProjectJ.Animation.RetargetQualitySourceLifetime','ProjectJ.Presentation.StableGripTargetsAndAuthoredAlpha','ProjectJ.Combat.CanonicalBladeTrajectory','ProjectJ.SourceAudit3.MovementOwnerAndTimers')
-$required+=@('ProjectJ.Animation.Budget.ObserverRuntime','ProjectJ.Animation.RemoteMontageTiming','ProjectJ.Animation.HiddenLeaderMontageTiming','ProjectJ.SourceAudit3.BudgetAuthoringContract')
+$required+=@('ProjectJ.PlayerLocomotion.StrafeDirectionPolicy','ProjectJ.PlayerLocomotion.StrafeInputFamily','ProjectJ.PlayerLocomotion.SourceBindingLifetime','ProjectJ.Animation.BodyQualitySourceLifetime','ProjectJ.Presentation.StableGripTargetsAndAuthoredAlpha','ProjectJ.Combat.CanonicalBladeTrajectory','ProjectJ.SourceAudit3.MovementOwnerAndTimers')
+$required+=@('ProjectJ.Animation.Budget.ObserverRuntime','ProjectJ.Animation.RemoteMontageTiming','ProjectJ.Animation.BodyMontageTiming','ProjectJ.SourceAudit3.BudgetAuthoringContract')
 $required+=$attackContracts
 $required+=$serverTests
 $required+=$ownershipTests

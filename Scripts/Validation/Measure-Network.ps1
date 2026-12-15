@@ -69,6 +69,9 @@
     [ValidateRange(-1,1)][int]$RenderedScreenBudget = -1,
     [ValidateRange(-1,4)][int]$RenderedEffectsQuality = -1,
     [switch]$RenderedMergeOutfits,
+    [ValidateRange(0,128)][int]$InitialBudgetDelay = 0,
+    [ValidateSet(30,50,100,200)][int]$NetworkAttackers = 200,
+    [ValidatePattern('^[A-Za-z0-9_]+$')][string]$RenderedOmitMaterial,
     [ValidateRange(0,3)][int]$RenderedGPUOutfit,
     [ValidateRange(1,2)][int]$RenderedFlyingReuseLevel = 1,
     [switch]$IrisCSV,
@@ -205,6 +208,11 @@ if ($poseFromProfile -and $RenderedEffectsQuality -le 1) {
 }
 if ($RenderedMontageClock) { $RenderedHoldPose = $true }
 if ($RenderedHoldPose -and !$RenderedRemotePosePopulation) { throw 'RenderedHoldPose requires a positive RenderedRemotePosePopulation.' }
+if ($NetworkAttackers -ne 200 -and (!$RenderedMixedCombat -or !$RenderedGroundCombat -or $RenderedHoldPose -or $RenderedGPUOutfit -gt 0)) { throw 'Partial attacks require ordinary mixed ground combat.' }
+if ($InitialBudgetDelay -and (!$RenderedCrowd -or !$RenderedGroundCombat -or $Executable)) { throw 'The ABA control requires an editor crowd run.' }
+if ($RenderedOmitMaterial -and (!$RenderedGroundCombat -or !$RenderedCrowd -or $Executable -or $RenderedMergeOutfits -or $RenderedGPUOutfit)) {
+    throw 'Material omission is an editor-only diagnostic for the unchanged ground character assembly.'
+}
 if ($RenderedGPUOutfit -and (!$RenderedGroundCombat -or !$RenderedCrowd -or $RenderedMergeOutfits)) { throw 'GPU outfits require the original ground combat meshes.' }
 # ValidateSet is case-insensitive; the engine's three-character priority parser is not.
 if ($RenderedClothTaskPriority) { $RenderedClothTaskPriority = $RenderedClothTaskPriority.ToLowerInvariant() }
@@ -256,6 +264,8 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     run=$RunName
     renderedHeadlessViewsRequested=$(if($RenderedCrowd -and !$Executable){[bool]$RenderedHeadlessViews}else{$null})
     renderedMixedCombat=[bool]$RenderedMixedCombat
+    poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
+    diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
     renderedSkipSharedPlayerStream=[bool]$RenderedSkipSharedPlayerStream;
     renderedAirInput=$RenderedAirInput;
@@ -296,19 +306,11 @@ $renderedAssetFiles=@(
  'Content/Animation_Logic/ABPs/ABP_Player_Master.uasset',
  'Content/Animation_Logic/ABPs/GreatSword/ABP_Greatsword_Basic.uasset',
  'Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset',
- 'Content/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.uasset',
- 'Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.uasset',
  'Content/Characters/Spellblade/Meshes/SK_Spellblade_Leader.uasset',
  'Content/Animation_Logic/Chooser/CHT_ProjectJ_Ground.uasset',
  'Content/Animation_Logic/Chooser/CHT_ProjectJ_Air.uasset',
  'Content/Characters/Spellblade/Profiles/DA_Spellblade_UE5_AnimProfile.uasset',
- 'Content/Characters/Spellblade/Profiles/DA_RTB_Spellblade_UE5.uasset',
  'Content/Characters/Spellblade/Profiles/DA_HGP_Spellblade_UE5.uasset',
- 'Content/Characters/Spellblade/Animation/RTG_Spellblade_UE5.uasset',
- 'Content/Animation_Logic/ABPs/Spellblade/RTG_Spellblade_Manny.uasset',
- 'Content/DataAssetSets/Presentation/Retarget/DA_RetargetBody_Spellblade.uasset',
- 'Content/DataAssetSets/Presentation/Retarget/DA_RetargetFamily_Mannequin_Bip01.uasset',
- 'Content/DataAssetSets/Presentation/Spellblade/DA_HGP_Spellblade.uasset',
  'Content/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.uasset',
  'Content/DataAssetSets/Presentation/Greatsword/DA_Greatsword_Presentation.uasset',
  'Content/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword.uasset',
@@ -352,6 +354,7 @@ if ($CleaveFanout) { $common += "-ProjectJNPCCleaveFanout=$CleaveFanout" }
 if ($CleaveThreat) { $common += '-ProjectJNPCDamageThreatFixture' }
 if ($RenderedCrowd) { $common += '-ProjectJRenderedClientFixture' }
 if ($RenderedGroundCombat) { $common += '-ProjectJRenderedNetworkGroundCombat' }
+if ($NetworkAttackers -ne 200) { $common += "-ProjectJNetworkAttackers=$NetworkAttackers" }
 if ($null -ne $airPattern) { $common += "-ProjectJRenderedAirInput=$airPattern" }
 if ($RenderedMixedCombat) { $common += '-ProjectJNetworkMixedCombat' }
 if ($Quests) { $common += '-ProjectJQuestFixture' }
@@ -528,9 +531,11 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if($RenderedFixedEndpoints){$clientCommon+='-ProjectJRenderedFixedEndpointSelection'}
         if ($RenderedDeliveryTiming) { $clientCommon += '-ProjectJRenderedDeliveryTiming' }
         if ($RenderedNoScreenshots) { $clientCommon += '-ProjectJRenderedNoScreenshots' }
+        if ($RenderedOmitMaterial) { $clientCommon += "-ProjectJRenderedOmitMaterial=$RenderedOmitMaterial" }
         if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
         if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
+        if ($InitialBudgetDelay) { $policy+=",a.Budget.StateChangeThrottleInFrames $InitialBudgetDelay,a.Budget.StateChangeThrottleInFrames" }
         if ($RenderedSkipSharedPlayerStream) {
             $clientCommon+='-ini:Engine:[ConsoleVariables]:ProjectJ.World.StreamSharedPlayer=0'
             $policy+=',ProjectJ.World.StreamSharedPlayer 0,ProjectJ.World.StreamSharedPlayer'
@@ -1265,9 +1270,9 @@ if($RenderedCrowd){
                 $row.simulated_actors -ceq '199' -and $row.authority_actors -ceq '0' -and $row.rendered_actors -ceq '200'){$row}
         })
     }
-    $renderedValid=$renderedValid -and @($combatRows|Where-Object{[int]$_.phase -eq 5 -and [int]$_.montages -eq 200 -and [int]$_.source_gameplay_pose_demands -eq 200}).Count -gt 0
+    $renderedValid=$renderedValid -and @($combatRows|Where-Object{[int]$_.phase -eq 5 -and [int]$_.montages -eq $NetworkAttackers -and [int]$_.source_gameplay_pose_demands -eq $NetworkAttackers}).Count -gt 0
     if ($RenderedGPUOutfit) {
-        $gpuRows = @($combatRows | Where-Object { $_.phase -ceq '5' -and $_.montages -ceq '200' -and [int]$_.gpu_outfit_parts -gt 0 })
+        $gpuRows = @($combatRows | Where-Object { $_.phase -ceq '5' -and [int]$_.montages -eq $NetworkAttackers -and [int]$_.gpu_outfit_parts -gt 0 })
         $visibleGPU = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PlayerGPUOutfit .*montage_parts=[1-9][0-9]* .*recent_batches=[1-9][0-9]*' -Quiet
         $renderedValid = $renderedValid -and $gpuRows.Count -gt 0 -and $visibleGPU
         if ($RenderedGPUOutfit -eq 3) {
@@ -1288,9 +1293,24 @@ if($RenderedCrowd){
             }
         }
     }
+    if ($InitialBudgetDelay -and !(Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch "a.Budget.StateChangeThrottleInFrames = `"$InitialBudgetDelay`"" -Quiet)) {
+        throw 'Missing ABA state-change setting on observer.'
+    }
+    if ($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -in @(-1,471,479)) {
+        $profile = @($csvArchives | Where-Object role -eq 'Client1')
+        if ($profile.Count -ne 1 -or !(Select-String -LiteralPath $profile[0].archive -SimpleMatch 'ProjectJVisibleCadenceDeferred' -Quiet)) {
+            throw 'No evidence of scheduled visible pose deferrals.'
+        }
+    }
+    if (($RenderedGroundCombat -and $RenderedEffectsQuality -eq 3) -and !@($combatRows | Where-Object { [int]$_.remote_visual_pose_requests -gt 0 }).Count) {
+        throw 'No evidence of visual montage requests on a visible pose source.'
+    }
+    if (($RenderedGroundCombat -and $RenderedEffectsQuality -eq 3) -and !@($combatRows | Where-Object { [int]$_.remote_visual_pose_requests -gt [int]$_.early_visual_pose_requests }).Count) {
+        throw 'No visible source used the late visual phase.'
+    }
     $poseEvidence = $null
     if ($RenderedHoldPose) {
-        $simultaneous = @($combatRows | Where-Object { $_.phase -ceq '5' -and $_.montages -ceq '200' })
+        $simultaneous = @($combatRows | Where-Object { $_.phase -ceq '5' -and [int]$_.montages -eq $NetworkAttackers })
         $holds = @($simultaneous | Where-Object { [int]$_.remote_pose_holds -gt 0 })
         $clockFrames = @($holds | Where-Object { [int]$_.remote_montage_ticks -gt 0 }).Count
         $poseEvidence = [ordered]@{ simultaneousFrames=$simultaneous.Count; holdFrames=$holds.Count; clockFrames=$clockFrames }
@@ -1476,6 +1496,22 @@ $passed = $passed -and @($bufferValidations | Where-Object { !$_.passed }).Count
 $passed = $passed -and $authorityEncodeValid
 if($RenderedCrowd){
     $renderedAfter=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths @($exe)
+    if ($RenderedGroundCombat -and !$RenderedMergeOutfits -and !$RenderedOmitMaterial -and $RenderedGPUOutfit -le 0) {
+        $routes = @(Import-Csv -LiteralPath "$runRoot/Client1/Rendered/pose_routes.csv")
+        $source = @($routes | Where-Object component -eq 'CharacterMesh0')
+        $parts = @($routes | Where-Object modular -eq '1' | Group-Object actor)
+        if ($source.Count -ne 200 -or $parts.Count -ne 200 -or @($parts | Where-Object Count -ne 9).Count -or
+            @($routes | Where-Object component -eq 'Body').Count -or
+            @($source | Where-Object { $_.asset -cne '/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader' -or $_.hidden_in_game -ne '0' -or $_.main_retarget_nodes -ne '0' -or $_.post_retarget_nodes -ne '0' -or $_.post_class -notmatch 'ABP_Spellblade_Body_C$' }).Count) {
+            throw 'Expected one visible animated body per avatar, nine parts, direct post process and no retarget nodes.'
+        }
+    }
+    if ($RenderedOmitMaterial) {
+        $diagnostic = @(Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PROJECT_J_MATERIAL_DIAGNOSTIC' | ForEach-Object { $_.Line })
+        if (!($diagnostic -match "material=$RenderedOmitMaterial omitted=199 ") -or !($diagnostic -match 'restored=199 expected=199')) {
+            throw 'Incomplete material diagnostic or restoration. Inspect the observer log.'
+        }
+    }
     $renderedAfter|ConvertTo-Json -Depth 8|Set-Content -LiteralPath "$runRoot/RenderedAfterSourceProvenance.json" -Encoding utf8
     $renderedSourceUnchanged=$true
     try{Assert-ProjectJMatchingProvenance -Provenance @($provenance,$renderedAfter)}catch{$renderedSourceUnchanged=$false}
@@ -1577,7 +1613,7 @@ if ($RenderedMixedCombat) {
         $effect=$fxByFrame[$sample.frame]
         if (!$effect) { throw 'Missing FX frame for mixed view.' }
         if ($sample.players -eq '200' -and $sample.npcs -eq '32' -and $effect.view_match -eq '1' -and
-            $effect.player_montages -eq '200' -and $effect.npc_montages -eq '32' -and [int]$effect.active -ge 128) { ++$overlap }
+            [int]$effect.player_montages -eq $NetworkAttackers -and $effect.npc_montages -eq '32' -and [int]$effect.active -ge 128) { ++$overlap }
         $fxByFrame.Remove($sample.frame)
     }
     $renderedValidation.mixedFrames=$overlap

@@ -36,11 +36,6 @@ bool UProject_JCharacterAnimInstanceBase::IsLocallyControlledCharacter() const
 	return OwningCharacter && OwningCharacter->IsLocallyControlled();
 }
 
-USkeletalMeshComponent* UProject_JCharacterAnimInstanceBase::GetRuntimeRetargetFollowerMesh() const
-{
-	return OwningCharacter ? Project_J::Animation::FindVisualFollower(*OwningCharacter, false) : nullptr;
-}
-
 bool UProject_JCharacterAnimInstanceBase::WasOwnerVisualRecentlyRendered(float RecentlyRenderedTolerance) const
 {
 	return OwningCharacter && Project_J::Animation::WasCharacterVisualRecentlyRendered(*OwningCharacter, RecentlyRenderedTolerance);

@@ -25,6 +25,11 @@ public:
 	UFUNCTION(BlueprintPure, Category="ModularMesh|Cloth")
 	bool IsClothExecutionBudgetAllowed() const { return bAllowClothExecutionBudget; }
 	bool IsUsingRemotePresentationMesh() const;
+	bool HasRemotePresentationVariant() const { return !RemotePresentationMesh.IsNull(); }
+	/** Optional client-only base asset. Use in place of a hard skeletal mesh on
+	 * authored shared-pose parts. Do not set both. */
+	UPROPERTY(EditDefaultsOnly, Category="ModularMesh")
+	TSoftObjectPtr<USkeletalMesh> ClientPresentationMesh;
 	bool CanUseClothExecutionBudget(bool bBudgetRemoteVariants) const;
 	virtual void SetSkeletalMesh(USkeletalMesh* NewMesh, bool bReinitPose = true) override;
 	void RefreshRemotePresentationMesh();
@@ -76,6 +81,8 @@ public:
 	/** Independent pose buffer for extra bones. The mesh's post-process ABP may simulate them. */
 	UFUNCTION(BlueprintCallable, Category="ModularMesh")
 	bool AttachAndCopyPose(USkeletalMeshComponent* MainMesh);
+	/** Newly equipped skinned parts must be a hierarchy subset of their actual pose owner. */
+	static bool CanShareLeaderPose(const USkeletalMesh* Source, const USkeletalMesh* Target);
 	/** Common bones must keep the same parent chain; extra peripheral bones are allowed. */
 	static bool CanCopyBasePose(const USkeletalMesh* Source, const USkeletalMesh* Target);
 protected:
@@ -95,6 +102,9 @@ private:
 	TObjectPtr<USkeletalMesh> AuthoredPresentationMesh;
 	uint64 RemotePresentationLoad = 0;
 	bool bRemoteAdmissionDeferred = false;
+	bool bDeferredAuthoredClothForRemote = false;
+	FSoftObjectPath RequestedPresentation;
+	void RefreshClientPart();
 	bool WantsRemotePresentationMesh() const;
 	void ReleaseRemotePresentationLoad();
 	void ApplyPresentationMesh(USkeletalMesh* NewMesh, bool bReinitPose);

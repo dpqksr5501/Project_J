@@ -1,6 +1,8 @@
 #include "Components/Project_JEquipmentRuntimeComponent.h"
+#include "Components/Project_JAvatarAppearanceComponent.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UObjectArray.h"
 #include "Movement/Project_JMovementQueries.h"
@@ -69,7 +71,10 @@ void UProject_JEquipmentRuntimeComponent::OnComponentDestroyed(bool bDestroyingH
 void UProject_JEquipmentRuntimeComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME_CONDITION(UProject_JEquipmentRuntimeComponent, PublicEquipment, COND_SkipOwner);
+	FDoRepLifetimeParams PublicEquipmentParams;
+	PublicEquipmentParams.Condition = COND_SkipOwner;
+	PublicEquipmentParams.bIsPushBased = true;
+	DOREPLIFETIME_WITH_PARAMS_FAST(UProject_JEquipmentRuntimeComponent, PublicEquipment, PublicEquipmentParams);
 }
 
 bool UProject_JEquipmentRuntimeComponent::UsesReplicatedPresentation() const
@@ -158,6 +163,7 @@ void UProject_JEquipmentRuntimeComponent::PublishPublicSlot(EProject_JEquipmentS
 		if (Index == INDEX_NONE) return;
 		PublicEquipment.Items.RemoveAtSwap(Index); PublicEquipment.MarkArrayDirty();
 	}
+	MARK_PROPERTY_DIRTY_FROM_NAME(UProject_JEquipmentRuntimeComponent, PublicEquipment, this);
 	if (!bIsEndingPlay && !Owner->IsActorBeingDestroyed() && GetWorld() && !GetWorld()->bIsTearingDown) Owner->ForceNetUpdate();
 }
 
@@ -478,7 +484,7 @@ void UProject_JEquipmentRuntimeComponent::OnEquipmentMeshLoaded(EProject_JEquipm
 			? Project_J::Animation::ResolveEquipmentPoseSource(*OwnerCharacter, *LoadedMesh,
 				ExpectedPoseMode == EProject_JEquipmentPoseMode::CopyPose)
 			: Project_J::Animation::ResolveWeaponAttachmentMesh(*OwnerCharacter,
-				ExpectedSocket, NAME_None, true, OutSocket);
+				ExpectedSocket, OutSocket);
 	};
 	FName AttachmentSocket;
 	USkeletalMeshComponent* const PoseSource = ResolveSource(AttachmentSocket);
@@ -566,6 +572,8 @@ void UProject_JEquipmentRuntimeComponent::OnEquipmentMeshLoaded(EProject_JEquipm
 	auto* Current = RuntimeItems.Find(Slot);
 	Current->SpawnedMesh = Candidate.Get();
 	Current->VisualLoadToken = 0;
+	if (auto* Appearance = OwnerCharacter->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
+		Appearance->RefreshEquipment();
 	if (KeepService.IsValid()) KeepService->Release(ExpectedToken);
 }
 
@@ -628,6 +636,9 @@ void UProject_JEquipmentRuntimeComponent::DestroyEquipmentVisual(FProject_JEquip
 	{
 		RuntimeItem.SpawnedMesh->DestroyComponent();
 		RuntimeItem.SpawnedMesh = nullptr;
+		if (IsValid(GetOwner()) && !GetOwner()->IsActorBeingDestroyed())
+			if (auto* Appearance = GetOwner()->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
+				Appearance->RefreshEquipment();
 	}
 }
 

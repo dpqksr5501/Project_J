@@ -2112,7 +2112,7 @@ void AProject_JNetworkLoadGameMode::Tick(float DeltaSeconds)
             TArray<FVector> NativeSpawnCenters;
             if(bNativePlacement && Clients.ContainsByPredicate([](const auto& PC) { return !Cast<AProject_JPlayerCharacter>(PC->GetPawn()); }))
             {
-                auto* Class=LoadClass<AProject_JPlayerCharacter>(nullptr,TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"));
+                auto* Class=LoadClass<AProject_JPlayerCharacter>(nullptr,ProjectJAuthoredAnimationFixture::AvatarClassPath());
                 const auto* Template=Class?Class->GetDefaultObject<AProject_JPlayerCharacter>():nullptr;
                 const auto* Capsule=Template?Cast<UCapsuleComponent>(Template->GetRootComponent()):nullptr;
                 float Radius=0,HalfHeight=0;if(Capsule) Capsule->GetScaledCapsuleSize(Radius,HalfHeight);

@@ -192,7 +192,7 @@ def promote_or_verify(apply):
     plans = [
         prepare_promotion(registry, LIVE_CLOAK_PHYSICS, REDUCED_PHYSICS, {SOURCE}, (16, 10)),
         prepare_promotion(registry, LIVE_HAIR, REDUCED_HAIR,
-                          {graph_root + "ABP_Spellblade_Body", graph_root + "ABP_Spellblade_Retarget"}, (49, 5)),
+                          {graph_root + "ABP_Spellblade_Body"}, (49, 5)),
     ]
     if apply:
         for asset, changes, removed, _ in plans:

@@ -1,7 +1,7 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
 #include "Animation/Project_JFootContactData.h"
 #include "Animation/Project_JAnimGraphNode_FootClearance.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimClassInterface.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -100,7 +100,7 @@ FString UProject_JPlayerLocomotionLibrary::AuthorFootSupport(USkeletalMesh* Mesh
 
 bool UProject_JPlayerLocomotionLibrary::InstallFootClearance(UAnimBlueprint* Blueprint)
 {
-	if(!Blueprint || (GEditor && GEditor->PlayWorld) || !Blueprint->ParentClass || !Blueprint->ParentClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass()))return false;
+	if(!Blueprint || (GEditor && GEditor->PlayWorld) || !Blueprint->ParentClass || !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass()))return false;
 	TArray<UEdGraph*> Graphs;Blueprint->GetAllGraphs(Graphs);UEdGraphNode* Producer=nullptr;int32 Existing=0;
 	for(auto* Graph:Graphs)for(UEdGraphNode* Node:Graph->Nodes)
 	{

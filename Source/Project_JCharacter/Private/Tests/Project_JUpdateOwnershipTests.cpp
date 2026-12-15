@@ -201,8 +201,8 @@ bool FProjectJRemoteMontageTimingTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJHiddenLeaderMontageTimingTest, "ProjectJ.Animation.HiddenLeaderMontageTiming", UpdateTestFlags)
-bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJBodyMontageTimingTest, "ProjectJ.Animation.BodyMontageTiming", UpdateTestFlags)
+bool FProjectJBodyMontageTimingTest::RunTest(const FString&)
 {
 	auto* World = UWorld::CreateWorld(EWorldType::PIE, false);
 	GEngine->CreateNewWorldContext(EWorldType::PIE).SetCurrentWorld(World);
@@ -229,7 +229,7 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	const FScopedCVar<int32> Quality(TEXT("ProjectJ.AnimationQuality.SourcePolicy.Enabled"), 1);
 	Budget->SetEnabledOverride(false);
 	using enum EVisibilityBasedAnimTickOption;
-	TestTrue(TEXT("The actual saved leader is hidden"), Mesh->bHiddenInGame && !Mesh->IsVisible());
+	TestTrue(TEXT("The saved primary mesh is visible"), !Mesh->bHiddenInGame && Mesh->IsVisible() && Mesh->bUseVisibleLeaderBudget);
 	TestEqual(TEXT("The actual saved source drives full pose by default"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	const ETickingGroup InitialTickGroup = Mesh->PrimaryComponentTick.TickGroup.GetValue();
 	UProject_JModularMeshComponent* Follower = nullptr;
@@ -242,9 +242,9 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 			break;
 		}
 	}
-	if (!TestNotNull(TEXT("An authored visible modular part follows the hidden leader"), Follower)
+	if (!TestNotNull(TEXT("An authored modular part follows the body"), Follower)
 		|| !TestTrue(TEXT("A real attack starts"), Anim->Montage_Play(Attack) > 0.f)) return false;
-	TestEqual(TEXT("Remote hidden leader observes the post-camera tick"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), TG_PostUpdateWork);
+	TestEqual(TEXT("An unresolved remote identity keeps its original tick group"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
 
 	const auto Step = [&](bool bInView, bool bProvideView = true, float DeltaSeconds = 1.f / 60.f)
 	{
@@ -272,16 +272,19 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 		TGuardValue<decltype(World->WorldType)> Game(World->WorldType, EWorldType::Game);
 		constexpr auto HeadlessViews = TEXT("ProjectJ.AnimationBudget.HeadlessViews");
 		const FScopedCVar<int32> NoRenderer(HeadlessViews, 0);
+		TestTrue(TEXT("A renderless game cannot consume source pixels either"), Budget->HasNoRenderViews());
 		TestTrue(TEXT("A headless game cannot display follower poses"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
 		const FScopedCVar<int32> DiagnosticCamera(HeadlessViews, 1);
+		TestFalse(TEXT("A diagnostic view also protects the source"), Budget->HasNoRenderViews());
 		TestFalse(TEXT("A pose diagnostic can retain the normal view checks"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
 	}
+	TestFalse(TEXT("A PIE world has no headless exception"), Budget->HasNoRenderViews());
 	TestFalse(TEXT("An unknown PIE camera remains protected"), Budget->IsOutsideEveryLocalView(Follower->Bounds));
 	const float Before = Anim->Montage_GetPosition(Attack);
 	Step(false);
-	TestEqual(TEXT("All authored visible parts offscreen allow montage timing"), Mesh->VisibilityBasedAnimTickOption, OnlyTickMontagesWhenNotRendered);
-	TestTrue(TEXT("Native montage progresses with the leader hidden"), Anim->Montage_GetPosition(Attack) > Before);
-	TestFalse(TEXT("The hidden leader skips bone transforms offscreen"), Mesh->ShouldUpdateTransform(false));
+	TestEqual(TEXT("A visible body cannot infer culling from its outfit"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	TestTrue(TEXT("Native montage progresses on the body"), Anim->Montage_GetPosition(Attack) > Before);
+	TestTrue(TEXT("The body maintains its own transform contract"), Mesh->ShouldUpdateTransform(false));
 	Step(true);
 	TestEqual(TEXT("View entry restores full pose in that mesh tick"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	TestTrue(TEXT("Transforms recompute on view entry"), Mesh->ShouldUpdateTransform(false));
@@ -393,7 +396,7 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 		TestTrue(TEXT("Second clock still holds the matching bones"),
 			!Mesh->AdvancedMontageOnlyThisFrame() || Mesh->HeldRemoteVisualPoseThisFrame());
 	}
-	TestEqual(TEXT("Two short updates between evaluations"), Longest, 2);
+	TestEqual(TEXT("Visible bodies never reuse a hidden montage clock"), Longest, 0);
 	Budget->CrowdWork = 0;
 	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::GameplayPose);
 	Mesh->RemoteEvaluationGrant = GFrameCounter + 1;
@@ -447,7 +450,7 @@ bool FProjectJHiddenLeaderMontageTimingTest::RunTest(const FString&)
 	for (int32 Frame = 0; Frame < 20 && Coordinator->HasUrgentRemoteAnimationUpdate(); ++Frame) Step(false);
 	if (!TestTrue(TEXT("A second attack starts"), Anim->Montage_Play(Attack) > 0.f)) return false;
 	Step(false);
-	TestEqual(TEXT("Offscreen replay uses its own clock"), Mesh->VisibilityBasedAnimTickOption, OnlyTickMontagesWhenNotRendered);
+	TestEqual(TEXT("Visible replay retains its own full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
 	Mesh->RequestAnimationUpdate(Follower, EProject_JAnimationUpdateRequirement::MontageTiming);
 	Anim->Montage_Stop(0.f, Attack);
 	for (int32 Frame = 0; Frame < 3; ++Frame) Step(false);

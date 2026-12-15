@@ -143,15 +143,17 @@ private:
 		bool bSavedURO = false, bSavedTick = true, bDisabledTick = false;
 		bool bAddedSourcePrerequisite = false;
 		bool bAddedCoordinatorPrerequisite = false;
-		bool bDisabledParentLODSync = false;
-		bool bEnabledIndependentLeaderLOD = false;
 		EVisibilityBasedAnimTickOption SavedVisibility = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 		void Restore(UActorComponent* Coordinator, USkeletalMeshComponent* Source);
-		void RefreshRenderLOD(bool bIndependent);
 	};
 	TArray<FVisualMesh> Visuals;
-	/** Leader-pose consumers own render LOD only, never another animation tick. */
-	TArray<FVisualMesh> RenderParts;
+	/** One writer for a visible multi-LOD pose source, disable for externally managed avatars.
+	 * Do not combine with LODSync on the same component. */
+	UPROPERTY(EditDefaultsOnly, Category="Animation|LOD")
+	bool bKeepLocalSourceDetail = true;
+	bool bOwnLocalSourceLOD = false;
+	TArray<TWeakObjectPtr<class USkeletalMeshComponent>> OwnedLocalFollowerLODs;
+	void RefreshSourceLOD(bool bLocal);
 	TWeakObjectPtr<class USkeletalMeshComponent> VisualSource;
 	FProjectJAnimationUpdateSchedule VisualSchedule;
 	float VisualInterval = 0, AccumulatedVisualDelta = 0, DiscoveryElapsed = -1.f;

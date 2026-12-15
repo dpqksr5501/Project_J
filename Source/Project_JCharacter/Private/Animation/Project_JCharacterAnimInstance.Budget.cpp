@@ -2,7 +2,6 @@
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JLocomotionProfile.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
-#include "Animation/Project_JPresentationMeshResolver.h"
 #include "Project_JBaseCharacter.h"
 #include "Project_JPlayerCharacter.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -28,8 +27,10 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 			auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(OwningCharacter->GetMesh());
 			if (Mesh)
 			{
-				Input.bVisualMontage = Mesh->GetAnimInstance() == this && Mesh->HasRemoteQualityGrant();
-				Input.bGameplayPose = !Input.bVisualMontage && (Mesh->IsCombatCritical() || Mesh->HasAnimationUpdateRequirement());
+				const bool bRemoteVisualOnly = Mesh->HasRemoteVisualPoseDemand() || Mesh->HasTimingOnlyDemand();
+				Input.bGameplayPose = Mesh->HasGameplayPoseDemand() || (Mesh->IsCombatCritical() && !bRemoteVisualOnly);
+				Input.bVisualMontage = !Input.bGameplayPose && Mesh->GetAnimInstance() == this &&
+					(Mesh->HasRemoteQualityGrant() || Mesh->HasRemoteVisualPoseDemand());
 			}
 			if (!Input.bGameplayPose)
 			{
@@ -45,60 +46,16 @@ FProject_JAnimOptimizationPolicy UProject_JCharacterAnimInstance::BuildOptimizat
 	FProject_JAnimOptimizationPolicy Policy = ProjectJ::Animation::ResolveSourceQuality(Input);
 	if (IsDedicatedServerAnimationContext())
 	{
-		// Headless dedicated servers never render cosmetic retarget bodies or visual IK.
-		Policy.bEnableFollowerRetarget = false;
+		// Headless dedicated servers never render cosmetic body IK.
 		Policy.bEnableHandIK = false;
 		Policy.bEnableFootIK = false;
-		Policy.bEnableRetargetIK = false;
 	}
 	return Policy;
 }
 void UProject_JCharacterAnimInstance::ApplyOptimizationPolicy(const FProject_JAnimOptimizationPolicy& NewPolicy)
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_FollowerTickPolicy);
 	check(IsInGameThread());
 	CurrentOptimizationPolicy = NewPolicy;
-	USkeletalMeshComponent* Follower = GetRuntimeRetargetFollowerMesh();
-	if (FallbackFollowerTickMesh.Get() != Follower || !Follower || !Follower->IsRegistered())
-	{
-		ReleaseFollowerTickOverride();
-	}
-	if (!Follower || !Follower->IsRegistered()) return;
-	if (Follower->ComponentTags.Contains(TEXT("NoVisualBudget")) || Follower->IsSimulatingPhysics() || Follower->LeaderPoseComponent.IsValid() ||
-		Project_J::Animation::UsesIndependentClothSimulation(*Follower))
-	{
-		ReleaseFollowerTickOverride();
-		return;
-	}
-	// Actual allocation, rather than coordinator configuration, owns these controls.
-	// The coordinator releases this lease before it captures a mesh's authored tick.
-	if (Follower->IsUsingExternalTickRateControl())
-	{
-		ReleaseFollowerTickOverride(false);
-		return;
-	}
-	if (!FallbackFollowerTickMesh.IsValid())
-	{
-		FallbackFollowerTickMesh = Follower;
-		bSavedFollowerTick = Follower->IsComponentTickEnabled();
-		bAppliedFollowerRetarget = NewPolicy.bEnableFollowerRetarget;
-		Follower->SetComponentTickEnabled(bAppliedFollowerRetarget);
-	}
-	else if (bAppliedFollowerRetarget != NewPolicy.bEnableFollowerRetarget)
-	{
-		bAppliedFollowerRetarget = NewPolicy.bEnableFollowerRetarget;
-		Follower->SetComponentTickEnabled(bAppliedFollowerRetarget);
-	}
-}
-void UProject_JCharacterAnimInstance::ReleaseFollowerTickOverride(bool bRestoreTick)
-{
-	check(IsInGameThread());
-	if (USkeletalMeshComponent* Mesh = FallbackFollowerTickMesh.Get(); bRestoreTick && Mesh &&
-		!Mesh->IsUsingExternalTickRateControl() && Mesh->IsComponentTickEnabled() == bAppliedFollowerRetarget)
-	{
-		Mesh->SetComponentTickEnabled(bSavedFollowerTick);
-	}
-	FallbackFollowerTickMesh.Reset();
 }
 
 FProject_JAnimationBudgetSettings UProject_JCharacterAnimInstance::GetEffectiveAnimationBudgetSettings() const

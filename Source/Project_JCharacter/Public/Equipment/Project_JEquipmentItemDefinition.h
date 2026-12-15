@@ -51,6 +51,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Equipment|Visual")
 	TSoftObjectPtr<USkeletalMesh> EquipmentMesh;
 
+	/** Logical skin or hair regions covered after successful visual registration.
+	 * The avatar maps names to parts/material slots. Never affects gameplay bones. */
+	UPROPERTY(EditDefaultsOnly, Category="Equipment|Visual")
+	TArray<FName> CoveredAppearanceRegions;
+
 	// Socket name to attach to. If empty, it assumes standard body armor attaching (Leader Pose).
 	UPROPERTY(EditDefaultsOnly, Category = "Equipment|Visual")
 	FName AttachSocketName;

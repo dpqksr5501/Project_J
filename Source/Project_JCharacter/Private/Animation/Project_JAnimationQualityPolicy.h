@@ -62,19 +62,29 @@ struct FSecondaryMotionObservation
 {
 	bool bRouteAllows = true, bEnabled = true, bAssetOptIn = false, bLocal = false, bOptOut = false;
 	TOptional<float> DistanceTier;
+	int32 MinDisableTier = 1;
 };
 /** Accessory-only RigidBody admission. Never changes source pose, contact controls, visibility or cadence. */
 bool ResolveSecondaryMotionQuality(const FSecondaryMotionObservation& Input);
 float ResolveVisualInterval(bool bProtected, bool bHidden, float Significance, bool bSourceThrottled);
 float ResolveAnimationDistanceTier(double DistanceSquared, const FProject_JAnimationBudgetSettings& Settings, bool* bValidRange = nullptr);
 
-// ABA shares one offscreen queue across distance tiers, including hidden
-// leaders of visible bodies. Age more slowly at distance but let an overdue
-// leader overtake a freshly evaluated nearer one without growing the budget.
-inline float VisibleLeaderAgeBoost(float DistanceTier, uint64 Frame, uint64 LastEvaluation)
+// Reserve enough work for one rotation of the visible population. Urgent
+// animation is independent. A sustained attack must never starve bystanders.
+inline int32 VisiblePoseAdmissions(int32 Count, float FrameSeconds, int32 MaxPerFrame)
 {
-	constexpr uint64 MaxAge = 512;
-	const uint64 Age = LastEvaluation <= Frame ? FMath::Min(Frame - LastEvaluation, MaxAge) : MaxAge;
-	return float(Age) * .125f / (1.f + DistanceTier);
+ if (Count <= 0) return 0;
+ // At 60 Hz sample each actor at least once every nine frames. Smooth
+ // pressure at the caller so a single hitch cannot release the entire crowd.
+ const float Step = FMath::Clamp(FrameSeconds, 1.f/120.f, 1.f/24.f);
+ const int32 Frames = FMath::Clamp(FMath::FloorToInt(.155f / Step), 4, 10);
+ return FMath::Min(FMath::Max(1, MaxPerFrame), FMath::DivideAndRoundUp(Count, Frames));
+}
+
+inline int32 ReserveAirWork(int32 Rotation, int32 AirUpdates)
+{
+ // Bound the effect of repeated waves. At least half the standard
+ // rotation still advances, even when every frame has new air edges.
+ return Rotation - FMath::Min(Rotation / 2, AirUpdates / 2);
 }
 }

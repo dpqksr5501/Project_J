@@ -5,7 +5,7 @@
 #include "Engine/World.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Tests/Project_JPlayerMaturityFixtures.h"
@@ -70,12 +70,12 @@ bool FProjectJVisualAssetAdmissions::RunTest(const FString&)
     TestTrue(TEXT("Lease release preserves the authored coordinator order"),
         Part->PrimaryComponentTick.GetPrerequisites().Contains(AuthoredOrder));
     Part->SetSkeletalMeshAsset(Manny);
-    Part->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(Part);
+    Part->AnimScriptInstance=NewObject<UProject_JBodyAnimInstance>(Part);
     Part->SetComponentTickEnabled(true);
     Source->SetVisibility(false,false);
     Coordinator->RefreshVisualBudget(.5f);
     TestTrue(TEXT("Different mesh and animation class can acquire the existing coordinator"),Part->IsUsingExternalTickRateControl());
-    TestFalse(TEXT("Visible render body is not pinned to an invisible pose source's LOD"),Part->bSyncAttachParentLOD);
+    TestTrue(TEXT("An independent animated accessory preserves authored LOD sync"),Part->bSyncAttachParentLOD);
     auto* Local=World->SpawnActor<APlayerController>(); Local->SetAsLocalPlayerController(); Local->Possess(Character);
     Coordinator->RefreshVisualBudget(1.f/60);
     TestTrue(TEXT("Local retains its original parent LOD policy"),Part->bSyncAttachParentLOD);
@@ -109,27 +109,6 @@ bool FProjectJVisualAssetAdmissions::RunTest(const FString&)
     Part->SetForcedLOD(2); Local->Possess(Character); Coordinator->RefreshVisualBudget(1.f/60);
     TestEqual(TEXT("Explicit authored forced LOD is preserved"),Part->GetForcedLOD(),2);
     Local->UnPossess(); Part->SetForcedLOD(0); Coordinator->RefreshVisualBudget(1.f/60);
-    auto* AdditionalRetarget=MakePart(Quinn);
-    AdditionalRetarget->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(AdditionalRetarget);
-    TestNull(TEXT("Two implicit retarget parts cannot select an arbitrary body for hand/equipment consumers"),Project_J::Animation::FindVisualFollower(*Character));
-    Part->ComponentTags.Add(TEXT("VisualFollower"));
-    TestEqual(TEXT("Explicit body role disambiguates additional retargeted garments"),Project_J::Animation::FindVisualFollower(*Character),Part);
-    Part->SetSkeletalMeshAsset(nullptr);
-    TestNull(TEXT("A body waiting for its asset cannot transfer its role to a loaded retargeted garment"),Project_J::Animation::FindVisualFollower(*Character));
-    TestEqual(TEXT("Role-only consumers still resolve the explicitly declared unloaded body"),Project_J::Animation::FindVisualFollower(*Character,false),Part);
-    Part->SetSkeletalMeshAsset(Manny); Part->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(Part);
-    AdditionalRetarget->ComponentTags.Add(TEXT("RetargetFollower"));
-    TestNull(TEXT("Conflicting explicit body roles also fail closed"),Project_J::Animation::FindVisualFollower(*Character));
-    AdditionalRetarget->DestroyComponent();
-    auto* OtherOwner=World->SpawnActor<AActor>();
-    auto* OtherPart=NewObject<USkeletalMeshComponent>(OtherOwner);
-    OtherOwner->AddInstanceComponent(OtherPart); OtherPart->SetupAttachment(Source);
-    OtherPart->ComponentTags.Add(TEXT("VisualFollower")); OtherPart->SetSkeletalMeshAsset(Quinn); OtherPart->RegisterComponent();
-    TestEqual(TEXT("Another actor's attached mesh cannot claim this actor's body role"),Project_J::Animation::FindVisualFollower(*Character),Part);
-    OtherPart->DestroyComponent(); OtherOwner->Destroy();
-    auto* Placeholder=MakePart(Quinn); Placeholder->ComponentTags.Add(TEXT("VisualFollower")); Placeholder->UnregisterComponent();
-    TestEqual(TEXT("Unregistered placeholder cannot claim the active body role"),Project_J::Animation::FindVisualFollower(*Character),Part);
-    Placeholder->DestroyComponent();
     auto* Foreign=MakePart(Quinn);
     Foreign->EnableExternalTickRateControl(true); Foreign->SetExternalTickRate(9);
     Coordinator->RefreshVisualBudget(.5f);
@@ -159,7 +138,7 @@ bool FProjectJVisualAssetAdmissions::RunTest(const FString&)
     auto* Clothed=ClothFixture.Get();
     if(!TestNotNull(TEXT("Private cloth admission metadata fixture"),Clothed)) return false;
     Part->SetSkeletalMeshAsset(Clothed);
-    Part->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(Part);
+    Part->AnimScriptInstance=NewObject<UProject_JBodyAnimInstance>(Part);
     TestTrue(TEXT("Independent cloth bindings or resources are recognized"),Project_J::Animation::UsesIndependentClothSimulation(*Part));
     Coordinator->RefreshVisualBudget(.5f);
     TestFalse(TEXT("Cloth retains engine tick and visibility ownership"),Part->IsUsingExternalTickRateControl());
@@ -189,7 +168,7 @@ bool FProjectJFollowerPolicyLifetimeTest::RunTest(const FString&)
         Mesh->SetupAttachment(Source);
         Character->AddInstanceComponent(Mesh);
         Mesh->RegisterComponent();
-        Mesh->AnimScriptInstance = NewObject<UProject_JRetargetAnimInstance>(Mesh);
+        Mesh->AnimScriptInstance = NewObject<UProject_JBodyAnimInstance>(Mesh);
         Mesh->SetComponentTickEnabled(false);
         return Mesh;
     };
@@ -198,70 +177,38 @@ bool FProjectJFollowerPolicyLifetimeTest::RunTest(const FString&)
     Source->AnimScriptInstance = Anim;
     Anim->InitializeAnimation();
     FProject_JAnimOptimizationPolicy Policy;
-    Policy.bEnableFollowerRetarget = true;
     Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("Initial enabled policy applies to an initially disabled follower"), First->IsComponentTickEnabled());
+    TestFalse(TEXT("Body policy cannot force accessory ticks"), First->IsComponentTickEnabled());
     First->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-    auto* Second = MakeFollower();
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("Identical policy applies to the replacement follower"), Second->IsComponentTickEnabled());
-    TestFalse(TEXT("Detached follower receives its authored tick control back"), First->IsComponentTickEnabled());
-    Second->SetComponentTickEnabled(false);
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestFalse(TEXT("Unchanged target and policy do not rewrite tick every frame"), Second->IsComponentTickEnabled());
-    Anim->NativeInitializeAnimation();
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("A new animation lifetime reapplies the same policy"), Second->IsComponentTickEnabled());
-    Policy.bEnableFollowerRetarget = false;
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestFalse(TEXT("Policy transitions still disable the current follower"), Second->IsComponentTickEnabled());
-    Second->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-    auto* Third = MakeFollower(); Third->SetComponentTickEnabled(true);
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestFalse(TEXT("Identical hidden policy applies to a replacement enabled follower"), Third->IsComponentTickEnabled());
-    Third->EnableExternalTickRateControl(true);
-    Third->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
-    CastChecked<UProject_JRetargetAnimInstance>(Third->GetAnimInstance())->NativeInitializeAnimation();
-    TestEqual(TEXT("Retarget initialization respects any existing external allocator, not just this coordinator"),
-        Third->VisibilityBasedAnimTickOption, EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered);
-    Policy.bEnableFollowerRetarget = true;
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestFalse(TEXT("An external allocator retains tick ownership"), Third->IsComponentTickEnabled());
-    Third->EnableExternalTickRateControl(false);
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("Allocator release hands the same policy back to fallback"), Third->IsComponentTickEnabled());
     Coordinator->bAllowVisualBudget = true;
-    Third->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
     auto* Fourth = MakeFollower();
-    Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("Enabled coordinator does not own an undiscovered follower"), Fourth->IsComponentTickEnabled());
     auto* Asset = LoadObject<USkeletalMesh>(nullptr,
         TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
     if (!TestNotNull(TEXT("Real visual asset for coordinator acquisition"), Asset)) return false;
     Source->SetSkeletalMesh(Asset);
     Source->AnimScriptInstance = Anim;
     Fourth->SetSkeletalMesh(Asset);
-    Fourth->AnimScriptInstance = NewObject<UProject_JRetargetAnimInstance>(Fourth);
+    Fourth->AnimScriptInstance = NewObject<UProject_JBodyAnimInstance>(Fourth);
     Fourth->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
     const auto AuthoredVisibility = Fourth->VisibilityBasedAnimTickOption;
     Fourth->SetHiddenInGame(true);
     Coordinator->RefreshVisualBudget(1.f / 60.f);
     TestTrue(TEXT("Coordinator acquires actual external tick controls"), Fourth->IsUsingExternalTickRateControl());
-    CastChecked<UProject_JRetargetAnimInstance>(Fourth->GetAnimInstance())->NativeInitializeAnimation();
-    TestEqual(TEXT("Retarget reinitialization preserves the active visual allocator's visibility ownership"),
+    CastChecked<UProject_JBodyAnimInstance>(Fourth->GetAnimInstance())->NativeInitializeAnimation();
+    TestEqual(TEXT("Accessory reinitialization preserves the active visual allocator's visibility ownership"),
         Fourth->VisibilityBasedAnimTickOption, EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
     Anim->ApplyOptimizationPolicy(Policy);
     TestFalse(TEXT("Fallback cannot wake a hidden coordinator-owned mesh"), Fourth->IsComponentTickEnabled());
     Coordinator->bAllowVisualBudget = false;
     Coordinator->RefreshVisualBudget(1.f / 60.f);
     TestFalse(TEXT("Coordinator returns external controls"), Fourth->IsUsingExternalTickRateControl());
-    TestEqual(TEXT("Allocator release restores the original authored visibility after retarget reinitialization"),
+    TestEqual(TEXT("Allocator release restores the original authored visibility after accessory reinitialization"),
         Fourth->VisibilityBasedAnimTickOption, AuthoredVisibility);
-    CastChecked<UProject_JRetargetAnimInstance>(Fourth->GetAnimInstance())->NativeInitializeAnimation();
-    TestEqual(TEXT("Standalone retarget initialization retains its original visibility default"),
+    CastChecked<UProject_JBodyAnimInstance>(Fourth->GetAnimInstance())->NativeInitializeAnimation();
+    TestEqual(TEXT("Standalone accessory initialization retains its original visibility default"),
         Fourth->VisibilityBasedAnimTickOption, EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered);
     Anim->ApplyOptimizationPolicy(Policy);
-    TestTrue(TEXT("Identical policy is applied after coordinator release"), Fourth->IsComponentTickEnabled());
+    TestFalse(TEXT("Body policy preserves authored state after coordinator release"), Fourth->IsComponentTickEnabled());
     Anim->NativeUninitializeAnimation();
     TestFalse(TEXT("Uninitialize returns the originally disabled tick control"), Fourth->IsComponentTickEnabled());
     Fourth->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);

@@ -85,7 +85,6 @@ bool FProjectJCrowdPresentationTest::RunTest(const FString&)
 			Run->Profile.Reset(NewObject<UProject_JWeaponPresentationProfile>(Run->World.Get()));
 			Run->Profile->WeaponActorClass = Run->WeaponClass.Get();
 			Run->Profile->SheathedSocketName = Run->Profile->DrawnSocketName = TEXT("root");
-			Run->Profile->bPreferVisualFollowerSockets = false;
 			FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			for (int32 I = 0; I < 300; ++I)
 			{

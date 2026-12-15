@@ -1,13 +1,12 @@
 # 무기 파지와 손 접촉 통합 가이드
 
-## 현재 제작 입구 (2026-10-25)
+## 현재 제작 입구 (2026-12-15)
 
-UE5 호환 몸체는 공통 master를 직접 재생하고, 비호환 몸체만 명시적 retarget follower를 사용한다. 리깅/임포트 결함은 [리깅·후처리 원인 분리](Character_Rigging_And_UE5_Postprocess_Playbook.md#후처리-추가-전-원인과-통과-조건)에서 먼저 수정한다. Palm/Body Offset은 의도한 접촉 프레임을 작성하는 값이며 잘못된 bind·관절·scale·weight나 평가 시점 오류를 숨기는 값이 아니다.
+플레이어는 UE5 호환 몸체에서 공통 master를 직접 재생한다. 비호환 스켈레톤과 기존 follower 제작 절차는 지원 범위에서 제외했다. 리깅/임포트 결함은 [리깅·후처리 원인 분리](Character_Rigging_And_UE5_Postprocess_Playbook.md#후처리-추가-전-원인과-통과-조건)에서 먼저 수정한다. Palm/Body Offset은 의도한 접촉 프레임을 작성하는 값이며 잘못된 bind·관절·scale·weight나 평가 시점 오류를 숨기는 값이 아니다.
 
 | 경로 | 접촉 목표와 graph 연결 | 적용 범위 |
 | --- | --- | --- |
 | 현재 UE5 GreatSword 직접 몸체 | InputPose → 선택적 sole 보정 → 필요한 marker → HandContactGoals → 몸체 FBIK → 두 팔 Guided → 헤어/치마 RigidBody 2개 | 실제 `ABP_Spellblade_Body` 구성. 아래 예전 핀 표를 그대로 이식하지 않음 |
-| 기존 Bip01 retarget follower | retarget 출력 → 오른팔/왼팔 Guided → 해당 몸체의 물리 | 아래 legacy 예시의 component/primary-hand-space 목표 계약 |
 | 새 몸체/무기 | 검증한 재생 경로에 필요한 접촉 단계만 선택 | 추가 처리가 없으면 동일 graph/solver를 강제로 설치하지 않음 |
 
 직접 몸체의 사지 목표는 `HandContactGoals`가 접촉 가중치를 한 번 적용한다. 현재 대검의 두 Guided 노드는 `bHasActiveHandContact`로 bool 활성화하며 `ik_hand_r/l` 기준의 항등 Effector를 소비한다. 아래의 예전 `Alpha=Right/Left Grip Alpha`·component-space 목표 연결까지 직렬로 더하면 이중 가중치/목표가 생길 수 있다. 독립 gun·authored 손발 목표 보존 여부도 몸체 제작 계약에서 선택한다.
@@ -30,7 +29,7 @@ UE5 호환 몸체는 공통 master를 직접 재생하고, 비호환 몸체만 �
 | 무기 PresentationProfile | WeaponGrip, Idle 부착 모드, 보조 접촉 기능과 상태별 기본 가중치 |
 | 공격 정의·Weapon Motion | 무기를 손 또는 소스 포즈에서 구동하는 정책과 선택적 모션 키 |
 | Two-Hand Grip IK | 그 공격 안에서 양손으로 잡을 구간과 가중치. 무기 궤적과 독립 |
-| 런타임 ABP | 검증한 직접/리타깃 입력 → 필요한 몸체 접촉 → 해당 2차 물리. 실제 연결은 위 현재 제작 입구를 따름 |
+| 런타임 ABP | 검증한 직접 재생 입력 → 필요한 몸체 접촉 → 해당 2차 물리. 실제 연결은 위 현재 제작 입구를 따름 |
 
 ### 기존 Bip01 follower의 확인된 연결 예시
 
@@ -148,12 +147,13 @@ PalmInHand * Wrist = BodyOffset * Goal;
 
 `UProject_JHandGripProfile`은 몸체의 소켓·해부학적 팔 역할·접촉 오프셋·팔꿈치 안정화를 정의한다. 직업, 무기 클래스, 공격 몽타주를 포함하지 않는다. 같은 몸체를 쓰는 직업들이 공유할 수 있다.
 
-읽기 우선순위:
+몸체의 `GetResolvedHandGripProfile`과 `GetHandGripCalibration`은 다음 순서로 설정을 읽는다.
 
-1. 보이는 `UProject_JRetargetAnimInstance` / 런타임 ABP의 `HandGripProfile`.
-2. 캐릭터 애니메이션 프로필의 `HandGripProfile`.
-3. 기존 캐릭터 애니메이션 프로필의 인라인 `HandGripCalibration`.
-4. 기본 Palm 이름과 항등 오프셋.
+1. `UProject_JBodyAnimInstance`에 지정한 `HandGripProfile`.
+2. 대상 Skeleton 일치가 확인된 `RetargetBodyProfile.HandGrip`. 직접 재생 Spellblade에는 이 프로필이 없다.
+3. 캐릭터 애니메이션 프로필의 `HandGripProfile`.
+4. 기존 캐릭터 애니메이션 프로필의 인라인 `HandGripCalibration`.
+5. 기본 Palm 이름과 항등 오프셋.
 
 현재 만든 에셋은 `DA_HGP_Spellblade`다. 아래는 설정 절차이며, 개별 저장 에셋의 연결 상태는 에디터에서 확인한다.
 

@@ -1,3 +1,4 @@
+#include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
@@ -5,7 +6,8 @@
 #include "Animation/BlendProfile.h"
 #include "Engine/SkeletalMesh.h"
 #include "ReferenceSkeleton.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
+#include "Components/Project_JModularMeshComponent.h"
 #include "Project_JSpellbladeCharacter.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
@@ -18,7 +20,6 @@
 #include "UObject/UnrealType.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/Project_JCharacterAnimProfile.h"
-#include "Animation/Project_JRetargetBodyProfile.h"
 #include "Project_JPlayerCharacter.h"
 #include "AnimGraphNode_CopyBone.h"
 #include "EdGraph/EdGraph.h"
@@ -39,6 +40,26 @@ USkeletalMesh* MakeBody(bool Extra, bool WrongParent=false)
  Mesh->GetRefSkeleton()=Skeleton->GetReferenceSkeleton();
  return Mesh;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJEquipmentPoseHierarchy,
+	"ProjectJ.PlayerLocomotion.EquipmentPoseHierarchy", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJEquipmentPoseHierarchy::RunTest(const FString&)
+{
+	auto* Base = MakeBody(false);
+	auto* Cape = MakeBody(true);
+	auto* Wrong = MakeBody(true, true);
+	// Emulate importing several meshes on a union skeleton. Only the actual
+	// mesh reference skeletons distinguish the available pose channels.
+	Base->SetSkeleton(Cape->GetSkeleton());
+	Wrong->SetSkeleton(Cape->GetSkeleton());
+	using FPart = UProject_JModularMeshComponent;
+	TestTrue(TEXT("Subset uses shared transforms"), FPart::CanShareLeaderPose(Cape, Base));
+	TestFalse(TEXT("Skeleton identity cannot supply an absent cape chain"), FPart::CanShareLeaderPose(Base, Cape));
+	TestTrue(TEXT("Independent graph can own the extra cape chain"), FPart::CanCopyBasePose(Base, Cape));
+	TestFalse(TEXT("Wrong common parent rejects shared pose"), FPart::CanShareLeaderPose(Cape, Wrong));
+	TestFalse(TEXT("Wrong common parent rejects independent pose"), FPart::CanCopyBasePose(Cape, Wrong));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCompatibleBodyContract,"ProjectJ.PlayerLocomotion.CompatibleBodyContract",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -80,12 +101,12 @@ bool FProjectJCompatibleBodyPoseSourcePolicy::RunTest(const FString&)
   auto* Source=Pawn->GetMesh();
   Source->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
   Source->SetVisibility(false); Source->SetHiddenInGame(true);
-  auto* PostProcess=NewObject<UProject_JRetargetAnimInstance>(Source);
+  auto* PostProcess=NewObject<UProject_JBodyAnimInstance>(Source);
   PostProcess->NativeInitializeAnimation();
   TestTrue(TEXT("Hidden gameplay source keeps its authored evaluation policy"),Source->VisibilityBasedAnimTickOption==EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
   auto* Follower=NewObject<USkeletalMeshComponent>(Pawn); Follower->SetupAttachment(Source); Follower->RegisterComponent();
   Follower->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-  auto* FollowerInstance=NewObject<UProject_JRetargetAnimInstance>(Follower);
+  auto* FollowerInstance=NewObject<UProject_JBodyAnimInstance>(Follower);
   FollowerInstance->NativeInitializeAnimation();
   TestTrue(TEXT("Standalone visual keeps its rendered-only default"),Follower->VisibilityBasedAnimTickOption==EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered);
  }
@@ -99,16 +120,17 @@ bool FProjectJAvatarPoseRoutes::RunTest(const FString&)
  const auto* Class=LoadClass<AProject_JPlayerCharacter>(nullptr,TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"));
  const auto* Avatar=Class?Class->GetDefaultObject<AProject_JPlayerCharacter>():nullptr;
  const auto* Master=LoadObject<UAnimBlueprint>(nullptr,TEXT("/Game/Animation_Logic/ABPs/ABP_Player_Master.ABP_Player_Master"));
- const auto* Fallback=LoadObject<UAnimBlueprint>(nullptr,TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.ABP_Spellblade_Retarget"));
- if (!TestNotNull(TEXT("Direct body fixture"),Avatar) || !Master || !Fallback) return false;
+ if (!TestNotNull(TEXT("Direct body fixture"),Avatar) || !Master) return false;
  auto* Source=Avatar->GetMesh();const auto* Mesh=Source->GetSkeletalMeshAsset();
  if (!Mesh || !Mesh->GetPostProcessAnimBlueprint()) return false;
+ TestTrue(TEXT("Animated body renders directly"), Source->GetVisibleFlag() && !Source->bHiddenInGame);
+ TestTrue(TEXT("Body has render detail and collision"), Mesh->GetLODNum() > 1 && Mesh->GetPhysicsAsset()!=nullptr);
+ TestTrue(TEXT("Character owns one visible pose budget"), CastChecked<UProject_JBudgetedSkeletalMeshComponent>(Source)->bUseVisibleLeaderBudget);
  const UClass* BodyClass=Mesh->GetPostProcessAnimBlueprint().Get();
  TestEqual(TEXT("Compatible body executes the common master on its actual mesh"),Source->GetAnimClass(),Master->GeneratedClass.Get());
- const auto* Body=Cast<UProject_JRetargetAnimInstance>(BodyClass->GetDefaultObject());
+ const auto* Body=Cast<UProject_JBodyAnimInstance>(BodyClass->GetDefaultObject());
  if (!TestNotNull(TEXT("Direct post process reuses the shared contact controller"),Body)) return false;
- TestNull(TEXT("Direct body cannot select a retarget family"),Body->RetargetBodyProfile.Get());
- TestTrue(TEXT("Direct character profile cannot install a follower override"),Avatar->GetCharacterAnimProfile() && !Avatar->GetCharacterAnimProfile()->RetargetBodyProfile);
+ TestTrue(TEXT("Direct body opts into remote secondary-motion budgeting"),Body->bAllowSecondaryMotionBudget);
  auto Count=[](const UClass* InClass,FName Name)
  { int32 N=0;for(TFieldIterator<FStructProperty> P(InClass);P;++P)N+=P->Struct->GetFName()==Name;return N; };
  TestEqual(TEXT("Common master contains no realtime retarget node"),Count(Master->GeneratedClass,TEXT("AnimNode_RetargetPoseFromMesh")),0);
@@ -129,9 +151,6 @@ bool FProjectJAvatarPoseRoutes::RunTest(const FString&)
   if(Node->IsA<UAnimGraphNode_CopyBone>() && Node->NodeComment==TEXT("ProjectJ.BodyPoseMarkers"))++Markers;
  TestEqual(TEXT("Direct body owns its five input-pose markers"),Markers,5);
  TestEqual(TEXT("Body marker nodes are compiled once"),Count(BodyClass,TEXT("AnimNode_CopyBone")),5);
- TestEqual(TEXT("Fallback retains its single retarget evaluator"),Count(Fallback->GeneratedClass,TEXT("AnimNode_RetargetPoseFromMesh")),1);
- const auto* FallbackBody=Cast<UProject_JRetargetAnimInstance>(Fallback->GeneratedClass->GetDefaultObject());
- TestTrue(TEXT("Fallback retains an explicit target-body family"),FallbackBody && FallbackBody->RetargetBodyProfile && FallbackBody->RetargetBodyProfile->Family);
  return true;
 }
 
@@ -146,16 +165,15 @@ bool FProjectJCompatibleBodyServerSource::RunTest(const FString&)
  {
   TestEqual(TEXT("Fixture uses the server initialization path"),Pawn->GetNetMode(),NM_DedicatedServer);
   auto* Source=Pawn->GetMesh(); Source->SetComponentTickEnabled(true);
-  auto* PostProcess=NewObject<UProject_JRetargetAnimInstance>(Source);
+  auto* PostProcess=NewObject<UProject_JBodyAnimInstance>(Source);
   PostProcess->NativeInitializeAnimation();
   TestTrue(TEXT("Secondary post-process cannot disable the gameplay pose source"),Source->IsComponentTickEnabled());
   TestFalse(TEXT("Dedicated source keeps cosmetic body physics disabled"),PostProcess->bEnableSecondaryMotion);
   auto* Follower=NewObject<USkeletalMeshComponent>(Pawn); Follower->SetupAttachment(Source); Follower->RegisterComponent();
   Follower->SetComponentTickEnabled(true);
-  auto* FollowerInstance=NewObject<UProject_JRetargetAnimInstance>(Follower);
+  auto* FollowerInstance=NewObject<UProject_JBodyAnimInstance>(Follower);
   FollowerInstance->NativeInitializeAnimation();
   TestFalse(TEXT("Dedicated visual follower still avoids cosmetic evaluation"),Follower->IsComponentTickEnabled());
-  TestFalse(TEXT("Dedicated visual follower explicitly disables retargeting"),FollowerInstance->bEnableFollowerRetarget);
   World->InitializeActorsForPlay(FURL());
   World->GetWorldSettings()->NotifyBeginPlay();
   TestTrue(TEXT("Dedicated gameplay mesh disables the post-process blueprint"),Source->GetDisablePostProcessBlueprint());

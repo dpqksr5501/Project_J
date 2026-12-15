@@ -180,7 +180,7 @@ bool FProjectJWeaponSkeletalVisualTest::RunTest(const FString&)
     MountProfile->WeaponActorClass = ProductionClass;
     MountProfile->SheathedSocketName = TEXT("root");
     MountProfile->DrawnSocketName = TEXT("MissingWeaponMountForTest");
-    MountProfile->bPreferVisualFollowerSockets = false;
+
     Presentation->OwnerPresentationProfile = MountProfile;
     Owner->AddInstanceComponent(Presentation);
     Presentation->RegisterComponent();

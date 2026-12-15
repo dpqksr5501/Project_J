@@ -1,5 +1,5 @@
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
 #include "AnimGraphNode_RigidBody.h"
 #include "EdGraph/EdGraph.h"
@@ -11,9 +11,9 @@
 bool UProject_JPlayerLocomotionLibrary::BindBodySecondaryMotion(UAnimBlueprint* Blueprint)
 {
  if ((GEditor && GEditor->PlayWorld) || !Blueprint || !Blueprint->ParentClass ||
-     !Blueprint->ParentClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass())) return false;
+     !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass())) return false;
  TArray<UEdGraph*> Graphs; Blueprint->GetAllGraphs(Graphs); TArray<UAnimGraphNode_RigidBody*> Bodies;
- const FName Enable=GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,bEnableSecondaryMotion);
+ const FName Enable=GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,bEnableSecondaryMotion);
  for (auto* Graph:Graphs) for (UEdGraphNode* Node:Graph->Nodes) if (auto* Body=Cast<UAnimGraphNode_RigidBody>(Node))
  {
   for (const TCHAR* Name:{TEXT("Alpha"),TEXT("bAlphaBoolEnabled"),TEXT("AlphaCurveName")})

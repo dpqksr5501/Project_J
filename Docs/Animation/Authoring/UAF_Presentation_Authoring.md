@@ -2,9 +2,11 @@
 
 ## 새 플레이어의 골격과 평가 경로
 
+몸체와 갈아입는 장비를 함께 추가할 때는 [슬롯·표시 파츠·충돌 형상의 관계](../Architecture/Character_Pose_Equipment_And_Physics_2026-12-15.md)를 먼저 확인한다. 몸체 공통 컨트롤러는 `UProject_JBodyAnimInstance`다. [외형 제작과 후보 실측](../Architecture/Pose_Owner_And_Wardrobe_2026-12-15.md)에서 교체 부위, 장비가 가릴 영역, 홍채·체형 채널과 실물 검사 범위를 확인한다.
+
 1. **호환 골격은 직접 평가를 우선한다.** Blender에서 리깅할 때 기준 골격의 루트, 본 이름·부모·순서, 기준 자세, 본 축, 단위·스케일을 대조한다. 트위스트·IK·보조 본과 손발 접점, 소켓을 확인한다. 가져온 뒤 실제 Skeleton과 호환 설정을 확인하고 기본 자세와 이동·급회전·점프·착지·장비 전환·양손 공격을 비교한다. 이름 일치만으로 호환 처리를 강제하지 않는다. [Epic의 Skeleton 공유 기준](https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine)
 2. **직접 경로**에서는 리더의 `ABP_Player_Master`가 포즈 이력과 Chooser를 사용한다. 현재 Spellblade는 리더에 `ABP_Spellblade_Body` 후처리를 두고 의상은 리더 포즈를 따른다. 몸체 후처리가 필요하다는 이유로 같은 캐릭터에 리타겟 복사 단계를 추가하지 않는다. 의상 전용 본이 필요하면 리더에 대응하는 본과 실제 평가 소유자를 먼저 확인한다.
-3. **다른 골격**은 원본 리더의 갱신과 대상 메시의 `Retarget Pose From Mesh`를 유지한다. 원본·대상 골격, IK 체인과 기준 포즈, Body/Family DA, 손 접점을 같이 검증한다. 원본이 가려져도 화면에 보이는 대상을 위해 원본 포즈가 필요할 수 있다. 교체·해제·재장착과 화면 복귀 때도 확인한다. [Epic의 런타임 리타겟](https://dev.epicgames.com/documentation/unreal-engine/runtime-ik-retargeting-in-unreal-engine)
+3. **새 플레이어 몸체**는 UE5 공유 본의 부모·축·바인드, 필요한 소켓과 LOD, 손발 목표를 제작 단계에서 확인한다. 호환되지 않으면 임포트나 오프라인 제작 단계에서 수정한다. 캐릭터의 기본 Mesh가 보이는 몸체이며 포즈를 한 번 생성한다. [현재 연결과 검증](../../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)을 따른다.
 
 각 경로에서 같은 카메라와 LOD로 접지·손 미끄러짐·노티파이·루트 이동을 확인한다. 그래프 검사와 실제 선택 확인 순서는 [두 경로 분석](../../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)에 있다.
 
@@ -39,7 +41,7 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 | 제작 변경 | 연결과 검증 |
 | --- | --- |
 | 호환 골격의 새 플레이어 외형 | 기존 캐릭터 BP의 소스 메시/마스터 클래스 경로에 연결한다. 마스터의 UAF 평가를 공유한다. 외형 메시가 사용하는 포즈 소스, 손·발 접촉, 카메라 거리별 LOD를 확인한다. |
-| 비호환 골격의 새 외형 | 기존 Family/Body 리타깃 프로필과 실제 소스·타깃 메시를 연결한다. 리타깃 전의 공용 마스터에는 UAF가 적용된다. 리타깃 및 후처리 출력은 해당 몸체에서 별도로 검증한다. |
+| 새 외형과 의상 | UE5 호환 기본 몸체에 마스터를 연결한다. 일반 파츠는 부모 포즈를 공유하고 별도 본이나 Cloth가 필요한 파츠만 해당 계산을 소유한다. |
 | 새 직업·무기 레이어 | `ALI_HumanoidCombat`의 `CombatUpperBody`를 구현하고 `UProject_JWeaponAnimProfile.CombatAnimationLayerClass`를 연결한다. 새 ABP에는 아래 준비 명령을 한 번 적용한다. 이동에서 발도·공격·납도로 이어지는 흐름을 확인한다. |
 | 새 탈것·라이더 레이어 | 같은 라이더 포즈면 기존 Rider Profile을 재사용한다. 새 라이더 포즈면 `ALI_HumanoidMount`의 `MountedLocomotion`과 `UProject_JRiderAnimationProfile.AnimationLayerClass`를 연결한다. 탑승 전, 레이어 로드 및 전환, 하차, 재탑승을 확인한다. 탈것 몸체의 애니메이션은 해당 탈것 BP에서 구성한다. |
 
@@ -97,8 +99,8 @@ ProjectJ.Animation.CheckUAFLayers /Game/Animation_Logic/ABPs/ABP_Mounts/ABP_Ride
 2. 기존 공용 마스터, 레이어 인터페이스, 장비·탑승 프로필을 재사용한다. 애니메이션 평가를 옮길 때는 기존 BP와 A/B 입력을 보존한다.
 3. 지정된 에셋만 Native Data Validation으로 검사한다. 구조를 바꿨다면 런타임 A/B에서 초기화, LOD 변경, 링크·해제·재진입, 손·발 위치, 커브와 속성을 변경 범위에 맞춰 비교한다.
 4. 전투 변경은 실제 공격 DA와 노티파이, 해당 서버 경로까지 확인한다. CPU 변경은 같은 빌드의 동일 워크로드에서 이동 평가 비용, 전체 병렬 작업 CPU, 프레임 시간을 각각 기록한다.
-5. 실제 UAF 평가, ABP 폴백, 데이터·상태 소유권과 미검증 범위를 인계한다. Master의 발 접지 솔버 및 몸체 리타깃, 플레이어 래그돌의 물리 진입·복구는 현재 완전 UAF 이관 상태가 아니다.
+5. 실제 UAF 평가, ABP 폴백, 데이터·상태 소유권과 미검증 범위를 인계한다. Master의 발 접지 솔버 및 몸체 후처리, 플레이어 래그돌의 물리 진입·복구는 현재 완전 UAF 이관 상태가 아니다.
 
-UE 버전을 올릴 때는 엔진의 UAF·리타깃 API와 프로젝트의 데이터 계약을 다시 확인한다. 먼저 마스터·프로필 선택 검증과 기존 스펠블레이드·대검 A/B 근거를 확인하고, 새 엔진의 실제 동작으로 갱신한다.
+UE 버전을 올릴 때는 엔진의 UAF·호환 스켈레톤 API와 프로젝트의 데이터 계약을 다시 확인한다. 먼저 마스터·프로필 선택 검증과 기존 스펠블레이드·대검 A/B 근거를 확인하고, 새 엔진의 실제 동작으로 갱신한다.
 
 2026-11-30 검증에서 새 에디터의 기본값 `3`, 마스터·스펠블레이드·대검·라이더·패스스루 ABP와 실제 프로필 3개의 선택 에셋 검사 8/8, UAF 자동화 2/2가 통과했다. 라이더 복제본에서는 우회와 누락을 검출하고 준비 명령의 재실행을 확인했다. 현재 플레이어의 이동 상태 갱신은 지상과 공중 상태를 게시하므로 실제 래그돌 진입은 별도의 게임플레이 상태 연결이 필요하다. 설치된 5.9 UAF IK Retargeter의 동적 변수는 연결되지 않으므로 몸체별 오버라이드와 원본 메시 포즈 캡처를 이관할 때는 기존 계약을 따로 확인한다.

@@ -11,7 +11,7 @@ import json
 import unreal
 
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import output_file,local_inputs
+from PlayerLocomotionRegression import evaluated_body, output_file,local_inputs
 
 world=next(w for w in unreal.EditorLevelLibrary.get_pie_worlds(False)
            if unreal.GameplayStatics.get_player_pawn(w,0) and unreal.GameplayStatics.get_player_pawn(w,0).is_locally_controlled())
@@ -19,17 +19,7 @@ pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
 anim=pawn.get_source_mesh().get_anim_instance()
 inputs=local_inputs(world)
-# The actor and BlendStack clocks can advance while a retargeted body holds a
-# cached pose. Observe knee rotations relative to their parents on both sides.
-# This fixture supports the production Manny and Bip01 bodies; it does not
-# infer a retarget mapping for arbitrary skeletons.
-pose_meshes=[]
-for mesh in pawn.get_components_by_class(unreal.SkeletalMeshComponent):
-    if not mesh.get_anim_instance():continue
-    bones=[b for b in ['calf_l','calf_r','Bip01-L-Calf','Bip01-R-Calf'] if mesh.get_bone_index(b)>=0]
-    assert bones,'Add explicit knee observations for this fixture body: '+mesh.get_name()
-    pose_meshes.append((mesh,bones))
-assert pose_meshes,'No evaluated skeletal meshes'
+pose_meshes = [(evaluated_body(pawn), ('calf_l', 'calf_r'))]
 
 def knee_pose(mesh,bones):
     result=[]

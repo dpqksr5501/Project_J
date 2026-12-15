@@ -191,6 +191,27 @@ class ObserverEvidence(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'server'):
                     crowd['iris_attack_window'](self.root, [(1.,), (2.,)])
 
+    def test_partial_attack_still_requires_all_jump_receipts(self):
+        read = crowd['remote_receipts']
+        roster = self.root / 'roster.csv'
+        path = self.root / 'receipts.csv'
+        roster.write_text('actor_id,role,local\n200,2,1\n' + ''.join(f'{i},1,0\n' for i in range(1,200)))
+        title = ('actor_id,role,stable,total,observed,distinct,coalesced,max_age_ms,max_gap_ms,over250,'
+                 'ended_stale,first_montage_s,attack_samples,attack_changes,onset_age_ms,attack_max_age_ms\n')
+        data = [f'{i},1,1,11,10,4,2,125,196,0,0,' + ('0.3,6,3,50,120\n' if i > 170 else '-1,0,0,-1,0\n')
+                for i in range(1,200)]
+        path.write_text(title + ''.join(data))
+        result = read(path, roster, attackers=30)
+        self.assertEqual((result['actors'], result['remote_attackers']), (199, 29))
+        with self.assertRaises(ValueError):
+            read(path, roster, attackers=50)
+        path.write_text(title + ''.join(data[1:]))
+        with self.assertRaises(ValueError):
+            read(path, roster, attackers=30)
+        path.write_text(title + ''.join(data).replace('-1,0,0,-1,0', '-1,1,0,50,60', 1))
+        with self.assertRaises(ValueError):
+            read(path, roster, attackers=30)
+
     def test_all_proxy_receipts_match_roster_and_distinguish_open_stalls(self):
         read = crowd['remote_receipts']
         roster = self.root / 'roster.csv'
@@ -346,6 +367,13 @@ class ObserverEvidence(unittest.TestCase):
         valid = '5,99,99,1,200,32,132,132,132,128\n'
         fx.write_text(header+valid)
         self.assertEqual(mixed(self.root, rows)['over_30fps'], 1)
+        partial = [dict(rows[0], montages='30')]
+        with self.assertRaises(ValueError):
+            mixed(self.root, partial, 30)
+        fx.write_text(header+valid.replace(',200,32', ',30,32'))
+        self.assertEqual(mixed(self.root, partial, 30)['frames'], 1)
+        with self.assertRaises(ValueError):
+            mixed(self.root, partial)
         for invalid in (valid.replace('128', '127'), valid.replace(',32,', ',31,'), valid.replace('99,99', '99,98')):
             fx.write_text(header+invalid)
             with self.assertRaises(ValueError):

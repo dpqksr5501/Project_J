@@ -1,7 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Animation/Project_JHandGripProfile.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -43,13 +43,10 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	Palm->RelativeLocation = FVector(9, -3, 2);
 	Palm->RelativeRotation = FRotator(25, -18, 67);
 	BodyAsset->GetMeshOnlySocketList().Add(Palm);
-	USkeletalMeshComponent* Body = NewObject<USkeletalMeshComponent>(Character);
-	Body->SetupAttachment(Character->GetMesh());
+	USkeletalMeshComponent* Body = Character->GetMesh();
 	Body->SetSkeletalMesh(BodyAsset);
 	Body->SetRelativeScale3D(FVector(1.25));
-	Body->ComponentTags.Add(TEXT("VisualFollower"));
-	Character->AddInstanceComponent(Body); Body->RegisterComponent();
-	UProject_JRetargetAnimInstance* Anim = NewObject<UProject_JRetargetAnimInstance>(Body);
+	UProject_JBodyAnimInstance* Anim = NewObject<UProject_JBodyAnimInstance>(Body);
 	Body->AnimScriptInstance = Anim;
 	UProject_JHandGripProfile* Calibration = NewObject<UProject_JHandGripProfile>(Character);
 	Calibration->Calibration.PrimaryPalmSocketName = Palm->SocketName;
@@ -73,9 +70,7 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	UProject_JWeaponPresentationProfile* Profile = NewObject<UProject_JWeaponPresentationProfile>(Character);
 	Profile->WeaponActorClass = AActor::StaticClass();
 	Profile->DrawnSocketName = Hand;
-	Profile->VisualDrawnSocketName = TEXT("MissingLegacyVisualMount");
 	Profile->SheathedSocketName = Hand;
-	Profile->VisualSheathedSocketName = TEXT("MissingLegacyVisualSheath");
 	Profile->MotionPresentation.PrimaryGripSocketName = Grip->SocketName;
 	Profile->MotionPresentation.bSupportsIndependentMotion = true;
 	Profile->MotionPresentation.bAllowPrimaryIKOnVisualAttachment = true;
@@ -84,7 +79,7 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	Presentation->AppliedProfile = Profile;
 	Presentation->AppliedActorClass = AActor::StaticClass();
 	Presentation->AppliedCharacterMesh = Character->GetMesh();
-	Presentation->AppliedSkeletalMesh = Fixture;
+	Presentation->AppliedSkeletalMesh = BodyAsset;
 	Presentation->SpawnedWeapon = Weapon;
 	Presentation->UpdateSocketComponentCache();
 	Presentation->AttachWeaponToDrawnSocket();

@@ -16,7 +16,7 @@ namespace
 {
 constexpr int32 RenderedPopulation=200;
 constexpr int32 RenderedAIPlayerIdBase=10000;
-const TCHAR* RenderedAvatarClass=TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
+
 bool RenderedGroundCombat()
 {
     static const bool bGround = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedNetworkGroundCombat"));
@@ -329,6 +329,22 @@ void AProject_JNetworkLoadController::DriveRenderedOwner()
     DriveRenderedInput(OwnedAvatar,CurrentStage-39,GetWorld()->GetTimeSeconds()-RenderedOwnerPhaseAt,bRenderedOwnerJump,bRenderedOwnerAttack);
     if (IsActorBeingDestroyed() || !IsValid(OwnedAvatar) || GetPawn()!=OwnedAvatar || CurrentStage!=InputStage) return;
     bRenderedOwnerJump|=CurrentStage==43; bRenderedOwnerAttack|=CurrentStage==44;
+#if WITH_EDITOR
+    if (CurrentStage==44 && !RenderedObserverProcess() && !FApp::CanEverRender())
+    {
+        int32 Playing = 0, Timed = 0, Visible = 0;
+        for (const auto& Entry : RenderedObserved)
+        {
+            auto* Other = Entry.Get();
+            auto* Mesh = Other && Other != OwnedAvatar ? Other->GetMesh() : nullptr;
+            if (!Mesh || !Mesh->GetAnimInstance() || !Mesh->GetAnimInstance()->IsAnyMontagePlaying()) continue;
+            ++Playing;
+            Visible += Mesh->IsVisible() && !Mesh->bHiddenInGame;
+            Timed += Mesh->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
+        }
+        if (Playing) UE_LOG(LogProjectJDNetwork,Display,TEXT("RENDERED_PEER_POSES playing=%d visible=%d timed=%d"),Playing,Visible,Timed);
+    }
+#endif
 }
 
 bool AProject_JNetworkLoadController::ObserveRenderedCrowd()
@@ -369,7 +385,7 @@ bool AProject_JNetworkLoadController::ObserveRenderedCrowd()
                 }
                 continue;
             }
-            if (Pending[Index].IsValid() || It->GetClass()->GetPathName()!=RenderedAvatarClass)
+            if (Pending[Index].IsValid() || It->GetClass()->GetPathName()!=ProjectJAuthoredAnimationFixture::AvatarClassPath())
                 return WaitForReadiness(FString::Printf(TEXT("DiscoveryDuplicate index=%d"),Index));
             // Same explicit collision policy on real prediction/authority worlds.
             It->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
@@ -626,7 +642,7 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
             if (RenderedPreparationToken) return;
             const uint64 Revision=RenderedRevision;
             const TWeakObjectPtr<AProject_JNetworkLoadGameMode> WeakThis(this);
-            RenderedPreparationToken=Registry->RequestComponentPreparation(RenderedPreparationOwner.Get(),FSoftObjectPath(RenderedAvatarClass),
+            RenderedPreparationToken=Registry->RequestComponentPreparation(RenderedPreparationOwner.Get(),FSoftObjectPath(ProjectJAuthoredAnimationFixture::AvatarClassPath()),
                 [WeakThis,Revision](uint64 Token,bool bLoaded)
                 {
                     auto* Self=WeakThis.Get();
@@ -790,7 +806,9 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
         const TStrongObjectPtr<AProject_JPlayerCharacter> KeepPlayer(Player);
         if (MotionCollector && (Phase==3 || Phase==4))
             MotionCollector->ObserveNetworkMotion(Phase,I,Player,Player->GetActorLocation(),Player->GetVelocity(),MotionPhaseAge);
-        DriveRenderedInput(Player,Phase,GetWorld()->GetTimeSeconds()-RenderedPhaseAt,bRenderedJump,bRenderedAttack);
+        // Keep bystanders moving and pivoting during the combat wave.
+        const bool bBystander = Phase == 5 && I >= ProjectJAuthoredAnimationFixture::NetworkAttackers();
+        DriveRenderedInput(Player,bBystander ? 3 : Phase,MotionPhaseAge,bRenderedJump,bRenderedAttack);
         if (bFinished || bRenderedRetiring || RenderedRevision!=Revision) return;
     }
     if (MotionCollector && (Phase==3 || Phase==4))

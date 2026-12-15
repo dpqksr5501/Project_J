@@ -1,5 +1,6 @@
 #include "Testing/Project_JRenderedCrowdFixture.h"
 
+#include "Testing/Project_JAuthoredAnimationFixture.h"
 #include "Project_JPlayerCharacter.h"
 #include "NetworkPredictionComponent.h"
 #include "Engine/NetConnection.h"
@@ -111,6 +112,10 @@ bool UProject_JRenderedCrowdFixture::WriteRemoteReceipts() const
 		if (!FFileHelper::SaveStringToFile(Timing, *(Output / TEXT("delivery-decode.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 			return false;
 	}
+	// Observer order differs from server roster order. Use the observed
+	// montage for membership and verify the local + remote total.
+	const int32 Expected = ProjectJAuthoredAnimationFixture::NetworkAttackers();
+	if (ObservedAttacks.Num() != 200 || !ObservedAttacks[0] || ObservedAttacks.CountSetBits() != Expected) return false;
 	FString Data = TEXT("actor_id,role,stable,total,observed,distinct,coalesced,max_age_ms,max_gap_ms,over250,ended_stale,first_montage_s\n");
 	if (bCombatReceipts)
 	{
@@ -129,7 +134,8 @@ bool UProject_JRenderedCrowdFixture::WriteRemoteReceipts() const
 			Sample.MaxAgeMS, Sample.MaxGapMS, Sample.Over250, Sample.bEndedStale, Sample.FirstMontageSeconds);
 		if (bCombatReceipts)
 		{
-			if (!bStable || Sample.AttackSamples <= 0) return false;
+			if (!bStable || (Sample.AttackSamples > 0) != bool(ObservedAttacks[Index]) ||
+				(Sample.FirstMontageSeconds >= 0.) != bool(ObservedAttacks[Index])) return false;
 			Data.RemoveFromEnd(TEXT("\n"));
 			Data += FString::Printf(TEXT(",%d,%d,%.6f,%.6f\n"), Sample.AttackSamples, Sample.AttackChanges,
 				Sample.OnsetAgeMS, Sample.AttackMaxAgeMS);

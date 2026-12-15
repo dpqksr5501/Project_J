@@ -1,4 +1,5 @@
 #include "Components/Project_JCombatPresentationComponent.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Audio/Project_JCombatAudioBridge.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
@@ -166,7 +167,10 @@ void UProject_JCombatPresentationComponent::GetLifetimeReplicatedProps(TArray<FL
 	// The owning client can lose its predicted attack state before a montage notify
 	// runs. It must receive this tiny recovery state too, otherwise a dedicated
 	// server has no local viewport in which to play the cue for that client.
-	DOREPLIFETIME_CONDITION(UProject_JCombatPresentationComponent, ReplicatedPresentationState, COND_None);
+	FDoRepLifetimeParams PresentationParams;
+	PresentationParams.Condition = COND_None;
+	PresentationParams.bIsPushBased = true;
+	DOREPLIFETIME_WITH_PARAMS_FAST(UProject_JCombatPresentationComponent, ReplicatedPresentationState, PresentationParams);
 }
 
 void UProject_JCombatPresentationComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -1537,6 +1541,7 @@ void UProject_JCombatPresentationComponent::PublishRecoveryState()
 
 	++ReplicatedPresentationState.Revision;
 	ReplicatedPresentationState.EventOrder = ++NextPresentationEventOrder;
+	MARK_PROPERTY_DIRTY_FROM_NAME(UProject_JCombatPresentationComponent, ReplicatedPresentationState, this);
 	GetOwner()->ForceNetUpdate();
 }
 

@@ -1,7 +1,7 @@
 #include "Authoring/Project_JAssetMigrationLibrary.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JHandGripProfile.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JAnimNotifyState_CombatPresentationCue.h"
 #include "Animation/AnimMontage.h"
 #include "AnimationBlueprintLibrary.h"

@@ -60,7 +60,7 @@
 - [Project_JBiomechanicalRecovery.h](../../../Source/Project_JCharacter/Private/Animation/Project_JBiomechanicalRecovery.h) / [Project_JBiomechanicalRecovery.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JBiomechanicalRecovery.cpp): Dead Blending, `BuildTorsoFrame`, 외측 아크, 전완·3D 칼날 회피, 해부학적 팔꿈치 폴, Soft-IK 골반 클램프
 - [Project_JAnimNode_AttackRecovery.h](../../../Source/Project_JCharacter/Public/Animation/Project_JAnimNode_AttackRecovery.h) / [Project_JAnimNode_AttackRecovery.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_AttackRecovery.cpp): 워커 스레드 애니메이션 노드 본체
 - [Project_JPlayerAnimInstance.h](../../../Source/Project_JCharacter/Public/Animation/Project_JPlayerAnimInstance.h) / [Project_JPlayerAnimInstance.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JPlayerAnimInstance.cpp): GT 스냅샷 수집, 다직업 자동 판별, 무기 팁 지연 조회, 소유권 페이즈 제공
-- [Project_JRetargetAnimInstance.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstance.cpp): `85%..99%` 보조손 소켓 캐치 인계
+- [Project_JBodyAnimInstance.cpp](../../../Source/Project_JCharacter/Private/Animation/Project_JBodyAnimInstance.cpp): `85%..99%` 보조손 소켓 캐치 인계
 
 ## 5. 감사와 검증
 

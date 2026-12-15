@@ -83,6 +83,11 @@ public:
 	/** Optional animation-only offscreen workload. Gameplay notifies are protected separately. */
 	UPROPERTY(EditAnywhere, Category="Budgeting|ProjectJ")
 	bool bBudgetTickWhenNotRendered = true;
+	/** Opt in only on a visible modular pose owner. Dense remote locomotion has a
+	 * staggered clock. Purely visual remote attacks can share the preset's pose budget.
+	 * Leave disabled on authored profiles with early physics or custom socket consumers. */
+	UPROPERTY(EditDefaultsOnly, Category="Budgeting|ProjectJ")
+	bool bUseVisibleLeaderBudget = false;
 protected:
 	virtual void CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation) override;
     virtual void OnRegister() override;
@@ -92,7 +97,7 @@ protected:
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 private:
 	friend class UProject_JCharacterAnimationBudgetSubsystem;
-	friend class FProjectJHiddenLeaderMontageTimingTest;
+	friend class FProjectJBodyMontageTimingTest;
 	friend class UProject_JAnimationUpdateCoordinatorComponent;
     friend class UProject_JModularMeshComponent;
     bool IsSharedPhysicsBoundsAvailable() const;
@@ -123,12 +128,12 @@ private:
 	void DetachService();
 	void RefreshAnimationUpdateRequirements();
 	void RefreshMontageUpdateRequirement();
-	void SetHiddenLeaderLateTick(bool bLate);
+	void SetLateMontageTick(bool bLate);
 
 	bool bCombatOverlap = false;
 	uint64 CombatOverlapFrame = MAX_uint64;
 	bool IsHiddenMontageOnlySafe(bool bAfterCamera);
-	bool bHiddenLeaderOffscreen = false;
+	bool bMontageOffscreen = false;
 	// The world policy publishes a per-frame grant. A skipped policy pass
 	// cannot leave an actor eligible after possession or a camera cut.
 	uint64 RemoteEvaluationGrant = MAX_uint64;
@@ -155,7 +160,7 @@ private:
 	uint64 RequiredRootMotionFrame = MAX_uint64;
 	uint64 LastRemotePoseDispatch = MAX_uint64;
 	int32 LastRemoteLOD = INDEX_NONE;
-	TOptional<ETickingGroup> HiddenLeaderSavedTickGroup;
+	TOptional<ETickingGroup> SavedMontageTickGroup;
 	TMap<TWeakObjectPtr<UObject>, EProject_JAnimationUpdateRequirement> UpdateRequirements;
 	bool bUpdateOverride = false, bGameplayPoseOverride = false, bMontageTimingOverride = false, bRemoteVisualOverride = false;
 	bool HasPoseOrTimingDemand() const { return bGameplayPoseOverride || bRemoteVisualOverride || bMontageTimingOverride; }
@@ -171,6 +176,20 @@ private:
 	bool bCoordinatorLookupAttempted = false;
 	TOptional<float> ObservedDistanceTier;
 	TOptional<bool> ObservedFullClothQuality;
+	// The visible-source clock and ABA never own the mesh together.
+	bool bVisibleCadence = false;
+	double LastVisibleUpdate = 0.;
+	uint64 LastVisibleUpdateFrame = MAX_uint64;
+	void ApplyVisibleCadenceDecision(bool bShouldTick, double Now);
+	void ApplyRemoteCompletionPolicy(bool bRemoteProxy);
+	void ApplyRemotePostProcessPolicy(bool bDisable);
+	bool bRemoteCompletionOptimized = false;
+	bool bSavedUpdateOverlapsOnAnimFinalize = true;
+	bool bSavedDeferKinematicBoneUpdate = false;
+	bool bSavedSkipKinematicWhenInterpolating = false;
+	bool bSavedSkipBoundsWhenInterpolating = false;
+	bool bRemotePostProcessDisabled = false;
+	bool bSavedDisablePostProcessBlueprint = false;
 	bool bManaged = false, bCombatCritical = false, bEnding = false;
 	bool bSavedURO = false, bRequestedTick = true;
 	bool bAmbientRepresentationActive = false;

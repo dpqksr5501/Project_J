@@ -30,7 +30,7 @@ asset_paths.update(('Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
                    'Content/Animation_Logic/ABPs/ABP_Player_Master.uasset',
                    'Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade.uasset',
                    'Content/Animation_Logic/ABPs/GreatSword/ABP_Greatsword_Basic.uasset',
-                   'Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.uasset'))
+                   'Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset'))
 assets=[{'path':p,'sha256':sha(root/p)} for p in sorted(asset_paths)]
 content=content_worktree_hashes(root)
 for file, data in [('SourceHashes.json',sources),('EditorBinaryHashes.json',binaries),

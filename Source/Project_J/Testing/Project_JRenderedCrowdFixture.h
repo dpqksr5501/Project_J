@@ -9,6 +9,7 @@
 #include "GameplayTagContainer.h"
 #include "Project_JRenderedCrowdFixture.generated.h"
 class AProject_JPlayerCharacter;
+class UAnimInstance;
 class USkeletalMesh;
 class AActor;
 class APlayerController;
@@ -86,6 +87,17 @@ private:
 	void RegisterObservedPlayer(AProject_JPlayerCharacter* Player, int32 Index);
 	bool MergeObserverOutfits(const TArray<AProject_JPlayerCharacter*>& Actors);
 	void ReleaseObserverOutfits();
+#if WITH_EDITOR
+	// Sensitivity study on a fixed cohort, never an appearance/quality policy.
+	bool OmitObserverMaterial(const TArray<AProject_JPlayerCharacter*>& Actors, FName Name);
+	struct FOmittedSection
+	{
+		TWeakObjectPtr<class UProject_JModularMeshComponent> Component;
+		TWeakObjectPtr<USkeletalMesh> Asset;
+		int32 Material, Section;
+	};
+	TArray<FOmittedSection> OmittedSections;
+#endif
 	TArray<TWeakObjectPtr<class USkeletalMeshComponent>> MergedOutfits;
 	TArray<TWeakObjectPtr<class USkeletalMeshComponent>> ConcealedOutfitParts;
 	bool ApplyCloakTrial(AProject_JPlayerCharacter* Player, USkeletalMesh* CollisionControl);
@@ -186,7 +198,10 @@ private:
 		TEXT("attack_inputs,gameplay_pose_requests,timing_only_requests,locomotion_evaluated,remote_cloth_variants,remote_visual_pose_requests,early_visual_pose_requests,non_grounded_attack_montages,remote_interpolation_requests,remote_pose_holds,gpu_outfit_parts,gpu_outfit_clips,remote_montage_ticks,gpu_skipped_packs,gpu_held_inputs,gpu_direct_sources,gpu_full_sources,gpu_driven_sources,gpu_pose_samples,gpu_shared_samples,receipt_clock_s,receipt_count,receipt_changes,receipt_over250,receipt_peak_ms,compact_candidates,compact_slots,compact_forecasts,compact_audits,compact_mismatches,compact_local,ground_graphs,body_anchors,shared_wrists,foot_projections,motion_local,priority_cloth,combat_overlap,invalid_crowd_owner\n");
 	uint8 OutfitReports = 0;
 	FString PoseRoutes=TEXT("actor,component,asset,main_class,post_class,leader,bones,modular,")
-		TEXT("child_class,bounds_scale,use_leader_bounds,use_attach_parent_bounds,fixed_skel_bounds,own_physics_asset,leader_asset,leader_physics_asset,leader_class,leader_bounds_scale,leader_fixed_skel_bounds,relative_transform_identity,cloth_metadata_all_lod\n");
+		TEXT("child_class,bounds_scale,use_leader_bounds,use_attach_parent_bounds,fixed_skel_bounds,own_physics_asset,leader_asset,leader_physics_asset,leader_class,leader_bounds_scale,leader_fixed_skel_bounds,relative_transform_identity,cloth_metadata_all_lod,render_lod_count,main_retarget_nodes,post_retarget_nodes,hidden_in_game,cast_hidden_shadow,nanite_object_at_registration\n");
+	// Per fixture, per compiled class. No proxy access or animation task wait.
+	TMap<FObjectKey, int32> RetargetNodeCounts;
+	int32 CountRetargetNodes(const UAnimInstance* Instance);
 	int32 ExpectedModularParts=0;
 	// Wall time bounds the run; world/game time controls the prescribed animation workload.
 	double Started = 0, PhaseAt = 0;

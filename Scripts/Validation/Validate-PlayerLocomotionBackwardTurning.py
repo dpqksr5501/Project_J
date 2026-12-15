@@ -12,7 +12,7 @@ from pathlib import Path
 import unreal
 
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_world,local_inputs,output_file
+from PlayerLocomotionRegression import evaluated_body, local_world,local_inputs,output_file
 
 world=local_world();pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
@@ -29,11 +29,7 @@ original_combat=pawn.is_combat_mode_active();original_rotation=controller.get_co
 perf=unreal.get_default_object(unreal.load_class(None,'/Script/UnrealEd.EditorPerformanceSettings'))
 original_throttle=perf.get_editor_property('bThrottleCPUWhenNotForeground')
 perf.set_editor_property('bThrottleCPUWhenNotForeground',False)
-meshes=[]
-for mesh in pawn.get_components_by_class(unreal.SkeletalMeshComponent):
-    if not mesh.get_anim_instance():continue
-    bones=[b for b in ['calf_l','calf_r','Bip01-L-Calf','Bip01-R-Calf']if mesh.get_bone_index(b)>=0]
-    if bones:meshes.append((mesh,bones))
+meshes = [(evaluated_body(pawn), ('calf_l', 'calf_r'))]
 output=output_file('BackwardTurningRepeated'if repeat else 'BackwardTurning');report={'cases':cases,'repeated_turns':repeat,'samples':[]}
 start=unreal.GameplayStatics.get_time_seconds(world);finished=False;running=False
 

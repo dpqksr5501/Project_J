@@ -75,6 +75,9 @@ public:
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	virtual void NativeThreadSafeUpdateAnimation(float DeltaSeconds) override;
 	virtual void NativePostEvaluateAnimation() override;
+protected:
+	virtual bool ShouldManageGenericControlRigLOD() const override { return false; }
+public:
 	UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion", meta=(BlueprintThreadSafe)) void UpdateNativeLocomotionLogic();
 	UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion", meta=(DevelopmentOnly))
 	FString InspectFoundationPlayback() const;

@@ -12,7 +12,7 @@ import traceback
 import unreal
 import sys
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_inputs
+from PlayerLocomotionRegression import evaluated_body, local_inputs
 
 worlds = unreal.EditorLevelLibrary.get_pie_worlds(False)
 worlds = [w for w in worlds if unreal.GameplayStatics.get_player_pawn(w, 0)
@@ -20,7 +20,7 @@ worlds = [w for w in worlds if unreal.GameplayStatics.get_player_pawn(w, 0)
 assert len(worlds) == 1, 'Expected one local player world'
 world = worlds[0]
 pawn = unreal.GameplayStatics.get_player_pawn(world, 0)
-mesh = pawn.get_source_mesh()
+mesh = evaluated_body(pawn)
 anim = mesh.get_anim_instance()
 assert isinstance(anim, unreal.Project_JPlayerAnimInstance)
 assert not pawn.get_current_montage(), 'Finish the current action first'
@@ -40,8 +40,7 @@ if body_contact:
     # the authored foot anchors. Measure its uncorrected input and final feet;
     # requiring identical post-IK local leg rotations would reject the feature.
     post = mesh.get_post_process_instance()
-    assert isinstance(post, unreal.Project_JRetargetAnimInstance)
-    assert not post.get_editor_property('RetargetBodyProfile'), 'Expected a direct body, not a retarget follower'
+    assert isinstance(post, unreal.Project_JBodyAnimInstance)
     assert all(mesh.does_socket_exist(n) for n in ['ik_foot_l', 'ik_foot_r'])
 options = unreal.AnimPoseEvaluationOptions()
 options.set_editor_property('optional_skeletal_mesh', mesh.get_skeletal_mesh_asset())

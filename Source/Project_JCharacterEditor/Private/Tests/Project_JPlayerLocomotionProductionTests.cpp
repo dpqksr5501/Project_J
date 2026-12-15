@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Animation/AnimBlueprint.h"
+#include "Animation/Project_JAnimGraphNode_HandContactGoals.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JPlayerLocomotionLibrary.h"
 #include "Animation/Project_JUAFPresentationAuthoring.h"
@@ -35,7 +36,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "KismetCompiler.h"
 #include "K2Node_VariableGet.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/AnimNotifyQueue.h"
 #include "BoneControllers/AnimNode_StrideWarping.h"
 #include "Movement/Project_JMoverComponent.h"
@@ -394,14 +395,16 @@ bool FProjectJDirectNativeQueries::RunTest(const FString&)
   {++Warping;TestTrue(TEXT("Each warping consumer retains its player reference"),Call->FindPinChecked(TEXT("Node"))->LinkedTo.Num()==1);}
  }
  TestEqual(TEXT("Distinct stride and orientation consumers remain"),Warping,2);
- auto* Body=LoadObject<UAnimBlueprint>(nullptr,TEXT("/Game/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.ABP_Spellblade_Woman_RunTIme"));if(!TestNotNull(TEXT("Production retarget body"),Body))return false;
- Graphs.Reset();Body->GetAllGraphs(Graphs);int32 Wrist=0;
+ auto* Body=LoadObject<UAnimBlueprint>(nullptr,TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Body.ABP_Spellblade_Body"));if(!TestNotNull(TEXT("Production body post process"),Body))return false;
+ Graphs.Reset();Body->GetAllGraphs(Graphs);int32 Wrist=0, Goals=0;
  for(auto* Graph:Graphs)for(UEdGraphNode* Node:Graph->Nodes)
  {
   if(auto* Call=Cast<UK2Node_CallFunction>(Node))TestNotEqual(TEXT("Already computed wrist target is not recomposed in BP"),Call->GetFunctionName(),FName(TEXT("MakeTransform")));
-  if(auto* Var=Cast<UK2Node_VariableGet>(Node);Var && Var->VariableReference.GetMemberName()==GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,RightWristTarget))++Wrist;
+  if(auto* Var=Cast<UK2Node_VariableGet>(Node);Var && Var->VariableReference.GetMemberName()==GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,RightWristTarget))++Wrist;
+  if(Node->IsA<UProject_JAnimGraphNode_HandContactGoals>()) ++Goals;
  }
- TestEqual(TEXT("The primary hand directly consumes its native target"),Wrist,1);
+ TestEqual(TEXT("One native input-pose node resolves both hands"),Goals,1);
+ TestEqual(TEXT("No stale wrist variable bypasses the shared goals"),Wrist,0);
  auto* Layer=LoadObject<UAnimBlueprint>(nullptr,TEXT("/Game/Animation_Logic/ABPs/GreatSword/ABP_Greatsword_Basic.ABP_Greatsword_Basic"));if(!TestNotNull(TEXT("Weapon layer"),Layer))return false;
  for(UEdGraph* Event:Layer->UbergraphPages)TestTrue(TEXT("Weapon layer has no disconnected event leftovers"),Event->Nodes.IsEmpty());
  return true;

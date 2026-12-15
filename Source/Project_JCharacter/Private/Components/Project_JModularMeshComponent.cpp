@@ -1,4 +1,5 @@
 #include "Components/Project_JModularMeshComponent.h"
+#include "Components/Project_JAvatarAppearanceComponent.h"
 #include "Mass/Project_JPlayerGPUOutfitSubsystem.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AIController.h"
@@ -380,7 +381,7 @@ void UProject_JModularMeshComponent::SetClothExecutionBudgetAllowed(bool bAllowe
 
 bool UProject_JModularMeshComponent::IsUsingRemotePresentationMesh() const
 {
-	return AuthoredPresentationMesh && !RemotePresentationMesh.IsNull() &&
+	return (AuthoredPresentationMesh || !ClientPresentationMesh.IsNull()) && !RemotePresentationMesh.IsNull() &&
 		GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get();
 }
 
@@ -422,24 +423,51 @@ void UProject_JModularMeshComponent::AttachAndSetLeader(USkeletalMeshComponent* 
 	RefreshAttachParentPose();
 }
 
-bool UProject_JModularMeshComponent::CanCopyBasePose(const USkeletalMesh* Source,const USkeletalMesh* Target)
+namespace
 {
- if(!Source || !Target || !Source->GetSkeleton() || !Target->GetSkeleton())return false;
- const auto* A=Source->GetSkeleton();const auto* B=Target->GetSkeleton();
- const auto Has=[](const USkeleton* From,const USkeleton* To)
- {return From->GetCompatibleSkeletons().ContainsByPredicate([To](const TSoftObjectPtr<USkeleton>& Entry){return Entry.Get()==To;});};
- if(A!=B && !Has(A,B) && !Has(B,A))return false;
- const auto& S=Source->GetRefSkeleton();const auto& T=Target->GetRefSkeleton();
- if(S.GetNum()==0 || T.GetNum()==0 || S.GetBoneName(0)!=T.GetBoneName(0))return false;
- int32 Common=0;
- for(int32 Index=1;Index<T.GetNum();++Index)
- {
-  const int32 Other=S.FindBoneIndex(T.GetBoneName(Index));if(Other==INDEX_NONE)continue;
-  const int32 Parent=T.GetParentIndex(Index),OtherParent=S.GetParentIndex(Other);
-  if(Parent==INDEX_NONE || OtherParent==INDEX_NONE || T.GetBoneName(Parent)!=S.GetBoneName(OtherParent))return false;
-  ++Common;
- }
- return Common>0;
+// Only mesh bones can drive vertices. A shared USkeleton may contain the union of
+// many outfits, including chains that are absent from this particular pose owner.
+bool HasMatchingPoseHierarchy(const USkeletalMesh& Source, const USkeletalMesh& Target, bool bAllowExtraBranches)
+{
+	const auto& From = Source.GetRefSkeleton();
+	const auto& To = Target.GetRefSkeleton();
+	if (!From.GetRawBoneNum() || !To.GetRawBoneNum() || From.GetBoneName(0) != To.GetBoneName(0)) return false;
+	bool bHasSharedChild = false;
+	for (int32 Index = 1; Index < To.GetRawBoneNum(); ++Index)
+	{
+		const int32 Match = From.FindRawBoneIndex(To.GetBoneName(Index));
+		if (Match == INDEX_NONE)
+		{
+			if (!bAllowExtraBranches) return false;
+			continue;
+		}
+		const int32 Parent = To.GetRawParentIndex(Index);
+		const int32 SourceParent = From.GetRawParentIndex(Match);
+		if (Parent == INDEX_NONE || SourceParent == INDEX_NONE ||
+			To.GetBoneName(Parent) != From.GetBoneName(SourceParent)) return false;
+		bHasSharedChild = true;
+	}
+	return !bAllowExtraBranches || bHasSharedChild;
+}
+}
+
+bool UProject_JModularMeshComponent::CanShareLeaderPose(const USkeletalMesh* Source, const USkeletalMesh* Target)
+{
+	return Source && Target && Source->GetSkeleton() && Source->GetSkeleton() == Target->GetSkeleton() &&
+		HasMatchingPoseHierarchy(*Source, *Target, false);
+}
+
+bool UProject_JModularMeshComponent::CanCopyBasePose(const USkeletalMesh* Source, const USkeletalMesh* Target)
+{
+	if (!Source || !Target || !Source->GetSkeleton() || !Target->GetSkeleton()) return false;
+	const auto* A = Source->GetSkeleton();
+	const auto* B = Target->GetSkeleton();
+	const auto Has = [](const USkeleton* From, const USkeleton* To)
+	{
+		return From->GetCompatibleSkeletons().ContainsByPredicate(
+			[To](const TSoftObjectPtr<USkeleton>& Entry) { return Entry.Get() == To; });
+	};
+	return (A == B || Has(A, B) || Has(B, A)) && HasMatchingPoseHierarchy(*Source, *Target, true);
 }
 
 bool UProject_JModularMeshComponent::AttachAndCopyPose(USkeletalMeshComponent* MainMesh)
@@ -466,6 +494,11 @@ void UProject_JModularMeshComponent::ClearPosePrerequisite()
 }
 void UProject_JModularMeshComponent::OnUnregister()
 {
+	if (bDeferredAuthoredClothForRemote)
+	{
+		bDeferredAuthoredClothForRemote = false;
+		SetAllowClothActors(true);
+	}
  ReleaseRemotePresentationLoad();
  ReleaseClothExecutionLease();
  ResetClothNativeObservation();
@@ -494,7 +527,7 @@ FPrimitiveSceneProxy* UProject_JModularMeshComponent::CreateSceneProxy()
 
 void UProject_JModularMeshComponent::OnRegister()
 {
- if (!RemotePresentationMesh.IsNull() && !AuthoredPresentationMesh && !HasBegunPlay())
+ if (ClientPresentationMesh.IsNull() && !RemotePresentationMesh.IsNull() && !AuthoredPresentationMesh && !HasBegunPlay())
   AuthoredPresentationMesh = GetSkeletalMeshAsset();
  ResetClothNativeObservation();
  if (++ClothObservationRegistration == 0) ++ClothObservationRegistration;
@@ -508,6 +541,27 @@ void UProject_JModularMeshComponent::OnRegister()
  {
   SetAllowClothActors(false);
   SetDisablePostProcessBlueprint(true);
+ }
+ else if (RuntimeWorld && RuntimeWorld->GetNetMode() == NM_Client && FApp::CanEverRender() &&
+  ClientPresentationMesh.IsNull() && !RemotePresentationMesh.IsNull() && AuthoredPresentationMesh &&
+  GetSkeletalMeshAsset() == AuthoredPresentationMesh)
+ {
+  const auto* RemotePlayer = Cast<AProject_JPlayerCharacter>(GetOwner());
+  if (RemotePlayer && RemotePlayer->GetLocalRole() == ROLE_SimulatedProxy &&
+   !RemotePlayer->IsLocallyControlled() && !ProjectJ::Animation::IsLocalPlayerAvatar(RemotePlayer))
+  {
+   if (USkeletalMesh* LoadedRemote = RemotePresentationMesh.Get();
+    LoadedRemote && LoadedRemote != AuthoredPresentationMesh &&
+    LoadedRemote->GetSkeleton() == AuthoredPresentationMesh->GetSkeleton())
+   {
+    Super::SetSkeletalMesh(LoadedRemote, false);
+   }
+   else if (GetAllowClothActors())
+   {
+    bDeferredAuthoredClothForRemote = true;
+    SetAllowClothActors(false);
+   }
+  }
  }
  Super::OnRegister();
 	if (RuntimeWorld && RuntimeWorld->GetNetMode() == NM_Client)
@@ -585,6 +639,11 @@ void UProject_JModularMeshComponent::ApplyPresentationMesh(USkeletalMesh* NewMes
 		if (auto* GPU = GetWorld()->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>()) GPU->RestorePart(*this);
 	ReleaseClothExecutionLease();
 	ResetClothNativeObservation();
+	if (bDeferredAuthoredClothForRemote)
+	{
+		bDeferredAuthoredClothForRemote = false;
+		SetAllowClothActors(true);
+	}
 	Super::SetSkeletalMesh(NewMesh, bReinitPose);
 	if (bFollowAttachParentPose && IsRegistered()) RefreshAttachParentPose();
 }
@@ -607,13 +666,14 @@ bool UProject_JModularMeshComponent::WantsRemotePresentationMesh() const
 		IsValid(Pawn->GetPlayerState())) return true;
 #endif
 	if (Pawn->IsLocallyControlled()) return false;
-	return ((Mode == NM_Client && Pawn->GetLocalRole() == ROLE_SimulatedProxy) || Mode == NM_ListenServer) &&
-		IsValid(Pawn->GetPlayerState());
+	if (Mode == NM_Client && Pawn->GetLocalRole() == ROLE_SimulatedProxy) return true;
+	return Mode == NM_ListenServer && IsValid(Pawn->GetPlayerState());
 }
 
 void UProject_JModularMeshComponent::ReleaseRemotePresentationLoad()
 {
 	bRemoteAdmissionDeferred = false;
+	RequestedPresentation.Reset();
 	if (!RemotePresentationLoad) return;
 	const uint64 Token = RemotePresentationLoad;
 	RemotePresentationLoad = 0;
@@ -621,13 +681,87 @@ void UProject_JModularMeshComponent::ReleaseRemotePresentationLoad()
 		Assets->Release(Token);
 }
 
+// Optional client-only content. Choose the first mesh after possession and
+// PlayerState resolution, before creating a native simulation for either cloak.
+void UProject_JModularMeshComponent::RefreshClientPart()
+{
+	auto* Pawn = Cast<APawn>(GetOwner());
+	if (!IsRegistered() || !IsValid(Pawn) || !GetWorld() || !GetWorld()->IsGameWorld() || GetWorld()->bIsTearingDown ||
+		IsBeingDestroyed() || Pawn->IsActorBeingDestroyed() || IsNetMode(NM_DedicatedServer) ||
+		!FApp::CanEverRender() || !bFollowAttachParentPose) return;
+	if (!Pawn->HasActorBegunPlay())
+	{
+		bRemoteAdmissionDeferred = true;
+		return;
+	}
+	auto* Current = GetSkeletalMeshAsset();
+	if (Current && Current!=ClientPresentationMesh.Get() && Current!=RemotePresentationMesh.Get())
+	{
+		// A wardrobe swap owns this component now.
+		ReleaseRemotePresentationLoad();
+		return;
+	}
+	const bool bRemote = !RemotePresentationMesh.IsNull() && WantsRemotePresentationMesh();
+	auto& Target = bRemote ? RemotePresentationMesh : ClientPresentationMesh;
+	const FSoftObjectPath Desired = Target.ToSoftObjectPath();
+	if (RemotePresentationLoad && RequestedPresentation == Desired) return;
+	ReleaseRemotePresentationLoad();
+	if (Current && Current == Target.Get()) return;
+
+	auto* Assets = GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>();
+	if (!Assets) return;
+	RequestedPresentation = Desired;
+	RemotePresentationLoad = Assets->Request(this, Desired,
+		[Weak = TWeakObjectPtr<UProject_JModularMeshComponent>(this), Desired, bRemote](UObject* Asset)
+		{
+			auto* Part = Weak.Get();
+			if (!Part || Part->RequestedPresentation != Desired) return;
+			Part->ReleaseRemotePresentationLoad();
+			if (!Part->IsRegistered() || Part->IsBeingDestroyed() ||
+				!IsValid(Part->GetOwner()) || Part->GetOwner()->IsActorBeingDestroyed()) return;
+			if (bRemote != (!Part->RemotePresentationMesh.IsNull() && Part->WantsRemotePresentationMesh()))
+			{
+				Part->RefreshRemotePresentationMesh();
+				return;
+			}
+			auto* Mesh = Cast<USkeletalMesh>(Asset);
+			const auto* Source = Cast<USkeletalMeshComponent>(Part->GetAttachParent());
+			if (!Source || !Mesh || Mesh->GetPostProcessAnimBlueprint() ||
+				!CanShareLeaderPose(Source->GetSkeletalMeshAsset(), Mesh))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("Client presentation mesh unavailable or incompatible: %s"), *Desired.ToString());
+				return;
+			}
+			Part->ApplyPresentationMesh(Mesh, false);
+			if (Weak.IsValid() && Part->IsRegistered() && IsValid(Part->GetOwner()) && !Part->GetOwner()->IsActorBeingDestroyed())
+				if (auto* Look = Part->GetOwner()->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
+					Look->RefreshEquipment();
+		}, &bRemoteAdmissionDeferred);
+}
+
 void UProject_JModularMeshComponent::RefreshRemotePresentationMesh()
 {
 	bRemoteAdmissionDeferred = false;
+	if (!ClientPresentationMesh.IsNull())
+	{
+		RefreshClientPart();
+		return;
+	}
 	if (!AuthoredPresentationMesh || RemotePresentationMesh.IsNull()) return;
+	if (!GetOwner() || !GetOwner()->HasActorBegunPlay()) return;
 	if (!WantsRemotePresentationMesh())
 	{
 		ReleaseRemotePresentationLoad();
+		if (bDeferredAuthoredClothForRemote)
+		{
+			bDeferredAuthoredClothForRemote = false;
+			SetAllowClothActors(true);
+			if (IsRegistered() && GetSkeletalMeshAsset() == AuthoredPresentationMesh)
+			{
+				RecreateClothingActors();
+				RefreshSharedPoseTick();
+			}
+		}
 		if (GetSkeletalMeshAsset() && GetSkeletalMeshAsset() == RemotePresentationMesh.Get())
 			ApplyPresentationMesh(AuthoredPresentationMesh, false);
 		return;

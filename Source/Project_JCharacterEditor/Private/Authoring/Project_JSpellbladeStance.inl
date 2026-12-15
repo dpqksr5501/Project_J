@@ -444,11 +444,11 @@ bool SolveReadyArm(const FTransform& OldUpper, const FTransform& OldForearm, con
 	return true;
 }
 
-const UProject_JRetargetAnimInstance* StanceBodyDefaults()
+const UProject_JBodyAnimInstance* StanceBodyDefaults()
 {
-	const auto* Class = LoadClass<UProject_JRetargetAnimInstance>(nullptr,
+	const auto* Class = LoadClass<UProject_JBodyAnimInstance>(nullptr,
 		TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Body.ABP_Spellblade_Body_C"));
-	return Class ? Class->GetDefaultObject<UProject_JRetargetAnimInstance>() : nullptr;
+	return Class ? Class->GetDefaultObject<UProject_JBodyAnimInstance>() : nullptr;
 }
 
 FName StancePrimaryGripName()
@@ -2218,7 +2218,7 @@ bool VerifySpellbladeAssetPreviews()
 			if (Preview->GetOwner()) { return false; }
 			Preview->SetSkeletalMesh(Mesh);
 		}
-		if (Cast<UProject_JRetargetAnimInstance>(Preview->GetPostProcessInstance()))
+		if (Cast<UProject_JBodyAnimInstance>(Preview->GetPostProcessInstance()))
 		{
 			if (!Preview->GetDisablePostProcessBlueprint()) { return false; }
 			++Guarded;

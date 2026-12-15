@@ -41,7 +41,7 @@ TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.
 TAutoConsoleVariable<int32> CVarCompleteAirPose(TEXT("ProjectJ.AnimationBudget.CompleteAirPose"), 1,
 	TEXT("Return distant visual proxies to the allocator after the requested air boundary is evaluated."));
 TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
-	TEXT("Dense client views: 1 prioritize local cloth launch, 2 bound local solver, 4 additional visible leaders, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 budget distant air boundaries, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
+	TEXT("Dense client views: 1 prioritize local cloth launch, 2 bound local solver, 4 reserved, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 budget distant air boundaries, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -50,11 +50,8 @@ TAutoConsoleVariable<int32> CVarRemotePosePopulation(TEXT("ProjectJ.AnimationBud
 	TEXT("Minimum simultaneous eligible visual-only remote montages for alternating pose updates. 0 disables it."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteScreenBudget(TEXT("ProjectJ.AnimationBudget.RemoteScreenBudget"), 0,
 	TEXT("Allow projected visual-only pose grants during sustained frame pressure and distance-based visual montage quality."), ECVF_Scalability);
-TAutoConsoleVariable<int32> CVarVisibleFollowerFreshness(TEXT("ProjectJ.AnimationBudget.VisibleFollowerFreshness"), 1,
-	TEXT("Prioritize overdue hidden pose sources of recently rendered bodies, weighted by distance."));
-TAutoConsoleVariable<int32> CVarVisibleFollowerAdmissions(TEXT("ProjectJ.AnimationBudget.VisibleFollowerAdmissions"), 8,
-	TEXT("Max overdue hidden pose sources of visible players to route through regular ABA per frame (0-16). 0 retains offscreen-only admission."),
-	ECVF_Scalability);
+TAutoConsoleVariable<int32> CVarVisibleLeaderMaxAdmissions(TEXT("ProjectJ.AnimationBudget.VisibleLeaderMaxAdmissions"), 40,
+ TEXT("Limit ordinary visible player updates per frame. First poses and gameplay have separate admission."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarFullRemoteCloths(TEXT("ProjectJ.ClothBudget.MaxFullRemoteParts"),4,
 	TEXT("Maximum nearby remote cloth components granted authored simulation quality. Local players do not consume this cosmetic quota."),
 	ECVF_Scalability);
@@ -79,8 +76,6 @@ TRACE_DECLARE_INT_COUNTER(CharacterABAManaged, TEXT("ProjectJ/CharacterABA/Manag
 TRACE_DECLARE_INT_COUNTER(CharacterABAProtected, TEXT("ProjectJ/CharacterABA/CombatProtected"));
 TRACE_DECLARE_INT_COUNTER(AnimationObserverViews, TEXT("ProjectJ/Animation/LocalObserverViews"));
 TRACE_DECLARE_INT_COUNTER(NearPosePriorities, TEXT("ProjectJ/Animation/NearPosePriorities"));
-TRACE_DECLARE_INT_COUNTER(VisibleFollowerSources, TEXT("ProjectJ/Animation/VisibleFollowerSources"));
-TRACE_DECLARE_INT_COUNTER(VisibleFollowerAdmitted, TEXT("ProjectJ/Animation/VisibleFollowerAdmitted"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionReserved, TEXT("ProjectJ/ClothExecution/ReservedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionProtected, TEXT("ProjectJ/ClothExecution/ProtectedVertices"));
 TRACE_DECLARE_INT_COUNTER(ClothExecutionDebt, TEXT("ProjectJ/ClothExecution/DebtVertices"));
@@ -129,6 +124,8 @@ int32 UProject_JCharacterAnimationBudgetSubsystem::GetManagedCount() const
 void UProject_JCharacterAnimationBudgetSubsystem::OnPostActorTick(UWorld* World, ELevelTick TickType, float DeltaSeconds)
 {
 	if(World!=GetWorld()) return;
+	if (TickType == LEVELTICK_All && DeltaSeconds > 0.f)
+		SmoothedFrameSeconds = FMath::Lerp(SmoothedFrameSeconds, FMath::Clamp(float(FApp::GetDeltaTime()), 1.f/120.f, 1.f/24.f), .08f);
 	ProjectJ::Animation::FCombatPressure Pressure{RemotePressureDebt, bRemotePressure};
 	Pressure.Observe(TickType == LEVELTICK_All && CVarRemoteScreenBudget.GetValueOnGameThread() != 0 &&
 		CVarRemotePosePopulation.GetValueOnGameThread() > 0 && IsEnabledForWorld() && World->GetNetMode() == NM_Client
@@ -165,13 +162,17 @@ void UProject_JCharacterAnimationBudgetSubsystem::RefreshMontageViews()
 	}
 }
 
+bool UProject_JCharacterAnimationBudgetSubsystem::HasNoRenderViews() const
+{
+	return !FApp::CanEverRender() && GetWorld() && GetWorld()->WorldType == EWorldType::Game &&
+		CVarHeadlessViews.GetValueOnGameThread() == 0;
+}
 bool UProject_JCharacterAnimationBudgetSubsystem::IsOutsideEveryLocalView(const FBoxSphereBounds& Bounds)
 {
 	// A NullRHI game can still have a local player and a valid projection.
 	// It can never draw the followers. PIE and render-capable games with a
 	// temporarily missing view must retain the conservative camera check.
-	if (!FApp::CanEverRender() && GetWorld()->WorldType == EWorldType::Game &&
-		CVarHeadlessViews.GetValueOnGameThread() == 0) return true;
+	if (HasNoRenderViews()) return true;
 	RefreshMontageViews();
 	// Extra room for animated extents, cloth and projection modifications around
 	// the ordinary view. Unknown or non-player rendering has no positive proof.
@@ -195,30 +196,10 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	auto* Allocator = bEnabled ? IAnimationBudgetAllocator::Get(GetWorld()) : nullptr;
 	const bool bTickWhenNotRendered = Project_J::Anim::GetBudgetTickWhenNotRendered();
 	const bool bUseNearPriority = Allocator && CVarNearPosePriority.GetValueOnGameThread() != 0;
-	const bool bUseFollowerFreshness = Allocator && bTickWhenNotRendered && CVarVisibleFollowerFreshness.GetValueOnGameThread() != 0;
-	struct FVisibleSource
-	{
-		TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Mesh;
-		float Score;
-		uint32 Id;
-		bool operator<(const FVisibleSource& Other) const
-		{
-			return Score == Other.Score ? Id > Other.Id : Score < Other.Score;
-		}
-	};
 	// The world startup lease is not a per-frame pose policy.
 	const uint16 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128 | 256 | 512) : 0;
 	const uint16 Work = GetCrowdWork() & RequestedWork;
-	const int32 BaseAdmissions = bUseFollowerFreshness ?
-		FMath::Clamp(CVarVisibleFollowerAdmissions.GetValueOnGameThread(), 0, 16) : 0;
-	// Preserve the operator's explicit disable and the existing heap bound.
-	const bool bDenseLeaders = BaseAdmissions > 0 && (Work & 4);
-	const int32 AdmissionLimit = bDenseLeaders ? FMath::Min(16, BaseAdmissions + 6) : BaseAdmissions;
-	// Waiting for 16 frames at Mid before admitting more leaders makes the
-	// extra slots alternate between empty and full. Start competing at 8.
-	const float DueScore = bDenseLeaders ? .5f : 1.f;
 	int32 VisiblePlayers = 0;
-	TArray<FVisibleSource, TInlineAllocator<16>> Overdue;
 	struct FPriorityView
 	{
 		const APawn* Pawn;
@@ -269,11 +250,21 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	TRACE_COUNTER_SET(AnimationObserverViews, Views.Num());
 	const bool bScreenPolicy = bRemotePolicy && CVarRemoteScreenBudget.GetValueOnGameThread() != 0;
 	if (bScreenPolicy && bRemotePressure) RefreshMontageViews();
-	int32 Managed = 0, Protected = 0, Prioritized = 0, FreshnessCandidates = 0;
+	int32 Managed = 0, Protected = 0, Prioritized = 0, AirUpdates = 0;
 	// Refresh owns the entire selection pass. The coordinator only receives
 	// value grants, so no candidate or temporary pointer survives this scope.
 	FMemMark Scratch(FMemStack::Get());
 	TArray<TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent>, TMemStackAllocator<>> RemotePoses;
+	struct FVisibleCadenceCandidate
+	{
+		TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Mesh;
+		uint64 Age = 0;
+		float PriorityScore = 0.f;
+		uint32 Id = 0;
+		bool bForceInit = false;
+	};
+	TArray<FVisibleCadenceCandidate, TMemStackAllocator<>> VisibleCadenceCandidates;
+	const double WorldNow = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	const int32 FullClothLimit = FMath::Clamp(CVarFullRemoteCloths.GetValueOnGameThread(), 0, 32);
 	struct FClothCandidate { TWeakObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Mesh; double Score; int32 Parts; uint32 Id; };
 	TArray<FClothCandidate, TMemStackAllocator<>> ClothCandidates;
@@ -374,6 +365,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		Mesh->AirEvaluationGrant = MAX_uint64;
 		const bool bAir = (Work & 128) && Mesh->HasAnimationUpdateRequirement() &&
 			!Mesh->HasRemoteVisualPoseDemand() && !Mesh->HasGameplayPoseDemand() && !Mesh->IsCombatCritical();
+		if (bAir && Coordinator && Coordinator->IsExclusiveAirUpdate()) ++AirUpdates;
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
 		Mesh->RemoteEvaluationGrant = MAX_uint64;
 		if (((bDenseClient && bAir) || (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand())) && Mesh->ObservedDistanceTier.IsSet()
@@ -424,9 +416,80 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				else if (bEligible) RemotePoses.Add(Mesh);
 			}
 		}
+		const auto* OwnerPawn = Cast<APawn>(Mesh->GetOwner());
+		const bool bIsRemoteClientProxy = GetWorld() && GetWorld()->GetNetMode() == NM_Client &&
+			OwnerPawn && OwnerPawn->GetLocalRole() == ROLE_SimulatedProxy &&
+			!ProjectJ::Animation::IsLocalPlayerAvatar(OwnerPawn);
+		// Keep remote completion optimizations active across Move, Jump, and Combat
+		// (decoupled from CanUseBudget(), which returns false during air/montage windows).
+		const bool bRemoteCompletionEligible = bEnabled && bIsRemoteClientProxy && Mesh->bUseVisibleLeaderBudget &&
+			Mesh->bAllowProjectBudget && !Mesh->bEnding && !Mesh->bAmbientRepresentationActive &&
+			Mesh->IsRegistered() && Mesh->HasBegunPlay() &&
+			!Mesh->GetGenerateOverlapEvents() && !Mesh->IsQueryCollisionEnabled() &&
+			!Mesh->IsAnySimulatingPhysics() && !Mesh->LeaderPoseComponent.IsValid() &&
+			!Mesh->ComponentTags.Contains(TEXT("NoVisualBudget"));
+		Mesh->ApplyRemoteCompletionPolicy(bRemoteCompletionEligible);
+		const bool bRemoteMidOrFar = Mesh->ObservedDistanceTier.IsSet()
+			? Mesh->ObservedDistanceTier.GetValue() >= 1.f
+			: Mesh->GetAnimationDistanceTier() >= 1.f;
+		Mesh->ApplyRemotePostProcessPolicy(bRemoteCompletionEligible && bRemoteMidOrFar);
 		Protected += Mesh->IsCombatCritical();
-		if (!bEnabled || !Mesh->CanUseBudget()) { Mesh->LeaveBudget(); continue; }
-		if (!Allocator) { continue; }
+		if (!bEnabled || !Mesh->CanUseBudget())
+		{
+			Mesh->LeaveBudget();
+			continue;
+		}
+		if (!Allocator) { Mesh->LeaveBudget(); continue; }
+		if (Mesh->bUseVisibleLeaderBudget)
+		{
+			const auto* Proxy = OwnerPawn;
+			const auto* Avatar = Cast<AProject_JBaseCharacter>(Proxy);
+			const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
+			const bool bCandidate = (Work & 128) && bDenseClient && Avatar && Avatar->GetMesh()==Mesh && Proxy->GetLocalRole()==ROLE_SimulatedProxy &&
+				!Proxy->IsLocallyControlled() && !Proxy->GetAttachParentActor() && Proxy->CustomTimeDilation == 1.f &&
+				Coordinator && Coordinator->IsVisualBudgetEnabled() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
+				Mesh->IsVisible() && !Mesh->bHiddenInGame && Mesh->WasRecentlyRendered(.25f) && !Mesh->bPauseAnims &&
+				!Mesh->bNoSkeletonUpdate && !Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")) &&
+				Mesh->ObservedDistanceTier.Get(0.f) >= 1.f && !PriorityViews.IsEmpty() && PriorityViews.Num()==Views.Num() &&
+				PlayerAnim && !Mesh->GetFollowerPoseComponents().IsEmpty();
+			const FName Party = bCandidate ? GetPartyId(Proxy->GetPlayerState()) : NAME_None;
+			bool bNearPawn = false;
+			const bool bHardProtected = bCandidate && PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
+			{
+				if (!IsValid(View.Pawn) || View.Focus == Proxy || View.Target == Proxy || (!Party.IsNone() && Party == View.Party))
+				{
+					return true;
+				}
+				if (FVector::DistSquared(View.Pawn->GetActorLocation(), Proxy->GetActorLocation()) <= FMath::Square(1200.))
+				{
+					bNearPawn = true;
+				}
+				return false;
+			});
+			const bool bEligible = bCandidate && !bHardProtected;
+			if (bEligible)
+			{
+				const uint64 AnimEvalFrame = PlayerAnim->GetLastLocomotionEvaluationFrame();
+				// Use the most recent completed pose or attempted tick. A graph that
+				// stopped publishing locomotion cannot monopolize every admission.
+				const uint64 Attempt = Mesh->bVisibleCadence ? Mesh->LastVisibleUpdateFrame : MAX_uint64;
+				const uint64 Age = FMath::Min(AnimEvalFrame <= GFrameCounter ? GFrameCounter - AnimEvalFrame : MAX_uint64,
+					Attempt <= GFrameCounter ? GFrameCounter - Attempt : MAX_uint64);
+				FVisibleCadenceCandidate Entry;
+				Entry.Mesh = Mesh;
+				Entry.Age = Age;
+				Entry.PriorityScore = (bNearPawn ? 1.5f : 1.f) / FMath::Max(1.f, Mesh->ObservedDistanceTier.Get(1.f));
+				Entry.Id = Mesh->GetUniqueID();
+				Entry.bForceInit = !Mesh->AreBoneTransformsValid() || WorldNow < Mesh->LastVisibleUpdate;
+				VisibleCadenceCandidates.Add(Entry);
+				continue;
+			}
+			else if (Mesh->bVisibleCadence)
+			{
+				Mesh->LeaveBudget();
+			}
+		}
+		else if (Mesh->bVisibleCadence) Mesh->LeaveBudget();
 		if (!Allocator->GetEnabled()) { Allocator->SetEnabled(true); bOwnAllocatorEnable = true; }
 		Mesh->EnterBudget();
 		if (Mesh->IsManagedByBudget())
@@ -459,38 +522,6 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				}
 				Prioritized += Significance > 1.f;
 			}
-			// UE 5.9 admits an actor-rendered hidden source but still puts it in
-			// its fixed-size offscreen list. Age those visible body producers in
-			// that list so the same sources cannot hold all available slots.
-			if (bUseFollowerFreshness && Mesh->ObservedDistanceTier.IsSet() &&
-				(Mesh->bHiddenInGame || !Mesh->GetVisibleFlag()))
-			{
-				const auto* Character = Cast<AProject_JBaseCharacter>(Mesh->GetOwner());
-				const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
-				if (Character && PlayerAnim && Character->GetMesh() == Mesh &&
-					Mesh->GetAttachmentRootActor() == Character &&
-					(RecentlyVisible.IsSet() ? RecentlyVisible.GetValue() : PlayerAnim->WasOwnerVisualRecentlyRendered(.25f)))
-				{
-					const float AgeBoost = ProjectJ::Animation::VisibleLeaderAgeBoost(
-						Tier, GFrameCounter, PlayerAnim->GetLastLocomotionEvaluationFrame());
-					Significance += AgeBoost;
-					// The actor-rendered predicate keeps these sources eligible
-					// without the "tick even if not rendered" override. Select
-					// only overdue sources, never promote an offscreen actor.
-					if (AdmissionLimit && AgeBoost >= DueScore && Mesh->GetShouldUseActorRenderedFlag() &&
-						Character->WasRecentlyRendered())
-					{
-						const FVisibleSource Candidate{Mesh, Significance, Mesh->GetUniqueID()};
-						if (Overdue.Num() < AdmissionLimit) Overdue.HeapPush(Candidate);
-						else if (Overdue.HeapTop() < Candidate)
-						{
-							Overdue.HeapPopDiscard(EAllowShrinking::No);
-							Overdue.HeapPush(Candidate);
-						}
-					}
-					++FreshnessCandidates;
-				}
-			}
 			Allocator->SetComponentSignificance(Mesh, Significance, false, Mesh->bBudgetTickWhenNotRendered, false, false);
 			++Managed;
 		}
@@ -507,21 +538,42 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			}
 	}
 
-	// Default significance above restores last frame's candidates. Regular
-	// ABA retains throttling and prerequisite ownership; no forced ticks.
-	int32 Admitted = 0;
-	for (const FVisibleSource& Source : Overdue)
+	if (!VisibleCadenceCandidates.IsEmpty())
 	{
-		if (auto* Selected = Source.Mesh.Get(); Selected && Selected->IsManagedByBudget())
+		const int32 Rotation = ProjectJ::Animation::VisiblePoseAdmissions(VisibleCadenceCandidates.Num(),
+			SmoothedFrameSeconds, FMath::Clamp(CVarVisibleLeaderMaxAdmissions.GetValueOnGameThread(), 1, 64));
+		// When many air boundaries arrive together, reserve ordinary slots
+		// for the oldest poses. Never let ongoing attacks consume these slots.
+		const int32 AdmissionBudget = ProjectJ::Animation::ReserveAirWork(Rotation, AirUpdates);
+		VisibleCadenceCandidates.Sort([](const FVisibleCadenceCandidate& A, const FVisibleCadenceCandidate& B)
 		{
-			Selected->bBudgetTickWhenNotRendered = false;
-			Allocator->SetComponentSignificance(Selected, Source.Score, false, false, false, false);
-			++Admitted;
+			if (A.bForceInit != B.bForceInit) return A.bForceInit;
+			if (A.Age != B.Age) return A.Age > B.Age;
+			if (A.PriorityScore != B.PriorityScore) return A.PriorityScore > B.PriorityScore;
+			return A.Id < B.Id;
+		});
+		int32 AdmittedVisible = 0;
+		for (const FVisibleCadenceCandidate& Candidate : VisibleCadenceCandidates)
+		{
+			if (auto* Mesh = Candidate.Mesh.Get())
+			{
+				const bool bAdmit = Candidate.bForceInit || AdmittedVisible < AdmissionBudget;
+				if (bAdmit && !Candidate.bForceInit) ++AdmittedVisible;
+				Mesh->ApplyVisibleCadenceDecision(bAdmit, WorldNow);
+			}
 		}
 	}
-	TRACE_COUNTER_SET(VisibleFollowerAdmitted, Admitted);
+
+	const float ExternalAnimMs = PendingExternalVisibleAnimMs;
+	PendingExternalVisibleAnimMs = 0.f;
+	if (Managed > 0 && Allocator && Allocator->GetEnabled() && ExternalAnimMs > 0.f)
+	{
+		// Report actual GT time spent by non-ABA visible pose owners back into UE 5.9 ABA
+		// so remaining ABA-managed actors (such as Mid/Far NPCs) stay within the global budget.
+		Allocator->AddExternalAnimationTimeSpentThisFrame(ExternalAnimMs);
+	}
+
 	TRACE_COUNTER_SET(NearPosePriorities, Prioritized);
-	TRACE_COUNTER_SET(VisibleFollowerSources, FreshnessCandidates);
 	// Reuse the existing observer pass and source registry. A protected montage
 	// still retains its gameplay pose; it does not reserve unlimited cosmetic cloth.
 	ClothCandidates.Sort([](const FClothCandidate& A,const FClothCandidate& B)

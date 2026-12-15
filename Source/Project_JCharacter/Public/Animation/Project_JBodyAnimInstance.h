@@ -7,31 +7,24 @@
 #include "Animation/Project_JAnimationBudgetTypes.h"
 #include "Animation/Project_JHandGripProfile.h"
 #include "Animation/Project_JHandContact.h"
-#include "Project_JRetargetAnimInstance.generated.h"
+#include "Project_JBodyAnimInstance.generated.h"
 
 class USceneComponent;
 class APawn;
 class UProject_JWeaponPresentationComponent;
-class UProject_JRetargetBodyProfile;
-struct FProject_JRetargetAnimInstanceProxy;
+struct FProject_JBodyAnimInstanceProxy;
 
 /**
- * Shared contact/secondary-animation controller for direct UE5 post processes
- * and for visual meshes requiring Retarget Pose From Mesh. The graph owns
- * whether retargeting exists; this controller does not retarget poses itself.
+ * Contact and secondary-animation controller for the UE5 body post process.
  * Computes deterministic weapon hand-grip IK targets in Component Space with
  * smooth combat-state blending and zero network replication overhead.
  */
 UCLASS(Blueprintable, BlueprintType)
-class PROJECT_JCHARACTER_API UProject_JRetargetAnimInstance : public UAnimInstance
+class PROJECT_JCHARACTER_API UProject_JBodyAnimInstance : public UAnimInstance
 {
 	GENERATED_BODY()
 
 public:
-	/** Visual mesh override; otherwise use the character's body profile. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Project_J|Retarget")
-	TObjectPtr<UProject_JRetargetBodyProfile> RetargetBodyProfile = nullptr;
-	const UProject_JRetargetBodyProfile* GetRetargetBodyProfile() const;
 	const UProject_JHandGripProfile* GetResolvedHandGripProfile() const;
 	Project_J::Animation::FResolvedHandContact GetBodyHandContact(bool bPrimary, const FProject_JHandGripCalibration& Calibration) const;
 
@@ -42,7 +35,7 @@ public:
 	/** Game-thread only: visual body override, character shared profile, then legacy inline calibration. */
 	FProject_JHandGripCalibration GetHandGripCalibration() const;
 
-	UProject_JRetargetAnimInstance() = default;
+	UProject_JBodyAnimInstance() = default;
 
 	virtual void BeginDestroy() override;
 	virtual void NativeInitializeAnimation() override;
@@ -50,7 +43,7 @@ public:
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
 	virtual void NativeThreadSafeUpdateAnimation(float DeltaSeconds) override;
 	virtual void NativePostEvaluateAnimation() override;
-	const FProject_JRetargetAnimInstanceProxy& GetRetargetProxyOnGameThread() const;
+	const FProject_JBodyAnimInstanceProxy& GetBodyProxyOnGameThread() const;
 
 	uint64 GetGripTargetSnapshotFrame() const { return GripTargetSnapshotFrame; }
 	uint64 GetGripPoseEvaluationFrame() const { return GripPoseEvaluationFrame; }
@@ -174,15 +167,11 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	EProject_JAnimBudgetTier CurrentQualityTier = EProject_JAnimBudgetTier::Local;
 
-	/** Whether Follower Retarget evaluation is enabled under the current quality tier. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
-	bool bEnableFollowerRetarget = true;
-
 	/** Opt in only after accessory-only PA writes and BoolAlpha bindings have been inspected. Default preserves existing/custom graphs. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	bool bAllowSecondaryMotionBudget = false;
 
-	/** Cosmetic body physics in either pose route; inherited quality, never gameplay pose ownership. */
+	/** Cosmetic body physics on the animated body; inherited quality, never gameplay pose ownership. */
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	bool bEnableSecondaryMotion = true;
 
@@ -197,18 +186,6 @@ public:
 	/** Whether Foot IK is enabled under the current quality tier. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	bool bTierAllowsFootIK = true;
-
-	/** Whether Retarget IK is enabled under the current quality tier (can drive Retarget Pose From Mesh node). */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
-	bool bTierAllowsRetargetIK = true;
-
-	/** IK LOD threshold for Retarget Pose From Mesh node (LODThresholdForIK). */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
-	int32 RetargetIKLODThreshold = 0;
-
-	/** Max LOD threshold for Retarget Pose From Mesh node (LODThreshold). -1 runs at all LODs. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
-	int32 RetargetLODThreshold = -1;
 
 protected:
 	friend class FProjectJSecondaryHandContactTest;

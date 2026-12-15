@@ -1,4 +1,4 @@
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JBiomechanicalRecovery.h"
 #include "GameFramework/Pawn.h"
@@ -8,8 +8,7 @@
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/Project_JCharacterAnimProfile.h"
-#include "Animation/Project_JRetargetBodyProfile.h"
-#include "Animation/Project_JRetargetAnimInstanceProxy.h"
+#include "Animation/Project_JBodyAnimInstanceProxy.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
@@ -34,24 +33,26 @@ TAutoConsoleVariable<int32> SecondaryMotionBudget(TEXT("ProjectJ.AnimationQualit
 	TEXT("Accessory-only BoolAlpha policy for explicitly opted-in body graphs. 0 restores their previous policy; source gameplay pose/contact/cadence is unchanged."));
 TAutoConsoleVariable<int32> SecondaryMotionMinDisableTier(TEXT("ProjectJ.AnimationQuality.SecondaryMotionBudget.MinDisableTier"), 1,
 	TEXT("Observed distance tier at or above which opted-in remote accessory RigidBody simulation yields (1=Mid >=25m, 2=Far >=60m). Local and Near (<25m) stay full."));
+TAutoConsoleVariable<int32> CVarRemoteMidHandIK(TEXT("ProjectJ.AnimationQuality.RemoteMidHandIK"), 0,
+	TEXT("0 disables expensive GT weapon grip snapshot and worker HandIK on Mid/Far remote avatars (>=25m) while preserving Local, Near (<25m), and GameplayPose. 1 keeps legacy behavior."));
 }
 
-void UProject_JRetargetAnimInstance::BeginDestroy()
+void UProject_JBodyAnimInstance::BeginDestroy()
 {
 	if (CachedPresentationComp.IsValid())
 	{
-		CachedPresentationComp->UnregisterRetargetAnimInstance(this);
+		CachedPresentationComp->UnregisterBodyAnimInstance(this);
 	}
 	Super::BeginDestroy();
 }
 
-void UProject_JRetargetAnimInstance::NativeInitializeAnimation()
+void UProject_JBodyAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 	SnapshotRightInputPoseContact = SnapshotLeftInputPoseContact = {};
 	// A reinitialized/rebound visual instance must not remain registered with
 	// its previous presentation owner, including dedicated-server early exits.
-	if (CachedPresentationComp.IsValid()) CachedPresentationComp->UnregisterRetargetAnimInstance(this);
+	if (CachedPresentationComp.IsValid()) CachedPresentationComp->UnregisterBodyAnimInstance(this);
 	CachedPresentationComp.Reset(); CachedWeaponComponent.Reset();
 	RightWristTarget = LeftWristTarget = FTransform::Identity;
 	bRightContactTargetValid = bLeftContactTargetValid = false;
@@ -79,7 +80,6 @@ void UProject_JRetargetAnimInstance::NativeInitializeAnimation()
 	{
 		if (World->GetNetMode() == NM_DedicatedServer)
 		{
-			bEnableFollowerRetarget = false;
 			bEnableSecondaryMotion = false;
 			if (USkeletalMeshComponent* OwningComp = GetOwningComponent();
 				OwningComp && OwningComp != Project_J::Movement::FindPoseSource(TryGetPawnOwner()))
@@ -96,8 +96,7 @@ void UProject_JRetargetAnimInstance::NativeInitializeAnimation()
 	{
 		// This is a standalone default. A coordinator/allocator already owns the
 		// active visibility contract and its saved authored value across reinit.
-		// A source post-process preserves the gameplay mesh's policy even when
-		// modular avatars hide that mesh and render only its pose followers.
+		// A source post-process preserves the gameplay mesh's policy.
 		OwningComp->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
 	}
 
@@ -106,12 +105,12 @@ void UProject_JRetargetAnimInstance::NativeInitializeAnimation()
 		CachedPresentationComp = OwnerPawn->FindComponentByClass<UProject_JWeaponPresentationComponent>();
 		if (CachedPresentationComp.IsValid())
 		{
-			CachedPresentationComp->RegisterRetargetAnimInstance(this);
+			CachedPresentationComp->RegisterBodyAnimInstance(this);
 		}
 	}
 }
 
-void UProject_JRetargetAnimInstance::UpdateWeaponTarget(USceneComponent* InWeaponComponent, FName InSocketName)
+void UProject_JBodyAnimInstance::UpdateWeaponTarget(USceneComponent* InWeaponComponent, FName InSocketName)
 {
 	CachedWeaponComponent = InWeaponComponent;
 	if (!InSocketName.IsNone())
@@ -120,11 +119,11 @@ void UProject_JRetargetAnimInstance::UpdateWeaponTarget(USceneComponent* InWeapo
 	}
 }
 
-void UProject_JRetargetAnimInstance::NativeUninitializeAnimation()
+void UProject_JBodyAnimInstance::NativeUninitializeAnimation()
 {
 	// An uninitialized instance may stay alive until GC or be reused. End its
 	// event subscription now, rather than waiting for BeginDestroy/reinitialize.
-	if (CachedPresentationComp.IsValid()) CachedPresentationComp->UnregisterRetargetAnimInstance(this);
+	if (CachedPresentationComp.IsValid()) CachedPresentationComp->UnregisterBodyAnimInstance(this);
 	CachedPresentationComp.Reset();CachedWeaponComponent.Reset();
 	SnapshotRightInputPoseContact = SnapshotLeftInputPoseContact = {};
 	bHasValidRightSnapshot = bHasValidLeftSnapshot = bHasPrimaryHandSpaceGripSnapshot = false;
@@ -134,57 +133,38 @@ void UProject_JRetargetAnimInstance::NativeUninitializeAnimation()
 	SmoothedLeftContactAlpha = LeftCarryAlphaSnapshot = 0.f;
 	bUseAuthoredCarryRotation = false;
 	bHasActiveHandContact = false;
-	GetProxyOnGameThread<FProject_JRetargetAnimInstanceProxy>().HandContacts = {};
+	GetProxyOnGameThread<FProject_JBodyAnimInstanceProxy>().HandContacts = {};
 	GripTargetSnapshotFrame = GripPoseEvaluationFrame = MAX_uint64;
 	Super::NativeUninitializeAnimation();
 }
 
-void UProject_JRetargetAnimInstance::SetCombatMode(bool bInCombatMode)
+void UProject_JBodyAnimInstance::SetCombatMode(bool bInCombatMode)
 {
 	bIsCombatMode = bInCombatMode;
 }
 
-FProject_JHandGripCalibration UProject_JRetargetAnimInstance::GetHandGripCalibration() const
+FProject_JHandGripCalibration UProject_JBodyAnimInstance::GetHandGripCalibration() const
 {
 	check(IsInGameThread());
 	if (const auto* Profile = GetResolvedHandGripProfile()) return Profile->Calibration;
 	return Project_J::Animation::ResolveHandGripCalibration(Cast<APawn>(TryGetPawnOwner()), HandGripProfile);
 }
 
-FAnimInstanceProxy* UProject_JRetargetAnimInstance::CreateAnimInstanceProxy()
-{ return new FProject_JRetargetAnimInstanceProxy(this); }
-void UProject_JRetargetAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy)
-{ delete static_cast<FProject_JRetargetAnimInstanceProxy*>(Proxy); }
+FAnimInstanceProxy* UProject_JBodyAnimInstance::CreateAnimInstanceProxy()
+{ return new FProject_JBodyAnimInstanceProxy(this); }
+void UProject_JBodyAnimInstance::DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy)
+{ delete static_cast<FProject_JBodyAnimInstanceProxy*>(Proxy); }
 
-const UProject_JRetargetBodyProfile* UProject_JRetargetAnimInstance::GetRetargetBodyProfile() const
+const UProject_JHandGripProfile* UProject_JBodyAnimInstance::GetResolvedHandGripProfile() const
 {
 	check(IsInGameThread());
-	const auto* Body = RetargetBodyProfile.Get();
-	if (!Body)
-	{
-		// An explicit visual-body selection already owns precedence. Resolve the
-		// pawn/archetype only for the fallback, without adding cached lifetime state.
-		const auto* Player = Cast<AProject_JPlayerCharacter>(TryGetPawnOwner());
-		const auto* CharacterProfile = Player ? Player->GetCharacterAnimProfile() : nullptr;
-		Body = CharacterProfile ? CharacterProfile->RetargetBodyProfile.Get() : nullptr;
-	}
-	const auto* Mesh = GetSkelMeshComponent();
-	return Body && Body->Family && Mesh && Mesh->GetSkeletalMeshAsset() &&
-		Body->Family->TargetSkeleton == Mesh->GetSkeletalMeshAsset()->GetSkeleton() ? Body : nullptr;
-}
-
-const UProject_JHandGripProfile* UProject_JRetargetAnimInstance::GetResolvedHandGripProfile() const
-{
-	check(IsInGameThread());
-	// Existing explicit graph overrides retain priority during gradual migration.
 	if (HandGripProfile) return HandGripProfile;
-	if (const auto* Body = GetRetargetBodyProfile()) if (Body->HandGrip) return Body->HandGrip;
 	const auto* Player = Cast<AProject_JPlayerCharacter>(TryGetPawnOwner());
 	const auto* Profile = Player ? Player->GetCharacterAnimProfile() : nullptr;
 	return Profile ? Profile->HandGripProfile.Get() : nullptr;
 }
 
-Project_J::Animation::FResolvedHandContact UProject_JRetargetAnimInstance::GetBodyHandContact(
+Project_J::Animation::FResolvedHandContact UProject_JBodyAnimInstance::GetBodyHandContact(
 	bool bPrimary, const FProject_JHandGripCalibration& Calibration) const
 {
 	check(IsInGameThread());
@@ -196,9 +176,9 @@ Project_J::Animation::FResolvedHandContact UProject_JRetargetAnimInstance::GetBo
 		Calibration.MissingPalmPolicy == EProject_JMissingPalmPolicy::LegacyWristOrigin);
 }
 
-void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
+void UProject_JBodyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RetargetBody_Snapshot);
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Body_Snapshot);
 	Super::NativeUpdateAnimation(DeltaSeconds);
 	GripTargetSnapshotFrame = MAX_uint64;
 	SnapshotRightInputPoseContact = SnapshotLeftInputPoseContact = {};
@@ -227,7 +207,6 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		if (World->GetNetMode() == NM_DedicatedServer)
 		{
-			bEnableFollowerRetarget = false;
 			bEnableSecondaryMotion = false;
 			return;
 		}
@@ -236,7 +215,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	APawn* OwnerPawn = TryGetPawnOwner();
 	if (CachedPresentationComp.IsValid() && CachedPresentationComp->GetOwner() != OwnerPawn)
 	{
-		CachedPresentationComp->UnregisterRetargetAnimInstance(this);
+		CachedPresentationComp->UnregisterBodyAnimInstance(this);
 		CachedPresentationComp.Reset();
 		CachedWeaponComponent.Reset();
 	}
@@ -255,50 +234,52 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		Policy = CharacterAnim->GetCurrentOptimizationPolicy();
 	}
 	CurrentQualityTier = Policy.Tier;
-	bEnableFollowerRetarget = Policy.bEnableFollowerRetarget;
 	bTierAllowsHandIK = Policy.bEnableHandIK;
 	bTierAllowsFootIK = Policy.bEnableFootIK;
-	bTierAllowsRetargetIK = Policy.bEnableRetargetIK;
-	RetargetIKLODThreshold = Policy.RetargetIKLODThreshold;
-	RetargetLODThreshold = Policy.RetargetLODThreshold;
 
-	// Early out if tier forbids Follower Retarget / Hand IK or if character is off-screen/hidden
 	const bool bDirectBody = GetOwningComponent() == LeaderMesh;
-	bEnableSecondaryMotion = CurrentQualityTier != EProject_JAnimBudgetTier::Hidden && (bDirectBody || bEnableFollowerRetarget);
+	const bool bIsLocalAvatar = ProjectJ::Animation::IsLocalPlayerAvatar(OwnerPawn);
+	auto* BudgetedLeader = const_cast<UProject_JBudgetedSkeletalMeshComponent*>(Cast<UProject_JBudgetedSkeletalMeshComponent>(LeaderMesh));
+	bEnableSecondaryMotion = CurrentQualityTier != EProject_JAnimBudgetTier::Hidden;
 	if (bAllowSecondaryMotionBudget)
 	{
-	ProjectJ::Animation::FSecondaryMotionObservation Secondary;
-	Secondary.bRouteAllows = bEnableSecondaryMotion;
-	Secondary.bEnabled = SecondaryMotionBudget.GetValueOnGameThread() != 0;
-	Secondary.bAssetOptIn = bAllowSecondaryMotionBudget;
-	Secondary.bLocal = ProjectJ::Animation::IsLocalPlayerAvatar(OwnerPawn);
-	const auto* BodyMesh = GetOwningComponent();
-	Secondary.bOptOut = (LeaderMesh && LeaderMesh->ComponentTags.Contains(TEXT("NoVisualBudget"))) ||
-		(BodyMesh && BodyMesh->ComponentTags.Contains(TEXT("NoVisualBudget")));
-	if (Secondary.bEnabled && !Secondary.bLocal)
-	{
-		const auto* Coordinator = OwnerPawn->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
-		Secondary.bOptOut |= !Coordinator || !Coordinator->IsVisualBudgetEnabled();
-	}
-	if (const auto* Budgeted = Cast<UProject_JBudgetedSkeletalMeshComponent>(LeaderMesh))
-	{
-		Secondary.bOptOut |= !Budgeted->bAllowProjectBudget;
-		Secondary.DistanceTier = Budgeted->GetObservedAnimationDistanceTier();
-	}
-	bEnableSecondaryMotion = ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary);
-	if (bEnableSecondaryMotion && Secondary.bEnabled && !Secondary.bLocal && !Secondary.bOptOut && Secondary.DistanceTier.IsSet())
-	{
-		const float MinDisableTier = static_cast<float>(FMath::Clamp(SecondaryMotionMinDisableTier.GetValueOnGameThread(), 1, 3));
-		const float Tier = Secondary.DistanceTier.GetValue();
-		if (FMath::IsFinite(Tier) && Tier >= MinDisableTier)
+		ProjectJ::Animation::FSecondaryMotionObservation Secondary;
+		Secondary.MinDisableTier = SecondaryMotionMinDisableTier.GetValueOnGameThread();
+		Secondary.bRouteAllows = bEnableSecondaryMotion;
+		Secondary.bEnabled = SecondaryMotionBudget.GetValueOnGameThread() != 0;
+		Secondary.bAssetOptIn = bAllowSecondaryMotionBudget;
+		Secondary.bLocal = bIsLocalAvatar;
+		const auto* BodyMesh = GetOwningComponent();
+		Secondary.bOptOut = (LeaderMesh && LeaderMesh->ComponentTags.Contains(TEXT("NoVisualBudget"))) ||
+			(BodyMesh && BodyMesh->ComponentTags.Contains(TEXT("NoVisualBudget")));
+		if (Secondary.bEnabled && !Secondary.bLocal)
 		{
-			bEnableSecondaryMotion = false;
+			const auto* Coordinator = BudgetedLeader
+				? BudgetedLeader->GetCachedAnimationUpdateCoordinator()
+				: OwnerPawn->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
+			Secondary.bOptOut |= !Coordinator || !Coordinator->IsVisualBudgetEnabled();
 		}
+		if (BudgetedLeader)
+		{
+			Secondary.bOptOut |= !BudgetedLeader->bAllowProjectBudget;
+			Secondary.DistanceTier = BudgetedLeader->GetObservedAnimationDistanceTier();
+		}
+		bEnableSecondaryMotion = ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary);
 	}
-	}
-	if ((!bDirectBody && !bEnableFollowerRetarget) || !bTierAllowsHandIK || CurrentQualityTier == EProject_JAnimBudgetTier::Hidden)
+	if (!bTierAllowsHandIK || CurrentQualityTier == EProject_JAnimBudgetTier::Hidden)
 	{
 		return;
+	}
+	if (CVarRemoteMidHandIK.GetValueOnGameThread() == 0 && !bIsLocalAvatar)
+	{
+		const bool bGameplayPose = BudgetedLeader && BudgetedLeader->HasGameplayPoseDemand();
+		const bool bMidOrFar = CurrentQualityTier >= EProject_JAnimBudgetTier::Mid
+			|| (BudgetedLeader && BudgetedLeader->GetAnimationDistanceTier() >= 1.f);
+		if (!bGameplayPose && bMidOrFar)
+		{
+			bTierAllowsHandIK = false;
+			return;
+		}
 	}
 
 	// 2. Synchronize combat state deterministically from local gameplay authority / ASC
@@ -320,7 +301,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SnapshotOwningCompWorldTransform = OwningComp->GetComponentTransform();
 	GripTargetSnapshotFrame = GFrameCounter;
 
-	auto& BodyProxy = GetProxyOnGameThread<FProject_JRetargetAnimInstanceProxy>();
+	auto& BodyProxy = GetProxyOnGameThread<FProject_JBodyAnimInstanceProxy>();
 	const auto* Shared = BodyProxy.Anchors.IsSet() ? &BodyProxy.Anchors.GetValue() : nullptr;
 	TOptional<FProject_JHandGripCalibration> LocalCalibration;
 	if (!Shared) LocalCalibration.Emplace(GetHandGripCalibration());
@@ -332,7 +313,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	// Check whether leader AttackRecovery (pure runtime biomechanical recovery) currently owns post-attack upper-body motion.
 	// Suppress passive off-hand carry during early/mid recovery so the off-hand stays in clean pure FK
 	// and never chases the weapon behind the head/back before it re-enters the front combat guard (85%..99% catch)!
-	const bool bScaleFromInputPose = bDirectBody && GetRetargetProxyOnGameThread().HasHandContactGoals();
+	const bool bScaleFromInputPose = bDirectBody && GetBodyProxyOnGameThread().HasHandContactGoals();
 	bool bRecoveryOwnsGrip = false;
 	float RecoveryPassiveGripScale = 1.0f;
 	if (const auto* PlayerLeader = Cast<UProject_JPlayerAnimInstance>(LeaderAnim))
@@ -397,7 +378,7 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	if (!CachedPresentationComp.IsValid())
 	{
 		CachedPresentationComp = OwnerPawn->FindComponentByClass<UProject_JWeaponPresentationComponent>();
-		if (CachedPresentationComp.IsValid()) CachedPresentationComp->RegisterRetargetAnimInstance(this);
+		if (CachedPresentationComp.IsValid()) CachedPresentationComp->RegisterBodyAnimInstance(this);
 	}
 
 	if (auto* Presentation = CachedPresentationComp.Get())
@@ -602,14 +583,14 @@ void UProject_JRetargetAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 }
 
-const FProject_JRetargetAnimInstanceProxy& UProject_JRetargetAnimInstance::GetRetargetProxyOnGameThread() const
+const FProject_JBodyAnimInstanceProxy& UProject_JBodyAnimInstance::GetBodyProxyOnGameThread() const
 {
-	return GetProxyOnGameThread<FProject_JRetargetAnimInstanceProxy>();
+	return GetProxyOnGameThread<FProject_JBodyAnimInstanceProxy>();
 }
 
-void UProject_JRetargetAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
+void UProject_JBodyAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_RetargetBody_ContactMath);
+	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Body_ContactMath);
 	Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
 
 	// Worker-thread evaluation: purely math on captured snapshots
@@ -663,7 +644,7 @@ void UProject_JRetargetAnimInstance::NativeThreadSafeUpdateAnimation(float Delta
 
 	// Native thread-safe update precedes the graph update for the same proxy.
 	// Publish the final interpolated values, retaining the current frame's input-pose references.
-	auto& Contacts = GetProxyOnAnyThread<FProject_JRetargetAnimInstanceProxy>().HandContacts;
+	auto& Contacts = GetProxyOnAnyThread<FProject_JBodyAnimInstanceProxy>().HandContacts;
 	Contacts.PoseContacts[0] = SnapshotRightInputPoseContact;
 	Contacts.PoseContacts[1] = SnapshotLeftInputPoseContact;
 	Contacts.WristTargets[0] = RightWristTarget;
@@ -680,12 +661,12 @@ void UProject_JRetargetAnimInstance::NativeThreadSafeUpdateAnimation(float Delta
 	Contacts.SecondaryReachMode = SnapshotSecondaryReachMode;
 }
 
-void UProject_JRetargetAnimInstance::NativePostEvaluateAnimation()
+void UProject_JBodyAnimInstance::NativePostEvaluateAnimation()
 {
 	Super::NativePostEvaluateAnimation();
 	GripPoseEvaluationFrame = GFrameCounter;
 #if !UE_BUILD_SHIPPING
-	const auto& BodyProxy = GetRetargetProxyOnGameThread();
+	const auto& BodyProxy = GetBodyProxyOnGameThread();
 	RemoteContactWork = (BodyProxy.Anchors.IsSet() ? 1 : 0) | (BodyProxy.bSharedWrist ? 2 : 0) | (BodyProxy.bPreparedFoot ? 4 : 0);
 #endif
 }

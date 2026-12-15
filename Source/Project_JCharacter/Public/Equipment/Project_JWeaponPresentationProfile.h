@@ -170,21 +170,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
 	FName DrawnSocketName = TEXT("WeaponSocket_R");
 
-	/** Visual follower sockets may have different bone names from the animation source. None reuses DrawnSocketName. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|Visual Follower")
-	FName VisualDrawnSocketName = NAME_None;
-
 	/** Socket used after the weapon's sheathe montage transfers it to the back. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
 	FName SheathedSocketName = TEXT("WeaponSocket_Back");
-
-	/** None reuses SheathedSocketName. Missing follower sockets fall back to the source mesh. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|Visual Follower")
-	FName VisualSheathedSocketName = NAME_None;
-
-	/** Cosmetic attachments prefer the visible retarget follower when it owns the requested socket. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon|Visual Follower")
-	bool bPreferVisualFollowerSockets = true;
 
 	/** Optional data-driven independent weapon motion. Kept separate from combat rules and item stats. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon Motion")

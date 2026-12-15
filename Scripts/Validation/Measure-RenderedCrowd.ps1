@@ -144,7 +144,7 @@ if($FixtureTrace){
  $arguments+=@("-trace=$traceChannels","-tracefile=$out/Render.utrace")
 }
 $files=@('Project_J.uproject','Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
- 'Content/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.uasset','Content/Animation_Logic/ABPs/ABP_Player_Master.uasset')
+ 'Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset','Content/Animation_Logic/ABPs/ABP_Player_Master.uasset')
 if ($CloakTrial -eq 'NoBodyCollision') { $files += 'Content/Tests/Cloth/SK_Spellblade_Cloak_NoBodyCollision.uasset' }
 if ($CloakTrial -eq 'PhysicsProxy') { $files += 'Content/Tests/Cloth/SK_Spellblade_Cloak_PhysicsProxy.uasset' }
 if ($CloakTrial -eq 'ReducedBodyCollision') {

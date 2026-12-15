@@ -1,16 +1,16 @@
 #include "Animation/Project_JAnimNode_HandContactGoals.h"
 #include "Animation/Project_JBiomechanicalRecovery.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
-#include "Animation/Project_JRetargetAnimInstanceProxy.h"
+#include "Animation/Project_JBodyAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstanceProxy.h"
 
 void FProject_JAnimNode_HandContactGoals::PreUpdate(const UAnimInstance* Instance)
 {
 	ContactProxy = nullptr;
 	Hands[0] = Hands[1] = NAME_None;
 	SecondaryPalmInHand = FVector::ZeroVector;
-	if (const auto* Body=Cast<UProject_JRetargetAnimInstance>(Instance))
+	if (const auto* Body=Cast<UProject_JBodyAnimInstance>(Instance))
 	{
-		ContactProxy = &Body->GetRetargetProxyOnGameThread();
+		ContactProxy = &Body->GetBodyProxyOnGameThread();
 		if (ContactProxy->Anchors.IsSet())
 		{
 			const auto& Anchors = ContactProxy->Anchors.GetValue();

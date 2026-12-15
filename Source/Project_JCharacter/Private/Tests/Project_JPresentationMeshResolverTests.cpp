@@ -2,7 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "Animation/Project_JPresentationMeshResolver.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JHandGripProfile.h"
 #include "Animation/Project_JAnimNotifyState_WeaponGroundContact.h"
 #include "Animation/AnimInstance.h"
@@ -43,33 +43,17 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	}
 	Character->GetMesh()->SetSkeletalMesh(SourceAsset);
 	const FName SourceBone = SourceAsset->GetRefSkeleton().GetBoneName(0);
-	const FName FollowerBone = FollowerAsset->GetRefSkeleton().GetBoneName(0);
-
-	USkeletalMeshComponent* Follower = NewObject<USkeletalMeshComponent>(Character, TEXT("GreatswordVisual"));
-	Follower->SetupAttachment(Character->GetMesh());
-	Follower->SetSkeletalMesh(FollowerAsset);
-	Character->AddInstanceComponent(Follower);
-	Follower->RegisterComponent();
-	Follower->AnimScriptInstance = NewObject<UProject_JRetargetAnimInstance>(Follower);
-
-	TestEqual(TEXT("Retarget follower is the presentation mesh"),
-		Project_J::Animation::FindVisualFollower(*Character), Follower);
-
+	const FName FollowerBone = SourceBone;
+	USkeletalMeshComponent* Follower = Character->GetMesh();
+	Follower->AnimScriptInstance = NewObject<UProject_JBodyAnimInstance>(Follower);
 	FName ResolvedSocket;
-	TestEqual(TEXT("Visual socket overrides the source socket"),
-		Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceBone,
-			FollowerBone, true, ResolvedSocket), Follower);
-	TestEqual(TEXT("Resolved visual socket"), ResolvedSocket, FollowerBone);
-	TestEqual(TEXT("Missing visual socket safely uses the source"),
-		Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceBone,
-			TEXT("Missing"), true, ResolvedSocket), Character->GetMesh());
-	TestEqual(TEXT("Resolved legacy socket"), ResolvedSocket, SourceBone);
-	TestEqual(TEXT("Profile can retain source attachment"),
-		Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceBone,
-			FollowerBone, false, ResolvedSocket), Character->GetMesh());
-
-	TestEqual(TEXT("Bip01 equipment follows the visible Bip01 body"),
-		Project_J::Animation::ResolveEquipmentPoseSource(*Character, *FollowerAsset), Follower);
+	TestEqual(TEXT("Mount follows the animated body"),
+		Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, SourceBone, ResolvedSocket), Follower);
+	TestEqual(TEXT("Resolved direct socket"), ResolvedSocket, SourceBone);
+	TestNull(TEXT("Missing sockets fail closed"),
+		Project_J::Animation::ResolveWeaponAttachmentMesh(*Character, TEXT("Missing"), ResolvedSocket));
+	TestNull(TEXT("Incompatible equipment cannot create a second pose source"),
+		Project_J::Animation::ResolveEquipmentPoseSource(*Character, *FollowerAsset));
 	TestEqual(TEXT("Mannequin equipment follows the animation source"),
 		Project_J::Animation::ResolveEquipmentPoseSource(*Character, *SourceAsset), Character->GetMesh());
 
@@ -130,7 +114,6 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	Weapon->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules::SnapToTargetIncludingScale, SourceBone);
 	UProject_JWeaponPresentationProfile* Profile = NewObject<UProject_JWeaponPresentationProfile>(Character);
 	Profile->DrawnSocketName = SourceBone;
-	Profile->VisualDrawnSocketName = FollowerBone;
 	Profile->MotionPresentation.bSupportsIndependentMotion = true;
 	Profile->MotionPresentation.DefaultDrawnSecondaryIKAlpha = 1.0f;
 	Presentation->AppliedProfile = Profile;
@@ -173,7 +156,7 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 		FMath::IsNearlyEqual(WeaponRoot->GetRelativeLocation().X, 75.0f, 0.1f));
 	// Initialization clears stale contact alpha. Exercise the completed pose
 	// which the handoff reads, rather than assuming BeginMotion evaluates it.
-	auto* EvaluatedFollower=CastChecked<UProject_JRetargetAnimInstance>(Follower->GetAnimInstance());
+	auto* EvaluatedFollower=CastChecked<UProject_JBodyAnimInstance>(Follower->GetAnimInstance());
 	EvaluatedFollower->NativeUpdateAnimation(1.f);
 	EvaluatedFollower->NativeThreadSafeUpdateAnimation(1.f);
 	TestTrue(TEXT("The outgoing follower actually evaluated full primary contact"),
@@ -207,7 +190,7 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 		WeaponRoot->GetRelativeTransform().Equals(MidRelative, 0.1f));
 	// Exercise the real game-thread snapshot and worker math, rather than only
 	// the component targets: a second FInterpTo would lag the attachment clock.
-	UProject_JRetargetAnimInstance* RecoveryAnim = Cast<UProject_JRetargetAnimInstance>(Follower->GetAnimInstance());
+	UProject_JBodyAnimInstance* RecoveryAnim = Cast<UProject_JBodyAnimInstance>(Follower->GetAnimInstance());
 	Presentation->ContactRecoveryStartSeconds = World->GetTimeSeconds() - Profile->MotionPresentation.ContactRecoverySeconds * 0.5;
 	NextPoseFrame();
 	RecoveryAnim->NativeUpdateAnimation(1.0f / 60.0f);
@@ -266,10 +249,10 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	TestTrue(TEXT("Zero duration cannot leave an attack offset attached"),
 		WeaponRoot->GetRelativeTransform().Equals(FTransform::Identity, 0.1f));
 
-	UProject_JRetargetAnimInstance* FollowerAnim = Cast<UProject_JRetargetAnimInstance>(Follower->GetAnimInstance());
+	UProject_JBodyAnimInstance* FollowerAnim = Cast<UProject_JBodyAnimInstance>(Follower->GetAnimInstance());
 	// A real montage instance becomes inactive as soon as its desired weight
 	// is zero, while the blend-out pose can still have full contribution.
-	UAnimInstance* SourceAnim = NewObject<UAnimInstance>(Character->GetMesh());
+	UAnimInstance* SourceAnim = FollowerAnim;
 	Character->GetMesh()->AnimScriptInstance = SourceAnim;
 	FAnimMontageInstance* SourceInstance = new FAnimMontageInstance(SourceAnim);
 	SourceInstance->Initialize(NewObject<UAnimMontage>(SourceAnim));

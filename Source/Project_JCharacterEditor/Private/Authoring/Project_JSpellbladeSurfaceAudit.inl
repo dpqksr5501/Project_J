@@ -744,7 +744,7 @@ bool ConfigureLongbladeSourceDrive(const FString& Params, const UProject_JCombat
 			return false;
 		}
 	}
-	const bool bApplied = ExistingSocket && Profile->DrawnSocketName == SourceSocket && Profile->VisualDrawnSocketName == Hand
+	const bool bApplied = ExistingSocket && Profile->DrawnSocketName == SourceSocket
 		&& Motion.bSupportsIndependentMotion && !Motion.bSourceDrivenMontageAttacks
 		&& !Edits.ContainsByPredicate([&](const FEdit& Edit)
 		{
@@ -770,7 +770,6 @@ bool ConfigureLongbladeSourceDrive(const FString& Params, const UProject_JCombat
 	if (!SocketProperty || !UProject_JAssetMigrationLibrary::AddMeshSocket(Body, SourceSocket, SourceBone, Mount)) { return false; }
 	Profile->Modify();
 	Profile->DrawnSocketName = SourceSocket;
-	Profile->VisualDrawnSocketName = Hand;
 	Motion.bSupportsIndependentMotion = true;
 	Motion.bSourceDrivenMontageAttacks = false;
 	for (const FEdit& Edit : Edits)

@@ -26,7 +26,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPresentationMeshResolver.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "Mass/Project_JMassRepresentationSubsystem.h"
@@ -177,28 +177,6 @@ bool FProjectJMountTagReentryTest::RunTest(const FString&)
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJFollowerIdentityReplacementTest,
-    "ProjectJ.Reaudit.FollowerIdentityReplacement", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FProjectJFollowerIdentityReplacementTest::RunTest(const FString&)
-{
-    auto* World=UWorld::CreateWorld(EWorldType::Game,false);
-    GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
-    ON_SCOPE_EXIT {World->DestroyWorld(false);GEngine->DestroyWorldContext(World);};
-    auto* Character=World->SpawnActor<AProject_JNPCCharacter>();auto* Source=Character->GetMesh();
-    auto MakeFollower=[&](){
-        auto* Mesh=NewObject<USkeletalMeshComponent>(Character);Mesh->SetupAttachment(Source);Mesh->RegisterComponent();
-        Mesh->AnimScriptInstance=NewObject<UProject_JRetargetAnimInstance>(Mesh);return Mesh;
-    };
-    auto* Old=MakeFollower();
-    auto* Anim=NewObject<UProject_JCharacterAnimInstance>(Source);Source->AnimScriptInstance=Anim;Anim->InitializeAnimation();
-    TestEqual(TEXT("Initial retarget follower is found"),Anim->GetRuntimeRetargetFollowerMesh(),Old);
-    Old->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-    auto* Current=MakeFollower();
-    TestEqual(TEXT("Detached but live old component cannot retain the pose-source role"),Anim->GetRuntimeRetargetFollowerMesh(),Current);
-    Current->DestroyComponent();
-    TestNull(TEXT("No attached follower releases the role"),Anim->GetRuntimeRetargetFollowerMesh());
-    return true;
-}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJComponentPlayReuseTest,
     "ProjectJ.Reaudit.ComponentPlayReuse", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJComponentPlayReuseTest::RunTest(const FString&)
@@ -230,9 +208,9 @@ bool FProjectJComponentPlayReuseTest::RunTest(const FString&)
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAuthoredFollowerRoleTest,
-    "ProjectJ.Reaudit.AuthoredFollowerRole", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FProjectJAuthoredFollowerRoleTest::RunTest(const FString&)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAuthoredBodyRoleTest,
+    "ProjectJ.Reaudit.AuthoredBodyRole", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJAuthoredBodyRoleTest::RunTest(const FString&)
 {
     auto* World=UWorld::CreateWorld(EWorldType::Game,false);
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
@@ -246,7 +224,7 @@ bool FProjectJAuthoredFollowerRoleTest::RunTest(const FString&)
     if(!TestNotNull(TEXT("Actual source uses native Master anim instance"),Anim)){return false;}
     auto* Body=Source->GetSkeletalMeshAsset();
     if(!TestNotNull(TEXT("Actual source carries the direct body asset"),Body)){return false;}
-    TestNull(TEXT("Direct-body Spellblade requires no separate retarget follower"),Anim->GetRuntimeRetargetFollowerMesh());
+    TestTrue(TEXT("The source itself renders the animated body"),Source->GetVisibleFlag() && !Source->bHiddenInGame);
     TestEqual(TEXT("Compatible equipment resolves to the directly animated body"),
         Project_J::Animation::ResolveEquipmentPoseSource(*Character,*Body,false),Source);
     return true;

@@ -11,7 +11,7 @@ from pathlib import Path
 import unreal
 
 sys.path.insert(0,str(Path(__file__).parent))
-from PlayerLocomotionRegression import local_world,local_inputs,output_file,prepare_open_floor
+from PlayerLocomotionRegression import evaluated_body, local_world,local_inputs,output_file,prepare_open_floor
 world=local_world();pawn=unreal.GameplayStatics.get_player_pawn(world,0)
 controller=unreal.GameplayStatics.get_player_controller(world,0)
 source=pawn.get_source_mesh();anim=source.get_anim_instance();inputs=local_inputs(world)
@@ -20,12 +20,7 @@ original_combat=pawn.is_combat_mode_active();original_rotation=controller.get_co
 perf=unreal.get_default_object(unreal.load_class(None,'/Script/UnrealEd.EditorPerformanceSettings'))
 original_throttle=perf.get_editor_property('bThrottleCPUWhenNotForeground')
 perf.set_editor_property('bThrottleCPUWhenNotForeground',False)
-meshes=[]
-for mesh in pawn.get_components_by_class(unreal.SkeletalMeshComponent):
-    if not mesh.get_anim_instance():continue
-    bones=[b for b in ['calf_l','calf_r','Bip01-L-Calf','Bip01-R-Calf']if mesh.get_bone_index(b)>=0]
-    assert bones,'Add an explicit knee observation for this fixture body'
-    meshes.append((mesh,bones))
+meshes = [(evaluated_body(pawn), ('calf_l', 'calf_r'))]
 restore_floor=prepare_open_floor(world,pawn)
 names=['StartCancel','RapidSprintRunSprint','StopRestart180','JumpDuringDownshift']
 cases=[(mode,name)for mode in ['OTM','Strafe']for name in names]

@@ -16,7 +16,7 @@
 #include "K2Node_MacroInstance.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Editor.h"
 #include "Chooser.h"
 #include "StructUtils/InstancedStruct.h"
@@ -293,15 +293,15 @@ TArray<FString> UProject_JPlayerLocomotionLibrary::SimplifyNativeLocomotionQueri
 
 bool UProject_JPlayerLocomotionLibrary::UseNativeRetargetWristTarget(UAnimBlueprint* Target)
 {
- if(!Target || !Target->GeneratedClass || !Target->GeneratedClass->IsChildOf(UProject_JRetargetAnimInstance::StaticClass()) || (GEditor && GEditor->PlayWorld))return false;
+ if(!Target || !Target->GeneratedClass || !Target->GeneratedClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass()) || (GEditor && GEditor->PlayWorld))return false;
  TArray<UEdGraph*> Graphs;Target->GetAllGraphs(Graphs);int32 Replaced=0;
  for(auto* Graph:Graphs)for(UEdGraphNode* Node:TArray<TObjectPtr<UEdGraphNode>>(Graph->Nodes))if(auto* Call=Cast<UK2Node_CallFunction>(Node);Call && Call->GetFunctionName()==TEXT("MakeTransform"))
  {
   auto* Location=Call->FindPin(TEXT("Location"));auto* Rotation=Call->FindPin(TEXT("Rotation"));auto* Scale=Call->FindPin(TEXT("Scale"));auto* Output=Call->GetReturnValuePin();
   if(!Location || !Rotation || !Scale || !Output || Location->LinkedTo.Num()!=1 || Rotation->LinkedTo.Num()!=1 || !Scale->LinkedTo.IsEmpty()){UE_LOG(LogTemp,Error,TEXT("Wrist replacement: unexpected pin links"));return false;}
   auto* L=Cast<UK2Node_VariableGet>(Location->LinkedTo[0]->GetOwningNode());auto* R=Cast<UK2Node_VariableGet>(Rotation->LinkedTo[0]->GetOwningNode());FVector ScaleValue;
-  if(!L || !R || L->VariableReference.GetMemberName()!=GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,RightGripLocation) || R->VariableReference.GetMemberName()!=GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,RightGripRotation) || !FDefaultValueHelper::ParseVector(Scale->DefaultValue,ScaleValue) || !ScaleValue.Equals(FVector::OneVector)){UE_LOG(LogTemp,Error,TEXT("Wrist replacement: unexpected source or scale %s"),*Scale->DefaultValue);return false;}
-  Target->Modify();FGraphNodeCreator<UK2Node_VariableGet> Creator(*Graph);auto* Native=Creator.CreateNode();Native->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JRetargetAnimInstance,RightWristTarget));Creator.Finalize();Native->NodePosX=Call->NodePosX;Native->NodePosY=Call->NodePosY;
+  if(!L || !R || L->VariableReference.GetMemberName()!=GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,RightGripLocation) || R->VariableReference.GetMemberName()!=GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,RightGripRotation) || !FDefaultValueHelper::ParseVector(Scale->DefaultValue,ScaleValue) || !ScaleValue.Equals(FVector::OneVector)){UE_LOG(LogTemp,Error,TEXT("Wrist replacement: unexpected source or scale %s"),*Scale->DefaultValue);return false;}
+  Target->Modify();FGraphNodeCreator<UK2Node_VariableGet> Creator(*Graph);auto* Native=Creator.CreateNode();Native->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,RightWristTarget));Creator.Finalize();Native->NodePosX=Call->NodePosX;Native->NodePosY=Call->NodePosY;
   const auto Connection=Graph->GetSchema()->MovePinLinks(*Output,*Native->GetValuePin(),true);
   if(!Connection.CanSafeConnect()){UE_LOG(LogTemp,Error,TEXT("Wrist replacement: %s"),*Connection.Message.ToString());return false;}
   FBlueprintEditorUtils::RemoveNode(Target,Call,true);

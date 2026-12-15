@@ -170,7 +170,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RestoreRemoteAnimationUpdate
 namespace
 {
 TAutoConsoleVariable<int32> VisualBudgetEnabled(TEXT("ProjectJ.VisualAnimationBudget.Enabled"), 1,
-	TEXT("Coordinate character retarget/cosmetic mesh evaluation. 0 restores authored mesh controls."));
+	TEXT("Coordinate character body and cosmetic mesh evaluation. 0 restores authored mesh controls."));
 }
 
 bool UProject_JAnimationUpdateCoordinatorComponent::IsVisualBudgetEnabled() const
@@ -219,23 +219,9 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 		if (auto* Part = Cast<UProject_JModularMeshComponent>(Mesh))
 			Part->RetryDeferredRemotePresentation();
 		DiscoverClothMesh(Mesh);
-		if(IsValid(Mesh) && Mesh->IsRegistered() && Mesh->GetOwner()==GetOwner() && Mesh->GetNumLODs()>1 &&
-			Mesh->LeaderPoseComponent.IsValid() && Mesh->LeaderPoseComponent->GetOwner()==GetOwner() &&
-			!Mesh->IsSimulatingPhysics() && !Project_J::Animation::UsesIndependentClothSimulation(*Mesh) &&
-			!Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")) &&
-			!RenderParts.ContainsByPredicate([Mesh](const FVisualMesh& Entry){return Entry.Mesh.Get()==Mesh;}))
-		{
-			FVisualMesh Entry;Entry.Mesh=Mesh;RenderParts.Add(Entry);
-		}
 		if (!CanManageVisualMesh(Mesh)) continue;
 		if (Visuals.ContainsByPredicate([Mesh](const FVisualMesh& Entry) { return Entry.Mesh.Get() == Mesh; })) continue;
 		if (Mesh->IsUsingExternalTickRateControl()) continue; // A different allocator owns it.
-		if (auto* Native = Cast<UProject_JCharacterAnimInstance>(Source->GetAnimInstance());
-			Native && Native->FallbackFollowerTickMesh.Get() == Mesh)
-		{
-			// Capture authored controls, not the source fallback's hidden-policy override.
-			Native->ReleaseFollowerTickOverride();
-		}
 		FVisualMesh Entry; Entry.Mesh = Mesh; Entry.bSavedURO = Mesh->bEnableUpdateRateOptimizations;
 		Entry.bSavedTick = Mesh->IsComponentTickEnabled(); Entry.SavedVisibility = Mesh->VisibilityBasedAnimTickOption;
 		const auto& Prerequisites = Mesh->PrimaryComponentTick.GetPrerequisites();
@@ -251,26 +237,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::DiscoverVisualMeshes()
 	}
 }
 
-void UProject_JAnimationUpdateCoordinatorComponent::FVisualMesh::RefreshRenderLOD(bool bIndependent)
-{
-	if (auto* Component=Mesh.Get())
-	{
-		if (bIndependent && Component->bSyncAttachParentLOD)
-		{ Component->bSyncAttachParentLOD=false; bDisabledParentLODSync=true; }
-		else if (!bIndependent && bDisabledParentLODSync)
-		{ if (!Component->bSyncAttachParentLOD) Component->bSyncAttachParentLOD=true; bDisabledParentLODSync=false; }
-		if (bIndependent && Component->LeaderPoseComponent.IsValid() && !Component->bIgnoreLeaderPoseComponentLOD)
-		{ Component->bIgnoreLeaderPoseComponentLOD=true; bEnabledIndependentLeaderLOD=true; }
-		else if (!bIndependent && bEnabledIndependentLeaderLOD)
-		{ Component->bIgnoreLeaderPoseComponentLOD=false; bEnabledIndependentLeaderLOD=false; }
-		// Local keeps its authored parent/LOD contract. Never write forced render
-		// or streaming LODs: LODSync and asset/platform overrides own those values.
-	}
-}
-
 void UProject_JAnimationUpdateCoordinatorComponent::FVisualMesh::Restore(UActorComponent* Coordinator, USkeletalMeshComponent* Source)
 {
-	RefreshRenderLOD(false);
 	if (auto* Component = Mesh.Get())
 	{
 		Component->EnableExternalTickRateControl(false); Component->EnableExternalInterpolation(false);
@@ -284,11 +252,60 @@ void UProject_JAnimationUpdateCoordinatorComponent::FVisualMesh::Restore(UActorC
 	}
 }
 
+void UProject_JAnimationUpdateCoordinatorComponent::RefreshSourceLOD(bool bLocal)
+{
+	auto* Source = VisualSource.Get();
+	ILODSyncInterface* LOD = Source;
+	const bool bKeep = bLocal && bKeepLocalSourceDetail && Source && Source->GetVisibleFlag() &&
+		!Source->bHiddenInGame && Source->GetNumLODs() > 1;
+	// A local visible source must not inherit the crowd camera's reduction.
+	// Never change streaming residency, an explicit external LOD or a remote pawn.
+	if (bOwnLocalSourceLOD && (!bKeep || LOD->GetForceRenderedLOD() != 0))
+	{
+		if (Source && LOD->GetForceRenderedLOD() == 0) LOD->SetForceRenderedLOD(INDEX_NONE);
+		bOwnLocalSourceLOD = false;
+	}
+	if (bKeep && !bOwnLocalSourceLOD && LOD->GetForceRenderedLOD() == INDEX_NONE)
+	{
+		LOD->SetForceRenderedLOD(0);
+		bOwnLocalSourceLOD = true;
+	}
+	// Also keep multi-LOD visible modular followers (e.g. Head/Hair) on LOD0 for the local player.
+	const bool bKeepFollowers = bLocal && bKeepLocalSourceDetail && Source && Source->GetVisibleFlag() && !Source->bHiddenInGame;
+	for (int32 Index = OwnedLocalFollowerLODs.Num() - 1; Index >= 0; --Index)
+	{
+		auto* Part = OwnedLocalFollowerLODs[Index].Get();
+		const bool bStillValid = bKeepFollowers && Part && Part->IsRegistered() && Part->GetOwner() == GetOwner() &&
+			Part->LeaderPoseComponent.Get() == Source && Part->GetVisibleFlag() && !Part->bHiddenInGame &&
+			Part->GetNumLODs() > 1;
+		ILODSyncInterface* PartLOD = Part;
+		if (!bStillValid || PartLOD->GetForceRenderedLOD() != 0)
+		{
+			if (Part && PartLOD->GetForceRenderedLOD() == 0) PartLOD->SetForceRenderedLOD(INDEX_NONE);
+			OwnedLocalFollowerLODs.RemoveAtSwap(Index);
+		}
+	}
+	if (bKeepFollowers)
+	{
+		for (const auto& WeakFollower : Source->GetFollowerPoseComponents())
+		{
+			auto* Part = Cast<USkeletalMeshComponent>(WeakFollower.Get());
+			if (!Part || !Part->IsRegistered() || Part->GetOwner() != GetOwner() ||
+				!Part->GetVisibleFlag() || Part->bHiddenInGame || Part->GetNumLODs() <= 1) continue;
+			ILODSyncInterface* PartLOD = Part;
+			if (PartLOD->GetForceRenderedLOD() == INDEX_NONE && !OwnedLocalFollowerLODs.Contains(Part))
+			{
+				PartLOD->SetForceRenderedLOD(0);
+				OwnedLocalFollowerLODs.Add(Part);
+			}
+		}
+	}
+}
+
 void UProject_JAnimationUpdateCoordinatorComponent::RestoreVisualBudget()
 {
+	RefreshSourceLOD(false);
 	RestoreClothBudget();
-	for(auto& Entry:RenderParts) Entry.RefreshRenderLOD(false);
-	RenderParts.Reset();
 	for (auto& Entry : Visuals) Entry.Restore(this, VisualSource.Get());
 	Visuals.Reset(); VisualSchedule = {}; AccumulatedVisualDelta = VisualInterval = 0;
 	bVisualHidden = bSawAuthoredPresentation = false; AuthoredReturnUntil = 0; DiscoveryElapsed = -1.f;
@@ -332,6 +349,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 		DiscoverVisualMeshes();
 	}
 	const bool bLocal = ProjectJ::Animation::IsLocalPlayerAvatar(Character);
+	if (bKeepLocalSourceDetail || bOwnLocalSourceLOD || !OwnedLocalFollowerLODs.IsEmpty()) RefreshSourceLOD(bLocal);
 	RefreshClothBudget(Source, bLocal, DeltaTime);
 	const bool bAuthored = Native->NeedsFullRateVisualUpdate();
 	if (bSawAuthoredPresentation && !bAuthored) AuthoredReturnUntil = Now + .2;
@@ -375,29 +393,12 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 	// blend the current pose toward that target until the next evaluation.
 	const float InterpolationElapsed = bEvaluateVisuals ? 0 : AccumulatedVisualDelta;
 	const float Alpha = VisualInterval > 0 ? FMath::Clamp(DeltaTime / FMath::Max(VisualInterval - InterpolationElapsed, DeltaTime), 0.f, 1.f) : 1;
-	// The render body owns screen-size LOD. An invisible canonical pose source
-	// has no renderer demand and otherwise pins a retarget body to LOD0 forever.
-	const bool bHasRenderLODs=Visuals.ContainsByPredicate([](const FVisualMesh& Entry)
-	{ const auto* Mesh=Entry.Mesh.Get(); return Mesh && Mesh->GetNumLODs()>1; });
-	const auto* RenderBody=bHasRenderLODs ? Native->GetRuntimeRetargetFollowerMesh() : nullptr;
-	const bool bHiddenSource=Source->bHiddenInGame || !Source->GetVisibleFlag();
-	for(int32 Index=RenderParts.Num()-1;Index>=0;--Index)
-	{
-		auto& Entry=RenderParts[Index];auto* Mesh=Entry.Mesh.Get();
-		if(!Mesh || !Mesh->IsRegistered() || Mesh->GetNumLODs()<2 || Mesh->GetOwner()!=GetOwner() || !Mesh->LeaderPoseComponent.IsValid() ||
-			Mesh->LeaderPoseComponent->GetOwner()!=GetOwner() || Mesh->IsSimulatingPhysics() ||
-			Project_J::Animation::UsesIndependentClothSimulation(*Mesh) || Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")))
-		{Entry.RefreshRenderLOD(false);RenderParts.RemoveAtSwap(Index);continue;}
-		Entry.RefreshRenderLOD(bHiddenSource && !bLocal);
-	}
 	for (int32 Index = Visuals.Num() - 1; Index >= 0; --Index)
 	{
 		auto& Entry = Visuals[Index]; auto* Mesh = Entry.Mesh.Get();
 		if (!Mesh) { Visuals.RemoveAtSwap(Index); continue; }
 		if (!CanManageVisualMesh(Mesh))
 		{ Entry.Restore(this, VisualSource.Get()); Visuals.RemoveAtSwap(Index); continue; }
-		const bool bRenderBody=Mesh==RenderBody && Mesh->GetNumLODs()>1;
-		Entry.RefreshRenderLOD(bRenderBody && bHiddenSource && !bLocal);
 		// A hidden modular pose producer is still required by its visible
 		// LeaderPose consumers. Group visibility owns their shared evaluation;
 		// suppress the producer only when none of those consumers can render.

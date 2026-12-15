@@ -16,18 +16,32 @@
 #include "Game/Project_JPlayerState.h"
 #include "Components/Project_JEquipmentManagerComponent.h"
 #include "Equipment/Project_JEquipmentItemDefinition.h"
-#include "Animation/Project_JRetargetBodyProfile.h"
 #include "Animation/AnimInstance.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Engine/SkeletalMesh.h"
-#include "Retargeter/IKRetargeter.h"
 
 namespace ProjectJAuthoredAnimationFixture
 {
+// Two human-owned inputs always participate. Only vary the AI input subset.
+inline int32 NetworkAttackers()
+{
+ static const int32 Count = [] {
+  int32 Requested = 200;
+  FParse::Value(FCommandLine::Get(), TEXT("ProjectJNetworkAttackers="), Requested);
+  return FMath::Clamp(Requested, 2, 200);
+ }();
+ return Count;
+}
+
+inline const TCHAR* AvatarClassPath()
+{
+	return TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
+}
+
 inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, AProject_JPlayerState* State, const FVector& Location, bool bSimulate = false, bool bAdmitNativeSpawn = false, FString* OutSpawnFailure = nullptr)
 {
-	UClass* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"));
+	UClass* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, AvatarClassPath());
 	auto* Item = LoadObject<UProject_JEquipmentItemDefinition>(nullptr, TEXT("/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.DA_Greatsword_Equip"));
 	if (!Class || !Item || !World || !Controller || !State)
     { if(bAdmitNativeSpawn && OutSpawnFailure) *OutSpawnFailure=TEXT("spawn.required_input_missing");return nullptr; }
@@ -134,35 +148,4 @@ inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, 
 	return Player;
 }
 
-#if WITH_EDITOR
-// Editor-only preview meshes are not a cooked runtime mesh source.
-// Exercise the explicitly authored incompatible-body bridge independently of
-// which compatible avatar is currently selected by BP_GreatSword. All changes
-// belong to this transient test actor; no Blueprint or mesh asset is modified.
-inline AProject_JPlayerCharacter* SpawnRetargetFallback(UWorld* World, AController* Controller,
-	AProject_JPlayerState* State, const FVector& Location)
-{
-	auto* Family=LoadObject<UProject_JRetargetFamilyProfile>(nullptr,TEXT("/Game/DataAssetSets/Presentation/Retarget/DA_RetargetFamily_Mannequin_Bip01.DA_RetargetFamily_Mannequin_Bip01"));
-	UClass* BodyClass=LoadClass<UAnimInstance>(nullptr,TEXT("/Game/Animation_Logic/ABPs/Spellblade/ABP_Spellblade_Woman_RunTIme.ABP_Spellblade_Woman_RunTIme_C"));
-	if (!Family || !Family->Retargeter || !BodyClass) return nullptr;
-	auto* SourceAsset=const_cast<USkeletalMesh*>(Family->Retargeter->GetPreviewMesh(ERetargetSourceOrTarget::Source));
-	auto* TargetAsset=const_cast<USkeletalMesh*>(Family->Retargeter->GetPreviewMesh(ERetargetSourceOrTarget::Target));
-	if (!SourceAsset || !TargetAsset || !Family->Matches(SourceAsset->GetSkeleton(),TargetAsset->GetSkeleton())) return nullptr;
-	auto* Player=Spawn(World,Controller,State,Location);if (!Player) return nullptr;
-	TInlineComponentArray<UProject_JModularMeshComponent*> Parts(Player);
-	for (auto* Part:Parts) Part->DestroyComponent();
-	auto* Source=Player->GetMesh();Source->SetSkeletalMeshAsset(SourceAsset);
-	Source->SetHiddenInGame(true);Source->SetVisibility(false);
-	auto* Visual=NewObject<USkeletalMeshComponent>(Player,NAME_None,RF_Transient);
-	Visual->SetupAttachment(Source);Visual->ComponentTags.Add(TEXT("VisualFollower"));
-	Visual->SetSkeletalMeshAsset(TargetAsset);
-	// This follower graph owns contact and body physics. A mesh-level direct
-	// post process must never create a second writer on the same component.
-	Visual->SetDisablePostProcessBlueprint(true);
-	Visual->SetAnimInstanceClass(BodyClass);Player->AddInstanceComponent(Visual);
-	Visual->RegisterComponent();Visual->AddTickPrerequisiteComponent(Source);
-	if (auto* Presentation=Player->FindComponentByClass<UProject_JWeaponPresentationComponent>()) Presentation->RefreshAttachmentCalibration();
-	return Player;
-}
-#endif
 }

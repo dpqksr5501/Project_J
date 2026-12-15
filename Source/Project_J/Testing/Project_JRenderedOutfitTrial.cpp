@@ -6,10 +6,69 @@
 #if WITH_EDITOR
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "SkeletalMeshMerge.h"
+#include "Materials/MaterialInterface.h"
+#include "Rendering/SkeletalMeshLODRenderData.h"
+
+bool UProject_JRenderedCrowdFixture::OmitObserverMaterial(const TArray<AProject_JPlayerCharacter*>& Actors, FName Name)
+{
+	// Keep meshes, pose ownership, bounds and physics intact. Reject ambiguous
+	// matches, LOD remaps and shared material indices before touching visibility.
+	if (Name.IsNone() || !OmittedSections.IsEmpty() || Actors.Num() != 200) return false;
+	TArray<FOmittedSection> Candidates;
+	int64 InputTriangles = 0;
+	for (int32 Index = 1; Index < Actors.Num(); ++Index)
+	{
+		auto* Player = Actors[Index];
+		if (Player->GetLocalRole() != ROLE_SimulatedProxy || Player->IsLocallyControlled()) return false;
+		TInlineComponentArray<UProject_JModularMeshComponent*> Parts(Player);
+		for (auto* Part : Parts)
+		{
+			auto* Asset = Part->GetSkeletalMeshAsset();
+			const auto* Data = Asset ? Asset->GetResourceForRendering() : nullptr;
+			if (!Data || Data->LODRenderData.IsEmpty() || !Part->IsVisible() || Part->bHiddenInGame) continue;
+			const auto& Sections = Data->LODRenderData[0].RenderSections;
+			for (int32 Section = 0; Section < Sections.Num(); ++Section)
+			{
+				const int32 Slot = Sections[Section].MaterialIndex;
+				const auto* Material = Part->GetMaterial(Slot);
+				if (!Material || Material->GetFName() != Name) continue;
+				if (Data->LODRenderData.Num() != 1 || !Asset->GetLODInfo(0) ||
+					!Asset->GetLODInfo(0)->LODMaterialMap.IsEmpty() || !Part->IsMaterialSectionShown(Slot, 0) ||
+					Candidates.Num() != Index - 1) return false;
+				Candidates.Add(FOmittedSection{Part, Asset, Slot, Section});
+				InputTriangles += Sections[Section].NumTriangles;
+			}
+		}
+		if (Candidates.Num() != Index) return false;
+	}
+	for (const auto& Entry : Candidates)
+	{
+		OmittedSections.Add(Entry);
+		Entry.Component->ShowMaterialSection(Entry.Material, Entry.Section, false, 0);
+		if (Entry.Component->IsMaterialSectionShown(Entry.Material, 0)) return false;
+	}
+	UE_LOG(LogTemp, Display, TEXT("PROJECT_J_MATERIAL_DIAGNOSTIC material=%s omitted=%d inputTriangles=%lld"),
+		*Name.ToString(), OmittedSections.Num(), InputTriangles);
+	return true;
+}
 #endif
 
 void UProject_JRenderedCrowdFixture::ReleaseObserverOutfits()
 {
+#if WITH_EDITOR
+	auto Sections = MoveTemp(OmittedSections);
+	int32 Restored = 0;
+	for (const auto& Entry : Sections)
+	{
+		auto* Part = Entry.Component.Get();
+		if (!Part || !Entry.Asset.IsValid() || Part->GetSkeletalMeshAsset() != Entry.Asset.Get() ||
+			Part->IsMaterialSectionShown(Entry.Material, 0)) continue;
+		Part->ShowMaterialSection(Entry.Material, Entry.Section, true, 0);
+		Restored += Part->IsMaterialSectionShown(Entry.Material, 0);
+	}
+	if (!Sections.IsEmpty())
+		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_MATERIAL_DIAGNOSTIC restored=%d expected=%d"), Restored, Sections.Num());
+#endif
 	auto Proxies = MoveTemp(MergedOutfits);
 	auto Originals = MoveTemp(ConcealedOutfitParts);
 	for (const auto& Item : Proxies)

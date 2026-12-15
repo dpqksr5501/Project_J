@@ -9,8 +9,7 @@
 #include "Animation/Project_JCharacterAnimProfile.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JPresentationMeshResolver.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
-#include "Animation/Project_JRetargetBodyProfile.h"
+#include "Animation/Project_JBodyAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -127,18 +126,14 @@ void UProject_JWeaponPresentationComponent::LogAttachmentTrace(const TCHAR* Cont
 		== static_cast<int32>(EProject_JWeaponPresentationSocket::Drawn);
 	const FProject_JResolvedWeaponAttachment Desired = ResolveAttachment(bDrawn);
 	const USkeletalMeshComponent* ExpectedMesh = Desired.Mesh.Get();
-	const USkeletalMeshComponent* Body = Profile && Profile->bPreferVisualFollowerSockets
-		? Project_J::Animation::FindVisualFollower(*Character) : Project_J::Movement::FindPoseSource(Character);
-	if (!Body) { Body = Project_J::Movement::FindPoseSource(Character); }
-	const UProject_JRetargetAnimInstance* Anim = Project_J::Animation::FindBodyContactController(Body);
+	const USkeletalMeshComponent* Body = Project_J::Movement::FindPoseSource(Character);
+	const UProject_JBodyAnimInstance* Anim = Project_J::Animation::FindBodyContactController(Body);
 	const AProject_JPlayerCharacter* Player = Cast<AProject_JPlayerCharacter>(Character);
 	const UProject_JCharacterAnimProfile* CharacterProfile = Player ? Player->GetCharacterAnimProfile() : nullptr;
 	const UProject_JHandGripProfile* BodyProfile = Anim ? Anim->GetResolvedHandGripProfile()
 		: (CharacterProfile ? CharacterProfile->HandGripProfile.Get() : nullptr);
-	const UProject_JRetargetBodyProfile* RetargetBody = Anim ? Anim->GetRetargetBodyProfile() : nullptr;
 	const TCHAR* CalibrationSource = Anim && Anim->HandGripProfile ? TEXT("VisualOverride")
-		: (RetargetBody && BodyProfile && RetargetBody->HandGrip.Get() == BodyProfile ? TEXT("RetargetBodyProfile")
-		: (BodyProfile ? TEXT("CharacterSharedProfile") : (CharacterProfile ? TEXT("CharacterInline") : TEXT("Defaults"))));
+		: (BodyProfile ? TEXT("CharacterSharedProfile") : (CharacterProfile ? TEXT("CharacterInline") : TEXT("Defaults")));
 	const FProject_JHandGripCalibration Calibration = Anim ? Anim->GetHandGripCalibration()
 		: Project_J::Animation::ResolveHandGripCalibration(Character, nullptr);
 	const auto Contact = Body ? Project_J::Animation::ResolveHandContact(*Body,
@@ -156,14 +151,14 @@ void UProject_JWeaponPresentationComponent::LogAttachmentTrace(const TCHAR* Cont
 		if (bParentMatch) { RelativeError = FVector::Distance(Root->GetRelativeLocation(), Desired.Relative.GetLocation()); }
 	}
 	UE_LOG(LogProjectJWeaponPresentation, Display,
-		TEXT("[GripTrace][Attachment] t=%.3f f=%llu actor=%s world=%s context=%s mode=%s drawn=%d configured=%s reason=%s weaponProfile=%s bodyProfile=%s calibration=%s characterProfile=%s body=%s bodyAsset=%s bodyAnim=%s preferVisual=%d palm=%s hand=%s contactStatus=%d grip=%s gripComponent=%s expectedParent=%s expectedSocket=%s actualParent=%s actualSocket=%s parentMatch=%d expectedPalmMount=%d appliedPalmMount=%d mountErrorValid=%d worldErrCm=%.4f rotationErrDeg=%.4f relativeErrCm=%.4f primarySuppressed=%d targetAlpha=%.4f animAlpha=%.4f refreshPending=%d"),
+		TEXT("[GripTrace][Attachment] t=%.3f f=%llu actor=%s world=%s context=%s mode=%s drawn=%d configured=%s reason=%s weaponProfile=%s bodyProfile=%s calibration=%s characterProfile=%s body=%s bodyAsset=%s bodyAnim=%s palm=%s hand=%s contactStatus=%d grip=%s gripComponent=%s expectedParent=%s expectedSocket=%s actualParent=%s actualSocket=%s parentMatch=%d expectedPalmMount=%d appliedPalmMount=%d mountErrorValid=%d worldErrCm=%.4f rotationErrDeg=%.4f relativeErrCm=%.4f primarySuppressed=%d targetAlpha=%.4f animAlpha=%.4f refreshPending=%d"),
 		Now, static_cast<unsigned long long>(GFrameCounter), *GetNameSafe(Character), *World->GetName(), Context,
 		Project_J::WeaponPresentation::GripTraceMode(bIndependentMotionActive, bNotifyOwnsMotion, bAutoAttackMotionActive,
 			bDrawn ? EProject_JWeaponPresentationSocket::Drawn : EProject_JWeaponPresentationSocket::Sheathed, bContactRecoveryActive), bDrawn,
 		Profile ? (Profile->DrawnAttachmentMode == EProject_JDrawnAttachmentMode::PrimaryGripContact ? TEXT("PrimaryGripContact") : TEXT("Socket")) : TEXT("None"),
 		*Desired.Reason.ToString(), Profile ? *Profile->GetPathName() : TEXT("None"), BodyProfile ? *BodyProfile->GetPathName() : TEXT("None"), CalibrationSource,
 		CharacterProfile ? *CharacterProfile->GetPathName() : TEXT("None"), *GetNameSafe(Body), *GetNameSafe(Body ? Body->GetSkeletalMeshAsset() : nullptr),
-		*GetNameSafe(Body ? Body->GetAnimInstance() : nullptr), Profile && Profile->bPreferVisualFollowerSockets,
+		*GetNameSafe(Body ? Body->GetAnimInstance() : nullptr),
 		*Calibration.PrimaryPalmSocketName.ToString(), *Contact.Hand.ToString(), static_cast<int32>(Contact.Status), *GripName.ToString(), *GetNameSafe(GripComponent),
 		*GetNameSafe(ExpectedMesh), *Desired.Socket.ToString(), *GetNameSafe(Root ? Root->GetAttachParent() : nullptr),
 		Root ? *Root->GetAttachSocketName().ToString() : TEXT("None"), bParentMatch, Desired.bPrimaryContact, bPrimaryContactAttachment, bMountErrorValid,
@@ -207,8 +202,7 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 
 	const USceneComponent* Root = SpawnedWeapon->GetRootComponent();
 	const USkeletalMeshComponent* Source = Project_J::Movement::FindPoseSource(Character);
-	const USkeletalMeshComponent* Visible = Project_J::Animation::FindVisualFollower(*Character);
-	if (!Visible) { Visible = Source; }
+	const USkeletalMeshComponent* Visible = Source;
 	if (Visible && Project_J::WeaponPresentation::CVarGripTrace.GetValueOnGameThread() > 1)
 	{
 		static const FName Bones[] = {TEXT("root"), TEXT("pelvis"), TEXT("spine_01"), TEXT("spine_02"),
@@ -226,12 +220,10 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 				*CS.GetRotation().ToString(), *Local.GetRotation().ToString());
 		}
 	}
-	const UProject_JRetargetAnimInstance* FollowerAnim = Visible
-		? Cast<UProject_JRetargetAnimInstance>(Visible->GetAnimInstance()) : nullptr;
-	if (!FollowerAnim && Visible) { FollowerAnim = Cast<UProject_JRetargetAnimInstance>(Visible->GetPostProcessInstance()); }
-	if (!Root || !Source || !Visible || !FollowerAnim) { return; }
+	const auto* BodyAnim = Project_J::Animation::FindBodyContactController(Visible);
+	if (!Root || !Source || !Visible || !BodyAnim) { return; }
 	const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
-	const FProject_JHandGripCalibration Calibration = FollowerAnim->GetHandGripCalibration();
+	const FProject_JHandGripCalibration Calibration = BodyAnim->GetHandGripCalibration();
 	const FName PalmSocket = Calibration.PrimaryPalmSocketName;
 	const FName HandBone = !Calibration.PrimaryArm.Hand.IsNone() ? Calibration.PrimaryArm.Hand
 		: (Visible->DoesSocketExist(PalmSocket) ? Visible->GetSocketBoneName(PalmSocket) : NAME_None);
@@ -263,9 +255,9 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 		? FVector::Distance(Elbow, GripTracePreviousElbow) / SampleDt : 0.0f;
 	const float PalmError = GripTargets.bHasPrimaryGrip && Visible->DoesSocketExist(PalmSocket)
 		? FVector::Distance(Visible->GetSocketLocation(PalmSocket), GripTargets.PrimaryGripWorldTransform.GetLocation()) : -1.0f;
-	const FVector WristTarget = Visible->GetComponentTransform().TransformPosition(FollowerAnim->RightGripLocation);
-	const bool bHasTargetSnapshot = FollowerAnim->GetGripTargetSnapshotFrame() != MAX_uint64;
-	const float WristError = bHasArm && bHasTargetSnapshot && GripTargets.bHasPrimaryGrip && FollowerAnim->RightGripAlpha > UE_KINDA_SMALL_NUMBER
+	const FVector WristTarget = Visible->GetComponentTransform().TransformPosition(BodyAnim->RightGripLocation);
+	const bool bHasTargetSnapshot = BodyAnim->GetGripTargetSnapshotFrame() != MAX_uint64;
+	const float WristError = bHasArm && bHasTargetSnapshot && GripTargets.bHasPrimaryGrip && BodyAnim->RightGripAlpha > UE_KINDA_SMALL_NUMBER
 		? FVector::Distance(Wrist, WristTarget) : -1.0f;
 	// During recovery the independent animation target intentionally differs from
 	// the displayed weapon. Measure physical contact independently of that target.
@@ -296,16 +288,16 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 			*WeaponSocket.ToString(), *BodyPalm.ToString(), bValid, RawError, CalibratedError, RotationError, GoalGap);
 	};
 	LogWeaponContact(TEXT("Primary"), CachedPrimaryGripSocket, Calibration.PrimaryPalmSocketName,
-		Calibration.PrimaryHandOffset, GripTargets.bHasPrimaryGrip, GripTargets.PrimaryGripWorldTransform, FollowerAnim->RightGripAlpha);
-	if (GripTargets.bHasSecondaryGrip || FollowerAnim->LeftGripAlpha > UE_KINDA_SMALL_NUMBER)
+		Calibration.PrimaryHandOffset, GripTargets.bHasPrimaryGrip, GripTargets.PrimaryGripWorldTransform, BodyAnim->RightGripAlpha);
+	if (GripTargets.bHasSecondaryGrip || BodyAnim->LeftGripAlpha > UE_KINDA_SMALL_NUMBER)
 	{
 		LogWeaponContact(TEXT("Secondary"), CachedSecondaryGripSocket, Calibration.SecondaryPalmSocketName,
-			Calibration.SecondaryHandOffset, GripTargets.bHasSecondaryGrip, GripTargets.SecondaryGripWorldTransform, FollowerAnim->LeftGripAlpha);
+			Calibration.SecondaryHandOffset, GripTargets.bHasSecondaryGrip, GripTargets.SecondaryGripWorldTransform, BodyAnim->LeftGripAlpha);
 	}
 	const FName SourceSocket = Profile ? Profile->DrawnSocketName : NAME_None;
 	const float SourceGap = !SourceSocket.IsNone() && Source->DoesSocketExist(SourceSocket)
 		? FVector::Distance(Sword, Source->GetSocketLocation(SourceSocket)) : -1.0f;
-	const FName VisualSocket = Profile ? Profile->VisualDrawnSocketName : NAME_None;
+	const FName VisualSocket = Profile ? Profile->DrawnSocketName : NAME_None;
 	const float VisualGap = !VisualSocket.IsNone() && Visible->DoesSocketExist(VisualSocket)
 		? FVector::Distance(Sword, Visible->GetSocketLocation(VisualSocket)) : -1.0f;
 	const UAnimInstance* SourceAnim = Source->GetAnimInstance();
@@ -318,7 +310,7 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 		Project_J::WeaponPresentation::GripTraceMode(bIndependentMotionActive, bNotifyOwnsMotion,
 			bAutoAttackMotionActive, CurrentPresentationSocket, bContactRecoveryActive),
 		*ActiveAttackPresentationTag.ToString(), *GetNameSafe(Montage), MontageTime,
-		FollowerAnim->RightGripAlpha, GripTargets.bPrimaryIKSuppressedByAttachment ? 1 : 0,
+		BodyAnim->RightGripAlpha, GripTargets.bPrimaryIKSuppressedByAttachment ? 1 : 0,
 		*PalmSocket.ToString(), *HandBone.ToString(), *ElbowBone.ToString(), *ShoulderBone.ToString(),
 		ElbowAngle, ElbowOffset, PlaneDot, ElbowSpeed, PalmError, WristError,
 		SwordSpeed, SourceGap, VisualGap, Sword.X, Sword.Y, Sword.Z,
@@ -335,8 +327,8 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 	UE_LOG(LogProjectJWeaponPresentation, Display,
 		TEXT("[GripTrace][Timing] f=%llu sourceBones=%u visibleBones=%u targetFrame=%llu poseFrame=%llu motionFrame=%llu recovery=%.3f actor=%s sourceMesh=%s visibleMesh=%s sourceSocketCS=%s swordRotation=%s relativeRotation=%s planeValid=%d recoveryClock=%s sourceInstance=%d sourceMontage=%s sourcePosition=%.3f sourceWeight=%.3f sourceStopped=%d"),
 		static_cast<unsigned long long>(GFrameCounter), Source->GetCurrentBoneTransformFrame(), Visible->GetCurrentBoneTransformFrame(),
-		static_cast<unsigned long long>(FollowerAnim->GetGripTargetSnapshotFrame()),
-		static_cast<unsigned long long>(FollowerAnim->GetGripPoseEvaluationFrame()),
+		static_cast<unsigned long long>(BodyAnim->GetGripTargetSnapshotFrame()),
+		static_cast<unsigned long long>(BodyAnim->GetGripPoseEvaluationFrame()),
 		static_cast<unsigned long long>(LastMotionEvaluationFrame), ContactRecoveryAlpha,
 		*Character->GetActorLocation().ToCompactString(), *Source->GetComponentLocation().ToCompactString(),
 		*Visible->GetComponentLocation().ToCompactString(), *SourceSocketComponent.ToCompactString(),
@@ -375,18 +367,18 @@ void UProject_JWeaponPresentationComponent::SampleGripTrace()
 		const FTransform FinalUpperArm = Visible->GetBoneTransform(UpperArm, RTS_Component);
 		UE_LOG(LogProjectJWeaponPresentation, Display,
 			TEXT("[GripTrace][FinalCS] f=%llu targetFrame=%llu poseFrame=%llu actor=%s mesh=%s world=%s side=%s hand=%s elbow=%s shoulder=%s alpha=%.4f shoulderCS=%s elbowCS=%s wristCS=%s wristRotCS=%s targetCS=%s"),
-			static_cast<unsigned long long>(GFrameCounter), static_cast<unsigned long long>(FollowerAnim->GetGripTargetSnapshotFrame()),
-			static_cast<unsigned long long>(FollowerAnim->GetGripPoseEvaluationFrame()), *GetNameSafe(Character),
+			static_cast<unsigned long long>(GFrameCounter), static_cast<unsigned long long>(BodyAnim->GetGripTargetSnapshotFrame()),
+			static_cast<unsigned long long>(BodyAnim->GetGripPoseEvaluationFrame()), *GetNameSafe(Character),
 			*Visible->GetName(), *GetWorld()->GetName(), Side, *Hand.ToString(), *Forearm.ToString(), *UpperArm.ToString(),
 			Alpha, *FinalUpperArm.GetLocation().ToCompactString(), *FinalForearm.GetLocation().ToCompactString(),
 			*FinalHand.GetLocation().ToCompactString(), *FinalHand.Rotator().ToCompactString(), *TargetLocation.ToCompactString());
 	};
 	LogArm(TEXT("Primary"), Calibration.PrimaryArm, Calibration.PrimaryPalmSocketName,
-		FollowerAnim->RightGripLocation, FollowerAnim->RightGripRotation, FollowerAnim->RightGripAlpha);
-	if (FollowerAnim->LeftGripAlpha > UE_KINDA_SMALL_NUMBER)
+		BodyAnim->RightGripLocation, BodyAnim->RightGripRotation, BodyAnim->RightGripAlpha);
+	if (BodyAnim->LeftGripAlpha > UE_KINDA_SMALL_NUMBER)
 	{
 		LogArm(TEXT("Secondary"), Calibration.SecondaryArm, Calibration.SecondaryPalmSocketName,
-			FollowerAnim->LeftGripLocation, FollowerAnim->LeftGripRotation, FollowerAnim->LeftGripAlpha);
+			BodyAnim->LeftGripLocation, BodyAnim->LeftGripRotation, BodyAnim->LeftGripAlpha);
 	}
 	GripTracePreviousSampleTime = Now;
 	GripTracePreviousWeapon = Sword;

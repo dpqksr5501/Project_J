@@ -4,8 +4,8 @@
 #include "Animation/Project_JAnimNode_GuidedHandIK.h"
 #include "Animation/Project_JAnimNode_HandContactGoals.h"
 #include "Animation/Project_JHandContact.h"
-#include "Animation/Project_JRetargetAnimInstance.h"
-#include "Animation/Project_JRetargetAnimInstanceProxy.h"
+#include "Animation/Project_JBodyAnimInstance.h"
+#include "Animation/Project_JBodyAnimInstanceProxy.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -43,7 +43,7 @@ bool FProjectJSecondaryHandContactTest::RunTest(const FString&)
 	DriverPalm->SocketName=TEXT("DriverPalm");DriverPalm->BoneName=Names[3];MeshAsset->GetMeshOnlySocketList().Add(DriverPalm);
 	USkeletalMeshComponent* Mesh = NewObject<USkeletalMeshComponent>();
 	Mesh->SetSkeletalMeshAsset(MeshAsset);
-	UProject_JRetargetAnimInstance* Instance = NewObject<UProject_JRetargetAnimInstance>(Mesh);
+	UProject_JBodyAnimInstance* Instance = NewObject<UProject_JBodyAnimInstance>(Mesh);
 	UProject_JHandGripProfile* Profile = NewObject<UProject_JHandGripProfile>();
 	Profile->Calibration.SecondaryPalmSocketName = Palm->SocketName;
 	Profile->Calibration.PrimaryPalmSocketName=DriverPalm->SocketName;
@@ -60,7 +60,7 @@ bool FProjectJSecondaryHandContactTest::RunTest(const FString&)
 	FMemMark Mark(FMemStack::Get());
 	FCompactPose Compact;
 	Compact.SetBoneContainer(&Bones); Compact.ResetToRefPose();
-	auto& Proxy = Instance->GetProxyOnGameThread<FProject_JRetargetAnimInstanceProxy>();
+	auto& Proxy = Instance->GetProxyOnGameThread<FProject_JBodyAnimInstanceProxy>();
 	FComponentSpacePoseContext Output(&Proxy);
 	Output.Pose.InitPose(MoveTemp(Compact));
 	const FCompactPoseBoneIndex Driver(3), Support(6);

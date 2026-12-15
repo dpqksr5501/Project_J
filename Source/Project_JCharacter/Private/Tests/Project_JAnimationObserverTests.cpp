@@ -39,8 +39,8 @@ bool FProjectJAnimationObserverRuntime::RunTest(const FString&)
     Remote.Significance = 2.f;
     const auto FarAttack = ProjectJ::Animation::ResolveSourceQuality(Remote);
     TestTrue(TEXT("The world distance tier applies to visual attacks"), FarAttack.Tier == EProject_JAnimBudgetTier::Far);
-    TestTrue(TEXT("Remote action keeps grips and retargeting"), FarAttack.bEnableHandIK && FarAttack.bEnableRetargetIK && FarAttack.bEnableFollowerRetarget);
-    TestTrue(TEXT("Even a far visual montage retains foot IK and the full body chain"), FarAttack.bEnableFootIK && FarAttack.RetargetLODThreshold == -1);
+    TestTrue(TEXT("Remote action keeps body grips"), FarAttack.bEnableHandIK);
+    TestTrue(TEXT("Even a far visual montage retains foot IK and the full body chain"), FarAttack.bEnableFootIK);
     Remote.bGameplayPose = true;
     const auto Gameplay = ProjectJ::Animation::ResolveSourceQuality(Remote);
     TestTrue(TEXT("Gameplay overrides the distant visual tier"), Gameplay.Tier == EProject_JAnimBudgetTier::Near && Gameplay.bEnableFootIK);
@@ -62,29 +62,36 @@ bool FProjectJAnimationObserverRuntime::RunTest(const FString&)
     TestEqual(TEXT("Every newly bound actor discovers components immediately"), FirstFrame, 200);
     TestEqual(TEXT("Rescans preserve a half-second period"), Periodic, 200);
     TestTrue(TEXT("A simultaneous cohort does not scan together again"), MaxInFrame <= 12);
-    using ProjectJ::Animation::VisibleLeaderAgeBoost;
-    TestEqual(TEXT("A new evaluation releases accumulated priority"), VisibleLeaderAgeBoost(1.f, 100, 100), 0.f);
-    TestTrue(TEXT("Near regular ABA eligibility starts at eight missed frames"),
-        VisibleLeaderAgeBoost(0.f, 100, 93) < 1.f && VisibleLeaderAgeBoost(0.f, 100, 92) >= 1.f);
-    TestTrue(TEXT("Mid does not compete for early near recovery"),
-        VisibleLeaderAgeBoost(1.f, 100, 92) < 1.f && VisibleLeaderAgeBoost(1.f, 100, 84) >= 1.f);
-    for (int32 Tier = 1; Tier <= 3; ++Tier)
+    using ProjectJ::Animation::VisiblePoseAdmissions;
+    for (int32 Attackers : {0, 5, 24, 30, 50, 100, 199})
     {
-        const float Base = 1.f / (1.f + Tier);
-        TestTrue(TEXT("Near wins for equal pose ages"),
-            Base + VisibleLeaderAgeBoost(Tier, 100, 36) < 1.f + VisibleLeaderAgeBoost(0.f, 100, 36));
-        TestTrue(TEXT("A visible overdue leader can compete even among continuously visible near bodies"),
-            Base + VisibleLeaderAgeBoost(Tier, 100, 36) > 1.f + VisibleLeaderAgeBoost(0.f, 100, 96));
+        const int32 Remaining = 199 - Attackers;
+        const int32 Grants = VisiblePoseAdmissions(Remaining, 1.f / 60.f, 40);
+        TestTrue(TEXT("Rotates the residual population in nine frames during sustained attacks"),
+            Grants * 9 >= Remaining && Grants <= Remaining);
     }
-    TestEqual(TEXT("Uninitialized age has bounded priority"), VisibleLeaderAgeBoost(1.f, 100, MAX_uint64),
-        VisibleLeaderAgeBoost(1.f, 1024, 0));
+    TestEqual(TEXT("Low FPS respects the frame cap"), VisiblePoseAdmissions(199,.1f,40),40);
+    TestEqual(TEXT("Fast clients retain a ten frame limit"), VisiblePoseAdmissions(199,.008f,40),20);
+    TestEqual(TEXT("All ordinary slots survive ground combat"), ProjectJ::Animation::ReserveAirWork(20,0),20);
+    TestEqual(TEXT("A continuous air storm cannot starve ordinary movement"), ProjectJ::Animation::ReserveAirWork(20,90),10);
+    TestEqual(TEXT("Single bystander still moves"), ProjectJ::Animation::ReserveAirWork(1,90),1);
     ProjectJ::Animation::FSecondaryMotionObservation Secondary;
     Secondary.bAssetOptIn = true; Secondary.DistanceTier = 2.f;
     TestFalse(TEXT("Opted-in observed remote Far accessory simulation can yield"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
     Secondary.bLocal = true;
     TestTrue(TEXT("Actual local protection is independent of gameplay pose demand"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
     Secondary.bLocal = false; Secondary.DistanceTier = 1.f;
-    TestTrue(TEXT("Near/Mid accessory quality remains full"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    TestFalse(TEXT("The default budget starts at Mid"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    Secondary.MinDisableTier = 2;
+    TestTrue(TEXT("A Far threshold preserves Mid"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    Secondary.MinDisableTier = 3; Secondary.DistanceTier = 2.f;
+    TestTrue(TEXT("Tier 3 must not be preempted by a hard-coded Far cutoff"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    Secondary.DistanceTier = 3.f;
+    TestFalse(TEXT("The selected threshold is inclusive"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    Secondary.MinDisableTier = 0; Secondary.DistanceTier = 0.f;
+    TestTrue(TEXT("Near is always protected"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
+    Secondary.DistanceTier = 4.f;
+    TestTrue(TEXT("Invalid observations never reduce quality"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
     Secondary.DistanceTier.Reset();
     TestTrue(TEXT("Unknown view observation preserves accessory quality"), ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary));
     Secondary.DistanceTier = 3.f; Secondary.bOptOut = true;
@@ -133,7 +140,6 @@ bool FProjectJAnimationObserverRuntime::RunTest(const FString&)
     AddInfo(FString::Printf(TEXT("ObserverRuntime LocalViews=1 Distance=30000 LegacyViewpoints=%d GlobalSignificance=%.1f AnimationTier=%d"),
         Manager ? Manager->GetViewpoints().Num() : -1, OriginalGlobalSignificance, int32(Far.Tier)));
     TestEqual(TEXT("Visible far character uses animation Far without manually injected significance"), Far.Tier, EProject_JAnimBudgetTier::Far);
-    TestTrue(TEXT("Far still evaluates a visible body"), Far.bEnableFollowerRetarget);
     Mesh->RequestAnimationUpdate(Viewer, EProject_JAnimationUpdateRequirement::GameplayPose);
     TestTrue(TEXT("Gameplay pose retains hand and foot quality at any observer distance"),
         Anim->BuildOptimizationPolicy().bEnableHandIK && Anim->BuildOptimizationPolicy().bEnableFootIK);

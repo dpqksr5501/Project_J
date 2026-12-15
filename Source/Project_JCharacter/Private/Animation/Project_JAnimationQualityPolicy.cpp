@@ -117,33 +117,26 @@ FProject_JAnimOptimizationPolicy ResolveSourceQuality(const FQualityObservation&
 	if (!I.bHasOwner || (!I.bLocal && !I.bGameplayPose && !I.bRecentlyRendered))
 	{
 		P.Tier = EProject_JAnimBudgetTier::Hidden;
-		P.bEnableHandIK = P.bEnableFootIK = P.bEnableRetargetIK = P.bEnableFollowerRetarget = false;
-		if (I.bHasOwner)
-		{
-			P.RetargetIKLODThreshold = P.RetargetLODThreshold = 0;
-		}
+		P.bEnableHandIK = P.bEnableFootIK = false;
 		return P;
 	}
-	if (I.bLocal) { P.RetargetLODThreshold = -1; return P; }
+	if (I.bLocal) return P;
 	P.Tier = EProject_JAnimBudgetTier::Near;
 	if (I.bGameplayPose) return P;
 	if (!I.bHasSignificance || I.Significance <= 0.f)
 	{
-		P.RetargetIKLODThreshold = 1; P.RetargetLODThreshold = -1;
 		return P;
 	}
 	// The remote grant is a visual LOD decision, never permission to
-	// drop authored hand contacts, the follower, or the retarget chain.
-	P.bEnableHandIK = P.bEnableRetargetIK = I.bVisualMontage;
+	// drop authored hand contacts, or foot contacts.
+	P.bEnableHandIK = I.bVisualMontage;
 	if (I.Significance <= 1.f)
 	{
 		P.Tier = EProject_JAnimBudgetTier::Mid;
-		P.RetargetLODThreshold = -1;
 		return P;
 	}
 	P.Tier = EProject_JAnimBudgetTier::Far;
 	P.bEnableFootIK = I.bVisualMontage;
-	P.RetargetLODThreshold = I.bVisualMontage ? -1 : 2;
 	return P;
 }
 bool ResolveSecondaryMotionQuality(const FSecondaryMotionObservation& I)
@@ -154,7 +147,7 @@ bool ResolveSecondaryMotionQuality(const FSecondaryMotionObservation& I)
 	if (!I.bEnabled || !I.bAssetOptIn || I.bLocal || I.bOptOut || !I.DistanceTier.IsSet()) return true;
 	const float Tier = I.DistanceTier.GetValue();
 	if (!FMath::IsFinite(Tier) || Tier < 0.f || Tier > 3.f) return true;
-	return Tier <= 1.f; // Existing local/Near/Mid quality remains full; remote Far is optional accessory work.
+	return Tier < static_cast<float>(FMath::Clamp(I.MinDisableTier, 1, 3));
 }
 float ResolveVisualInterval(bool bProtected, bool bHidden, float Significance, bool bSourceThrottled)
 {

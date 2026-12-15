@@ -21,7 +21,7 @@ struct PROJECT_JCHARACTER_API FProject_JAnimOptimizationPolicy
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
 	EProject_JAnimBudgetTier Tier = EProject_JAnimBudgetTier::Local;
 
-/** Whether Post-Retarget Hand IK should be evaluated. (On for Local/Near, Off for Mid/Far/Hidden). */
+/** Whether Body Hand IK should be evaluated. (On for Local/Near, Off for Mid/Far/Hidden). */
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
 	bool bEnableHandIK = true;
 
@@ -29,21 +29,6 @@ struct PROJECT_JCHARACTER_API FProject_JAnimOptimizationPolicy
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
 	bool bEnableFootIK = true;
 
-	/** Whether Runtime Retarget IK is enabled on follower mesh. (On for Local/Near, Off for Mid/Far). */
-	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
-	bool bEnableRetargetIK = true;
-
-	/** Whether visual Follower Mesh evaluation should proceed or be throttled/bypassed. */
-	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
-	bool bEnableFollowerRetarget = true;
-
-	/** Maximum LOD threshold for Follower Retarget IK nodes. */
-	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
-	int32 RetargetIKLODThreshold = 0;
-
-	/** Maximum LOD threshold for Follower Retarget evaluation (-1 executes at all LOD levels). */
-	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Animation|Optimization")
-	int32 RetargetLODThreshold = -1;
 };
 
 USTRUCT(BlueprintType)
