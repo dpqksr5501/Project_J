@@ -677,6 +677,38 @@ $results = @($resultFiles | ForEach-Object {
     if (!(Test-Path -LiteralPath $path)) { [ordered]@{file=$_;success=$false;reason='Missing result'} }
     else { $result = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json; [ordered]@{file=$_;success=$result.success;reason=$result.reason} }
 })
+# Called only after every native writer has exited. The source path in the
+# receipt records provenance. Downstream readers use the Saved archive path.
+function Publish-NetworkCapture([IO.FileInfo]$Capture, [string]$Role, [string]$RelativeDirectory) {
+    $source = Get-ContinuationFullPath $Capture.FullName
+    $expected = Get-ContinuationFullPath (Join-Path $scratch.Root "${Role}User/$RelativeDirectory")
+    $archive = Get-ContinuationFullPath (Join-Path $runRoot "${Role}User/$RelativeDirectory")
+    if ((Split-Path -Parent $source) -ine $expected -or
+        !(Test-ContinuationPathWithin $expected (Get-ContinuationFullPath $scratch.Root)) -or
+        !(Test-ContinuationPathWithin $archive (Get-ContinuationFullPath $runRoot)) -or
+        ($Capture.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected network capture path.' }
+    Assert-ContinuationNoReparse $expected
+    Assert-ContinuationNoReparse $archive
+    [IO.Directory]::CreateDirectory($archive) | Out-Null
+    $destination = Join-Path $archive $Capture.Name
+    $bytes = $Capture.Length
+    $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256 -ErrorAction Stop).Hash
+    if (Test-Path -LiteralPath $destination) {
+        $existing = Get-Item -LiteralPath $destination -Force -ErrorAction Stop
+        if ($existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected capture destination.' }
+        $transfer = 'existing'
+    } elseif ([IO.Path]::GetPathRoot($source) -ieq [IO.Path]::GetPathRoot($destination)) {
+        [IO.File]::Move($source, $destination)
+        $transfer = 'move'
+    } else {
+        [IO.File]::Copy($source, $destination, $false)
+        $transfer = 'copy'
+    }
+    if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256 -ErrorAction Stop).Hash -cne $hash) {
+        throw "Network capture hash mismatch. Preserve both locations for inspection. $source / $destination"
+    }
+    return [ordered]@{role=$Role;source=$source;archive=$destination;bytes=$bytes;sha256=$hash;transfer=$transfer}
+}
 # Archive only bounded, finalized CSV evidence back under the historical
 # evidence layout. Large engine UserDir/cache remains outside Documents.
 $csvArchives=@()
@@ -686,13 +718,7 @@ foreach($role in @($(if($IrisCSV){'Server'}),$(if($RenderedClientCSV){'Client1'}
     $captures=@(Get-ChildItem -LiteralPath $sourceCSV -Filter '*.csv' -File -ErrorAction SilentlyContinue)
     if($captures.Count -eq 1){
         if($captures[0].Length -gt 64MB){throw 'Unexpectedly large CSV; raw Temp evidence preserved, do not replicate it into Documents.'}
-        $archive="$runRoot/${role}User/Saved/Profiling/CSV"
-        New-Item -ItemType Directory -Path $archive -Force|Out-Null
-        $destination=Join-Path $archive $captures[0].Name
-        Copy-Item -LiteralPath $captures[0].FullName -Destination $destination -ErrorAction Stop
-        $sourceHash=(Get-FileHash -LiteralPath $captures[0].FullName -Algorithm SHA256).Hash
-        if($sourceHash -cne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash){throw 'CSV evidence copy changed.'}
-        $csvArchives += [ordered]@{role=$role;source=$captures[0].FullName;archive=$destination;bytes=$captures[0].Length;sha256=$sourceHash}
+        $csvArchives += Publish-NetworkCapture $captures[0] $role 'Saved/Profiling/CSV'
     }
 }
 ConvertTo-Json -InputObject @($csvArchives) -Depth 4|Set-Content -LiteralPath "$runRoot/csv-archives.json" -Encoding utf8
@@ -710,17 +736,8 @@ foreach($request in $moverArchiveRequests){
     Assert-ContinuationNoReparse $captureDirectory
     $captureFiles=@(Get-ChildItem -LiteralPath $captureDirectory -File)
     if($captureFiles.Count -gt 128 -or ($captureFiles|Measure-Object Length -Sum).Sum -gt 128MB){throw 'Unexpectedly large buffer evidence; preserve Temp originals.'}
-    $destinationDirectory="$runRoot/$($request.role)User/Saved/Validation/MoverBuffers"
-    New-Item -ItemType Directory -Path $destinationDirectory -Force|Out-Null
     foreach($capture in $captureFiles){
-        if(($capture.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){throw 'Unexpected buffer evidence reparse point.'}
-        $destination=Join-Path $destinationDirectory $capture.Name
-        $sourceHash=(Get-FileHash -LiteralPath $capture.FullName -Algorithm SHA256).Hash
-        if(Test-Path -LiteralPath $destination){
-            if((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -cne $sourceHash){throw 'Preserve different existing buffer evidence.'}
-        }else{Copy-Item -LiteralPath $capture.FullName -Destination $destination -ErrorAction Stop}
-        if((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -cne $sourceHash){throw 'Buffer evidence copy changed.'}
-        $moverArchives += [ordered]@{role=$request.role;source=$capture.FullName;archive=$destination;bytes=$capture.Length;sha256=$sourceHash}
+        $moverArchives += Publish-NetworkCapture $capture $request.role 'Saved/Validation/MoverBuffers'
     }
 }
 ConvertTo-Json -InputObject @($moverArchives) -Depth 4|Set-Content -LiteralPath "$runRoot/mover-buffer-archives.json" -Encoding utf8
