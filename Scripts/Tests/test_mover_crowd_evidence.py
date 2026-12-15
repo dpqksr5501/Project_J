@@ -635,6 +635,28 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not match'):
             report(4, block.replace(',12,4', ',22,4'))
 
+    def test_peak_context_excludes_gaps_and_captures_and_marks_window_edges(self):
+        path = self.root / 'peaks.csv'
+        group = [dict(gt_ms=i, render_ms=3, rhi_ms=2, gpu_ms=1, frame_delta_ms=dt,
+                      phase_game_s=t, trajectory_interval_end_frame=frame,
+                      locomotion_evaluated=200, montages=active)
+                 for i, (frame, t, dt, active) in enumerate([
+                     (8, .5, 12, 1), (9, .8, 60, 0), (10, .9, 70, 1),
+                     (11, 1., 40, 0), (13, 1.2, 30, 0)], 1)]
+        path.write_text('EVENTS,GameThreadTime,FrameTime\n' +
+                        ''.join(f",{r['gt_ms']},{r['frame_delta_ms']},{r['gt_ms']*2}\n" for r in group) +
+                        'EVENTS,GameThreadTime,FrameTime,Exclusive/GameThread/EventWait\n[Metadata],foo\n')
+        report = crowd['event_scopes'](path, group, {2}, 5, include_peaks=True)
+        recovery = report['after_last_montage']
+        self.assertEqual(recovery['samples'], 2)
+        self.assertEqual([r['frame'] for r in recovery['peak_context']], [11])
+        self.assertEqual(recovery['peak_context'][0]['scopes']['Exclusive/GameThread/EventWait'], 8)
+        jump = crowd['event_scopes'](path, group, {2}, 4, include_peaks=True)
+        self.assertEqual([(r['offset'], r['in_window']) for r in jump['launch']['peak_context']],
+                         [(0, True), (1, False)])
+        group[-1]['montages'] = 1
+        self.assertIsNone(crowd['event_scopes'](path, group, {2}, 5, include_peaks=True)['after_last_montage'])
+
     def test_air_selection_separates_entry_attempt_and_blend(self):
         path = self.root / 'air.csv'
         group = [dict(gt_ms=i, frame_delta_ms=10+i, phase_game_s=t, locomotion_evaluated=10)

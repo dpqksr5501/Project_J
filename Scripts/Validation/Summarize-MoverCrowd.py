@@ -460,7 +460,26 @@ def attack_cpu_scopes(path, group, measured):
     return {key: stats(values) for key, values in client_csv_samples(path, group, measured, fields).items()}
 
 
-def event_scopes(path, group, captures, phase):
+def peak_neighborhood(group, indices, captures, columns):
+    """Frame delta spans a boundary. Keep adjacent work visible without assigning it to the peak."""
+    peak = max(indices, key=lambda i: float(group[i]['frame_delta_ms']))
+    frame = int(group[peak]['trajectory_interval_end_frame'])
+    samples = []
+    for i in range(max(0, peak - 1), min(peak + 2, len(group))):
+        row = group[i]
+        current = int(row['trajectory_interval_end_frame'])
+        if i in captures or current - frame != i - peak:
+            continue
+        timing = {k: float(row[k]) for k in ('frame_delta_ms', 'gt_ms', 'render_ms', 'rhi_ms', 'gpu_ms')}
+        scopes = {key: values[i] for key, values in columns.items()}
+        if any(not math.isfinite(v) or v < 0 for v in (*timing.values(), *scopes.values())):
+            raise ValueError('Invalid peak neighborhood sample')
+        samples.append(dict(frame=current, offset=i-peak, in_window=i in indices,
+                            montages=int(row['montages']), **timing, scopes=scopes))
+    return samples
+
+
+def event_scopes(path, group, captures, phase, *, include_peaks=False):
     """Attribute waits to their enclosing group. This does not identify the blocking task."""
     fields = ('Exclusive/GameThread/AsyncLoading', 'Animation/AllWorkers/Cloth',
               'AnimationParallelEvaluation/TotalTaskTime', 'Animation/AllWorkers/RigidBodyEval',
@@ -470,14 +489,25 @@ def event_scopes(path, group, captures, phase):
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth')))
     # Include capture holes in alignment, exclude them from the statistics.
+    if include_peaks:
+        fields += ('Exclusive/GameThread/Animation', 'Exclusive/GameThread/EventWait',
+                   'Exclusive/GameThread/NetworkIncoming', 'Exclusive/GameThread/EndOfFrameUpdates',
+                   'Exclusive/RenderThread/EventWait', 'GameThread/ProjectJLeaderCompletion',
+                   'AnimationParallelEvaluation/NumberOfTasks', 'AnimationParallelEvaluation/MaxTaskTime',
+                   'PSO/PSOMisses', 'GC/Count')
     columns = client_csv_samples(path, group, group, fields)
     windows = JUMP_WINDOWS if phase == 4 else {'full': (0, math.inf), 'entry': (0, .55)}
     result = {}
     times = [float(row['phase_game_s']) for row in group]
     if not columns or any(not math.isfinite(t) or t < 0 for t in times):
         raise ValueError('Missing event scope evidence')
-    for name, (start, end) in windows.items():
-        indices = [i for i, t in enumerate(times) if i not in captures and start <= t < end]
+    selections = {name: [i for i, t in enumerate(times) if i not in captures and start <= t < end]
+                  for name, (start, end) in windows.items()}
+    if include_peaks and phase == 5:
+        # Even an excluded screenshot can be the final active montage.
+        last = max((i for i, r in enumerate(group) if int(r['montages'])), default=None)
+        selections['after_last_montage'] = [] if last is None else [i for i in selections['full'] if i > last]
+    for name, indices in selections.items():
         if not indices:
             result[name] = None
             continue
@@ -492,6 +522,8 @@ def event_scopes(path, group, captures, phase):
         metrics['frame_ms'] = describe([r['frame_delta_ms'] for r in group])
         metrics['locomotion_evaluated'] = describe([r['locomotion_evaluated'] for r in group])
         result[name] = dict(samples=len(indices), metrics=metrics)
+        if include_peaks:
+            result[name]['peak_context'] = peak_neighborhood(group, indices, captures, columns)
     return result
 
 
@@ -760,7 +792,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
             if phase == 5:
                 phases[name]['cpu_scopes_ms'] = attack_cpu_scopes(profiles[0], group, measured)
             if events:
-                phases[name]['event_scopes'] = event_scopes(profiles[0], group, captures, phase)
+                phases[name]['event_scopes'] = event_scopes(profiles[0], group, captures, phase,
+                                                          include_peaks=manifest.get('renderedMixedCombat') is True)
         # Missing instrumentation on older builds is not a zero-work measurement.
         signals = ('attack_inputs', 'gameplay_pose_requests', 'timing_only_requests',
                    'locomotion_evaluated', 'remote_cloth_variants', 'cloth_qualified_native_frame_parts',
