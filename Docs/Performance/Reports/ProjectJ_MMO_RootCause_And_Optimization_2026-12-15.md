@@ -206,7 +206,7 @@
 2. **동시 93~100명 ABA 이탈 + 워커 폭주 (`WorkerThreadTickTime = 101~137ms`, `MaxTaskTime = 4.81ms`)**
    - 평상시 이동은 `NumberOfTasks = 30`, `Worker = 21.2ms`, `AverageTaskTime = 0.71ms`이지만, 이륙/착지 순간에는 0-프레임 정합성 계약(`fresh_remote_edges`) 때문에 **한 프레임에 93~100명**이 ABA에서 동시 탈출하며 `AverageTaskTime`도 **`0.71 → 1.28ms`**로 1.8배 상승한다.
    - 8코어(서버+클라2 경합)에서 1프레임에 126~137ms치 워커 작업을 던지면 물리적으로 20ms+ 소요되며 `EventWait/EndPhysics(6.44ms)`와 `EndOfFrameUpdates(5.48ms + Wait 3.24ms)`가 발생한다.
-   - **근본 원인**: 원격 49m `Mid` 캐릭터까지 **이중 스켈레톤(`SK_Spellblade_Leader` + `SK_Spellblade_Body`)**과 **무거운 GASP Motion Matching + BlendStack(`NumberOfExtractedAnimations = 884`, 캐릭터당 평균 9개 시퀀스 동시 추출)**을 돌리는 구조.
+   - **근본 원인**: ① 숨겨진 단일 포즈 프로듀서(`SK_Spellblade_Leader`, 318본, 실시간 IK 리타깃은 0회로 이미 제거됨) 위에서 **Main(`ABP_Player_Master` GASP Motion Matching, `NumberOfExtractedAnimations = 884`, 캐릭터당 평균 9개 시퀀스 추출) + PostProcess(`ABP_Spellblade_Body`, 클래스명만 `UProject_JRetargetAnimInstance` 유지)** 2단계 AnimGraph를 원격 49m `Mid` 캐릭터 전원에게 그대로 실행, ② 화면에 표시되는 **몸체·머리·의상 7종·망토 = 총 10개 `UProject_JModularMeshComponent`**가 `LeaderPoseComponent`로 본을 복사받으며, **몸체·의상 7종 전부가 LOD 0 단일/무축소 상태**.
 3. **로컬 플레이어 단 1명의 Chaos Cloth가 GameThread를 최대 `11.39ms` 블로킹 (`EventWait/Cloth`)**
    - `Ticks/SkeletalMeshComponentClothTick = 1`이지만 망토 1벌이 **표면 Cloth 3개, 물리 버텍스 2,534개**이며 `@3`에서 `LocalBaseIterationCap=0, LocalMaxIterations=0`으로 비제한 상태.
    - 착지 직후(`PerfDec130 row=9507`) `GT=15.80ms` 중 **`EventWait/Cloth = 11.39ms`(72%)**, 전투 중 `ClothInternalSolve = 14~17ms`, 전 구간 평균 `EventWait/Cloth = 1.53ms`로 매 프레임 고정 세금을 낸다.
@@ -216,7 +216,7 @@
 | 순위 | 영역 | 실측 수치 | 근본 원인 | 권장 해결 방향 |
 |---:|---|---|---|---|
 | **1** | **렌더링/LOD/드로우콜** | **2,343만 tris, 7,000~7,384 DrawCalls, RT 26~33ms** | 의상 7종 단일 LOD(LOD0 only) + 캐릭터당 10개 개별 SkelMeshComponent + 전원 Shadow/Velocity 패스 | ① 모듈러 의상 7종 LOD1~3 생성, ② `Mid/Far` 원격 캐릭터 `FSkeletalMeshMerge` 통합 메시 또는 거리별 파츠 그림자/Velocity 패스 컬링 |
-| **2** | **이중 스켈레톤 + GASP 원격 과다 평가** | 이륙 `Worker 126ms`, 전투 `Worker 186ms / GT Anim 16.4ms / Extracted 1,207개` | 원격 49m 캐릭터도 `Leader(GASP Motion Matching 9추출)` + `Body` 이중 그래프 평가 + `@3`에서 `RemotePosePopulation=0` | ① 원격 `Mid/Far` 전용 단일 스켈레톤/경량 State Machine(또는 BlendSpace) 전환, ② `@2/@3`에도 거리 기반 원격 전투 포즈 쓰로틀링 적정 도입 |
+| **2** | **318본 + 2단계 AnimGraph + GASP 원격 과다 평가** | 이륙 `Worker 126ms`, 전투 `Worker 186ms / GT Anim 16.4ms / Extracted 1,207개` | 실시간 리타깃은 0회이나, 원격 49m 캐릭터도 318본 `Leader(GASP Motion Matching 9추출)` + PostProcess(`ABP_Spellblade_Body`) 2단계 그래프 평가 + `@3`에서 `RemotePosePopulation=0` | ① 원격 `Mid/Far` 전용 경량 Locomotion State Machine / BlendSpace(1~2추출) 및 본 LOD 축소, ② `@2/@3`에도 거리 기반 원격 전투 포즈 쓰로틀링 적정 도입 |
 | **3** | **서버 전투 틱 30Hz 초과 (`33.7ms`)** | `srv_row 2322~2330`: `WorldPreActorTick 14.6ms` + **`Animation 9.5ms`** + `Replicate 6.7ms` = **33.7ms** | ① 200인+64NPC Mover 시뮬레이션 GT 단일 스레드 실행, ② 전용 서버가 공격 히트 판정용으로 200명 스켈레탈 본을 매 틱 평가 | ① **다직업 공통 표준 스키마 기반 서버 공격 스윕/궤적 베이크** 재설계(서버 `Animation 9.5ms → <1ms`), ② 서버 Mover/AI 시뮬레이션 병렬화 또는 공간 분할 |
 | **4** | **로컬 1인 Chaos Cloth GT 스톨** | `EventWait/Cloth` avg `1.53ms`, **max `11.39ms`**, `ClothInternalSolve` max `17.2ms` | 망토 1벌 = 표면 Cloth 3개 / 2,534 physics vertices + `@3` 무제한 반복/서브스텝 | 망토 물리 메시 버텍스 축소(500~800 verts) 및 `@3` 합리적 `LocalMaxIterations`/`SubdivisionCount` 상한 설정 |
 | **5** | **접속 초기 RT 스파이크 (`201~279ms`)** | `PerfDec129 row=23`: `RT 254.09ms` (GT는 `39~102ms`로 해소됨) | 첫 렌더링 프레임 200인 씬 프록시 일괄 생성 + 초기 PSO/셰이더 컴파일 | Bundled PSO Cache 프리컴파일 + 원격 캐릭터 렌더 프록시 생성 프레임당 버짓 분산 |
