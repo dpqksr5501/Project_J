@@ -13,6 +13,25 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_each_event_budget_applies_to_each_run(self):
+        runs = [dict(run=name, mixed_combat={'profile': {'scopes': {'RHI/DrawCalls': {'p95': calls}}}},
+                     remote_receipts={'attack_actors_over_250ms': count})
+                for name, calls, count in (('A', 10, 0), ('B', 11, 1))]
+        limits = ['mixed_combat.profile.scopes.RHI/DrawCalls.p95=10', 'remote_receipts.attack_actors_over_250ms=0']
+        check = crowd['check_event_limits']
+        self.assertTrue(check(runs[:1], limits)['passed'])
+        result = check(runs, limits)
+        self.assertFalse(result['passed'])
+        self.assertEqual([(r['run'], r['measured']) for r in result['failures']], [('B', 11), ('B', 1)])
+        for malformed in ([], limits * 2, ['manifest.port=1'], ['mixed_combat.no_such_data=0'],
+                          ['mixed_combat.profile=3'], ['mixed_combat=nan'], ['phases=-1'], ['phases=inf']):
+            with self.assertRaises(ValueError):
+                check(runs, malformed)
+        for invalid in (False, None, float('nan'), -1):
+            runs[1]['remote_receipts']['attack_actors_over_250ms'] = invalid
+            with self.assertRaises(ValueError):
+                check(runs, limits)
+
     def test_mixed_frame_holes_break_over_budget_streak(self):
         rows = [dict(trajectory_interval_end_frame=i, frame_delta_ms=t, gt_ms=2, render_ms=3,
                      rhi_ms=1, gpu_ms=4) for i, t in ((1, 19), (2, 34), (4, 40), (5, 1000 / 60))]

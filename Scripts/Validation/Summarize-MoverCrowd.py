@@ -1235,10 +1235,41 @@ def validate_remote_cohort(root, *, max_remote_age_ms=None):
     return metrics
 
 
+def check_event_limits(runs, limits):
+    """CI budgets apply to each verified run, never an average across repetitions."""
+    bounds = {}
+    for item in limits:
+        path, sep, text = item.partition('=')
+        if (not sep or path in bounds or path.split('.')[0] not in
+                ('phases', 'mixed_combat', 'remote_receipts', 'attack_server_window', 'connection_window')):
+            raise ValueError('Expected a distinct measured path and upper bound: ' + item)
+        limit = float(text)
+        if not math.isfinite(limit) or limit < 0:
+            raise ValueError('Invalid upper bound: ' + item)
+        bounds[path] = limit
+    if not bounds or not runs:
+        raise ValueError('Require measured runs and at least one budget')
+    failures = []
+    for run in runs:
+        for path, limit in bounds.items():
+            value = run
+            for key in path.split('.'):
+                if not isinstance(value, dict) or key not in value:
+                    raise ValueError(f"{run['run']}: missing measurement {path}")
+                value = value[key]
+            if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{run['run']}: invalid measurement {path}")
+            if value > limit:
+                failures.append(dict(run=run['run'], metric=path, measured=value, limit=limit))
+    return dict(upper_bounds=bounds, failures=failures, passed=not failures)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('runs', type=Path, nargs='+')
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--limit', action='append', metavar='METRIC=MAX',
+                        help='Repeatable per-run event budget, e.g. mixed_combat.profile.mixed.frame_delta_ms.p95=25')
     parser.add_argument('--event-scopes', action='store_true',
                         help='Join full jump and attack phases to network client CSV and report per-window waits')
     parser.add_argument('--diagnose-observer', action='store_true',
@@ -1248,6 +1279,8 @@ if __name__ == '__main__':
     parser.add_argument('--max-remote-age-ms', type=float,
                         help='With --receipts-only, fail if any observed jump or combat state exceeds this local age')
     args = parser.parse_args()
+    if args.limit and not args.event_scopes:
+        parser.error('--limit requires --event-scopes')
     if args.max_remote_age_ms is not None and (not args.receipts_only or not math.isfinite(args.max_remote_age_ms)
                                                or args.max_remote_age_ms <= 0):
         parser.error('--max-remote-age-ms requires --receipts-only and a finite positive limit')
@@ -1272,4 +1305,12 @@ if __name__ == '__main__':
                          'full_phase includes recovery. Its any_remote subset requires at least one active remote observation. '
                          'Attack uses requested simultaneous montage count. Window includes inactive frames. Role and stress cap are per run. Network attack requires fully rendered simultaneous samples including onset.',
                   runs=[summarize(path, schedule=args.schedule, events=args.event_scopes) for path in args.runs])
+    if args.limit:
+        try:
+            result['budgets'] = check_event_limits(result['runs'], args.limit)
+        except ValueError as error:
+            parser.error(str(error))
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
+    if args.limit and not result['budgets']['passed']:
+        print(json.dumps(result['budgets'], allow_nan=False))
+        raise SystemExit(1)
