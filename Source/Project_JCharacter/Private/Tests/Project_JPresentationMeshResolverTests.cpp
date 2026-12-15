@@ -14,6 +14,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
@@ -41,9 +42,17 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 		World->DestroyWorld(false);
 		return false;
 	}
-	Character->GetMesh()->SetSkeletalMesh(SourceAsset);
-	const FName SourceBone = SourceAsset->GetRefSkeleton().GetBoneName(0);
-	const FName FollowerBone = SourceBone;
+	// On the direct body the authored source and the solved hand are distinct
+	// bones of one component. Keep the contact socket local to this test.
+	USkeletalMesh* BodyAsset = DuplicateObject<USkeletalMesh>(SourceAsset, Character);
+	const FName SourceBone = BodyAsset->GetRefSkeleton().GetBoneName(0);
+	const FName FollowerBone(TEXT("hand_r"));
+	USkeletalMeshSocket* Palm = NewObject<USkeletalMeshSocket>(BodyAsset);
+	Palm->SocketName = TEXT("RecoveryPalm");
+	Palm->BoneName = FollowerBone;
+	Palm->RelativeLocation = FVector(3.0f, 2.0f, 1.0f);
+	BodyAsset->GetMeshOnlySocketList().Add(Palm);
+	Character->GetMesh()->SetSkeletalMesh(BodyAsset);
 	USkeletalMeshComponent* Follower = Character->GetMesh();
 	Follower->AnimScriptInstance = NewObject<UProject_JBodyAnimInstance>(Follower);
 	FName ResolvedSocket;
@@ -105,7 +114,7 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	WeaponAsset->AddSocket(GripSocket);
 	UStaticMeshSocket* PrimarySocket = NewObject<UStaticMeshSocket>(WeaponAsset);
 	PrimarySocket->SocketName = TEXT("WeaponGrip_R");
-	PrimarySocket->RelativeLocation = FVector(3.0f, 2.0f, 1.0f);
+	PrimarySocket->RelativeLocation = Palm->RelativeLocation; // Matched offsets give an identity idle mount.
 	WeaponAsset->AddSocket(PrimarySocket);
 	UStaticMeshComponent* WeaponRoot = NewObject<UStaticMeshComponent>(Weapon);
 	WeaponRoot->SetStaticMesh(WeaponAsset);
@@ -114,13 +123,28 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	Weapon->AttachToComponent(Character->GetMesh(), FAttachmentTransformRules::SnapToTargetIncludingScale, SourceBone);
 	UProject_JWeaponPresentationProfile* Profile = NewObject<UProject_JWeaponPresentationProfile>(Character);
 	Profile->DrawnSocketName = SourceBone;
+	UProject_JHandGripProfile* ContactProfile = NewObject<UProject_JHandGripProfile>(Character);
+	ContactProfile->Calibration.PrimaryPalmSocketName = Palm->SocketName;
+	ContactProfile->Calibration.PrimaryArm.Hand = FollowerBone;
+	ContactProfile->Calibration.PrimaryHandOffset = FTransform::Identity;
+	CastChecked<UProject_JBodyAnimInstance>(Follower->GetAnimInstance())->HandGripProfile = ContactProfile;
 	Profile->MotionPresentation.bSupportsIndependentMotion = true;
 	Profile->MotionPresentation.DefaultDrawnSecondaryIKAlpha = 1.0f;
 	Presentation->AppliedProfile = Profile;
 	Presentation->SpawnedWeapon = Weapon;
 	Presentation->CurrentPresentationSocket = EProject_JWeaponPresentationSocket::Drawn;
 	Presentation->UpdateSocketComponentCache();
-	// Exercise the opt-in diagnostic against real source/follower components.
+	TestFalse(TEXT("A direct source socket alone does not enable hand recovery"),
+		Presentation->ResolveAttachment(true).bPrimaryContact);
+	Profile->DrawnAttachmentMode = EProject_JDrawnAttachmentMode::PrimaryGripContact;
+	Profile->MotionPresentation.PrimaryGripSocketName = PrimarySocket->SocketName;
+	Profile->MotionPresentation.bUseContactHandoff = true;
+	Profile->MotionPresentation.bFollowMontageBlendOut = true;
+	const auto Mount = Presentation->ResolveAttachment(true);
+	TestTrue(TEXT("Direct contact resolves to the hand with matching palm and grip offsets"),
+		Mount.bPrimaryContact && Mount.Mesh == Follower && Mount.Socket == FollowerBone &&
+		Mount.Relative.Equals(FTransform::Identity, 0.001f));
+	// Exercise the opt-in diagnostic on the direct body.
 	IConsoleVariable* TraceEnabled = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Presentation.GripTrace"));
 	IConsoleVariable* TraceActor = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Presentation.GripTraceActor"));
 	if (!TestNotNull(TEXT("Grip trace switch"), TraceEnabled) || !TestNotNull(TEXT("Grip trace actor filter"), TraceActor))
@@ -253,7 +277,6 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	// A real montage instance becomes inactive as soon as its desired weight
 	// is zero, while the blend-out pose can still have full contribution.
 	UAnimInstance* SourceAnim = FollowerAnim;
-	Character->GetMesh()->AnimScriptInstance = SourceAnim;
 	FAnimMontageInstance* SourceInstance = new FAnimMontageInstance(SourceAnim);
 	SourceInstance->Initialize(NewObject<UAnimMontage>(SourceAnim));
 	SourceAnim->MontageInstances.Add(SourceInstance);
@@ -289,11 +312,15 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	TestTrue(TEXT("Follower uses montage recovery without a second easing clock"),
 		FMath::IsNearlyEqual(FollowerAnim->RightGripAlpha, 0.5f, 0.001f));
 	const FTransform MovingSourceContact = Presentation->GetWeaponGripTargets().PrimaryGripWorldTransform;
-	Follower->SetRelativeLocation(FVector(100.0f, 0.0f, 0.0f));
-	Presentation->UpdateContactRecovery(World->GetTimeSeconds() + 10.0);
-	TestTrue(TEXT("Solved follower and attached weapon cannot feed back into the source recovery contact"),
+	// Moving the whole component would also move the source. Perturb only
+	// the hand-mounted child and sample before the next attachment update.
+	const FTransform SolvedRelative = WeaponRoot->GetRelativeTransform();
+	WeaponRoot->AddLocalOffset(FVector(100.0f, 0.0f, 0.0f));
+	TestFalse(TEXT("The hand-mounted child moved independently"),
+		WeaponRoot->GetRelativeTransform().Equals(SolvedRelative, 0.1f));
+	TestTrue(TEXT("The hand-mounted child cannot feed back into the source recovery contact"),
 		Presentation->GetWeaponGripTargets().PrimaryGripWorldTransform.Equals(MovingSourceContact, 0.1f));
-	Follower->SetRelativeLocation(FVector::ZeroVector);
+	WeaponRoot->SetRelativeTransform(SolvedRelative);
 	const FVector PreviousSourceLocation = Character->GetMesh()->GetRelativeLocation();
 	Character->GetMesh()->SetRelativeLocation(PreviousSourceLocation + FVector(10.0f, 0.0f, 0.0f));
 	Presentation->UpdateContactRecovery(World->GetTimeSeconds() + 10.0);
@@ -333,7 +360,7 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 		FollowerAnim->GetHandGripCalibration().PrimaryArm.Shoulder, FName(TEXT("CustomUpperArm")));
 	TestTrue(TEXT("Reusable body profile preserves contact offsets"),
 		FollowerAnim->GetHandGripCalibration().PrimaryHandOffset.Equals(BodyProfile->Calibration.PrimaryHandOffset));
-	FollowerAnim->HandGripProfile = nullptr;
+	FollowerAnim->HandGripProfile = ContactProfile;
 
 	Weapon->AttachToComponent(Follower, FAttachmentTransformRules::SnapToTargetIncludingScale, FollowerBone);
 	Presentation->UpdateGripTargets();

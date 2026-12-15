@@ -321,9 +321,36 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 	if (WeaponClassLease && (WeaponClassProfile.Get() != PresentationProfile || !PresentationProfile ||
 		WeaponClassPath != PresentationProfile->WeaponActorClass.ToSoftObjectPath() ||
 		!WeaponClassLoader.IsValid() || WeaponClassLoader->GetWorld() != GetWorld())) { ReleaseWeaponClassLease(); }
-	if (PresentationProfile && IsValid(SpawnedWeapon) && !SpawnedWeapon->IsActorBeingDestroyed() && Mesh
+	const bool bSameEquipment = PresentationProfile && IsValid(SpawnedWeapon) && !SpawnedWeapon->IsActorBeingDestroyed() && Mesh
 		&& AppliedProfile.Get() == PresentationProfile && AppliedActorClass.Get() == PresentationProfile->WeaponActorClass.Get()
-		&& AppliedCharacterMesh.Get() == Mesh && AppliedSkeletalMesh.Get() == Mesh->GetSkeletalMeshAsset())
+		&& AppliedCharacterMesh.Get() == Mesh;
+	if (bSameEquipment && AppliedSkeletalMesh.Get() != Mesh->GetSkeletalMeshAsset() &&
+		!bIndependentMotionActive && !bContactRecoveryActive && SpawnedWeapon->GetRootComponent())
+	{
+		// A new body on the same skeleton can have its own palm offsets.
+		// Remount the existing actor so its component state survives the change.
+		const USkeletalMesh* PreviousBody = AppliedSkeletalMesh.Get();
+		USkeletalMesh* NewBody = Mesh->GetSkeletalMeshAsset();
+		const bool bDrawn = CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn;
+		if (PreviousBody && NewBody && NewBody->GetSkeleton() && PreviousBody->GetSkeleton() == NewBody->GetSkeleton() &&
+			ResolveAttachment(bDrawn).IsValid())
+		{
+			bAttachmentRefreshRequested = false;
+			const FName Socket = bDrawn ? PresentationProfile->DrawnSocketName : PresentationProfile->SheathedSocketName;
+			const TWeakObjectPtr<AActor> ExistingActor(SpawnedWeapon.Get());
+			if (AttachWeaponToSocket(Socket, TEXT("BodyChange"), bDrawn) && OwnerIsCurrent() &&
+				ExistingActor.IsValid() && ExistingActor.Get() == SpawnedWeapon.Get() &&
+				GetCurrentPresentationProfile() == PresentationProfile &&
+				Project_J::Movement::FindPoseSource(OwnerCharacter) == Mesh && Mesh->GetSkeletalMeshAsset() == NewBody)
+			{
+				AppliedSkeletalMesh = NewBody;
+				CancelBudgetedPresentation();
+				UpdateGripTargets();
+			}
+			return;
+		}
+	}
+	if (bSameEquipment && AppliedSkeletalMesh.Get() == Mesh->GetSkeletalMeshAsset())
 	{
 		// Preserve notify-owned motion and weapon-local VFX on repeated callbacks.
 		// The character body can change after the visual actor was spawned.

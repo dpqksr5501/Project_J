@@ -175,6 +175,17 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	Body->AnimScriptInstance = Anim;
 	Presentation->RefreshAttachmentCalibration();
 	TestTrue(TEXT("Body mesh replacement uses its own Palm and preserves the equipped actor"), Presentation->SpawnedWeapon == Weapon && CheckContact());
+	TestTrue(TEXT("Successful remount commits the new body"), Presentation->AppliedSkeletalMesh.Get() == ReplacementBody);
+	Body->SetSkeletalMesh(BodyAsset);
+	Body->AnimScriptInstance = Anim;
+	Presentation->RefreshAttachmentCalibration();
+	TestTrue(TEXT("Returning to the original body restores its calibration without replacing the actor"),
+		Presentation->SpawnedWeapon == Weapon && Presentation->AppliedSkeletalMesh.Get() == BodyAsset && CheckContact());
+	Body->SetSkeletalMesh(ReplacementBody);
+	Body->AnimScriptInstance = Anim;
+	Presentation->RefreshAttachmentCalibration();
+	TestTrue(TEXT("Repeated replacement keeps the original equipped actor and exact contact"),
+		Presentation->SpawnedWeapon == Weapon && Presentation->AppliedSkeletalMesh.Get() == ReplacementBody && CheckContact());
 	Profile->MotionPresentation.bUseContactHandoff = false;
 	Presentation->BeginIndependentMotion(NoKeys, 1, 0, 1, 0, 0.2f);
 	Presentation->SetIndependentMotionPosition(1);
@@ -210,9 +221,8 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	TestFalse(TEXT("Engine notify End releases only its own motion"), Presentation->bIndependentMotionActive);
 	// A montage may begin another notify interval while its outgoing pose still
 	// contributes. Replaying the same asset must not validate that old execution.
-	UAnimInstance* PreviousSource = Character->GetMesh()->GetAnimInstance();
-	auto* NotifySource = NewObject<UAnimInstance>(Character->GetMesh());
-	Character->GetMesh()->AnimScriptInstance = NotifySource;
+	// Notify playback and contact calibration share the direct body.
+	UAnimInstance* NotifySource = Anim;
 	auto* NotifyMontage = NewObject<UAnimMontage>(NotifySource);
 	auto* Outgoing = new FAnimMontageInstance(NotifySource);Outgoing->Initialize(NotifyMontage);
 	NotifySource->MontageInstances.Add(Outgoing);Outgoing->SetDesiredWeight(1.0f);Outgoing->SetWeight(1.0f);
@@ -245,7 +255,7 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	TestTrue(TEXT("Missing montage execution cannot replace the current lease"),Presentation->IsNotifyIndependentMotionCurrent(ReplayToken));
 	MotionNotify->NotifyEnd(Character->GetMesh(),NotifyMontage,ReplayEvent);
 	NotifySource->MontageInstances.Remove(Outgoing);NotifySource->MontageInstances.Remove(Replay);delete Outgoing;delete Replay;
-	Character->GetMesh()->AnimScriptInstance=PreviousSource;
+	TestTrue(TEXT("Replay ends on the calibrated replacement body"), CheckContact());
 	Profile->MotionPresentation.bSupportsIndependentMotion = false;
 	Profile->MotionPresentation.DefaultDrawnPrimaryIKAlpha = 0;
 	Presentation->RefreshAttachmentCalibration();
@@ -268,6 +278,13 @@ bool FProjectJPrimaryGripAttachmentTest::RunTest(const FString&)
 	Presentation->AttachWeaponToSheathedSocket();
 	TestEqual(TEXT("Sheath remains an authored body/socket mount"), Root->GetAttachParent(), static_cast<USceneComponent*>(Character->GetMesh()));
 	TestTrue(TEXT("Sheath clears Palm ownership and uses identity root attachment"), !Presentation->bPrimaryContactAttachment && Root->GetRelativeTransform().Equals(FTransform::Identity));
+	Body->SetSkeletalMesh(BodyAsset);
+	Body->AnimScriptInstance = Anim;
+	Presentation->RefreshAttachmentCalibration();
+	TestTrue(TEXT("Sheathed body swap preserves the actor and the authored sheath socket"),
+		Presentation->SpawnedWeapon == Weapon && Presentation->AppliedSkeletalMesh.Get() == BodyAsset &&
+		!Presentation->bPrimaryContactAttachment && Root->GetAttachSocketName() == Profile->SheathedSocketName &&
+		Root->GetRelativeTransform().Equals(FTransform::Identity));
 	GEngine->DestroyWorldContext(World); World->DestroyWorld(false);
 	return true;
 }

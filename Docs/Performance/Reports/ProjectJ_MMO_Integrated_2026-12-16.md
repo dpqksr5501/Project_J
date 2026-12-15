@@ -49,3 +49,13 @@ PerfDec283의 혼합 44프레임에서 GT 평균 22.187ms, 평가 10,208건의 �
 반환 수·방문 수·존재 판정 수가 각 쌍에서 일치했다. 2,048개에서 32회 질의 중앙값 평균은 341.502→343.723µs, 4,096개에서는 716.102→715.548µs다. 질의 자체의 개선은 확인되지 않았다. 생성 시간 감소로 200인 실제 프레임 개선을 추정하지 않는다. 16개 고범위 ID의 한 쌍은 P95가 8.3% 늘었다. 32표본에서 P99는 최대와 같다.
 
 [회귀 검사](../../../Source/Project_JCore/Private/Tests/Project_JTargetSpatialSnapshotTests.cpp)에 63·64, 4095·4096, 최대 int32, 무효 행, 셀이 다른 중복 ID와 실패 직후 재사용을 추가했다. `ProjectJ.AsyncTargeting.SpatialStorageBenchmark`는 현재 구현의 같은 입력을 다시 측정한다. 교차 실험 전용 분기는 제거했다. 비교 실행 `IntegratedSpatial16`은 공간 조회·NPC 재검증 8건을 통과했다.
+
+## 몸체 교체와 접촉 복구 · 회귀 수정
+
+D3D12 오프스크린에서 첫 `IntegratedRendering16`의 표현 복구·전투 경고 수명 검사는 통과했지만 `VisualMeshOwnership`은 13개 조건에서 실패했다. 직접 몸체로 바뀐 뒤 원본 소켓 장착만으로 별도 팔로워 복귀를 기대하고 같은 컴포넌트를 서로 다른 두 개처럼 옮기고 있었다. [검사](../../../Source/Project_JCharacter/Private/Tests/Project_JPresentationMeshResolverTests.cpp)는 메모리 복제본에만 손바닥 소켓을 두고 직접 몸체의 루트와 오른손을 구분한다. 원본 소켓만 쓰는 경우도 검사한다. 장착된 자식의 움직임과 몸체 전체 이동을 따로 적용해 복귀 중 자기 참조, 일시 정지, 블렌드 종료, 중단과 두 손 접촉을 확인했다.
+
+`IntegratedRendering16B`에서 위 검사는 통과했다. 추가한 `PrimaryGripAttachment`는 같은 골격의 새 메시로 교체하는 순간부터 실패했다. 기존 갱신은 메시 에셋 교체 시 장비 액터를 파괴했다. 별도 소유자 프로필이 없는 이 검사에서는 기존 프로필도 함께 사라졌다. [장비 표현 갱신](../../../Source/Project_JCharacter/Private/Components/Project_JWeaponPresentationComponent.cpp)은 소유 컴포넌트·프로필·장비 클래스가 동일하고 독립 동작·복귀 중이 아니며 새 몸체가 같은 스켈레톤과 유효한 장착 위치를 제공할 때 기존 액터를 다시 붙인다. 성공 후 소유자와 현재 선택을 재확인하고 적용 메시를 기록한다. 다른 장비·비호환 골격은 기존 수명 경로를 따른다.
+
+`IntegratedRendering16C`는 4건 통과했으나 몽타주 검사에서 임의의 일반 애니메이션 인스턴스로 바꿀 때 MissingPalm 경고가 두 번 발생했다. [검사](../../../Source/Project_JCharacter/Private/Tests/Project_JPrimaryGripAttachmentTests.cpp)에서 같은 몸체의 애니메이션 인스턴스로 몽타주를 재생했다. 누락 소켓의 실패 사유와 호환 장착 검사도 유지했다. 원래 몸체→교체→원래 몸체→재교체, 납도 중 교체에서 동일 액터와 접점·적용 메시를 확인한다. 이 변경은 장비 수명과 접촉 보정의 결함 수정이다. 프레임 이득으로 계산하지 않는다.
+
+설치 엔진 UBT로 최종 Development Editor를 빌드했다. `IntegratedRendering16D/E`에서 D3D12 검사 4건씩 두 번 통과했다. `IntegratedSystems16`의 104건과 `IntegratedMovement16`의 184건에서 중복 4건을 제거한 `IntegratedSuite16`도 최종 빌드로 284건 통과했다. 이 세 최종 실행의 자동화 결과에는 경고·실패·누락이 없었다. 이동·착지·예측 보정, 애니메이션과 크라우드, NPC 의사결정·길찾기, 전투·Iris·UI·오디오·스트리밍·저장 복구가 포함된다. 자동화의 장비는 검사 전용 액터로 실제 모든 플레이어 외형 조합의 시각 검수는 포함하지 않는다.
