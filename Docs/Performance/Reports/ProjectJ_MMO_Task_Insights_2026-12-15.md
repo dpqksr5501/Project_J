@@ -2,6 +2,12 @@
 
 [이전 실측](ProjectJ_MMO_Runtime_Trials_2026-12-15.md) 이후 `5d329742`의 조건을 유지했다. UE 5.9 Development Editor, 1080p, 효과 3, Original, 화면 예산 0, 운영 밀집 상한 해제, 루프백 2개와 AI 198명, NPC 시전자 32기와 활성 FX 128개다. [공식 Task Graph Insights](https://dev.epicgames.com/documentation/unreal-engine/task-graph-insights-in-unreal-engine-5)의 선행·예약·실행·완료 구분과 [애니메이션 최적화](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-optimization-in-unreal-engine)의 GT·워커 구분을 사용했다. 설치 엔진의 TaskTrace.cpp와 SkeletalMeshComponent.cpp에서 실제 이벤트 호출과 의미를 확인했다.
 
+## 측정값과 보관 위치
+
+- [혼합 전투 A/B 수치](Data/ProjectJ_Mixed_Client_Statistics_2026-12-15.csv)는 279~282차의 40 / 46 / 44 / 42프레임을 다시 검증한 결과다. 200명·NPC 32기·활성 FX 128개 이상이 겹친 구간에서 프레임 간격, GT, RT, RHI, GPU, 워커의 애니메이션 누적 시간, 평가 작업 수를 구분했다. 각 행에 평균·최소·최대·중앙값·P95·P99를 기록했다. 워커 시간은 스레드별 합계다. 172프레임 모두 평가 작업의 최솟값과 최댓값이 232개였다.
+- [트레이스별 전체 프레임 수치](Data/ProjectJ_Trace_Frame_Statistics_2026-12-15.csv)는 별도 계측이다. 240차에서 게임 프레임 213개의 평균은 16.785ms, 최소 11.936ms, 최대 63.915ms, P95 25.869ms다. Insights의 GT `Frame` 범위 214개 중 종료 시각이 유한한 213개의 평균은 16.786ms, P95는 25.870ms였다. 두 경계의 위치가 조금 다르다. 공격 구간의 작업 9,280쌍 분석과 전체 프레임 통계는 분모가 다르다.
+- 아래 원래 경로는 측정 당시의 경로다. 239·240차의 `Client1.utrace`는 중앙에만 있고 대형 내보내기는 압축했다. 필요한 파일만 [중앙 보관 규칙](../../Maintenance/Local_Archive_Policy.md)에 따라 원래 절대 경로로 복원한다. 279~282차의 비교 입력은 그대로 남겼다.
+
 ## 재현
 
 [Measure-Network.ps1](../../../Scripts/Validation/Measure-Network.ps1)에 아래 인자를 사용한다. 실행명과 포트는 매번 새로 지정한다. 관찰자만 점프 종료 직전부터 공격 3초까지 파일을 소유한다. `-NoTrace`는 전체 시동·서버·두 번째 클라이언트의 장시간 추적을 제외한다.

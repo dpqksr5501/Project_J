@@ -7,7 +7,13 @@ if(!$ArchiveRoot.StartsWith((Join-Path $projectRoot 'Saved')+'\',[StringComparis
 . "$projectRoot/Scripts/Audit/Continuation-ScratchPaths.ps1"
 $context=Get-ContinuationScratchContext $projectRoot
 $target=[IO.Path]::GetFullPath($OriginalPath)
-if(!(Test-ContinuationPathWithin $target (Join-Path $projectRoot 'Saved')) -and !(Test-ContinuationPathWithin $target $context.CheckoutRoot)){throw 'Outside preserved output roots'}
+# The two legacy editor fixtures wrote captures outside Saved. Allow only
+# their indexed .utrace files from this checkout's default archive.
+$fixtureTrace = [IO.Path]::GetExtension($target) -ieq '.utrace' -and
+    $ArchiveRoot -ieq (Join-Path $projectRoot 'Saved/StorageCleanup_20261104') -and
+    ((Test-ContinuationPathWithin $target (Join-Path $projectRoot 'Intermediate/UE59Verification')) -or
+     (Test-ContinuationPathWithin $target (Join-Path $projectRoot 'Intermediate/InsightsSmoke-04a45357')))
+if(!$fixtureTrace -and !(Test-ContinuationPathWithin $target (Join-Path $projectRoot 'Saved')) -and !(Test-ContinuationPathWithin $target $context.CheckoutRoot)){throw 'Outside preserved output roots'}
 if(Test-Path -LiteralPath $target){throw 'Original path already exists; preserve it'}
 $matches=@()
 foreach($name in @('Compressed.jsonl','Deduplicated.jsonl')){
@@ -32,6 +38,8 @@ if(Test-Path -LiteralPath $locationManifest){
  }
 }
 if(!(Test-ContinuationPathWithin $preserved (Join-Path $projectRoot 'Saved'))){throw 'Preserved source outside Saved'}
+if($fixtureTrace -and ($gzip -or [IO.Path]::GetExtension($preserved) -ine '.utrace' -or
+   (Split-Path -Parent $preserved) -ine (Join-Path $ArchiveRoot 'ArchiveStore/01_PerformanceTraces'))){throw 'Expected a central fixture trace'}
 Assert-ContinuationNoReparse (Split-Path -Parent $preserved)
 $expectedArchive=if($gzip){$row.archiveSHA256}else{$row.sha256}
 if((Get-FileHash -LiteralPath $preserved).Hash.ToLowerInvariant() -cne $expectedArchive){throw 'Preserved source SHA mismatch'}
