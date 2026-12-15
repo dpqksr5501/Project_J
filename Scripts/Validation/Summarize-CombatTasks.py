@@ -102,7 +102,7 @@ def match_pairs(frames, gt, prereq, tags, work, tasks, threads):
     return pairs
 
 
-def read_lanes(path, lanes, gt, tags):
+def read_lanes(path, lanes, gt, tags, render_fences=None):
     """ExportTimingEvents uses preorder. Subtract direct children, not all descendants."""
     marks = sorted((row[0], frame) for frame, rows in tags.items() for row in rows)
     frame_times, current, stacks = {}, {}, defaultdict(list)
@@ -140,6 +140,10 @@ def read_lanes(path, lanes, gt, tags):
                 totals[th][name] += b-a
             if name in ('WaitForTasks', 'FTaskBase::WaitImpl_StateChangeEvent_WaitFor'):
                 sleeps[th].append((a, b, name, tuple(entry[1] for entry in stack[-5:])))
+            # GT may process tasks inside this scope. Track elapsed time separately from CPU idle.
+            if (render_fences is not None and th == gt and name == 'GameThreadWaitForTask'
+                    and any(t == 'Sync_RenderingThread' for _, t in stack)):
+                render_fences.append((a, b))
             stack.append((d, name))
     if set(frame_times) != set(tags):
         raise ValueError('Missing GT frame in Insights')
@@ -217,7 +221,7 @@ def next_started(thread, end, tasks, threads, names, scheduled, prereq):
                 caller_prerequisites=prereq.get(caller, []))
 
 
-def render_sync(folder, windows, lanes, sleeps):
+def render_sync(folder, windows, lanes, sleeps, render_fences):
     """Measure only overlap on the Insights clock. A time overlap is not a GPU fence identity."""
     with (folder/'Threads.csv').open(encoding='utf-8-sig') as f:
         gfx, = [int(r['Id']) for r in csv.DictReader(f)
@@ -259,9 +263,12 @@ def render_sync(folder, windows, lanes, sleeps):
         w = cut(query, [interval])
         blocking = cut(w, visible)
         world_wait = cut(world, [interval])
+        triple = cut(blocking, idle)
         for name, spans in [('query_wait', w), ('rt_visibility_wait', cut(visible, [interval])),
                             ('rt_world_tick', world_wait), ('rhi_and_rt_world_tick', cut(world_wait, idle)),
-                            ('rt_and_query', blocking), ('rhi_and_rt_and_query', cut(blocking, idle)),
+                            ('gt_render_fence_scope', cut(render_fences, [interval])),
+                            ('gt_fence_and_rhi_and_rt_and_query', cut(triple, render_fences)),
+                            ('rt_and_query', blocking), ('rhi_and_rt_and_query', triple),
                             ('gpu_view_tests', cut(gpu, [interval])), ('gpu_tests_during_query', cut(w, gpu))]:
             results[name].append(union_ms(spans))
     return dict(waits=sum(bool(cut([pair], windows.values())) for pair in query),
@@ -295,7 +302,8 @@ def analyze(root, include_worker_waits=False):
         raise ValueError(f'Expected GT/RT/RHI lanes, got {lanes}')
     prereq, tags, work, tasks, waits, names, threads, scheduled = read_graph(root/'CombatTasks.tsv', frames)
     pairs = match_pairs(frames, gt, prereq, tags, work, tasks, threads)
-    windows, sleeps, totals = read_lanes(folder/'Lanes.csv', lanes, gt, tags)
+    render_fences = []
+    windows, sleeps, totals = read_lanes(folder/'Lanes.csv', lanes, gt, tags, render_fences)
     metrics, longest, by_frame = defaultdict(list), {}, defaultdict(list)
     workers = {entry[3] for entry in pairs.values()}
     for done, (frame, role, mesh, worker) in pairs.items():
@@ -355,7 +363,7 @@ def analyze(root, include_worker_waits=False):
             with (folder/'Graphics.csv').open('rb') as f:
                 if hashlib.file_digest(f, 'sha256').hexdigest().upper() != checks.get('Graphics.csv'):
                     raise ValueError('Modified graphics export')
-            trace_waits['render_sync'] = render_sync(folder, windows, lanes, sleeps)
+            trace_waits['render_sync'] = render_sync(folder, windows, lanes, sleeps, render_fences)
     for frame, jobs in by_frame.items():
         metrics['worker_run_sum'].append(1000*sum(tasks[w]['F']-tasks[w]['S'] for _,w in jobs))
         metrics['gt_run_sum'].append(1000*sum(tasks[d]['F']-tasks[d]['S'] for d,_ in jobs))

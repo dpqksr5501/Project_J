@@ -8,6 +8,22 @@ report = runpy.run_path(str(Path(__file__).resolve().parents[1]/'Validation'/'Su
 
 
 class CombatTaskTests(unittest.TestCase):
+    def test_render_fence_is_a_gt_scope_and_not_an_idle_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'Lanes.csv'
+            path.write_text('ThreadId,TimerName,StartTime,EndTime,Depth\n'
+                            '1,Frame,1,1.02,0\n'
+                            '1,Sync_RenderingThread,1.002,1.008,1\n'
+                            '1,GameThreadWaitForTask,1.003,1.007,2\n'
+                            '1,GameThreadWaitForTask,1.009,1.010,1\n'
+                            '2,Sync_RenderingThread,1.002,1.008,1\n'
+                            '2,GameThreadWaitForTask,1.003,1.007,2\n')
+            fences = []
+            _, sleeps, _ = report['read_lanes'](path, {1:'GameThread', 2:'RenderThread 0'},
+                                                1, {99:[(1.001,)]*232}, fences)
+            self.assertEqual(fences, [(1.003, 1.007)])
+            self.assertFalse(sleeps)
+
     def test_occlusion_wait_requires_both_parents_and_intersects_independent_lanes(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -22,14 +38,16 @@ class CombatTaskTests(unittest.TestCase):
             lanes = {2:'RenderThread 0', 3:'RHIThread'}
             sleeps = {2:[(1.001, 1.009, 'WaitForTasks', ('WaitForVisibilityTasks',))],
                       3:[(1.002, 1.006, 'WaitForTasks', ())]}
-            result = report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps)
+            fences = [(1.004, 1.012)]
+            result = report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps, fences)
             self.assertEqual(result['waits'], 1)
             for name, ms in [('query_wait',5), ('rt_and_query',4), ('rhi_and_rt_and_query',3),
+                             ('gt_render_fence_scope',6), ('gt_fence_and_rhi_and_rt_and_query',1),
                              ('gpu_tests_during_query',1)]:
                 self.assertAlmostEqual(result['ms'][name]['mean'], ms)
             (folder/'Graphics.csv').write_text(header)
             with self.assertRaisesRegex(ValueError, 'No graphics'):
-                report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps)
+                report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps, fences)
 
     def test_nested_wait_intervals_are_not_added(self):
         self.assertAlmostEqual(report['union_ms']([(1, 1.002), (1.001, 1.0011), (1.004, 1.005)]), 3)
