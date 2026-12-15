@@ -126,12 +126,13 @@ void AProject_JNetworkLoadController::ObserveEquipmentInterest()
 	int32 ForeignPrivate = 0, RemotePawns = 0, RemoteRows = 0, RemotePresented = 0, ManagerPublic = 0, RemoteVisuals = 0;
 	const TStrongObjectPtr<AProject_JNetworkLoadController> KeepSelf(this);
 	int32 OwnerPublic = -1, States = 0, ForeignBag = 0, ForeignQuests = 0;
+	bool bOwnerSeen = false;
 	bool NativeQuestComponents = true;
 	for (TActorIterator<AProject_JPlayerState> It(GetWorld()); It; ++It)
 	{
 		if (!It->GetPublicClassId().ToString().StartsWith(TEXT("DClient"))) continue;
 		++States;
-		if (*It == Own) continue;
+		if (*It == Own) { bOwnerSeen = true; continue; }
 		ForeignPrivate += It->GetEquipmentManagerComponent()->GetPrivateEquipmentCount();
 		if (EquipmentOwnerCommandsEnabled())
 		{
@@ -158,20 +159,25 @@ void AProject_JNetworkLoadController::ObserveEquipmentInterest()
 	const int32 RemoteExpected = Near ? Expected : 0;
 	const bool CommandsReady = NativeQuestComponents && ObserveEquipmentOwnerCommands(ForeignBag, ForeignQuests);
 	if (bEquipmentCommandsEnding || IsActorBeingDestroyed()) return;
-	const bool Ready = CommandsReady && !bEquipmentInterestViolation && States == 2 && Private == Expected && OwnerPublic == 0 &&
+	// Both slots replace their Avatar. RetiredSource keeps the State broad even after
+	// the old Pawn is gone. Public equipment still follows the current Pawn's cull.
+	const int32 ExpectedStates = Near || CurrentStage == 29 || !UProject_JPlayerStateAudienceFilter::IsEnabled() ? 2 : 1;
+	const bool Ready = CommandsReady && !bEquipmentInterestViolation && bOwnerSeen && States == ExpectedStates &&
+		Private == Expected && OwnerPublic == 0 &&
 		ForeignPrivate == 0 && RemotePawns == (Near ? 1 : 0) && RemoteRows == RemoteExpected &&
 		RemotePresented == RemoteExpected && ManagerPublic == RemoteExpected && RemoteVisuals == RemoteExpected;
 	if (Ready) { if (EquipmentStableSince == 0) EquipmentStableSince = Now; } else EquipmentStableSince = 0;
 	const bool Stable = Ready && Now - EquipmentStableSince >= 1;
 	if (Stable && EquipmentRecordedPhase != CurrentStage)
 	{
-		EquipmentInterestRows += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,1\n"), CurrentStage, LocalSlot,
-			Private, OwnerPublic, ForeignPrivate, RemotePawns, RemoteRows, RemotePresented, ManagerPublic, RemoteVisuals);
+		EquipmentInterestRows += FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,1\n"), CurrentStage, LocalSlot,
+			Private, OwnerPublic, ForeignPrivate, RemotePawns, RemoteRows, RemotePresented, ManagerPublic, RemoteVisuals, States, int32(bOwnerSeen));
 		EquipmentRecordedPhase = CurrentStage;
 	}
 	ServerEquipmentObserved(CurrentStage, Stable, bEquipmentInterestViolation,
-		FString::Printf(TEXT("owner=%d ownerPublic=%d foreignPrivate=%d pawns=%d rows=%d presented=%d query=%d visual=%d"),
-			Private, OwnerPublic, ForeignPrivate, RemotePawns, RemoteRows, RemotePresented, ManagerPublic, RemoteVisuals));
+		FString::Printf(TEXT("owner=%d ownerPublic=%d foreignPrivate=%d pawns=%d rows=%d presented=%d query=%d visual=%d states=%d/%d own=%d commands=%d"),
+			Private, OwnerPublic, ForeignPrivate, RemotePawns, RemoteRows, RemotePresented, ManagerPublic, RemoteVisuals,
+			States, ExpectedStates, int32(bOwnerSeen), int32(CommandsReady)));
 }
 void AProject_JNetworkLoadController::ServerEquipmentObserved_Implementation(int32 Phase, bool bReady, bool bViolation, const FString& Detail)
 {
@@ -184,6 +190,31 @@ void AProject_JNetworkLoadGameMode::ObserveEquipmentClient(AProject_JNetworkLoad
 	if (!bFixture || bFinished || !EquipmentInterestEnabled() || !Clients.Contains(PC) || Stage != Phase || !EquipmentInterestStage(Phase)) return;
 	PC->LastObservation = Detail;
 	if (bViolation) { Finish(false, TEXT("Private component audience or normal owner command/reply failed")); return; }
+	if (Phase == 28 && !PC->RetiringEquipmentPawn.IsExplicitlyNull())
+	{
+		// Keep the old RPC target until the remote owner acknowledges its replacement.
+		// Observation still counts every old Pawn and visual until removal replicates.
+		auto* Old = PC->RetiringEquipmentPawn.Get();
+		if (!Old || Old == PC->GetPawn() || Old->GetController() || Old->GetPlayerState() || Old->GetAbilitySystemComponent())
+		{ Finish(false, TEXT("Old equipment Avatar disappeared or retained ownership")); return; }
+		if (!PC->GetPawn() || PC->AcknowledgedPawn != PC->GetPawn()) return;
+		PC->RetiringEquipmentPawn.Reset();
+		if (!Old->Destroy()) { Finish(false, TEXT("Acknowledged equipment Avatar retirement failed")); return; }
+		return;
+	}
+	if (bReady && PC->ConfirmedStage != Phase && UProject_JPlayerStateAudienceFilter::IsEnabled())
+	{
+		const auto* Filter = UProject_JPlayerStateAudienceFilter::Find(GetWorld());
+		FProjectJPlayerStateAudienceBinding Binding;
+		const bool Replaced = Phase == 28 || Phase == 29;
+		if (!Filter || !Filter->QueryBinding(PC->GetPlayerState<AProject_JPlayerState>(), Binding) || !Binding.bAssigned ||
+			Binding.bSpatial == Replaced || (Replaced
+				? UProject_JPlayerStateAudienceFilter::DescribeFallback(Binding.FallbackReasons) != TEXT("RetiredSource")
+				: Binding.FallbackReasons != 0))
+		{ Finish(false, TEXT("Equipment PlayerState spatial binding or RetiredSource mismatch")); return; }
+		UE_LOG(LogProjectJDNetwork, Display, TEXT("EQUIPMENT_AUDIENCE phase=%d slot=%d spatial=%d retired=%d"),
+			Phase, Clients.IndexOfByKey(PC), int32(Binding.bSpatial), int32(Replaced));
+	}
 	if (bReady && EquipmentOwnerCommandsEnabled() && EquipmentCommandPhase(Phase) && PC->ConfirmedStage != Phase &&
 		!ValidateEquipmentOwnerCommands(PC, Phase))
 	{ Finish(false, TEXT("Owner command did not match actual authority inventory/equipment/quest state")); return; }
@@ -274,7 +305,8 @@ void AProject_JNetworkLoadGameMode::StartEquipmentStage(int32 Phase)
 			auto* Old = Player;
 			Player = ProjectJAuthoredAnimationFixture::Spawn(GetWorld(), PC, State, Old->GetActorLocation());
 			if (!Player) { Finish(false, TEXT("Actual replacement Avatar spawn failed")); return; }
-			Old->Destroy();
+			PC->RetiringEquipmentPawn = Old;
+			Old->ForceNetUpdate();
 			State->SetPublicCharacterSnapshot(FName(*FString::Printf(TEXT("DClient%d"), Slot)), 1);
 			Manager->UnequipSlot(EProject_JEquipmentSlot::Weapon);
 			if (!Manager->TryEquipItemInstanceById(EquipmentInterestItems[Slot]).bSucceeded)

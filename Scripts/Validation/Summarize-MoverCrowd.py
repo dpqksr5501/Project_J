@@ -418,6 +418,19 @@ def connection_window(path, rows):
                 unavailable=events('ProjectJ_SharedPlayerUnavailable'))
 
 
+def mixer_peak_samples(header, rows):
+    """UE issues Set counters on multiple threads. Do not sum or pick an arbitrary column."""
+    indices = [i for i, name in enumerate(header) if name == 'Audio/NumActiveSources']
+    if not indices:
+        raise ValueError('Missing active source counters')
+    peaks = []
+    for row in rows:
+        if any(i >= len(row) or not row[i].isascii() or not row[i].isdigit() for i in indices):
+            raise ValueError('Missing or invalid active source sample')
+        peaks.append(max(int(row[i]) for i in indices))
+    return peaks
+
+
 def client_csv_samples(path, group, measured, fields):
     eligible = {id(row) for row in measured}
     indices = [i for i, row in enumerate(group) if id(row) in eligible]
@@ -430,8 +443,11 @@ def client_csv_samples(path, group, measured, fields):
     if not columns:
         raise ValueError('CSV lacks client timing scopes')
     match = [matched[i - start] for i in indices]
-    return {k: [float(row[n]) for row in match] for k, n in columns.items()
-            if all(n < len(row) and row[n] != '' for row in match)}
+    samples = {k: [float(row[n]) for row in match] for k, n in columns.items()
+               if all(n < len(row) and row[n] != '' for row in match)}
+    if 'Audio/PeakSourceSample' in fields and 'Audio/NumActiveSources' in header:
+        samples['Audio/PeakSourceSample'] = mixer_peak_samples(header, match)
+    return samples
 
 
 def attack_cpu_scopes(path, group, measured):
@@ -531,6 +547,7 @@ def mixed_profile(path, attack, selected):
               'Exclusive/GameThread/EventWait', 'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Exclusive/RenderThread/EventWait',
               'RenderThreadIdle/Total', 'RenderThreadIdle/CriticalPath', 'RHI/DrawCalls',
               'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
+              'Audio/PeakSourceSample',
               'ProjectJOwnerCompletion', 'ProjectJProxyCompletion', 'ProjectJNPCCompletion',
               'ProjectJOtherCompletion', 'ProjectJProxyPostProcessEnabled',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
@@ -785,7 +802,23 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                 ticks, held, visual = (int(row[k]) for k in keys)
                 if ticks > held or held > visual or (ticks and not clock):
                     raise ValueError('Invalid remote clock ownership')
-            if phase == 5 and clock and not any(int(r['remote_montage_ticks']) for r in measured):
+            if (phase == 5 and clock and manifest.get('poseFromProfile') and manifest.get('poseOwnerTrial') == 'Body'
+                    and manifest.get('renderedFullRoster') and ground):
+                proof = check.get('remotePoseEvidence') or {}
+                simultaneous = [r for r in group if int(r['montages']) == attackers]
+                held_frames = sum(int(r['remote_pose_holds']) > 0 for r in simultaneous)
+                if (proof.get('visibleBodyHold') is not True or proof.get('invalidBodyFrames') != 0
+                        or proof.get('clockFrames') != 0 or proof.get('simultaneousFrames') != len(simultaneous)
+                        or proof.get('holdFrames') != held_frames or not any(int(r['remote_pose_holds']) for r in measured)):
+                    raise ValueError('Missing visible Body hold evidence')
+                for row in simultaneous:
+                    if (tuple(row.get(k) for k in ('direct_bodies', 'retarget_bodies', 'rendered_actors',
+                            'remote_montage_ticks', 'remote_interpolation_requests', 'gameplay_pose_requests',
+                            'remote_visual_pose_requests')) != ('200', '0', '200', '0', '0', '1', '199')
+                            or not row['locomotion_evaluated'].isdecimal()
+                            or int(row['remote_pose_holds']) + int(row['locomotion_evaluated']) != count):
+                        raise ValueError('Invalid visible Body evaluation ownership')
+            elif phase == 5 and clock and not any(int(r['remote_montage_ticks']) for r in measured):
                 raise ValueError('No capture-safe remote clock evidence')
             signals += ('remote_montage_ticks',)
         pose_policy = manifest.get('renderedCrowdAttackPose', 0) if network else 0
@@ -921,6 +954,10 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
             raise ValueError('Observer and verification disagree about simultaneous mixed frames')
         if manifest.get('renderedCapRecovery') and check.get('capRecovery') is not True:
             raise ValueError('Missing capped admission or subsequent full roster')
+        if events and manifest.get('renderedOfflineAudio'):
+            sources = result['mixed_combat']['profile']['scopes'].get('Audio/PeakSourceSample')
+            if not sources or sources['minimum'] < 0 or sources['maximum'] <= 0:
+                raise ValueError('No active mixer source proven in the simultaneous mixed frames')
         if events and manifest.get('renderedEvaluationOwners'):
             scopes = result['mixed_combat']['profile']['scopes']
             if any(name not in scopes for name in ('ProjectJOwnerCompletion', 'ProjectJProxyCompletion',

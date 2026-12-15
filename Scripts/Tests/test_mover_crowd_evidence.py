@@ -13,6 +13,15 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_mixer_thread_set_counters_are_not_summed(self):
+        peak = crowd['mixer_peak_samples']
+        fields = ['Audio/NumActiveSources', 'GameThreadTime', 'Audio/NumActiveSources']
+        self.assertEqual(peak(fields, [['8', '12', '8'], ['0', '13', '3'], ['4', '14', '0']]), [8, 3, 4])
+        self.assertEqual(peak(fields[:1], [['0']]), [0])
+        for row in (['1'], ['1', '2', ''], ['-1', '2', '3'], ['NaN', '2', '3']):
+            with self.assertRaises(ValueError):
+                peak(fields, [row])
+
     def test_each_event_budget_applies_to_each_run(self):
         runs = [dict(run=name, mixed_combat={'profile': {'scopes': {'RHI/DrawCalls': {'p95': calls}}}},
                      remote_receipts={'attack_actors_over_250ms': count})
@@ -452,6 +461,29 @@ class ObserverEvidence(unittest.TestCase):
         self.rows[16]['remote_montage_ticks'] = 1
         self.manifest['renderedMontageClock'] = False
         with self.assertRaisesRegex(ValueError, 'remote clock ownership'):
+            self.report()
+
+    def test_visible_body_profile_needs_hold_and_full_evaluation_accounting_without_hidden_clock(self):
+        self.manifest.update(poseOwnerTrial='Body', poseFromProfile=True, renderedEffectsQuality=1,
+                             renderedMontageClock=True, renderedHoldPose=True, renderedRemotePosePopulation=32)
+        for row in self.rows:
+            row.update(remote_montage_ticks=0, remote_pose_holds=0, remote_interpolation_requests=0,
+                       direct_bodies=200, retarget_bodies=0)
+        self.rows[16].update(remote_pose_holds=12, locomotion_evaluated=188)
+        with self.assertRaisesRegex(ValueError, 'visible Body hold'):
+            self.report()
+        self.verification['renderedValidation']['remotePoseEvidence'] = dict(
+            visibleBodyHold=True, invalidBodyFrames=0, clockFrames=0, simultaneousFrames=2, holdFrames=1)
+        self.report()
+        for key, invalid in [('direct_bodies', 199), ('retarget_bodies', 1), ('rendered_actors', 199),
+                             ('locomotion_evaluated', 187), ('remote_montage_ticks', 1), ('gameplay_pose_requests', 0)]:
+            old = self.rows[16][key]
+            self.rows[16][key] = invalid
+            with self.assertRaisesRegex(ValueError, 'visible Body'):
+                self.report()
+            self.rows[16][key] = old
+        self.rows[16].update(remote_pose_holds=0, locomotion_evaluated=200)
+        with self.assertRaisesRegex(ValueError, 'visible Body hold'):
             self.report()
 
     def test_profile_cannot_claim_an_explicit_clock_at_higher_quality(self):

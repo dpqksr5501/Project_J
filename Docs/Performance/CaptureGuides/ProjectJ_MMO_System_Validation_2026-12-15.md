@@ -1,5 +1,7 @@
 # 200인 혼합 전투·네트워크·서비스 검증안 · 2026-12-15
 
+**후속 실행**은 [실측과 채택 결과](../Reports/ProjectJ_MMO_Runtime_Trials_2026-12-15.md)에 기록했다. 원래 검증안의 목표와 완료 범위를 구분한다. 새 실행에는 별도 RunName과 포트를 사용한다. 혼합 비교는 같은 명령의 `-RenderedEffectsQuality` 또는 `-RenderedAirInput` 한 축만 바꾼다. 오프라인 음원 시험은 `-RenderedMixedCombat -RenderedClientCSV`가 있는 관찰 실행에 `-RenderedOfflineAudio`를 추가하고, `--event-scopes`로 믹서 열과 실제 동시 프레임을 검증한다. 무음 기준과 분리해 집계한다.
+
 [종합 계획과 우선순위](../Planning/ProjectJ_MMO_System_Plan_2026-12-15.md) · [근거와 참고 구현](../Planning/ProjectJ_MMO_Research_2026-12-15.md) · [기존 공통 검증 기준](../Planning/ProjectJ_MMO_Validation_2026-12-12.md)
 
 이 문서의 1~2절은 **기존 자료의 재집계**다. 3절부터는 향후 실험 설계다. 이번에 UE 실행, 새 부하 발생, 빌드·Cook·패키징을 하지 않았다. 원본의 경로는 측정 PC 기준이며 저장소에 대용량 복사본을 추가하지 않았다.

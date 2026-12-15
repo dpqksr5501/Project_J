@@ -2,6 +2,10 @@
 #include "Project_JNPCCharacter.h"
 #include "Project_JPlayerCharacter.h"
 #include "Animation/AnimInstance.h"
+#include "Audio/Project_JAudioBudgetSubsystem.h"
+#include "Components/AudioComponent.h"
+#include "Engine/GameInstance.h"
+#include "Sound/SoundBase.h"
 #include "Components/Project_JCombatPresentationComponent.h"
 #include "Combat/Project_JCombatPresentationSet.h"
 #include "Movement/Project_JMovementQueries.h"
@@ -87,6 +91,12 @@ bool UProject_JRenderedCrowdFixture::SetupFXResourceCohort(FString& Failure)
     bFXResourceSetup=true; const uint64 Epoch=++FXResourceEpoch;
     if (!IsFXResourceCurrent(Epoch)) { Failure=TEXT("Existing native camera/local observer is unavailable"); return false; }
     FXResourceSystem=LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail"));
+    if (FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedOfflineAudio")))
+    {
+        MixedAudioProbe=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/Foley/SoundWaves/Body/Foley_bs_1p_body_concrete_tumble_01.Foley_bs_1p_body_concrete_tumble_01"));
+        if (!MixedAudioProbe || !FParse::Param(FCommandLine::Get(),TEXT("NonRealtimeAudio")) || !bNetworkObserver)
+        { Failure=TEXT("Offline mixer probe requires the project Foley wave and an offline observer"); return false; }
+    }
     FXResourceType=LoadObject<UNiagaraEffectType>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.NET_CombatTrail"));
     const auto* Pool=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool"));
     if (!IsFXResourceCurrent(Epoch) || !MixedFXPolicy(FXResourceSystem,FXResourceType) || !Pool || !Pool->GetInt())
@@ -272,6 +282,24 @@ bool UProject_JRenderedCrowdFixture::ObserveFXResourceCohort(FString& Failure)
     for (const auto& R:NPCCombatRows) if (R.bAdmitted && !R.bEnded && R.Anim.IsValid() && R.Anim->IsAnyMontagePlaying()) ++NPCMontages;
     if (Phase==5 && AllNow && Counts.Active>0 && Counts.CountCull>0 && PlayerMontages>0 && NPCMontages>0 && !bFXResourceOverlap)
     { bFXResourceOverlap=true; RecordFXResourceCheckpoint(TEXT("phase5_real_montage_overlap")); }
+    if (MixedAudioProbe && MixedAudioVoices.IsEmpty() && Phase==5 && AllNow && Counts.Active==128
+        && PlayerMontages==200 && NPCMontages==32)
+    {
+        // Deliberate pressure on one budget group. This is not an authored sound for the attack.
+        auto* Audio=GetWorld()->GetGameInstance()->GetSubsystem<UProject_JAudioBudgetSubsystem>();
+        if (!Audio || ReplicatedCasters.Num()!=32) { Failure=TEXT("Missing audio budget or replicated emitters"); return false; }
+        const int32 Limit=Audio->GetGroupVoiceCap(EProject_JAudioGroup::BossSFX);
+        for (const auto& Caster : ReplicatedCasters)
+        {
+            if (!Caster.IsValid()) { Failure=TEXT("Missing audio emitter"); return false; }
+            if (auto* Voice=Audio->PlayBudgetedSoundAtLocationEx(GetWorld(),MixedAudioProbe,Caster->GetActorLocation(),
+                EProject_JCombatAudioGroup::BossSFX))
+                MixedAudioVoices.Add(Voice);
+        }
+        UE_LOG(LogTemp,Display,TEXT("MIXED_AUDIO requests=%d admitted=%d cap=%d"),ReplicatedCasters.Num(),MixedAudioVoices.Num(),Limit);
+        if (Limit<=0 || MixedAudioVoices.Num()!=Limit || Audio->GetActiveGroupVoices(EProject_JAudioGroup::BossSFX)!=Limit)
+        { Failure=TEXT("Mixed audio did not fill the configured group exactly"); return false; }
+    }
     auto* Budget=GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>(); auto* Assets=GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>();
     if (!Budget || !Assets) { Failure=TEXT("Existing resource budget/asset service retired"); return false; }
     const auto& B=Budget->GetStats(); const auto& A=Assets->GetStats();
@@ -302,6 +330,13 @@ bool UProject_JRenderedCrowdFixture::AdvanceFXResourceRetirement(bool& Ready,FSt
     if (bFXResourceRetired) { Ready=true; return true; }
     if (!bFXResourceStopping || !bFXResourceOverlap) { Failure=TEXT("FX retirement reached without its qualified phase5/6 lifecycle"); return false; }
     if (FXResourceQuietFrames<2) return true; // Normal native world updates only.
+    if (MixedAudioProbe)
+    {
+        if (MixedAudioVoices.IsEmpty() || MixedAudioVoices.ContainsByPredicate([](const auto& Voice)
+            { return Voice.IsValid() && Voice->IsPlaying(); }))
+        { Failure=TEXT("Missing mixed audio burst or still playing at natural retirement"); return false; }
+        UE_LOG(LogTemp,Display,TEXT("MIXED_AUDIO retired=%d"),MixedAudioVoices.Num());
+    }
     RecordFXResourceCheckpoint(TEXT("native_retirement_observed"));
     CleanupFXResourceCohort();
     if (!bFXResourceCleanupPassed) { Failure=FXResourceFailure; return false; }
@@ -312,6 +347,19 @@ void UProject_JRenderedCrowdFixture::CleanupFXResourceCohort()
     check(IsInGameThread());
     if (!FXResourceCount || bFXResourceCleaned || bFXResourceCleaning) return;
     bFXResourceCleaning=true; ++FXResourceEpoch;
+    if (MixedAudioProbe)
+    {
+        auto* Instance=GetWorld()?GetWorld()->GetGameInstance():nullptr;
+        auto* Audio=Instance?Instance->GetSubsystem<UProject_JAudioBudgetSubsystem>():nullptr;
+        for (const auto& Voice : MixedAudioVoices)
+            if (Voice.IsValid() && Voice->IsPlaying())
+            {
+                if (Audio) Audio->StopTrackedAudioComponent(Voice.Get());
+                else Voice->Stop();
+            }
+        MixedAudioVoices.Reset();
+        MixedAudioProbe=nullptr;
+    }
     if (FXResourceViewTick.IsTickFunctionRegistered()) FXResourceViewTick.UnRegisterTickFunction(); FXResourceViewTick.Owner.Reset();
     const TStrongObjectPtr<ThisClass> Self(this);
     bool Clean=true;

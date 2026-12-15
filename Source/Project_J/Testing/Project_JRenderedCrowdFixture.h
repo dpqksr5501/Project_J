@@ -289,6 +289,8 @@ private:
     TWeakObjectPtr<APlayerController> FXResourceViewer;
     TWeakObjectPtr<class ACameraActor> FXResourceCamera;
     UPROPERTY(Transient) TObjectPtr<class UNiagaraSystem> FXResourceSystem;
+    UPROPERTY(Transient) TObjectPtr<class USoundBase> MixedAudioProbe;
+    TArray<TWeakObjectPtr<class UAudioComponent>> MixedAudioVoices;
     UPROPERTY(Transient) TObjectPtr<class UNiagaraEffectType> FXResourceType;
     UPROPERTY(Transient) TObjectPtr<class UProject_JCombatPresentationSet> FXResourceSet;
     UPROPERTY(Transient) TObjectPtr<class UProject_JAttackPresentationProfile> FXResourceProfile;

@@ -116,6 +116,7 @@ public:
 	int32 FixtureSlot = INDEX_NONE;
 	int32 ConfirmedStage = INDEX_NONE;
 	FString LastObservation;
+	TWeakObjectPtr<AProject_JPlayerCharacter> RetiringEquipmentPawn;
 private:
 	void ObserveCraftingJobs();
 	UPROPERTY(Transient) TObjectPtr<class UProject_JCraftingJobsComponent> CraftingObservedSource;
@@ -138,7 +139,7 @@ private:
 	int32 EquipmentRecordedPhase = INDEX_NONE;
 	double EquipmentStableSince = 0;
 	bool bEquipmentInterestViolation = false;
-	FString EquipmentInterestRows = TEXT("phase,observer_slot,owner_private,owner_public,foreign_private,remote_pawns,remote_rows,remote_presented,manager_public,remote_visuals,passed\n");
+	FString EquipmentInterestRows = TEXT("phase,observer_slot,owner_private,owner_public,foreign_private,remote_pawns,remote_rows,remote_presented,manager_public,remote_visuals,player_states,owner_seen,passed\n");
 	void ObserveParty();
 	UPROPERTY(Transient) TObjectPtr<class UProject_JPlayerUIComponent> PartyUI;
 	int32 PartyRecordedPhase = INDEX_NONE;

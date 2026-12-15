@@ -39,6 +39,7 @@
     [switch]$RenderedMixedCombat,
     [switch]$RenderedFullRoster,
     [switch]$RenderedCapRecovery,
+    [switch]$RenderedOfflineAudio,
     [switch]$RenderedEvaluationOwners,
     [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedDeliveryTiming,
@@ -161,6 +162,9 @@ if ($PartyUI -and !$PartyRoster) { throw 'PartyUI renders/captures only the expl
 if ($PartyGridReference -and !$PartyRoster) { throw 'PartyGridReference requires PartyRoster.' }
 $usePartyGridReference = $PartyGridReference -or ($PlayerStateAudience -and !$PlayerStateCrowdAudience)
 if ($RenderedFullRoster -and !$RenderedCrowd) { throw 'RenderedFullRoster requires the two-socket render stress fixture.' }
+if ($RenderedOfflineAudio -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
+    throw 'Offline mixer observation requires a mixed combat observer with client CSV.'
+}
 if (($RenderedCapRecovery -or $RenderedEvaluationOwners) -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
     throw 'Admission recovery and evaluation ownership require the mixed observer with a client CSV.'
 }
@@ -270,6 +274,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedHeadlessViewsRequested=$(if($RenderedCrowd -and !$Executable){[bool]$RenderedHeadlessViews}else{$null})
     renderedMixedCombat=[bool]$RenderedMixedCombat
     renderedCapRecovery=[bool]$RenderedCapRecovery
+    renderedOfflineAudio=[bool]$RenderedOfflineAudio
     renderedEvaluationOwners=[bool]$RenderedEvaluationOwners
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
@@ -333,6 +338,9 @@ if ($RenderedMixedCombat) {
         'Content/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.uasset'
         'Content/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.uasset'
     )
+}
+if ($RenderedOfflineAudio) {
+    $renderedAssetFiles += 'Content/Audio/Foley/SoundWaves/Body/Foley_bs_1p_body_concrete_tumble_01.uasset'
 }
 $renderedAssetsBefore=@()
 if($RenderedCrowd){
@@ -525,6 +533,10 @@ $clients = @(1..$ClientCount | ForEach-Object {
     }
     if($RenderedCrowd -and $_ -eq 1){
         $clientCommon=@($common|Where-Object {$_ -cne '-NullRHI' -and $_ -notlike '-ExecCmds=*'})+@('-RenderOffscreen','-windowed',"-ResX=$renderedWidth","-ResY=$RenderedHeight",'-NoVSync',"-ExecCmds=t.MaxFPS $RenderedObserverFPS,t.MaxFPS,r.VSync 0,mover.Prediction.ReuseFlyingParams $RenderedFlyingReuseLevel",'-ProjectJRenderedClientObserver','-ProjectJRenderedCrowdTrajectoryMetrics',"-ProjectJRenderedCrowdOutput=$runRoot/Client1/Rendered")
+        if ($RenderedOfflineAudio) {
+            # Only the rendered observer mixes audio. UE advances the offline device without an output endpoint.
+            $clientCommon = @($clientCommon | Where-Object { $_ -ne '-nosound' }) + @('-NonRealtimeAudio','-ProjectJRenderedOfflineAudio')
+        }
         if ($RenderedAsyncLoading) { $clientCommon+='-AsyncLoadingThread' }
         if ($RenderedAssetLoadTrace) { $clientCommon+='-ini:Engine:[ConsoleVariables]:s.WarnIfTimeLimitExceeded=1,[ConsoleVariables]:s.TimeLimitExceededMinTime=0.050' }
         if ($RenderedAsyncPostLoad) { $clientCommon+='-AsyncPostLoad' }
@@ -575,6 +587,11 @@ $clients = @(1..$ClientCount | ForEach-Object {
             # UE5.8's nonblocking stop can re-arm writing while its worker is
             # finalizing, then finalize the already-released writer a second time.
             $clientCommon=@($clientCommon|ForEach-Object {if($_ -like '-ExecCmds=*'){$_+',csv.BlockOnCaptureEnd 1,csv.BlockOnCaptureEnd,CsvCategory Animation enable,csvprofile START'}else{$_}})
+            if ($RenderedOfflineAudio) {
+                $clientCommon = @($clientCommon | ForEach-Object {
+                    if ($_ -like '-ExecCmds=*') { $_.Replace(',csvprofile START',',CsvCategory Audio enable,csvprofile START') } else { $_ }
+                })
+            }
             if($RenderedClothExecutionObservation){
                 $clientCommon=@($clientCommon|ForEach-Object {if($_ -like '-ExecCmds=*'){$_.Replace(',csvprofile START',',ProjectJ.ClothBudget.ObserveExecution 1,csvprofile START')}else{$_}})
             }
@@ -753,6 +770,13 @@ if ($RenderedClientCSV) {
                     try{$clientHeaders=@($clientHeaderReader.ReadFields())}finally{$clientHeaderReader.Dispose()}
                     $clientSamplerOrdinals=@(for($column=0;$column -lt $clientHeaders.Count;$column++){if($clientHeaders[$column] -ceq 'Exclusive/GameThread/ProjectJRenderedCrowdObserver'){$column}})
                     $clientHeaderValid=$clientSamplerOrdinals.Count -eq 1
+                    if ($RenderedOfflineAudio) {
+                        # UE can publish one NumActiveSources column per thread. Require the actual offline device and probe.
+                        $clientHeaderValid = $clientHeaderValid -and @($clientHeaders -ceq 'Audio/NumActiveSources').Count -gt 0 -and
+                            (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'Audio device \d+ render mode: NonRealtime' -Quiet) -and
+                            (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'MIXED_AUDIO requests=32 admitted=([1-9]\d*) cap=\1\s*$' -Quiet) -and
+                            (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'MIXED_AUDIO retired=[1-9]\d*\s*$' -Quiet)
+                    }
                 }
             }
         }catch{$clientParseError=$_.Exception.Message}
@@ -1157,11 +1181,13 @@ if($PartyRoster){
 $equipmentInterestValidation=@()
 if($EquipmentInterest){
     $observers=@()
+    $rpcErrors=@(Get-ChildItem -LiteralPath $runRoot -Filter '*.log' | Select-String -Pattern 'LogIrisRpc: Error:')
+    $authorityRows=@(Select-String -LiteralPath "$runRoot/Server.log" -SimpleMatch 'EQUIPMENT_AUDIENCE phase=')
     foreach($client in 1..2){
         $path="$runRoot/Client$client/equipment-interest.csv"
         $rows=@(); if(Test-Path -LiteralPath $path -PathType Leaf){$rows=@(Import-Csv -LiteralPath $path)}
         $phases=@(16,17,18,19,28,29)
-        $valid=$rows.Count -eq $phases.Count
+        $valid=$rows.Count -eq $phases.Count -and $rpcErrors.Count -eq 0 -and $authorityRows.Count -eq 2*$phases.Count
         $slot=if($rows.Count){[string]$rows[0].observer_slot}else{''}
         $valid=$valid -and $slot -cmatch '^[01]$'
         $observers+=$slot
@@ -1171,6 +1197,10 @@ if($EquipmentInterest){
             $row=$match[0];$near=$phase -in @(16,19,28)
             $present=$phase -in @(16,17,28,29) -or ($Quests -and $phase -eq 19)
             $expected=[int]$present;$remote=if($near){$expected}else{0}
+            $replaced=$phase -in @(28,29)
+            $binding="EQUIPMENT_AUDIENCE phase=$phase slot=$slot spatial=$([int](!$replaced)) retired=$([int]$replaced)"
+            $valid=$valid -and @($authorityRows | Where-Object { $_.Line.EndsWith($binding) }).Count -eq 1
+            $valid=$valid -and $row.player_states -ceq [string](1+[int]($near -or $replaced)) -and $row.owner_seen -ceq '1'
             $valid=$valid -and $row.observer_slot -ceq $slot -and $row.owner_private -ceq [string]$expected -and $row.owner_public -ceq '0' -and $row.foreign_private -ceq '0' -and $row.remote_pawns -ceq [string][int]$near -and $row.remote_rows -ceq [string]$remote -and $row.remote_presented -ceq [string]$remote -and $row.manager_public -ceq [string]$remote -and $row.remote_visuals -ceq [string]$remote -and $row.passed -ceq '1'
         }
         $equipmentInterestValidation+=[ordered]@{client=$client;observerSlot=$slot;passed=$valid;rows=$rows.Count;scope='Actual owner private/SkipOwner transport, authored finite Pawn cull, no distant public payload, unseen unequip, current re-entry snapshot, real Avatar replacement and existing weapon actor. No polling CPU, per-property bytes, population/FPS or production OSS claim.'}
@@ -1323,7 +1353,25 @@ if($RenderedCrowd){
         $holds = @($simultaneous | Where-Object { [int]$_.remote_pose_holds -gt 0 })
         $clockFrames = @($holds | Where-Object { [int]$_.remote_montage_ticks -gt 0 }).Count
         $poseEvidence = [ordered]@{ simultaneousFrames=$simultaneous.Count; holdFrames=$holds.Count; clockFrames=$clockFrames }
-        if (!$holds.Count -or ($RenderedMontageClock -and !$clockFrames)) {
+        # Mode 2 permits a montage-only clock only on hidden sources. A visible Body
+        # must keep advancing the graph, including frames with a held bone pose.
+        $visibleBody = $poseFromProfile -and $RenderedMontageClock -and $RenderedFullRoster -and $RenderedGroundCombat
+        $poseEvidence.visibleBodyHold = [bool]$visibleBody
+        if ($visibleBody) {
+            $invalidBody = @($simultaneous | Where-Object {
+                $_.direct_bodies -cne '200' -or $_.retarget_bodies -cne '0' -or $_.rendered_actors -cne '200' -or
+                $_.remote_montage_ticks -cne '0' -or $_.remote_interpolation_requests -cne '0' -or
+                $_.gameplay_pose_requests -cne '1' -or $_.remote_visual_pose_requests -cne '199' -or
+                $_.remote_pose_holds -notmatch '^\d+$' -or $_.locomotion_evaluated -notmatch '^\d+$' -or
+                [int]$_.remote_pose_holds + [int]$_.locomotion_evaluated -ne 200
+            })
+            $poseEvidence.invalidBodyFrames = $invalidBody.Count
+            if ($invalidBody.Count) {
+                Write-Warning "Invalid visible Body ownership in $($invalidBody.Count) simultaneous frames."
+                $renderedValid = $false
+            }
+        }
+        if (!$holds.Count -or ($RenderedMontageClock -and !$visibleBody -and !$clockFrames)) {
             Write-Warning "Missing remote pose evidence in eligible combat frames. Simultaneous=$($simultaneous.Count) holds=$($holds.Count) clock=$clockFrames"
             $renderedValid = $false
         }
