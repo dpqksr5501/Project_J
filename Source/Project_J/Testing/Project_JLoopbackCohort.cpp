@@ -16,7 +16,6 @@
 #include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameplayEffect.h"
-#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/App.h"
@@ -30,6 +29,8 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Game/Project_JPlayerState.h"
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "Editor/UnrealEdEngine.h"
+#include "UnrealEdGlobals.h"
 #include "Combat/Project_JGroundAttack.h"
 #include "Project_JPlayerCharacter.h"
 #include "Iris/ReplicationSystem/ReplicationSystem.h"
@@ -43,9 +44,6 @@
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJLoopbackCohort, Log, All);
 
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
-static TAutoConsoleVariable<int32> GCohortResult(TEXT("ProjectJ.Cohort.Result"), 0,
-	TEXT("Local PIE test result. Zero while running, one for success and minus one for failure."));
-
 namespace
 {
 constexpr int32 CombatLanes = 5;
@@ -129,6 +127,8 @@ void AProject_JLoopbackCohort::BeginPlay()
 	const TCHAR* CommandLine = FCommandLine::Get();
 	bFixtureEnabled = FParse::Value(CommandLine, TEXT("ProjectJCohort="), Expected) && Expected > 0 && Expected <= FProjectJConnectionLimits::MaxPlayers;
 	if (!bFixtureEnabled) return;
+	FParse::Value(CommandLine, TEXT("ProjectJCohortLaunchBatchSize="), LaunchBatchSize);
+	if (LaunchBatchSize < 1 || LaunchBatchSize > 4) { FinishCohort(false); return; }
 	FParse::Value(CommandLine, TEXT("ProjectJCohortMemoryReserveMiB="), MemoryReserveMiB);
 	if (MemoryReserveMiB < 0 || MemoryReserveMiB > 65536) { FinishCohort(false); return; }
 	bSplitHost = FParse::Param(CommandLine, TEXT("ProjectJCohortSplitHost"));
@@ -372,7 +372,8 @@ bool AProject_JLoopbackCohort::AdvanceCohort(float)
 			return false;
 		}
 		// Spread full map and avatar initialization across ticks on the local generator.
-		const int32 LaunchBudget = bBossCombat ? (Now >= NextBossClientLaunch ? 1 : 0) : 4;
+		const int32 LaunchBudget = bBossCombat ? (Now >= NextBossClientLaunch ? 1 : 0) : LaunchBatchSize;
+		const int32 BeforeLaunch = LaunchedClients;
 		if (bBossCombat && LaunchBudget) NextBossClientLaunch = Now + BossClientLaunchInterval;
 		for (int32 Added = 0; Added < LaunchBudget && LaunchedClients < Expected; ++Added)
 		{
@@ -401,6 +402,10 @@ bool AProject_JLoopbackCohort::AdvanceCohort(float)
 				FinishCohort(false);
 				return false;
 			}
+		}
+		if (!bBossCombat && BeforeLaunch < Expected && LaunchedClients == Expected)
+		{
+			UE_LOG(LogProjectJLoopbackCohort, Display, TEXT("COHORT_LAUNCH worlds=%d batch=%d"), LaunchedClients, LaunchBudget);
 		}
 		if (bMeasuredClient)
 		{
@@ -894,10 +899,10 @@ void AProject_JLoopbackCohort::FinishCohort(bool bSuccess)
 	if (GEngine) GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
 	RetireClientContexts(Clients);
 	Clients.Reset();
-	if (GetWorld()->WorldType == EWorldType::PIE)
+	if (GetWorld()->WorldType == EWorldType::PIE && GUnrealEd)
 	{
-		// Let the editor restore the level viewport before requesting process exit.
-		GCohortResult.AsVariable()->Set(bSuccess ? 1 : -1, ECVF_SetByCode);
+		// Queue the same deferred end request as the editor subsystem, once, after retiring child worlds.
+		GUnrealEd->RequestEndPlayMap();
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
 			[World = TWeakObjectPtr<UWorld>(GetWorld()), bSuccess](float)
 			{

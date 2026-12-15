@@ -856,7 +856,9 @@ void UProject_JNetworkFixtureLifetime::Initialize(FSubsystemCollectionBase& Coll
 	// GEngine->Start creates Iris. Load the same modules before the fixture
 	// connects so the serializer registry sees one stable set of types.
 	// Leave controller initialization to the engine's normal startup.
-	if (!GIsEditor && (Enabled() || FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture"))))
+	int32 CohortClients = 0;
+	if (!GIsEditor && (Enabled() || FParse::Param(FCommandLine::Get(), TEXT("ProjectJOnlineLoginFixture"))
+		|| (FParse::Value(FCommandLine::Get(), TEXT("ProjectJCohort="), CohortClients) && CohortClients > 0)))
 	{
 		auto& Modules = FModuleManager::Get();
 		Modules.LoadModule(TEXT("AutomationWorker"));

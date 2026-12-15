@@ -36,6 +36,7 @@
     [switch]$VerifyRemoteCloak,
     [switch]$VerifyRemoteClothInactive,
     [ValidateRange(1,256)][int]$CloseBatchSize = 200,
+    [ValidateRange(1,4)][int]$LaunchBatchSize = 4,
     [ValidateRange(0,65535)][int]$ServerMetricsPort = 0,
     [ValidateRange(1,255)][int]$VerifyCrowdCap,
     [ValidateRange(1,1000)][double]$MaxBurstTickIntervalP95Ms,
@@ -43,6 +44,9 @@
     [string]$UnrealEditor = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'
 )
 $ErrorActionPreference = 'Stop'
+if ($PSBoundParameters.ContainsKey('LaunchBatchSize') -and ($BossCombat -or $EncounterMap)) {
+    throw 'LaunchBatchSize controls only the lightweight PIE generator. Boss clients have a separate admission schedule.'
+}
 if ($SplitGenerators -and (!$MeasureCombat -or $Clients -lt 2)) { throw 'Split measurement requires at least two combat clients.' }
 if ($PSBoundParameters.ContainsKey('CloseBatchSize') -and !$MeasureCombat) { throw 'CloseBatchSize requires MeasureCombat.' }
 if ($BossCombat -and !$MeasureCombat) { throw 'The authored boss workload requires MeasureCombat.' }
@@ -105,6 +109,7 @@ if ($RenderedClient -or $EncounterMap) {
 }
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 . "$root/Scripts/Audit/Continuation-ScratchPaths.ps1"
+. "$PSScriptRoot/EditorFixtureHost.ps1"
 $scratch = (New-ContinuationScratchRun (Get-ContinuationScratchContext $root) $RunName).Root
 $report = Join-Path $root "Saved/Validation/Continuation_20261014/$RunName"
 New-Item -ItemType Directory -Path $report | Out-Null
@@ -114,8 +119,6 @@ if ($DungeonCombat) { $map = '/Game/Maps/Test_MMO_Dungeon?game=/Script/Project_J
 if ($FieldArena) { $map = '/Game/Maps/Test_MMO_Sandbox?game=/Script/Project_J.Project_JLoopbackCohort' }
 if ($EncounterMap) { $map = "$EncounterMap" + '?game=/Script/Project_J.Project_JLoopbackCohort' }
 $common = @("$root/Project_J.uproject", '-unattended', '-nosound', '-nop4', '-NullRHI', '-NoLiveCoding', '-NoDDCCleanup',
-    '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry',
-    '-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False',
     '-multihome=127.0.0.1')
 if ($LegacyReplication) { $common += '-UseIrisReplication=0' }
 if ($MemoryReserveMiB) { $common += "-ProjectJCohortMemoryReserveMiB=$MemoryReserveMiB" }
@@ -126,8 +129,11 @@ if ($LateGroundWarning) { $common += '-ProjectJLateGroundWarning' }
 
 $appliedAffinity = [ordered]@{}
 function Start-CohortRole([string]$Role, [int]$Count, [string[]]$RoleArgs, [bool]$Render = $false, [long]$AffinityMask = 0) {
+    # Only the PIE generator needs editor Python and editor UI services.
+    $mode = if ($RoleArgs -like '-ExecutePythonScript=*') { 'Automation' } else { 'Network' }
     $all = @($common | Where-Object { !$Render -or $_ -ne '-NullRHI' }) +
-        @("-ProjectJCohort=$Count", "-UserDir=$scratch/$Role", "-ABSLOG=$report/$Role.log") + $RoleArgs
+        @("-ProjectJCohort=$Count", "-UserDir=$scratch/$Role", "-ABSLOG=$report/$Role.log") +
+        $RoleArgs + (Get-ProjectJFixtureHost -Mode $mode).Arguments
     if (!$Render -and $HeadlessCoreLimit) { $all += "-corelimit=$HeadlessCoreLimit" }
     $process = Start-Process -FilePath $UnrealEditor -ArgumentList ($all | ForEach-Object { '"' + $_ + '"' }) -PassThru -WindowStyle Hidden
     $null = $process.Handle
@@ -144,7 +150,7 @@ function Start-CohortRole([string]$Role, [int]$Count, [string[]]$RoleArgs, [bool
     return $process
 }
 
-$serverArgs = @($map, '-server', '-DisablePython', "-port=$Port")
+$serverArgs = @($map, '-server', "-port=$Port")
 if (!$LegacyReplication -and $Clients -gt 127) {
     $serverArgs += "-ini:Engine:[/Script/Project_J.Project_JIpNetDriver]:IrisServerConnectionSlots=288,[/Script/Project_J.Project_JIpNetDriver]:MaxBattlePlayers=$Clients"
 }
@@ -209,6 +215,7 @@ while (!(Test-Path "$report/Server.log") -or !(Select-String -LiteralPath "$repo
 $generatorArgs = @("-ExecutePythonScript=$root/Scripts/Validation/Start-LoopbackCohort.py",
     "-ProjectJCohortEndpoint=127.0.0.1:$Port", '-ini:Engine:[/Script/EngineSettings.GameMapsSettings]:GameDefaultMap=/Engine/Maps/Entry')
 if ($MeasureCombat) { $generatorArgs += '-ProjectJCohortMeasuredClient' }
+if (!$BossCombat -and !$EncounterMap) { $generatorArgs += "-ProjectJCohortLaunchBatchSize=$LaunchBatchSize" }
 if ($BossCombat) { $generatorArgs += '-ProjectJCohortBossClient' }
 if ($OwnerOnlyPeers) { $generatorArgs += '-ProjectJCohortOwnerOnlyPeers' }
 $generatorExec = @()
@@ -250,7 +257,7 @@ if ($RenderedClient) {
     if ($VerifyRemoteCloak -or $CloakHz -or $RenderedClothProbe -or $clothExperiment) {
         $commands += ',ProjectJ.ClothBudget.ParkRemoteVariants 0'
     }
-    $renderArgs = @("127.0.0.1:$Port", '-game', '-DisablePython', '-d3d12', '-RenderOffscreen', '-windowed',
+    $renderArgs = @("127.0.0.1:$Port", '-game', '-d3d12', '-RenderOffscreen', '-windowed',
         '-ForceRes', '-ResX=1280', '-ResY=720', '-SaveToUserDir', '-Seconds=145', "-ProjectJCohortRenderedOutput=$report/Rendered")
     if ($BossHitDiagnostics) {
         $renderArgs += "-LogCmds=$abilityDiagnostics"
@@ -277,7 +284,7 @@ if ($RenderedClient) {
 foreach ($entry in $generatorCounts.GetEnumerator()) {
     $clientArgs = $generatorArgs
     if ($EncounterMap) {
-        $clientArgs = @("127.0.0.1:$Port", '-game', '-DisablePython', '-Seconds=150', '-ProjectJCohortStandaloneClient')
+        $clientArgs = @("127.0.0.1:$Port", '-game', '-Seconds=150', '-ProjectJCohortStandaloneClient')
         $clientArgs += @($generatorArgs | Where-Object { $_.StartsWith('-ExecCmds=') -or $_.StartsWith('-LogCmds=') })
     }
     $processes[$entry.Key] = Start-CohortRole $entry.Key $entry.Value $clientArgs $false $GeneratorAffinityMask
@@ -349,9 +356,11 @@ $generators = @(foreach ($entry in $generatorCounts.GetEnumerator()) {
     $readyPattern = if ($EncounterMap) { 'COHORT_STANDALONE_CLIENT_FINISHED passed=1' } else {
         "COHORT_FINISHED passed=1 peak=0 strikes=0 clients=$($entry.Value)\s*$"
     }
+    $launchVerified = $BossCombat -or $EncounterMap -or ((Test-Path -LiteralPath $clientLog) -and
+        (Select-String -LiteralPath $clientLog -Pattern "COHORT_LAUNCH worlds=$($entry.Value) batch=$LaunchBatchSize\s*$" -Quiet))
     [ordered]@{
         role = $entry.Key; clients = $entry.Value; processExit = $processes[$entry.Key].ExitCode
-        verified = (Test-Path -LiteralPath $clientLog) -and [bool](Select-String -LiteralPath $clientLog -Pattern $readyPattern -Quiet)
+        verified = $launchVerified -and (Test-Path -LiteralPath $clientLog) -and [bool](Select-String -LiteralPath $clientLog -Pattern $readyPattern -Quiet)
     }
 })
 $generatorVerified = @($generators | Where-Object { !$_.verified }).Count -eq 0
@@ -608,6 +617,7 @@ if ($RenderedClient) {
             p95PeakBytesPerSecond = [long]$rate[3].Value; maxPeakBytesPerSecond = [long]$rate[4].Value }
     }
     requested = $Clients; peakGameConnections = $peak; confirmedStrikes = $strikes; expectedStrikes = $expected
+    launchBatchSize = if (!$BossCombat -and !$EncounterMap) { $LaunchBatchSize }
     serverExit = $server.ExitCode; generatorExit = [int]$generatorExit; generators = $generators; combat = $combat
     dungeonArena = [bool]$DungeonCombat; fieldArena = [bool]$FieldArena; stableBossLayout = [bool]$StableBossLayout; renderedClient = $rendered
     encounterMap = $EncounterMap; encounterId = $EncounterId; encounterReplicationVerified = $encounterReplicationVerified

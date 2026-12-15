@@ -170,6 +170,7 @@ private:
 	int32 ReleasesSent = 0;
 	int32 ClosedClients = 0;
 	int32 LaunchedClients = 0;
+	int32 LaunchBatchSize = 4;
 	int32 BossPawns = 0;
 	int32 BossReadyPlayers = 0;
 	int32 MemoryReserveMiB = 0;
