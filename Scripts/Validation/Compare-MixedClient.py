@@ -94,9 +94,38 @@ def verify_priority(lines, variant):
         raise ValueError('Unexpected automatic priority change')
 
 
+def verify_translation(lines, variant):
+    """Read console replies, never the echoed command line. Keep visibility policy fixed."""
+    limit = 'r.RHICmd.ParallelTranslate.MaxCommandsPerTranslate'
+    expected = {
+        limit: '256' if variant == 'Baseline' else variant,
+        'r.RHICmd.ParallelTranslate.Enable': 'true',
+        'r.RHICmd.ParallelTranslate.BatchSubmissions': 'false',
+        'r.NumBufferedOcclusionQueries': '1', 'r.AllowOcclusionQueries': 'true',
+        'r.HZBOcclusion': '0', 'r.RDG.ParallelExecute': '2', 'rhi.UseSubmissionThread': '2'}
+    found = set()
+    pattern = re.compile(r'^(?:\[[^\]]*\]){2}([\w.]+)\s*=\s*"([^"]+)"\s+LastSetBy:\s*(\w+)\s*$')
+    for line in lines:
+        match = pattern.match(line)
+        if match and match[1] in expected:
+            found.add(match.groups())
+    required = {(k, v, 'Console' if k == limit and variant != 'Baseline' else 'Constructor')
+                for k, v in expected.items()}
+    if found != required or variant not in ('Baseline', '64', '1024'):
+        raise ValueError(f'Unverified translation or occlusion settings: {found ^ required}')
+    return int(expected[limit])
+
+
 def describe(root, run, axis):
     manifest = run['manifest']
     variant = effective = contrast(manifest, axis)[axis]
+    if axis == 'renderedTranslateLimit':
+        with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
+            effective = verify_translation(log, variant)
+        if manifest['renderedEvaluationPriority'] != 'Dense':
+            raise ValueError('Expected automatic dense evaluation for translation tests')
+        with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
+            verify_priority(log, 'Dense')
     if axis in ('renderedGroundPrediction', COMBINED):
         with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
             value = effective_ground_policy(log, manifest['renderedGroundPrediction'])
@@ -136,6 +165,14 @@ def describe(root, run, axis):
         'RHI/DrawCalls', 'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'GameThread/ProjectJModularBounds',
         'ProjectJBoundsNativeFirst') if k in scopes}
     durations = [float(row['trajectory_gt_ms_interval']) for row in rows]
+    if axis == 'renderedTranslateLimit':
+        tasks = scopes['AnimationParallelEvaluation/NumberOfTasks']
+        if tasks['minimum'] != 232 or tasks['maximum'] != 232:
+            raise ValueError('Mixed evaluation count changed')
+        for k in ('Exclusive/RenderThread/EventWait/Visibility', 'RenderThreadIdle/GPUQuery',
+                  'Exclusive/RenderThread/InitViews_Scene', 'Exclusive/RenderThread/EventWait'):
+            if k in scopes:
+                costs.update({k+'.'+s: scopes[k][s] for s in ('mean', 'p95', 'maximum')})
     calls = [int(row['trajectory_gt_calls_interval']) for row in rows]
     if axis in ('renderedGroundPrediction', COMBINED) and any(n != int(row['direct_bodies']) for n, row in zip(calls, rows)):
         raise ValueError('Expected one trajectory query per body for this ground comparison')

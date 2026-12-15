@@ -724,8 +724,10 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			// Exclude editor startup, roster creation and the trace tail from Task Graph Insights.
 			FTraceAuxiliary::FOptions Options;
 			Options.bExcludeTail = true;
+			const TCHAR* Channels = FParse::Param(FCommandLine::Get(), TEXT("ProjectJCombatGpuTrace"))
+				? TEXT("cpu,frame,bookmark,task,gpu") : TEXT("cpu,frame,bookmark,task");
 			if (FTraceAuxiliary::IsConnected() || IFileManager::Get().FileExists(*Path) ||
-				!FTraceAuxiliary::Start(FTraceAuxiliary::EConnectionType::File, *Path, TEXT("cpu,frame,bookmark,task"), &Options))
+				!FTraceAuxiliary::Start(FTraceAuxiliary::EConnectionType::File, *Path, Channels, &Options))
 			{ Finish(false, TEXT("Could not start a separate combat task trace")); return false; }
 			OwnedTrace = FTraceAuxiliary::GetTraceDestinationString();
 			UE_LOG(LogTemp, Display, TEXT("COMBAT_TASK_TRACE opened frame=%llu"), GFrameCounter);

@@ -1,4 +1,5 @@
 import runpy
+import tempfile
 import unittest
 from collections import defaultdict
 from pathlib import Path
@@ -7,6 +8,29 @@ report = runpy.run_path(str(Path(__file__).resolve().parents[1]/'Validation'/'Su
 
 
 class CombatTaskTests(unittest.TestCase):
+    def test_occlusion_wait_requires_both_parents_and_intersects_independent_lanes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/'Threads.csv').write_text('Id,Name,Group\n4,GPU0-Graphics0,GPU\n')
+            header = 'ThreadId,TimerName,StartTime,EndTime,Depth\n'
+            (folder/'Graphics.csv').write_text(header + '4,ViewOcclusionTests,1.002,1.003,2\n')
+            (folder/'WorkerWaits.csv').write_text(header +
+                '7,GPUBound_WaitingForGPUForOcclusionQueries_SeeGPUTrack,0.99,1.01,1\n'
+                '7,RHIGetRenderQueryResult_GPU_Wait,0.99,1.01,2\n'
+                '7,SyncPoint_Wait,0.999,1.005,3\n8,SyncPoint_Wait,1,1.01,1\n'
+                '7,SyncPoint_Wait,1.007,1.009,1\n')
+            lanes = {2:'RenderThread 0', 3:'RHIThread'}
+            sleeps = {2:[(1.001, 1.009, 'WaitForTasks', ('WaitForVisibilityTasks',))],
+                      3:[(1.002, 1.006, 'WaitForTasks', ())]}
+            result = report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps)
+            self.assertEqual(result['waits'], 1)
+            for name, ms in [('query_wait',5), ('rt_and_query',4), ('rhi_and_rt_and_query',3),
+                             ('gpu_tests_during_query',1)]:
+                self.assertAlmostEqual(result['ms'][name]['mean'], ms)
+            (folder/'Graphics.csv').write_text(header)
+            with self.assertRaisesRegex(ValueError, 'No graphics'):
+                report['render_sync'](folder, {1:(1.,1.01)}, lanes, sleeps)
+
     def test_nested_wait_intervals_are_not_added(self):
         self.assertAlmostEqual(report['union_ms']([(1, 1.002), (1.001, 1.0011), (1.004, 1.005)]), 3)
 

@@ -33,6 +33,9 @@ if ($WorkerWaitsOnly) {
         ('TimingInsights.ExportThreads "{0}/Threads.csv"' -f $export),
         ('TimingInsights.ExportTimerStatistics "{0}/Timers.csv"' -f $export),
         ('TimingInsights.ExportTimingEvents "{0}/Lanes.csv" -threads="GameThread,RenderThread*,RHIThread*" -columns="ThreadId,TimerName,StartTime,EndTime,Depth"' -f $export)
+        if ($manifest.renderedGpuTrace) {
+            ('TimingInsights.ExportTimingEvents "{0}/Graphics.csv" -threads="GPU*-Graphics*" -timers="BeginOcclusionTests,ViewOcclusionTests" -columns="ThreadId,TimerName,StartTime,EndTime,Depth"' -f $export)
+        }
     ) | Set-Content -LiteralPath "$export/Export.rsp" -Encoding utf8
     $response="$export/Export.rsp"
 }
@@ -55,6 +58,7 @@ $argsUE=@($project,'-run=ProjectJCrowdTrace',"-RunRoot=$root",'-NullRHI','-unatt
 $process=Start-Process -FilePath "$EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" -ArgumentList (($argsUE | ForEach-Object { '"'+$_+'"' }) -join ' ') -PassThru -WindowStyle Hidden -Wait
 if ($process.ExitCode) { throw "Task graph export failed $($process.ExitCode)" }
 $files=@($trace,"$root/CombatTasks.tsv","$export/Threads.csv","$export/Timers.csv","$export/Lanes.csv")
+if ($manifest.renderedGpuTrace) { $files+="$export/Graphics.csv" }
 foreach ($file in $files) { if ((Get-Item -LiteralPath $file).Length -lt 100) {throw "Incomplete export $file"} }
 $hashes=@(Get-FileHash -LiteralPath $files -Algorithm SHA256 | Select-Object Path,Hash)
 if ($hashes[0].Hash -ne $before) { throw 'Trace changed during export.' }

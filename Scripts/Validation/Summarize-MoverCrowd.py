@@ -578,6 +578,8 @@ def mixed_profile(path, attack, selected):
               'Exclusive/GameThread/NetworkIncoming', 'Exclusive/GameThread/Physics',
               'Exclusive/GameThread/EventWait', 'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Exclusive/RenderThread/EventWait',
               'RenderThreadIdle/Total', 'RenderThreadIdle/CriticalPath', 'RHI/DrawCalls',
+              'Exclusive/RenderThread/EventWait/Visibility', 'RenderThreadIdle/GPUQuery',
+              'Exclusive/RenderThread/InitViews_Scene', 'RHIThreadTime',
               'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
               'Audio/PeakSourceSample',
               'GameThread/ProjectJModularBounds', 'ProjectJBoundsNativeFirst', 'ProjectJDenseEvaluationPriority',

@@ -16,6 +16,21 @@ class MixedPairTests(unittest.TestCase):
     def test_counterbalanced(self):
         self.assertEqual(comparable(self.cases, self.axis), (1, 0))
 
+    def test_translate_limit_requires_effective_settings_and_unchanged_visibility(self):
+        verify = report['verify_translation']
+        keys = {'r.RHICmd.ParallelTranslate.Enable':'true', 'r.RHICmd.ParallelTranslate.BatchSubmissions':'false',
+                'r.NumBufferedOcclusionQueries':'1', 'r.AllowOcclusionQueries':'true', 'r.HZBOcclusion':'0',
+                'r.RDG.ParallelExecute':'2', 'rhi.UseSubmissionThread':'2'}
+        common = [f'[time][0]{k} = "{v}" LastSetBy: Constructor' for k,v in keys.items()]
+        baseline = '[time][0]r.RHICmd.ParallelTranslate.MaxCommandsPerTranslate = "256" LastSetBy: Constructor'
+        limit = baseline.replace('256','64').replace('Constructor','Console')
+        self.assertEqual(verify(common+[baseline], 'Baseline'), 256)
+        self.assertEqual(verify(common+[limit], '64'), 64)
+        for rows in (common, common+[baseline], common+[limit,baseline], common+['Cmd: '+limit],
+                     common+[limit, common[2].replace('"1"','"2"')]):
+            with self.assertRaises(ValueError):
+                verify(rows, '64')
+
     def test_combination_requires_both_measured_settings_and_no_other_changes(self):
         variants = [('Engine', 1), ('Normal', 2)]
         cases = [dict(row, renderedBoundsReuse=1, renderedEvaluationPriority=p, renderedGroundPrediction=g)

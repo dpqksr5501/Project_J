@@ -217,6 +217,58 @@ def next_started(thread, end, tasks, threads, names, scheduled, prereq):
                 caller_prerequisites=prereq.get(caller, []))
 
 
+def render_sync(folder, windows, lanes, sleeps):
+    """Measure only overlap on the Insights clock. A time overlap is not a GPU fence identity."""
+    with (folder/'Threads.csv').open(encoding='utf-8-sig') as f:
+        gfx, = [int(r['Id']) for r in csv.DictReader(f)
+                if r['Group'] == 'GPU' and r['Name'].endswith('-Graphics0')]
+    rt, = [k for k, name in lanes.items() if name.startswith('RenderThread')]
+    rhi, = [k for k, name in lanes.items() if name.startswith('RHIThread')]
+    gpu = []
+    with (folder/'Graphics.csv').open(encoding='utf-8-sig') as f:
+        for r in csv.DictReader(f):
+            if int(r['ThreadId']) == gfx and r['TimerName'] == 'ViewOcclusionTests':
+                a, b = float(r['StartTime']), float(r['EndTime'])
+                if math.isfinite(a) and math.isfinite(b) and a < b:
+                    gpu.append((a, b))
+    if not gpu or not any(a < hi and b > lo for lo, hi in windows.values() for a, b in gpu):
+        raise ValueError('No graphics queue occlusion scopes in combat')
+    outer = 'GPUBound_WaitingForGPUForOcclusionQueries_SeeGPUTrack'
+    inner = 'RHIGetRenderQueryResult_GPU_Wait'
+    parents, query = {}, []
+    with (folder/'WorkerWaits.csv').open(encoding='utf-8-sig') as f:
+        for row in csv.DictReader(f):
+            th, name = int(row['ThreadId']), row['TimerName']
+            a, b, d = float(row['StartTime']), float(row['EndTime']), int(row['Depth'])
+            if name in (outer, inner):
+                parents[th, name] = a, b, d
+            elif name == 'SyncPoint_Wait' and (th, outer) in parents and (th, inner) in parents:
+                x, y, i = parents[th, outer]
+                u, v, j = parents[th, inner]
+                if x <= u <= a < b <= v <= y and i < j < d and math.isfinite(b):
+                    query.append((a, b))
+    visible = [(a, b) for a, b, _, parent in sleeps[rt] if 'WaitForVisibilityTasks' in parent]
+    world = [(a, b) for a, b, _, parent in sleeps[rt] if 'WorldTick' in parent]
+    idle = [(a, b) for a, b, _, _ in sleeps[rhi]]
+
+    def cut(spans, bounds):
+        return [(max(a, x), min(b, y)) for a, b in spans for x, y in bounds if a < y and b > x]
+
+    results = defaultdict(list)
+    for interval in windows.values():
+        w = cut(query, [interval])
+        blocking = cut(w, visible)
+        world_wait = cut(world, [interval])
+        for name, spans in [('query_wait', w), ('rt_visibility_wait', cut(visible, [interval])),
+                            ('rt_world_tick', world_wait), ('rhi_and_rt_world_tick', cut(world_wait, idle)),
+                            ('rt_and_query', blocking), ('rhi_and_rt_and_query', cut(blocking, idle)),
+                            ('gpu_view_tests', cut(gpu, [interval])), ('gpu_tests_during_query', cut(w, gpu))]:
+            results[name].append(union_ms(spans))
+    return dict(waits=sum(bool(cut([pair], windows.values())) for pair in query),
+                frames_with_wait=sum(v > 0 for v in results['query_wait']),
+                ms={k: stats(v) for k, v in results.items()})
+
+
 def analyze(root, include_worker_waits=False):
     summary = runpy.run_path(str(Path(__file__).with_name('Summarize-MoverCrowd.py')))['summarize'](root, events=True)
     if not all(summary['manifest'].get(k) for k in ('renderedEvaluationOwners', 'renderedTaskTrace')):
@@ -299,6 +351,11 @@ def analyze(root, include_worker_waits=False):
         trace_waits[lane]['next_start'] = next_started(th, raw[1], tasks, threads, names, scheduled, prereq)
     if include_worker_waits:
         trace_waits['workers'] = worker_waits(folder/'WorkerWaits.csv', workers, tasks, threads, waits, windows, names)
+        if summary['manifest'].get('renderedGpuTrace'):
+            with (folder/'Graphics.csv').open('rb') as f:
+                if hashlib.file_digest(f, 'sha256').hexdigest().upper() != checks.get('Graphics.csv'):
+                    raise ValueError('Modified graphics export')
+            trace_waits['render_sync'] = render_sync(folder, windows, lanes, sleeps)
     for frame, jobs in by_frame.items():
         metrics['worker_run_sum'].append(1000*sum(tasks[w]['F']-tasks[w]['S'] for _,w in jobs))
         metrics['gt_run_sum'].append(1000*sum(tasks[d]['F']-tasks[d]['S'] for d,_ in jobs))
