@@ -580,6 +580,7 @@ def mixed_profile(path, attack, selected):
               'RenderThreadIdle/Total', 'RenderThreadIdle/CriticalPath', 'RHI/DrawCalls',
               'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
               'Audio/PeakSourceSample',
+              'GameThread/ProjectJModularBounds', 'ProjectJBoundsNativeFirst',
               'ProjectJOwnerCompletion', 'ProjectJProxyCompletion', 'ProjectJNPCCompletion',
               'ProjectJOtherCompletion', 'ProjectJProxyPostProcessEnabled',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in

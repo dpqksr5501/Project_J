@@ -56,6 +56,7 @@
     [ValidateRange(-1,1)][int]$ServerMeleeWindow = -1,
     [ValidateRange(-1,1)][int]$RenderedParallelUpdates = -1,
     [ValidateRange(-1,1)][int]$RenderedFallPrediction = -1,
+    [ValidateRange(-1,1)][int]$RenderedBoundsReuse = -1,
     [ValidateRange(-1,2)][int]$RenderedCompact = -1,
     [ValidateRange(-1,7)][int]$RenderedMotion = -1,
     [ValidateRange(-1,1023)][int]$RenderedCrowdWork = -1,
@@ -281,6 +282,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedCapRecovery=[bool]$RenderedCapRecovery
     renderedOfflineAudio=[bool]$RenderedOfflineAudio
     renderedEvaluationOwners=[bool]$RenderedEvaluationOwners
+    renderedBoundsReuse=$RenderedBoundsReuse
     renderedTaskTrace=[bool]$RenderedTaskTrace
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
@@ -570,6 +572,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         }
         if ($null -ne $airPattern -and $RenderedCrowdWork -lt 0) { $clientCommon+='-ProjectJRenderedCrowdLocomotionMetrics' }
         if ($RenderedFallPrediction -ge 0) { $policy+=",ProjectJ.Mover.PreparedFallingPrediction $RenderedFallPrediction,ProjectJ.Mover.PreparedFallingPrediction" }
+        if ($RenderedBoundsReuse -ge 0) { $policy+=",ProjectJ.Bounds.SharedPhysicsCache $RenderedBoundsReuse,ProjectJ.Bounds.SharedPhysicsCache" }
         if ($RenderedCompact -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteCompact $RenderedCompact,ProjectJ.AnimationBudget.RemoteCompact" }
         if ($RenderedMotion -ge 0) { $policy+=",ProjectJ.AnimationBudget.RemoteMotion $RenderedMotion,ProjectJ.AnimationBudget.RemoteMotion" }
         if ($RenderedCrowdWork -ge 0) { $clientCommon+='-ProjectJRenderedCrowdLocomotionMetrics'; $policy+=",ProjectJ.AnimationBudget.CrowdWork $RenderedCrowdWork,ProjectJ.AnimationBudget.CrowdWork" }
@@ -1747,6 +1750,9 @@ if ($RenderedSkipSharedPlayerStream) {
 if ($RenderedCrowdWork -ge 0) {
     $renderedValidation.crowdWork = $RenderedCrowdWork
     $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern ('ProjectJ\.AnimationBudget\.CrowdWork\s*=\s*"' + $RenderedCrowdWork + '"\s+LastSetBy:\s*Console') -Quiet)
+}
+if ($RenderedBoundsReuse -ge 0) {
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern ('ProjectJ\.Bounds\.SharedPhysicsCache\s*=\s*"' + $RenderedBoundsReuse + '"\s+LastSetBy:\s*Console') -Quiet)
 }
 if ($RenderedFallPrediction -ge 0) {
     $renderedValidation.fallPrediction = $RenderedFallPrediction

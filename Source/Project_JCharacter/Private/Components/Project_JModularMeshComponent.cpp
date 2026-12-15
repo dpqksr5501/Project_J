@@ -26,6 +26,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/GarbageCollection.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/CsvProfiler.h"
 #include "Templates/UniquePtr.h"
 #include "UnrealEngine.h"
 #include <atomic>
@@ -173,7 +174,9 @@ FBoxSphereBounds UProject_JModularMeshComponent::CalcBounds(const FTransform& Lo
 
     // Original native cache hits, including non-GT callers, never build a key.
     if(bCachedLocalBoundsUpToDate || bCachedWorldSpaceBoundsUpToDate) return Super::CalcBounds(LocalToWorld);
-    if(!IsInGameThread() || IsGarbageCollecting() || CVarSharedPhysicsBounds.GetValueOnGameThread()<=0) return Super::CalcBounds(LocalToWorld);
+    if(!IsInGameThread() || IsGarbageCollecting()) return Super::CalcBounds(LocalToWorld);
+    CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJModularBounds);
+    if(CVarSharedPhysicsBounds.GetValueOnGameThread()<=0) return Super::CalcBounds(LocalToWorld);
     const auto* Source=Cast<UProject_JBudgetedSkeletalMeshComponent>(LeaderPoseComponent.Get());
     if(!Source || !Source->IsSharedPhysicsBoundsAvailable()) return Super::CalcBounds(LocalToWorld);
     // Child identity protects this query but is not shared semantic equality:

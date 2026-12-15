@@ -1,0 +1,30 @@
+import runpy
+import unittest
+from pathlib import Path
+
+comparable = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'Validation' / 'Compare-MixedClient.py'))['comparable']
+
+
+class MixedPairTests(unittest.TestCase):
+    def setUp(self):
+        self.axis = 'renderedBoundsReuse'
+        self.cases = [dict(run=str(i), port=18000+i, renderedBoundsReuse=mode,
+                           sourceProvenance=dict(binaries=['project']), renderedEffectsQuality=3)
+                      for i, mode in enumerate((1, 0, 0, 1))]
+
+    def test_counterbalanced(self):
+        self.assertEqual(comparable(self.cases, self.axis), (1, 0))
+
+    def test_order(self):
+        with self.assertRaises(ValueError):
+            comparable(self.cases[:2], self.axis)
+        with self.assertRaises(ValueError):
+            comparable([self.cases[i] for i in (0, 1, 3, 2)], self.axis)
+        with self.assertRaises(ValueError):
+            comparable(self.cases[:3], self.axis)
+
+    def test_change_and_duplication(self):
+        for extra in (dict(renderedEffectsQuality=2), dict(run='0'), dict(renderedBoundsReuse=2),
+                      dict(sourceProvenance=dict(binaries=['rebuild'])), dict(extra=False)):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                comparable([*self.cases[:-1], dict(self.cases[-1], **extra)], self.axis)

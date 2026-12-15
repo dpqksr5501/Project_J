@@ -1,0 +1,102 @@
+"""Compare replicated mixed-observer A/B pairs. Report trade-offs, never auto-adopt a setting."""
+import argparse
+import csv
+import json
+import runpy
+import statistics
+from collections import Counter
+from pathlib import Path
+
+summarize = runpy.run_path(str(Path(__file__).with_name('Summarize-MoverCrowd.py')))['summarize']
+PER_RUN = {'run', 'port', 'scratchRoot', 'serverUserDirectory', 'clientUserDirectories'}
+
+
+def comparable(manifests, axis):
+    if len(manifests) < 4 or len(manifests) % 2:
+        raise ValueError('Supply at least two complete pairs')
+    ref = manifests[0]
+    if axis in PER_RUN or not axis.startswith('rendered') or axis not in ref:
+        raise ValueError('Expected a single recorded rendered option')
+    if any(axis not in m for m in manifests):
+        raise ValueError('Missing contrast setting')
+    a, b = ref[axis], manifests[1][axis]
+    if a == b or not ref.get('sourceProvenance', {}).get('binaries'):
+        raise ValueError('Missing contrast or runtime provenance')
+    order = []
+    for index in range(0, len(manifests), 2):
+        pair = tuple(m[axis] for m in manifests[index:index+2])
+        if pair not in ((a, b), (b, a)):
+            raise ValueError('Each pair must contain both variants')
+        order.append(pair == (a, b))
+    if all(order):
+        raise ValueError('Reverse the order at least once')
+    if len(set(m['run'] for m in manifests)) != len(manifests):
+        raise ValueError('Duplicate run')
+    for m in manifests:
+        for key in (set(m) | set(ref)) - PER_RUN - {axis}:
+            if key not in ref or key not in m or m[key] != ref[key]:
+                raise ValueError(f"Unmatched {key} in {m['run']}")
+    return a, b
+
+
+def describe(root, run, axis):
+    manifest = run['manifest']
+    if (not all(manifest.get(k) for k in ('renderedFullRoster', 'renderedGroundCombat',
+            'renderedNoScreenshots', 'renderedMixedCombat', 'renderedClientCSV')) or
+            any(manifest.get(k) for k in ('trace', 'renderedTaskTrace', 'renderedEvaluationOwners'))
+            or run['verification'].get('renderedValidation', {}).get('clientTraceBytes') or (root/'Client1.utrace').exists()):
+        raise ValueError('Expected a full untraced mixed observer')
+    mixed = run['mixed_combat']
+    profile = mixed['profile']
+    scopes, window = profile['scopes'], profile['mixed']
+    frames = Counter(mixed['frame_ids'])
+    with (root/'Client1/Rendered/frames.csv').open(encoding='utf-8-sig') as f:
+        rows = [r for r in csv.DictReader(f) if int(r['trajectory_interval_end_frame']) in frames]
+    if not rows or Counter(int(row['trajectory_interval_end_frame']) for row in rows) != frames or max(frames.values()) != 1:
+        raise ValueError('Incomplete frame evidence')
+    counts = {k: sorted({int(row[k]) for row in rows}) for k in (
+        'direct_bodies', 'retarget_bodies', 'rendered_actors', 'gameplay_pose_requests',
+        'remote_visual_pose_requests', 'remote_pose_holds', 'local_body_lod', 'nanite_parts',
+        'cloth_parts', 'weapon_visible', 'body_lod0', 'cloth_simulations', 'cloth_reduced_parts',
+        'local_cloth_execution_authoring_mismatches', 'local_max_render_lod', 'compact_mismatches')}
+    if counts['local_cloth_execution_authoring_mismatches'] != [0] or counts['compact_mismatches'] != [0]:
+        raise ValueError('Mixed frames contain authoring or pose mismatches')
+    costs = {k: scopes[k]['mean'] for k in ('AnimationParallelEvaluation/NumberOfTasks',
+        'Animation/AllWorkers/WorkerThreadTickTime', 'Exclusive/GameThread/Animation',
+        'GameThread/ProjectJLeaderTickPose', 'GameThread/ProjectJLeaderCompletion',
+        'RHI/DrawCalls', 'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'GameThread/ProjectJModularBounds',
+        'ProjectJBoundsNativeFirst') if k in scopes}
+    costs['trajectory_gt_ms'] = statistics.mean(float(row['trajectory_gt_ms_interval']) for row in rows)
+    values = {'move': run['phases']['move_pivot']['distribution']['steady']['frame_delta_ms'],
+              **{k: v['frame_delta_ms'] for k, v in run['phases']['jump_land']['distribution'].items()},
+              **{k: window[k] for k in ('frame_delta_ms', 'gt_ms', 'render_ms', 'gpu_ms', 'rhi_ms')},
+              'recovery': profile['after_last_montage']['frame_delta_ms'],
+              'server': run['attack_server_window']['server_phase_frame_ms'],
+              'age': run['remote_receipts']['attack_max_age_ms']}
+    for label, dist in values.items():
+        costs.update({label + '.' + stat: dist[stat] for stat in ('mean', 'p95', 'p99', 'maximum')})
+    return dict(run=manifest['run'], variant=manifest[axis], counts=counts, frames=len(frames),
+                over_60=window['over_60hz']['count'], over_30=window['over_30hz']['count'],
+                age_over_250=run['remote_receipts']['attack_actors_over_250ms'], metrics=costs)
+
+
+def compare(roots, axis):
+    reports = [summarize(p, events=True) for p in roots]
+    a, b = comparable([r['manifest'] for r in reports], axis)
+    cases = [describe(p, r, axis) for p, r in zip(roots, reports, strict=True)]
+    if any(case['counts'] != cases[0]['counts'] for case in cases):
+        raise ValueError('Mixed visibility, pose, LOD, clothing or equipment populations differ')
+    pairs = [sorted(cases[i:i+2], key=lambda r: r['variant'] != a) for i in range(0, len(cases), 2)]
+    deltas = {}
+    for key in sorted(set.intersection(*(set(row['metrics']) for row in cases))):
+        differences = [y['metrics'][key]-x['metrics'][key] for x, y in pairs]
+        deltas[key] = dict(b_minus_a=differences, median=statistics.median(differences))
+    return dict(axis=axis, baseline=a, candidate=b, runs=cases, differences=deltas)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--axis', required=True)
+    parser.add_argument('roots', type=Path, nargs='+')
+    args = parser.parse_args()
+    print(json.dumps(compare(args.roots, args.axis), indent=2, allow_nan=False))
