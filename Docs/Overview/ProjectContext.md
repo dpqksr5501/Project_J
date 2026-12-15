@@ -1,12 +1,14 @@
 # Project J 프로젝트 맥락
 
+**2026-12-15 · [기본 몸체와 장비 제작](../Animation/Authoring/UAF_Presentation_Authoring.md) · [200인 성능 검증](../Performance/CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md)** · 보이는 기본 Mesh가 이동과 전투 포즈를 생성한다. Spellblade의 `SK_Spellblade_Leader`는 이 몸체의 에셋 이름이다. 의상은 포즈를 공유하고, 독립 보조 평가가 필요한 부위만 별도로 처리한다.
+
 **2026-12-15 · [게임 시스템 적용과 온라인 회귀](../Performance/Reports/ProjectJ_Runtime_Application_2026-12-15.md)** · 클라이언트의 마지막 독립 보간 대상이 사라지면 다음 입장에 이전 시각을 사용하지 않는다. 지상 포즈 검색은 첫 궤적 게시를 기다린다. 응답 크기 제한과 거래 결과 처리, 파티별 복제, 전직·던전 복귀, 공격 에셋과 200명 시험의 적용 범위를 확인했다.
 
 **2026-12-14 · [밀집 전투 최적화 기준과 다음 검증](../Performance/Reports/ProjectJ_MMO_Attack_Entry_2026-12-14.md#다음-최적화의-비교-기준)** · 전용 서버는 점프·착지 시작을 상태 복제로 전달하고, 조건을 만족하는 비충돌 외형 파츠는 리더의 경계를 재사용한다. 공격 판정용 본과 이동 캡슐은 독립적으로 유지한다. GPU 활용과 다른 최적화 후보는 같은 조건에서 비교할 예정이다.
 
 **2026-12-14 · [GPU 이관 전 서버·애니메이션 점검](../Performance/Reports/ProjectJ_MMO_Attack_Entry_2026-12-14.md#gpu-이관-전-통합-점검)** · 전용 서버는 [DedicatedServerEngine.ini](../../Config/DedicatedServerEngine.ini)와 프로토콜 27을 사용한다. 서버는 부하가 유지된 단계까지만 전환한다. 무렌더 클라이언트의 불필요한 원격 포즈 평가를 줄이고, 공격 종료 시 남아 있는 요청에 맞춰 원래 포즈 정책을 복원한다. 서버 판정과 실제 화면, PIE의 카메라 검사는 유지한다.
 
-**2026-12-14 · [플레이어 애니메이션 경로와 CPU 병목](../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)** · 새 플레이어는 호환 골격의 마스터 ABP 직접 경로를 우선한다. 다른 골격을 위한 실시간 리타겟도 유지한다. 몸체 후처리 클래스 이름만으로 리타겟 실행을 판정하지 않는다.
+**2026-12-14 · [플레이어 애니메이션 경로와 CPU 병목](../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)** · 당시의 실시간 리타겟 비교는 이력으로 남긴다. 현재 신규 플레이어는 UE5 호환 골격의 마스터 ABP 직접 재생을 사용한다. 몸체 후처리 클래스 이름만으로 리타겟 실행을 판정하지 않는다.
 
 **2026-12-14 · [이동 입력 수명과 GPU 이관 전 검증](../Performance/Reports/ProjectJ_MMO_PreGPU_2026-12-14.md)** · 이동 입력은 각 프레임이 소유한다. 원격 애니메이션이 사용하는 상태와 실제 서버 판정의 경계, 같은 PC에서 확인한 전송 한계를 기록했다.
 
@@ -468,9 +470,9 @@ Editor214의 타입 추론 오류 한 곳을 수정한 뒤 Editor215와 Game75�
 
 리깅 문서의 현재 제작 규칙은 후처리 전 원인 단계 승인, 선택적 보정, authored IK 목표 보존과 의도한 mesh bind/공유 Skeleton 차이의 구분을 적용한다. 모듈러·손 접촉 문서의 이전 Bip01 recipe와 현재 UE5 직접 몸체 연결을 구분하며, 과거 구현/계획은 신규 제작 명령으로 복사하지 않는다.
 
-새 캐릭터·장비·의상·기타 리그의 Blender 제작과 실제 UE 기준 비교, 후처리의 책임·실패 사례·예외 검수는 [리깅·UE5 후처리 제작 가이드](../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md)를 진입점으로 사용한다. 기존 에셋 일괄 교체를 뜻하지 않으며, 미래 자산의 실제 pose·부착·물리 계약에 맞춰 직접 재생/명시적 리타깃 여부를 검증한다.
+새 캐릭터·장비·의상·기타 리그의 Blender 제작과 실제 UE 기준 비교, 후처리의 책임·실패 사례·예외 검수는 [리깅·UE5 후처리 제작 가이드](../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md)를 진입점으로 사용한다. 기존 에셋 일괄 교체를 뜻하지 않으며, 새 자산은 제작 단계에서 UE5 골격과 직접 재생·부착·물리 계약을 검증한다.
 
-2026-10-25 `codex/greatsword-ue5-rig-test`의 제작 기준은 두 경로다. 검증된 UE5 호환 몸체는 실제 메시에서 공통 `ABP_Player_Master`를 직접 재생하고, 호환되지 않는 몸체는 canonical source와 기존 실시간 리타깃 follower를 사용한다. 대검 318본 리그는 첫 경로로 연결했으며, 몸체 Post Process의 손·헤어·치마 최종 포즈를 Body·Head·의상 8개가 공유한다. 이동·전투·장비와 시각 예산은 기존 소유권을 유지한다. 신발의 선택적 지지 표면 데이터와 몸체 후처리 보완도 검수했으며, 새 에셋의 리깅 결함은 DCC에서 먼저 해결하는 제작 원칙을 유지한다. 망토 표면 Cloth, 두 경로의 배타적 연결과 검증 범위는 [플레이어 마스터](../Architecture/Runtime/Player_Character_Master.md)를 따른다. UE에서 실제 FBX를 익스포트해 Blender로 가져온 [직접 비교와 수정 제작 원본](../../SourceArt/Characters/Spellblade/UE5/README.md)을 보존했다. 기존 Nanite 성능 결과를 새 리그의 성능 승인으로 재사용하지 않는다.
+2026-10-25 `codex/greatsword-ue5-rig-test`의 당시에는 두 경로를 비교했다. 이후 기본 몸체 직접 재생을 채택하고 비호환 리그의 실시간 변환을 퇴역했다. 대검 318본 리그는 첫 경로로 연결했으며, 몸체 Post Process의 손·헤어·치마 최종 포즈를 Body·Head·의상 8개가 공유한다. 이동·전투·장비와 시각 예산은 기존 소유권을 유지한다. 신발의 선택적 지지 표면 데이터와 몸체 후처리 보완도 검수했으며, 새 에셋의 리깅 결함은 DCC에서 먼저 해결하는 제작 원칙을 유지한다. 망토 표면 Cloth, 두 경로의 배타적 연결과 검증 범위는 [플레이어 마스터](../Architecture/Runtime/Player_Character_Master.md)를 따른다. UE에서 실제 FBX를 익스포트해 Blender로 가져온 [직접 비교와 수정 제작 원본](../../SourceArt/Characters/Spellblade/UE5/README.md)을 보존했다. 기존 Nanite 성능 결과를 새 리그의 성능 승인으로 재사용하지 않는다.
 
 2026-10-24 전신 액션이 가린 Start·Stop·강제 Flying 뒤 Land를 늦게 재생하던 복귀를 보완했다. 기존 GASP State Controller/Chooser/BlendStack을 유지하고, montage·Mover의 표현 소유권과 실제 Falling을 구분해 기존 루프로 복귀한다. 정상 새 출발·정지·실제 낙하 착지와 최근 지상 이력의 TIP는 유지한다. 현재 계약은 [로코모션 아키텍처](../Animation/Architecture/Player_Locomotion_Architecture.md), 재현·실패 구분과 최종 검증은 [애니메이션 라이브러리 기록](../Animation/Authoring/Player_Animation_Library.md)을 따른다.
 
@@ -625,12 +627,12 @@ Enhanced Input / NavMover → GAS 정책 검증 → Mover / Network Prediction
     + Project_J 값 타입 Chooser·실제 재생 시각 유지 (공중 재선택)
   → Warping / Root Offset / Lean / Aim / 공통 DefaultSlot / 발 접지
   → 전투·탈것 Linked Anim Layer / Pose History
-  → 호환 몸체 직접 재생 또는 비호환 몸체 리타깃 / 손 접촉 / 의상 물리 / 장비 Leader Pose
+  → UE5 호환 기본 몸체 직접 재생 / 손 접촉 / 의상 물리 / 장비 Leader Pose
 ```
 
 - 지상 물리는 원본 SmoothWalking 엔진 solver에 native `Project_JGroundMovementLibrary` 계산을 연결한다. 모드 BP는 native 호출 adapter이며 튜닝은 Mover의 `GroundMovementSettings`다. 승인된 native 입력을 직접 소비하고 별도 BP 입력 투영을 만들지 않는다. native AnimInstance가 프레임 계산과 Chooser/재생 요청을 소유하고 포즈 그래프가 소비한다. worker에서 Pawn의 물리 상태를 다시 조회하지 않는다.
 - OTM/Strafe facing과 jump/land episode는 물리 결과에서 가져온다. 공격 권위·판정·몽타주 선택은 GAS가 소유하고 root motion은 Mover에 연결한다.
-- 리타깃·의상 표시 예산과 실제 전투/서버 포즈 요구는 기존 coordinator를 사용한다. 이번 이관을 과거 200명 성능 검증의 재통과로 보고하지 않는다.
+- 몸체·의상 표시 예산과 실제 전투/서버 포즈 요구는 기존 coordinator를 사용한다. 이번 이관을 과거 200명 성능 검증의 재통과로 보고하지 않는다.
 - 옛 `Project Unified Locomotion`과 CMC TIP·곡선/MM 후보 정책은 이전 기반 자료다. 현재 계약과 남은 한계는 [Mover 이관](../Animation/Architecture/Player_Locomotion_Migration_2026-10-19.md)을 따른다.
 
 ## 5. 현재 콘텐츠/에셋 작업의 기준

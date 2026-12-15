@@ -1,5 +1,7 @@
 # Project J 밀집 전투 최적화 인수인계
 
+> **이전 구조의 인계 기록** · 아래 실험·명령·작업 요청은 당시 기준이다. 현재 적용 상태는 [기본 몸체 검증 보고서](../Performance/Reports/ProjectJ_Direct_Body_Optimization_2026-12-15.md), 다음 조사 순서는 [종합 계획](../Performance/Planning/ProjectJ_MMO_System_Plan_2026-12-15.md)에서 확인한다.
+
 2026-12-14 · UE 5.9 Win64 Development Editor · 로컬 `main`의 코드 기준 `7cbf85bc`
 
 ## 새 채팅에서 먼저 읽을 부분

@@ -5,12 +5,14 @@ import hashlib
 import json
 from pathlib import Path
 import statistics
+import runpy
 
 from importlib.util import module_from_spec, spec_from_file_location
 
 spec = spec_from_file_location('weapon_crowd', Path(__file__).with_name('Summarize-WeaponCrowd.py'))
 crowd = module_from_spec(spec)
 spec.loader.exec_module(crowd)
+validate_pose_routes = runpy.run_path(str(Path(__file__).with_name('Validate-SpellbladePoseRoutes.py')))['validate']
 
 
 def summarize(root):
@@ -19,7 +21,10 @@ def summarize(root):
         raise ValueError('Requires untraced 200-avatar runs with equipped weapons visible')
     rows = list(csv.DictReader((root/'frames.csv').open(encoding='utf-8-sig', newline='')))
     measured = [r for r in rows if int(r['phase']) > 1 and 2 <= float(r['phase_game_s']) <= 7]
-    expected = {'direct_bodies': 200, 'retarget_bodies': 0, 'modular_parts': 2000,
+    # This standalone comparison still requires its full cloth/LOD workload.
+    # The character mesh itself no longer counts as a modular attachment.
+    owners, part_count = validate_pose_routes(root/'pose_routes.csv')
+    expected = {'direct_bodies': len(owners), 'retarget_bodies': 0, 'modular_parts': part_count,
                 'cloth_parts': 200, 'cloth_tick_parts': 200, 'body_lod0': 200}
     if not measured or any(int(r[key]) != value for r in measured for key, value in expected.items()):
         raise ValueError('Direct pose, LOD or cloth workload changed: '+str(root))

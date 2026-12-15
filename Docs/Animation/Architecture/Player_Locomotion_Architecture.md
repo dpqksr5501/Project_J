@@ -2,7 +2,7 @@
 
 Project J의 이동 애니메이션은 **Mover 이동 시뮬레이션, C++ 상태·선택 계산, 데이터 기반 포즈 재생, 몸체별 표현**으로 구성한다. 스펠블레이드와 대검 등 플레이어는 공통 `ABP_Player_Master`를 사용한다. 직업마다 이동 그래프를 복사하지 않고 전투 레이어와 제작 프로필을 확장한다. 시작 맵 비전투 주민은 [별도 NPC ABP와 원거리 MassCharacters](Ambient_NPC_Crowd_UE59.md)를 사용한다.
 
-캐릭터 제작 부모는 `BP_Player_Master`이며 기존 `BP_GreatSword`가 이를 상속한다. 기존 테스트 BP의 로컬 상태·능력 기본값과 중복 프로필 지정을 제거하고, 대검 의상 8개의 연결은 native modular component 등록 수명으로 옮겼다. 직업/몸체 프로필·입력·리타기터·공통 ABP의 포즈 순서는 유지한다. [캐릭터/ABP 마스터 계약](../../Architecture/Runtime/Player_Character_Master.md)의 상속·제작·저장 기준을 따른다.
+캐릭터 제작 부모는 `BP_Player_Master`이며 기존 `BP_GreatSword`가 이를 상속한다. 기존 테스트 BP의 로컬 상태·능력 기본값과 중복 프로필 지정을 제거하고, 대검 의상 8개의 연결은 native modular component 등록 수명으로 옮겼다. 직업/몸체 프로필·입력·공통 ABP의 포즈 순서는 유지한다. [캐릭터/ABP 마스터 계약](../../Architecture/Runtime/Player_Character_Master.md)의 상속·제작·저장 기준을 따른다.
 
 현재 플레이어 그래프의 UAF 평가와 검증은 [마스터 ABP의 UAF 평가](#마스터-abp의-uaf-평가)부터 읽는다. 이전 전환은 [검증 기록](Player_Locomotion_Migration_2026-10-19.md)과 [Mover 수정·200명 재검증](../../Performance/Reports/ProjectJ_Mover_200_2026-10-22.md)에 있다. 새 콘텐츠는 [이동 콘텐츠 확장](../Authoring/DataDrivenLocomotionExtensionGuide.md)과 [스켈레톤 제작 기준](../Authoring/HumanoidSkeletonRetargetingStandards.md)을 따른다.
 
@@ -24,8 +24,8 @@ flowchart TD
     P --> L["이동 보정 · 발 접지 · 직업 레이어"]
     L --> F["전신 몽타주 · 공통 최종 포즈"]
     F --> U["UE5 호환 몸체: 직접 재생"]
-    F --> R["다른 골격: Family RTG로 한 번 리타깃"]
-    R --> H["몸체별 손 접촉 · 의상/망토 물리"]
+    U --> H["몸체 후처리 · 손 접촉 · 보조 뼈"]
+    H --> G["장비의 Leader Pose 또는 독립 보조 평가"]
 ```
 
 도식은 주된 책임 흐름이다. 실제 슬롯·레이어·보정 순서는 생산 그래프의 연결을 기준으로 한다. 전신 스킬 뒤에서 로코모션 발 보정이 하체를 다시 덮지 않아야 한다. Pose History, mounted 선택과 각 노드의 콜백 시점은 그래프에 남는다.
@@ -39,7 +39,7 @@ flowchart TD
 | `UProject_JPlayerAnimInstance`·proxy | GT에서 수집한 값의 worker 전달, 상태·전환·선택 조건, 재생 요청과 노드별 계산 |
 | `ABP_Player_Master` | 포즈 노드 연결, StateEntry/OnUpdate/BecomeRelevant 호출 시점, 슬롯·레이어·Pose History |
 | Chooser·PSD·BlendSpace·프로필 | 후보·검색 기준·전환 출력·튜닝과 제작 데이터 |
-| 표시 몸체 프로필·ABP | 골격별 리타깃, 손 접촉 역할·소켓, 해당 몸체의 물리·추가 뼈 |
+| 표시 몸체 프로필·ABP | 직접 재생, 손 접촉 역할·소켓, 해당 몸체의 물리·추가 뼈 |
 | source 정책·ABA·visual coordinator | primary source의 GT 품질 게시, 단일 메시 tick 소유권, 로컬/탑승자·게임플레이 포즈·몽타주 수명 보호 |
 
 프레임 계산과 핀 입력은 native 상속 프로퍼티·함수를 사용한다. 마스터 BP 소유 상태 변수는 0개다. BP 중계 함수를 제거하면서 Property Access·노드 바인딩·Chooser 함수 경로도 함께 이주했다. 같은 계산 함수라도 player별 재생 시각·커브·NodeRef가 다르면 결과를 전역 캐시로 합치지 않는다. 계산을 C++로 옮겼다는 이유로 노드 평가 시점을 변경하지 않는다.
@@ -91,7 +91,7 @@ Idle Break의 기존 `StateElapsedTime > 3초` 조건에는 source가 액션에 
 
 발 IK·발 잠금·경사 보정은 Stop/Idle 전환에서 계속 평가한다. 특정 클립 이름이나 상태 진입으로 IK를 끄거나 강제로 초기화하지 않는다. 접촉 커브가 낮은 발은 기존 Control Rig의 잠금 해제와 blend-out을 따르며, 접촉한 발은 경사면 접지를 유지한다. 현재 제작 경로는 `ConfigureStandingStopGaitFilter`이며, 후보/타이밍을 바꾸지 않고 Enum 필터만 추가한다. 에디터 변경 완료 알림까지 전달해 `Modify`로 중단된 종속 검색 인덱스의 재구성을 허용한다.
 
-정지 후보 경계는 `StandingStopFamily`, 실제 평지/12도 경사의 OTM·Strafe Run/Sprint 정지와 Idle 복귀·접촉 기반 발 잠금 해제는 [정지 PIE 검사](../../../Scripts/Validation/Validate-PlayerLocomotionStopping.py)로 확인한다. source solver의 정상 잠금 해제는 최종 대검 신발의 접지 외형까지 승인했다는 뜻이 아니다. 발바닥 형상·몸체 리타깃·각 클립의 시각 품질은 별도 검수한다.
+정지 후보 경계는 `StandingStopFamily`, 실제 평지/12도 경사의 OTM·Strafe Run/Sprint 정지와 Idle 복귀·접촉 기반 발 잠금 해제는 [정지 PIE 검사](../../../Scripts/Validation/Validate-PlayerLocomotionStopping.py)로 확인한다. source solver의 정상 잠금 해제는 최종 대검 신발의 접지 외형까지 승인했다는 뜻이 아니다. 발바닥 형상·몸체 비율·각 클립의 시각 품질은 별도 검수한다.
 
 ## 지상 루프의 회전과 동기화
 
@@ -119,11 +119,11 @@ Strafe에서 카메라와 이동 방향이 함께 바뀌어도 최근 이동 방
 
 ## 공용 모션과 몸체 확장
 
-공통 Skeleton은 `/Game/Characters/Mannequins/Meshes/SK_Mannequin`, 생산 source mesh는 `SKM_Manny_Simple`이다. 최초 변환본에 Neutral 127개와 프로젝트 Run BlendSpace를 추가해 시퀀스 575개·BlendSpace 11개를 관리한다. Run/Sprint·점프/착지는 Neutral, Idle/Walk 기본 동작은 Relaxed로 선택한다. Chooser·PSD·가산 base는 Manny용을 사용하고, 신규 원본의 Branch In은 가져오지 않고 생산 PSD가 후보를 명시적으로 소유한다. 원본 뱅크는 Content 밖의 압축 보관본으로 보존하고, 실제 필요한 최소 retarget kit만 제작 자원으로 남긴다. 추가 수입과 중복 판별은 [라이브러리 제작 기준](../Authoring/Player_Animation_Library.md)을 따른다. 변환본에 원본 FBX를 직접 재임포트하거나 Skeleton만 바꾸어 덮지 않는다.
+공용 이동 클립은 Manny 기준으로 제작한다. 현재 서 있는 플레이어의 걷기·달리기·Sprint와 점프·착지는 [Neutral 연결 명세](../../../Scripts/Authoring/Data/PlayerNeutralLocomotion.json)와 실제 Chooser·PSD를 함께 검토한다. Relaxed 원본은 이력·비교용이다. `SKM_Manny_Simple`은 제작과 평가의 기준이다. 플레이 중에는 캐릭터의 보이는 기본 몸체가 포즈를 생성한다. 추가 수입과 중복 판별은 [라이브러리 제작 기준](../Authoring/Player_Animation_Library.md)을 따른다.
 
 같은 Skeleton을 사용하는 `SKM_Quinn_Simple`도 모션을 직접 공유한다. 실제 6클립·두 시점·두 메시의 포즈 평가 24표본을 확인했다. 체형이 다르면 관절 위치와 발·손 접촉은 달라질 수 있다. 현재 Manny 발 Rig의 초기 길이·접지·무기 접촉을 Quinn 플레이에서도 검수하기 전까지 외형 품질까지 검증 완료로 표시하지 않는다.
 
-현재 대검 몸체는 UE5 규격과 다른 Bip01 골격이다. `RTG_Greatsword_Manny`와 `IK_GreatSword_Woman`이 실제 부모 관계에 맞춰 팔·다리·손가락을 대응시킨다. 팔은 UpperArm–Forearm–Hand, 다리는 Thigh–Calf–Foot이며 망토·얼굴·장식 뼈를 사지 체인에 섞지 않는다. 네 limb solver의 시작점·Goal·실제 도달과 팔 방향·무릎 굽힘을 회귀로 검사한다. 몸체의 손 보정은 Body/HandGrip 프로필이 소유한다.
+새 플레이어는 [UE5 공통 골격 기준](../Authoring/HumanoidSkeletonRetargetingStandards.md)을 맞춰 기본 Mesh에서 마스터 ABP를 실행한다. 대검의 과거 Bip01 리그와 Family RTG 경로는 현행 제작에서 제외했다. 골격 불일치는 임포트 전에 해결한다. 손 접촉은 몸체·무기 프로필의 소켓과 그립 기준으로 검증한다.
 
 UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타깃을 추가하지 않는다. 공유 포즈를 쓰는 일반 파츠는 LeaderPose, 독립 추가 뼈 평가가 필요한 파츠는 native CopyPose와 authored Post Process를 사용한다. 호환 Skeleton 등록만으로 기준 포즈·축·관절 길이 차이가 해결되지는 않는다.
 
@@ -137,8 +137,8 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 | 공용 모션 | `/Game/Characters/Mannequins/Animations/Locomotion`, `ProjectJump` |
 | 발 보정 | `/Game/Animation_Logic/Rigs/CR_ProjectJ_Manny_FootPlacement` |
 | 원본→공용 모션 재제작 | `/Game/Animation_Logic/RTG_Player_UEFN_to_Manny` |
-| Manny→현재 대검 몸체 표현 | `/Game/Animation_Logic/ABPs/Spellblade/RTG_Spellblade_Manny` |
-| 골격·몸체 연결 | `/Game/DataAssetSets/Presentation/Retarget/DA_RetargetFamily_Mannequin_Bip01`, `DA_RetargetBody_Greatsword` |
+| 현재 몸체와 장비 | [직접 재생과 장비 연결](../Authoring/UAF_Presentation_Authoring.md) |
+| Spellblade 기본 Mesh / 몸체 후처리 | `SK_Spellblade_Leader` / `ABP_Spellblade_Body` |
 
 현재 생산 mirror metadata는 `MDT_Player_Manny`지만 검색·재생에 mirrored 후보를 활성화한 것은 아니다. 원본 비교 자산과 제작용 비활성 자산은 생산 후보와 구분하며, 직접 참조가 없다는 이유만으로 제거하지 않는다.
 
@@ -156,9 +156,9 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 
 궤적의 누적 회전각과 마지막 예상 방향은 같은 샘플을 사용한다. 스티어링 커브는 한 번의 AnimInstance 갱신 중 같은 시퀀스와 재생 시각에 한해 재사용하며, 소스 교체와 다음 AnimInstance 갱신에 초기화한다. OTM 조준 스프링의 생략 조건은 목표 회전과 현재 회전이 같고 각속도가 정확히 0인 경우다. `ProjectJ.Locomotion.ReuseSamples`와 `ProjectJ.Locomotion.SkipSettledOTMAimSpring`은 각각 0으로 원래 계산과 비교할 수 있다.
 
-[2026-12-12의 200인 포즈 갱신 비교](../../Performance/Reports/ProjectJ_MMO_Implementation_2026-12-12.md) 이후 `ProjectJ.AnimationBudget.VisibleFollowerAdmissions`의 기본값은 8이다. 최근 렌더된 캐릭터와 그 몸체를 확인하고, 대기 중인 숨은 포즈 공급자 중 최대 8개를 일반 ABA 후보로 재배정한다. 기존 틱 의존성·제한은 유지된다. 0으로 설정하면 아래의 우선순위 조정만 사용한다. `VisibleFollowerFreshness`를 끄는 경우에는 추가 배정도 꺼진다.
+[2026-12-12의 포즈 갱신 비교](../../Performance/Reports/ProjectJ_MMO_Implementation_2026-12-12.md)는 이전 숨김 리더 구조에서 수집했다. 당시 실험의 전용 설정은 퇴역했다. 현재는 [캐릭터 애니메이션 예산](../../../Source/Project_JCharacter/Private/System/Project_JCharacterAnimationBudgetSubsystem.cpp)의 `ProjectJ.AnimationBudget.VisibleLeaderMaxAdmissions`이 보이는 일반 플레이어 갱신 수를 제한한다. 첫 포즈와 게임플레이 요구는 별도 기준으로 처리한다.
 
-`ProjectJ.AnimationBudget.VisibleFollowerFreshness=1`은 최근에 렌더된 모듈러 외형 또는 리타깃 바디를 가진 플레이어의 숨은 원본 포즈에 마지막 평가 이후 경과 프레임에 비례해 중요도를 더한다. UE 5.9 ABA는 이런 소스를 메시 렌더 시간 기준으로 별도의 오프스크린 큐에 넣으며, 큐의 한도 안에서 같은 거리 등급의 오래 기다린 소스가 먼저 기회를 받는다. 중·원거리의 조정 폭은 가까운 등급을 추월할 수 없도록 제한한다. 기존 외형 가시성 판정과 소스·부착 관계를 사용한다. `0`은 같은 빌드에서 비교할 때 사용한다.
+이전 ABA 수치와 현재 직접 재생 결과를 비교할 때는 포즈 소유자와 가시성, 의상 파츠 수, 실제 평가 주기를 함께 확인한다. [현재 검증 기준](../../Performance/CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md)을 따른다.
 
 `ProjectJ.AnimationBudget.NearPosePriority=1`은 기존 ABA 월드 패스에서 Near 범위의 카메라 관측 대상, 로컬 플레이어를 향한 NPC 위협, 같은 파티에 중요도를 부여하는 실험 설정이다. 로컬과 판정에 필요한 포즈는 기존 보호 경로를 사용한다. `Measure-RenderedCrowd.ps1`의 `-LocomotionMetrics`는 캐릭터별 마지막 소스 포즈 평가 이후 경과 프레임, 관측자 거리 등급, 물리 공중 상태 및 평가 결과를 기록한다. 평가 상태 지연은 기록에 처음 일치한 표본에서 읽는다.
 
@@ -220,7 +220,7 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 
 `DA_RiderProfile_Dragon`이 연결하는 `ABP_Rider_Dragon`의 `MountedLocomotion`은 UAF 시퀀스 평가를 사용한다. 탑승 승인, 비동기 레이어 로딩과 해제, 안장 위치와 하차 시 소유권은 기존 마운트 경로에서 처리한다. 래그돌 그래프는 클립과 호환 블렌드 스페이스 평가에 UAF를 연결했다. 시퀀스 Evaluator는 노출 시각 대신 엔진에서 실제 평가에 사용한 시각을 읽는다. 래그돌 진입을 구동하는 플레이어 런타임과 물리 스냅샷 기반 복구는 별도 범위이며 클립 연결로 검증되지는 않는다.
 
-발 접지 후처리는 신발·의상별 접촉점의 평면 간격을 계산하면서 최대 보정량을 구한다. 작업 포즈에서 별도의 점 배열 작성과 디버그용 재순회를 생략한다. 마스터의 Control Rig·LegIK는 기존 풋플랜트 상태와 충돌 입력을 공유한다. 런타임 리타깃은 외형의 Family/Body DA 오버라이드, 소스 메시의 스냅샷, 타깃 본 매핑과 후처리를 기존 프록시로 전달한다. [Epic의 Control Rig 애니메이션 노드](https://dev.epicgames.com/documentation/en-us/unreal-engine/control-rig-in-animation-blueprints-in-unreal-engine) · [Epic의 IK 리타깃](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)
+발 접지 후처리는 신발·의상별 접촉점의 평면 간격을 계산하면서 최대 보정량을 구한다. 작업 포즈에서 별도의 점 배열 작성과 디버그용 재순회를 생략한다. 마스터의 Control Rig·LegIK는 기존 풋플랜트 상태와 충돌 입력을 공유한다. 공용 소스 모션 변환은 제작 단계에서 수행한다. [Epic의 Control Rig 애니메이션 노드](https://dev.epicgames.com/documentation/en-us/unreal-engine/control-rig-in-animation-blueprints-in-unreal-engine) · [Epic의 IK 리타깃](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)
 
 2026-11-30 조준·라이더 평가 적용 후 같은 Win64 Development 패키지에서 50·200명 밀집·분산을 각 한 번씩 `0`과 기본 `3`으로 비교했다. 이동 Blend Stack의 호출당 CPU가 9.7~17.1% 감소했다. 전체 병렬 애니메이션의 작업당 평균은 50명 밀집 −1.6%, 분산 +2.4%, 200명 밀집 +3.6%, 분산 +2.5%였다. 실제 초당 누적 워커 CPU의 변화는 각각 −0.6%, +2.6%, +3.6%, +2.4%였다. 이 실행은 오프스크린 렌더 군중이며 탑승 군중과 래그돌 물리 부하는 포함하지 않는다. 원자료는 중앙 보관 목록의 `ProcPose59_*`에 있다.
 
@@ -252,7 +252,7 @@ Win64 Development 200명 패키지에서 발바닥 보정의 호출당 평균은
 
 #### 밀집 전투에서 원격 포즈를 다시 쓰는 조건
 
-월드가 각 관찰자와 캐릭터 사이의 거리를 프로필 기준으로 등급화한다. 원격 공격의 시각 품질은 이 등급과 현재 포즈 요청을 함께 사용한다. 클라이언트의 효과 품질 0·1에서 적격 메시가 32개 이상일 때 적용한다. 판정용 포즈가 필요하면 거리 등급보다 판정 요청을 우선한다. 손발 접점과 리타깃은 원격 공격에서도 유지한다.
+월드가 각 관찰자와 캐릭터 사이의 거리를 프로필 기준으로 등급화한다. 원격 공격의 시각 품질은 이 등급과 현재 포즈 요청을 함께 사용한다. 클라이언트의 효과 품질 0·1에서 적격 메시가 32개 이상일 때 적용한다. 판정용 포즈가 필요하면 거리 등급보다 판정 요청을 우선한다. 현재 원격 후처리는 거리와 판정 요구, 해당 메시의 생략 허용 조건에 따라 달라진다. 로컬·필수 접촉과 생략 해제 직후 복원은 [기본 몸체 검증](../../Performance/Reports/ProjectJ_Direct_Body_Optimization_2026-12-15.md)을 따른다.
 
 언리얼은 애니메이션을 일시 정지한 동안에도 본 갱신을 호출할 수 있다. 포즈를 재사용하려면 직전 프레임에 실제 애니메이션 틱이 있었고 현재 몽타주와 LOD가 같아야 한다. 일시 정지 또는 본 갱신 중단으로 틱이 끊기면 재개 첫 프레임에 포즈를 다시 계산한다. 긴 틱에서 실제로 계산한 포즈는 다음 짧은 프레임에 재사용할 수 있다. 평가를 생략한 갱신에서는 발 접지 입력을 준비하지 않는다. 같은 프레임에 실제 평가가 다시 요청되면 접지 입력을 준비한다.
 

@@ -32,7 +32,7 @@ Strafe CMC 재생의 기본 보고서는 실행별 GUID 하위 폴더에 저장�
 
 `Scripts/Validation/Measure-Network.ps1 -Animation -CombatInput`은 실제 소켓의 authority/owner/remote R→후속 공격→종료 3회와 기존 AOI/FastArray/animation stages·disconnect를 검사한다. 전투 구간은 CMC가 진행하고 유효한 grant의 활성화 준비를 기다린다. 입력을 반복 재전송하거나 강제 combo window를 열지 않는다.
 
-`Scripts/Validation/Measure-RenderedCrowd.ps1 -RunName <고유 이름>`은 200개 실제 BP construction/retarget 몸체의 viewport 표시와 동시 R, frame delta/GPU counter/PNG를 기록한다. 빈 Entry의 고정 카메라 장면이며 접속자 200명·실제 게임 맵 품질 또는 CPU 비교의 LMB workload와 동일하다는 뜻은 아니다. [감사 결과](../../../../Docs/Review/Audits/Project_J_Whole_Project_Audit_2026-10-13.md)의 조건과 제한을 함께 읽는다.
+`Scripts/Validation/Measure-RenderedCrowd.ps1 -RunName <고유 이름>`은 기본 200명 장면에서 캐릭터 BP의 몸체·장비 표시, 동시 R, 프레임 간격, GPU 계측과 화면을 기록한다. 빈 Entry의 고정 카메라 장면이며 접속자 200명·실제 게임 맵 품질 또는 CPU 비교의 LMB workload와 동일하다는 뜻은 아니다. [감사 결과](../../../../Docs/Review/Audits/Project_J_Whole_Project_Audit_2026-10-13.md)의 조건과 제한을 함께 읽는다.
 
 `-Executable <새 Cook/stage의 Project_J.exe>`를 추가하면 같은 실제 BP 부하를 패키지에서 실행한다. 실행별 새 UserDir를 사용하고 실행 파일·에셋 SHA256과 packaged 여부를 남긴다. 기존 사용자 설정과 이전 검증 결과를 덮어쓰지 않는다. `ProjectJ.Internal.Input.CommandAliasRelease`는 서버 별명 이벤트의 동기 Avatar 교체 후 남은 원입력이 교체 Avatar로 전달되지 않는지도 검사한다.
 

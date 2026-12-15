@@ -299,7 +299,7 @@ $canonicalAssetFiles=@(
 if($CanonicalMeleeMovingRecipient){$canonicalAssetFiles+=@('Content/Tests/Combat/L_CanonicalNetwork.umap')}
 $canonicalAssetsBefore=if($CanonicalMelee){@($canonicalAssetFiles|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath (Join-Path $projectRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant()}})}else{@()}
 if($CanonicalMelee){$canonicalAssetsBefore|ConvertTo-Json|Set-Content -LiteralPath "$runRoot/CanonicalAssetsBefore.json" -Encoding utf8}
-# 직접 경로의 리더·후처리와 별도 리타겟 변형을 함께 고정한다. 실제 선택 경로는 pose_routes.csv로 확인한다.
+# 기본 몸체·후처리와 시험 무기를 고정한다. 실제 소유자와 장비 연결은 pose_routes.csv에서 검증한다.
 $renderedAssetFiles=@(
  'Content/Character_BPs/BP_Player_Master.uasset',
  'Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
@@ -1497,14 +1497,8 @@ $passed = $passed -and $authorityEncodeValid
 if($RenderedCrowd){
     $renderedAfter=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths @($exe)
     if ($RenderedGroundCombat -and !$RenderedMergeOutfits -and !$RenderedOmitMaterial -and $RenderedGPUOutfit -le 0) {
-        $routes = @(Import-Csv -LiteralPath "$runRoot/Client1/Rendered/pose_routes.csv")
-        $source = @($routes | Where-Object component -eq 'CharacterMesh0')
-        $parts = @($routes | Where-Object modular -eq '1' | Group-Object actor)
-        if ($source.Count -ne 200 -or $parts.Count -ne 200 -or @($parts | Where-Object Count -ne 9).Count -or
-            @($routes | Where-Object component -eq 'Body').Count -or
-            @($source | Where-Object { $_.asset -cne '/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader' -or $_.hidden_in_game -ne '0' -or $_.main_retarget_nodes -ne '0' -or $_.post_retarget_nodes -ne '0' -or $_.post_class -notmatch 'ABP_Spellblade_Body_C$' }).Count) {
-            throw 'Expected one visible animated body per avatar, nine parts, direct post process and no retarget nodes.'
-        }
+        & python -B "$PSScriptRoot/Validate-SpellbladePoseRoutes.py" "$runRoot/Client1/Rendered/pose_routes.csv"
+        if ($LASTEXITCODE -ne 0) { throw 'Visible body and equipment pose routes failed validation.' }
     }
     if ($RenderedOmitMaterial) {
         $diagnostic = @(Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'PROJECT_J_MATERIAL_DIAGNOSTIC' | ForEach-Object { $_.Line })

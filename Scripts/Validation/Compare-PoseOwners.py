@@ -10,6 +10,9 @@ from pathlib import Path
 summarize = runpy.run_path(str(Path(__file__).with_name('Summarize-MoverCrowd.py')))['summarize']
 
 
+validate_pose_routes = runpy.run_path(str(Path(__file__).with_name('Validate-SpellbladePoseRoutes.py')))['validate']
+
+
 def rows(file):
     with file.open(encoding='utf-8-sig', newline='') as stream:
         return list(csv.DictReader(stream))
@@ -49,16 +52,22 @@ def compare(root):
     manifest = read_json(root / 'manifest.json')
     trial = manifest.get('poseOwnerTrial', 'Original')
     observer = root / 'Client1/Rendered'
-    topology = rows(observer / 'pose_routes.csv')
-    owners = [r for r in topology if r['component'] == 'CharacterMesh0']
-    if (len({r['actor'] for r in owners}) != 200 or len(owners) != 200 or
-            any(r['hidden_in_game'] != ('0' if trial == 'Body' else '1') or
-                r['main_retarget_nodes'] != '0' or r['post_retarget_nodes'] != '0' or
-                not r['post_class'].endswith('ABP_Spellblade_Body_C') for r in owners)):
-        raise ValueError(f'{root}: incorrect pose owners')
-    expected_parts = 9 if trial == 'Body' else 10
-    if Counter(r['actor'] for r in topology if r['modular'] == '1') != {r['actor']: expected_parts for r in owners}:
-        raise ValueError(f'{root}: incomplete modular roster')
+    if trial == 'Body':
+        # Archived Body trials also used a test mesh before adoption.
+        owners, _ = validate_pose_routes(observer / 'pose_routes.csv', require_production_mesh=False)
+    else:
+        # Only the historical comparison reader accepts the old ten-part captures.
+        if trial not in {'Original', 'Minimal', 'HeadLOD', 'Wardrobe', 'Cloak', 'Soft'}:
+            raise ValueError(f'{root}: unknown recorded pose trial {trial!r}')
+        topology = rows(observer / 'pose_routes.csv')
+        owners = [r for r in topology if r['component'] == 'CharacterMesh0']
+        if (len({r['actor'] for r in owners}) != 200 or len(owners) != 200 or
+                any(r['hidden_in_game'] != '1' or
+                    r['main_retarget_nodes'] != '0' or r['post_retarget_nodes'] != '0' or
+                    not r['post_class'].endswith('ABP_Spellblade_Body_C') for r in owners)):
+            raise ValueError(f'{root}: incorrect pose owners')
+        if Counter(r['actor'] for r in topology if r['modular'] == '1') != {r['actor']: 10 for r in owners}:
+            raise ValueError(f'{root}: incomplete modular roster')
     active = [r for r in rows(observer / 'frames.csv') if r['phase'] != '1']
     if not active or any(r['local_max_render_lod'] != '0' or r['local_body_lod'] != '0' or
                          r['local_secondary_policy_disabled'] != '0' for r in active):
