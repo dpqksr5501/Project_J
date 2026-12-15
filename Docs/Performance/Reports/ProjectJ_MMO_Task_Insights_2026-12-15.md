@@ -68,3 +68,37 @@ python -B Scripts/Validation/Compare-MixedClient.py --axis renderedBoundsReuse @
 ## 엔진 기본 계산과 분리 비교
 
 247차부터는 동일한 실행 인자에서 `-RenderedEvaluationOwners -RenderedTaskTrace`를 빼고 관찰자에만 `-RenderedBoundsReuse 1` 또는 `-RenderedBoundsReuse 0`을 준다. 실제 콘솔 적용값을 검사한다. 0은 엔진 기본 물리 바운드를 사용하며 네이티브 로컬·월드 캐시, Nanite와 애니메이션 정책을 유지한다. 두 경로의 공통 CSV 구간은 GT에서 캐시가 무효인 파츠의 정책 검사 직전부터 반환까지로 넓혔다. 앞 표와 절대 비용을 직접 비교하지 않는다.
+
+| 순서 | 정책 | 프레임 수 | 바운드 평균 | 혼합 평균 / P95 / 최대 | GT 평균 / P95 | RT / RHI / GPU 평균 | 이륙 / 착지 P95 | 33.33ms 초과 |
+|---|---|---|---|---|---|---|---|---|
+| 247 | 1 | 37 | 0.993 | 25.525 / 30.103 / 31.104 | 25.246 / 29.120 | 13.594 / 11.039 / 8.214 | 29.551 / 27.788 | 0 |
+| 248 | 0 | 38 | 0.746 | 26.196 / 35.534 / 57.378 | 24.820 / 31.411 | 16.356 / 12.341 / 8.341 | 23.822 / 23.470 | 4 |
+| 249 | 0 | 40 | 0.748 | 25.627 / 33.326 / 48.097 | 24.554 / 32.319 | 17.052 / 12.329 / 8.500 | 23.753 / 25.429 | 2 |
+| 250 | 1 | 42 | 0.988 | 24.123 / 30.221 / 31.443 | 23.715 / 29.825 | 14.676 / 11.136 / 8.157 | 20.998 / 22.865 | 0 |
+| 251 | 1 | 40 | 0.987 | 25.188 / 30.111 / 36.607 | 24.741 / 30.893 | 14.933 / 11.105 / 8.233 | 20.974 / 23.948 | 2 |
+| 252 | 0 | 39 | 0.780 | 25.137 / 32.031 / 35.945 | 24.950 / 29.856 | 14.520 / 11.310 / 8.206 | 23.428 / 24.568 | 1 |
+
+- 247~252 차이의 중앙값은 바운드 −0.240ms, 혼합 평균 +0.671ms, P95 +3.105ms, RT P95 +7.828ms, 원격 수신 최대 age의 P95 +18.873ms다. 혼합 P95와 RT P95, 수신 P95가 세 쌍 모두 증가했다. 카운터 조건은 앞 표와 같았다. 바운드 외 변화의 인과는 불확실하지만 사용자 체감 개선이 없어 기본 1을 유지했다.
+
+## 240차 워커 대기와 가시성 작업 추가 대조
+
+기존 내보내기의 해시를 검증한 뒤 같은 트레이스로 다음을 한 번 더 실행한다. 기존 파일을 덮어쓰지 않는다.
+
+```powershell
+pwsh -NoProfile -File Scripts/Validation/Export-CombatTasks.ps1 -RunRoot $path -WorkerWaitsOnly
+python -B Scripts/Validation/Summarize-CombatTasks.py $path --worker-waits
+```
+
+- 실행에 참여한 19개 워커에서 평가 작업 시작과 종료 사이에 겹친 TaskTrace 대기와 선택한 CPU 대기 타이머가 각각 0 / 9,280건이다. 내보낸 타이머는 ParallelFor.Wait, Tasks::Wait, WaitForTasks, WaitUntilTasksComplete, FTaskBase::WaitImpl_StateChangeEvent_WaitFor, SyncPoint_Wait, GPU 가림 쿼리 및 RHI 결과 대기다. 같은 스레드에서 겹친 구간을 합치고 작업 구간과 교차시켰다. OS 선점은 이 집계에 포함되지 않는다.
+- 가시성 작업에서는 13건의 SyncPoint_Wait를 확인했다. 모든 워커의 해당 시간 구간을 합쳐 GT 프레임별로 자르면 평균 1.876 / P95 6.059 / 최대 35.178ms다. 가장 긴 원본 구간은 GT 프레임 경계를 넘는다. 아래는 동일한 9198 프레임 주변의 절대 추적 시각이다.
+
+| 초 | 관측한 실행 |
+|---|---|
+| 82.1168498~82.1578304 | 워커 6의 OcclusionCullPipe 11554269. 내부 GPUBound_WaitingForGPUForOcclusionQueries_SeeGPUTrack → RHIGetRenderQueryResult_GPU_Wait → SyncPoint_Wait는 82.1168547~82.1575179로 40.663ms다. |
+| 82.1578120 | 같은 워커가 앞 작업 안에서 RelevancePipe 11555946을 발행했다. |
+| 82.1580542~82.1580622 | 워커 9의 RelevancePipe 11556021 안에서 ComputeRelevance 작업 11556025를 발행했다. 두 RelevancePipe의 직접 선행 간선은 미확인이다. |
+| 82.1580913~82.1581718 | 워커 15가 11556025를 실행하고 RT의 목표 GraphEvent 11554254를 완료했다. 이 이벤트에서 이어진 11554332가 RT 대기 끝 2.0µs 뒤 시작됐다. |
+| 82.1581770~82.1587561 | 11556025 → 11554251 → 11554245 → FinalizeRelevance 11554263 → 11554188 → FRDGBuilder::AddCommandListSetupTask 11554277은 기록된 선행 관계다. 마지막 작업이 워커 18에서 11554275를 발행했다. |
+| 82.1587647~82.1587768 | 11554275의 후속 작업 11554287 안에서 워커 18이 11556068을 큐에 넣었다. RHI 대기 종료 82.1587751에서 1.7µs 뒤 시작된 첫 작업이다. |
+
+CPU에서 GPU 가림 결과를 기다린 위치는 확인했다. GPU 자체의 처리 시간, 제출 지연, 운영체제 스케줄링의 기여율과 RHI를 깨운 신호는 분리할 수 없다. [엔진 가시성 설정](https://dev.epicgames.com/documentation/en-us/unreal-engine/visibility-and-occlusion-culling-reference-in-unreal-engine)과 설치 소스 SceneVisibility.cpp를 함께 확인했다. 가림 판정과 결과를 적용하는 프레임은 그대로 뒀다.

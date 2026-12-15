@@ -1,5 +1,7 @@
 # Project J 프로젝트 맥락
 
+**2026-12-15 · [200인 혼합 전투 Unreal Insights](../Performance/Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md)** · 40프레임의 워커 평가와 GT 완료 9,280쌍을 검증했다. 가장 긴 RT 가시성 대기와 겹친 가림 쿼리 결과 대기는 애니메이션 평가 바깥에 있었다. 두 바운드 실험을 기각하고 기존 공유 정책을 유지했다.
+
 **2026-12-15 · [혼합 전투와 서비스 실측](../Performance/Reports/ProjectJ_MMO_Runtime_Trials_2026-12-15.md)** · 표시 인원 200명과 독립 루프백 연결 127개는 서로 다른 시험이다. 설치 엔진은 Iris 유효 연결 127개를 보고했다. 장면별 회귀 상한과 근접 베이크 검사를 추가했다. SQLite 발신함의 중복 조회 재사용은 적용하고, 일반 송신 묶음 상한은 3개를 유지했다.
 
 **2026-12-15 · [기본 몸체와 장비 제작](../Animation/Authoring/UAF_Presentation_Authoring.md) · [200인 성능 검증](../Performance/CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md)** · 보이는 기본 Mesh가 이동과 전투 포즈를 생성한다. Spellblade의 `SK_Spellblade_Leader`는 이 몸체의 에셋 이름이다. 의상은 포즈를 공유하고, 독립 보조 평가가 필요한 부위만 별도로 처리한다.

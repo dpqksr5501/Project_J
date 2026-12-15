@@ -27,6 +27,7 @@ def union_ms(intervals):
 
 def read_graph(path, frames):
     prereq, tags, work = defaultdict(list), defaultdict(list), defaultdict(list)
+    scheduled = {}
     starts, waiting = defaultdict(list), defaultdict(list)
     tasks, waits, names, threads = {}, defaultdict(list), {}, {}
     with path.open(encoding='utf8') as stream:
@@ -53,6 +54,8 @@ def read_graph(path, frames):
                 task = int(args[0])
                 if e == 'L':
                     names[task] = sys.intern(args[1])
+                elif e == 'Q':
+                    scheduled[task] = (th, starts[th][-1] if starts[th] else None)
                 elif e == 'S':
                     threads[task] = th
                     starts[th].append(task)
@@ -60,12 +63,12 @@ def read_graph(path, frames):
                     # The short capture starts inside live tasks. Do not guess their caller.
                     if starts[th] and starts[th].pop() != task:
                         starts[th].clear()
-                elif e not in ('C', 'Q'):
+                elif e != 'C':
                     raise ValueError('Unknown task event')
                 tasks.setdefault(task, {})[e] = at
     for samples in work.values():
         samples.sort()
-    return prereq, tags, work, tasks, waits, names, threads
+    return prereq, tags, work, tasks, waits, names, threads, scheduled
 
 
 def match_pairs(frames, gt, prereq, tags, work, tasks, threads):
@@ -142,7 +145,79 @@ def read_lanes(path, lanes, gt, tags):
         raise ValueError('Missing GT frame in Insights')
     return frame_times, sleeps, totals[gt]
 
-def analyze(root):
+def overlaps(jobs, intervals):
+    """Intersect with sorted, merged intervals on one CPU lane. Jobs may nest."""
+    merged = []
+    for a, b in sorted(intervals):
+        if b < a:
+            raise ValueError('Negative wait interval')
+        if merged and merged[-1][1] >= a:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    ends = [b for _, b in merged]
+    for start, finish, task in jobs:
+        index = bisect.bisect_right(ends, start)
+        duration = 0.
+        while index < len(merged) and merged[index][0] < finish:
+            a, b = merged[index]
+            duration += min(b, finish) - max(a, start)
+            index += 1
+        if duration > 0.:
+            yield task, duration * 1000
+
+
+def worker_waits(path, workers, tasks, threads, waits, windows, names):
+    spans, jobs = defaultdict(list), defaultdict(list)
+    for worker in workers:
+        jobs[threads[worker]].append((tasks[worker]['S'], tasks[worker]['F'], worker))
+    min_start = min(min(a for a, _ in windows.values()), min(tasks[w]['S'] for w in workers))
+    max_end = max(max(b for _, b in windows.values()), max(tasks[w]['F'] for w in workers))
+    syncs, types = [], Counter()
+    with path.open(encoding='utf-8-sig') as f:
+        for row in csv.DictReader(f):
+            tid, name = int(row['ThreadId']), row['TimerName']
+            a, b = float(row['StartTime']), float(row['EndTime'])
+            if b <= min_start or a >= max_end:
+                continue
+            spans[tid].append((a, b, name))
+            types[name] += 1
+            if name == 'SyncPoint_Wait':
+                syncs.append((a, b, tid))
+    if not types:
+        raise ValueError('Missing worker CPU wait markers')
+    result = dict(timer_counts=dict(types))
+    for name, source in [('cpu', spans), ('task_trace', waits)]:
+        durations = [pair for th, tasks_on_lane in jobs.items()
+                     for pair in overlaps(tasks_on_lane, ((s, e) for s, e, *_ in source.get(th, [])))]
+        result[name] = dict(evaluations=len(durations), ms=stats([t for _, t in durations]),
+                            longest=max(durations, key=lambda pair: pair[1], default=None))
+    result['sync_per_gt_ms'] = stats([union_ms((max(lo, a), min(hi, b)) for a, b, _ in syncs if a < hi and b > lo)
+                                      for lo, hi in windows.values()])
+    result['longest_sync'] = max(syncs, key=lambda span: span[1]-span[0], default=None)
+    if result['longest_sync']:
+        start, finish, tid = result['longest_sync']
+        result['enclosing_timers'] = [name for a, b, name in spans[tid] if a <= start and finish <= b]
+        result['enclosing_tasks'] = [
+            dict(task=key, name=names.get(key), timings=tasks[key])
+            for key, lane in threads.items() if lane == tid and tasks[key]['S'] <= start
+            and finish <= tasks[key].get('F', -1)]
+    return result
+
+
+def next_started(thread, end, tasks, threads, names, scheduled, prereq):
+    following = [(task['S'], tid) for tid, task in tasks.items()
+                 if threads.get(tid) == thread and task['S'] >= end]
+    if not following:
+        return None
+    start, tid = min(following)
+    queued_on, caller = scheduled.get(tid, (None, None))
+    return dict(task=tid, name=names.get(tid), after_ms=(start-end)*1000, timings=tasks[tid],
+                scheduled_on=queued_on, in_task=caller, in_task_name=names.get(caller),
+                caller_prerequisites=prereq.get(caller, []))
+
+
+def analyze(root, include_worker_waits=False):
     summary = runpy.run_path(str(Path(__file__).with_name('Summarize-MoverCrowd.py')))['summarize'](root, events=True)
     if not all(summary['manifest'].get(k) for k in ('renderedEvaluationOwners', 'renderedTaskTrace')):
         raise ValueError('Expected opt-in task tracing')
@@ -153,13 +228,20 @@ def analyze(root):
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest().upper() != checks[path.name]:
                 raise ValueError(f'Modified export {path}')
+    if include_worker_waits:
+        supplement = json.loads((folder/'WorkerWaits.json').read_text(encoding='utf-8-sig'))
+        recorded = {Path(row['Path']).name: row['Hash'] for row in supplement}
+        with (folder/'WorkerWaits.csv').open('rb') as f:
+            if (recorded['Client1.utrace'] != checks['Client1.utrace'] or
+                    recorded['WorkerWaits.csv'] != hashlib.file_digest(f, 'sha256').hexdigest().upper()):
+                raise ValueError('Unmatched worker wait export')
     with (folder/'Threads.csv').open(encoding='utf-8-sig') as f:
         lanes = {int(r['Id']): r['Name'] for r in csv.DictReader(f)
                  if r['Name'].startswith(('GameThread', 'RenderThread', 'RHIThread'))}
     gt, = [i for i, n in lanes.items() if n == 'GameThread']
     if len(lanes) != 3:
         raise ValueError(f'Expected GT/RT/RHI lanes, got {lanes}')
-    prereq, tags, work, tasks, waits, names, threads = read_graph(root/'CombatTasks.tsv', frames)
+    prereq, tags, work, tasks, waits, names, threads, scheduled = read_graph(root/'CombatTasks.tsv', frames)
     pairs = match_pairs(frames, gt, prereq, tags, work, tasks, threads)
     windows, sleeps, totals = read_lanes(folder/'Lanes.csv', lanes, gt, tags)
     metrics, longest, by_frame = defaultdict(list), {}, defaultdict(list)
@@ -176,7 +258,7 @@ def analyze(root):
                            completion=done, eval_times=a, completion_times=b, edge=bool(prereq[done]))
     trace_waits = {}
     for th, lane in lanes.items():
-        graph, cpu, chains = [], [], []
+        cpu, chains = [], []
         for frame in frames:
             lo, hi = windows[frame]
             activity = [(max(lo,s), min(hi,e), name, parent) for s,e,name,parent in sleeps[th] if s<hi and e>lo]
@@ -187,7 +269,6 @@ def analyze(root):
                 if a >= hi or b <= lo:
                     continue
                 start, end = max(a, lo), min(b, hi)
-                graph.append((start,end))
                 overlaps.append((start,end))
                 seen, todo = set(), targets.copy()
                 while todo:
@@ -210,6 +291,14 @@ def analyze(root):
                                                   key=lambda x:x['overlap_ms'], default=None),
                                  longest=max(chains, key=lambda x:x['overlap_ms'], default=None),
                                  longest_cpu=max(cpu, key=lambda x:x[1]-x[0]))
+        # The CPU segment above is clipped at GT frame boundaries. Only use the
+        # actual, unclipped interval to find the next start on this exact lane.
+        lo, hi, *_ = trace_waits[lane]['longest_cpu']
+        raw = max((s for s in sleeps[th] if s[0] <= lo and s[1] >= hi), key=lambda s: s[1]-s[0])
+        trace_waits[lane]['unclipped_cpu'] = raw
+        trace_waits[lane]['next_start'] = next_started(th, raw[1], tasks, threads, names, scheduled, prereq)
+    if include_worker_waits:
+        trace_waits['workers'] = worker_waits(folder/'WorkerWaits.csv', workers, tasks, threads, waits, windows, names)
     for frame, jobs in by_frame.items():
         metrics['worker_run_sum'].append(1000*sum(tasks[w]['F']-tasks[w]['S'] for _,w in jobs))
         metrics['gt_run_sum'].append(1000*sum(tasks[d]['F']-tasks[d]['S'] for d,_ in jobs))
@@ -225,8 +314,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--worker-waits', action='store_true')
     options = parser.parse_args()
-    text = json.dumps(analyze(options.root), indent=2, allow_nan=False)
+    text = json.dumps(analyze(options.root, options.worker_waits), indent=2, allow_nan=False)
     if options.output:
         with options.output.open('x', encoding='utf8') as f:
             f.write(text+'\n')
