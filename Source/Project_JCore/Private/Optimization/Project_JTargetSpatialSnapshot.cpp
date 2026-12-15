@@ -1,4 +1,5 @@
 #include "Optimization/Project_JTargetSpatialSnapshot.h"
+#include "Containers/StaticBitArray.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 namespace ProjectJ::TargetScoring
@@ -19,7 +20,10 @@ bool FTargetSpatialSnapshot::Build(TArray<FSpatialTarget> Input, double InCellSi
 	Targets.Reset(); Cells.Reset(); NextInCell.Reset(); Unindexed.Reset();
 	if (Input.Num() > MaxEntries || !FMath::IsFinite(InCellSize) || InCellSize <= 0) { return false; }
 	GridCellSize = InCellSize;
-	TSet<int32> Ids;
+	// NPC capture and world-event observers assign array indices. Keep membership
+	// local to this build, while preserving arbitrary nonnegative caller IDs.
+	TStaticBitArray<MaxEntries> DenseIds;
+	TSet<int32> OtherIds;
 	// Callers already own a value snapshot. Adopt that allocation instead of allocating/copying it again.
 	Targets = MoveTemp(Input);
 	NextInCell.Reserve(Targets.Num());
@@ -28,8 +32,17 @@ bool FTargetSpatialSnapshot::Build(TArray<FSpatialTarget> Input, double InCellSi
 	{
 		const auto& Target = Targets[Read];
 		if (Target.Id < 0 || Target.Team < 0 || Target.Position.ContainsNaN()) { continue; }
-		if (Ids.Contains(Target.Id)) { Targets.Reset(); Cells.Reset(); NextInCell.Reset(); Unindexed.Reset(); return false; }
-		Ids.Add(Target.Id);
+		bool bDuplicate = false;
+		if (Target.Id < MaxEntries)
+		{
+			bDuplicate = DenseIds[Target.Id];
+			DenseIds[Target.Id] = true;
+		}
+		else
+		{
+			OtherIds.Add(Target.Id, &bDuplicate);
+		}
+		if (bDuplicate) { Targets.Reset(); Cells.Reset(); NextInCell.Reset(); Unindexed.Reset(); return false; }
 		const int32 Index = ValidCount++;
 		if (Index != Read) { Targets[Index] = Target; }
 		NextInCell.Add(INDEX_NONE);

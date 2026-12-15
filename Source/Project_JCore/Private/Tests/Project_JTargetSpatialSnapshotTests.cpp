@@ -162,6 +162,38 @@ bool FProjectJSpatialOwnedInputTest::RunTest(const FString& Parameters)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJSpatialIdRangeTest, "ProjectJ.AsyncTargeting.SpatialIdRange",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJSpatialIdRangeTest::RunTest(const FString&)
+{
+	using namespace ProjectJ::TargetScoring;
+	FTargetSpatialSnapshot Snapshot;
+	constexpr int32 Bound = FTargetSpatialSnapshot::MaxEntries;
+	const int32 Ids[] = {Bound, 0, MAX_int32, 63, 64, Bound - 1};
+	TArray<FSpatialTarget> Targets;
+	for (const int32 Id : Ids)
+	{
+		Targets.Add({Id, FVector::ZeroVector, -1});
+		Targets.Add({Id, FVector::ZeroVector, 2});
+	}
+	for (const int32 Id : Ids)
+	{
+		auto Duplicate = Targets;
+		Duplicate.Add({Id, FVector(2000, 0, 0), 1});
+		TestFalse(TEXT("Cross-cell duplicate rejected"), Snapshot.Build(MoveTemp(Duplicate)));
+		bool bFound = true;
+		FSpatialQueryStats Stats;
+		TestTrue(TEXT("No stale cells"), Snapshot.HasAny(FVector::ZeroVector, 1., 1, bFound, Stats) && !bFound);
+		TestTrue(TEXT("Rebuild retains large IDs and ignores discarded rows"), Snapshot.Build(Targets));
+		TArray<int32> Indices;
+		TestTrue(TEXT("Valid entries recovered"), Snapshot.Query(FVector::ZeroVector, 1., 1, Indices, Stats));
+		TArray<int32> Actual;
+		for (int32 Index : Indices) Actual.Add(Snapshot.GetTargets()[Index].Id);
+		TestTrue(TEXT("Stable ID ordering across the boundary"), Actual == TArray<int32>({0, 63, 64, Bound - 1, Bound, MAX_int32}));
+	}
+	return !HasAnyErrors();
+}
+
 // Observational comparison, with no machine-specific timing pass/fail threshold.
 // Keep the same inputs before/after changing the production spatial storage.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJSpatialStorageBenchmark, "ProjectJ.AsyncTargeting.SpatialStorageBenchmark",
@@ -169,14 +201,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJSpatialStorageBenchmark, "ProjectJ.Asy
 bool FProjectJSpatialStorageBenchmark::RunTest(const FString&)
 {
 	using namespace ProjectJ::TargetScoring;
-	for (int32 Count : {2048, 4096}) for (int32 Layout = 0; Layout < 3; ++Layout)
+	for (int32 Count : {16, 200, 2048, 4096}) for (int32 Layout = 0; Layout < 3; ++Layout)
 	{
 		TArray<FSpatialTarget> Values;
 		for (int32 Id = 0; Id < Count; ++Id)
 		{
 			// One dense cell, 32 interleaved cells, and one cell per target.
 			const int32 Cell = Layout == 0 ? 0 : Layout == 1 ? Id % 32 : Id;
-			Values.Add({Count - Id, FVector(Cell * 2000.0 + Id % 100, 10, Id % 7), Id % 3});
+			// Exercise the scheduler's dense IDs and the general sparse-ID contract.
+			const int32 StableId = Count == 16 ? MAX_int32 - Id : (Count == 200 ? Id : Count - Id);
+			Values.Add({StableId, FVector(Cell * 2000.0 + Id % 100, 10, Id % 7), Id % 3});
 		}
 		for (bool bReuse : {false, true})
 		{
@@ -212,8 +246,12 @@ bool FProjectJSpatialStorageBenchmark::RunTest(const FString&)
 				if (Sample >= 2) { BuildTimes.Add(BuildTime); QueryTimes.Add(QueryTime); PresenceTimes.Add(PresenceTime); }
 			}
 			BuildTimes.Sort(); QueryTimes.Sort(); PresenceTimes.Sort();
-			AddInfo(FString::Printf(TEXT("SpatialStorage targets=%d layout=%d reuse=%d samples=32 build_us_p50=%.3f build_us_p95=%.3f query32_us_p50=%.3f presence32_us_p50=%.3f returned=%lld visited=%lld matches=%lld"),
-				Count, Layout, bReuse ? 1 : 0, BuildTimes[16], BuildTimes[30], QueryTimes[16], PresenceTimes[16], Returned / 32, Visited / 32, Matches / 32));
+			double BuildSum = 0;
+			for (double Duration : BuildTimes) BuildSum += Duration;
+			AddInfo(FString::Printf(TEXT("SpatialStorage targets=%d layout=%d reuse=%d samples=32 build_us_p50=%.3f build_us_p95=%.3f query32_us_p50=%.3f presence32_us_p50=%.3f returned=%lld visited=%lld matches=%lld build_us_mean=%.3f build_us_min=%.3f build_us_max=%.3f"),
+				Count, Layout, bReuse ? 1 : 0, (BuildTimes[15] + BuildTimes[16]) * .5, BuildTimes[30], (QueryTimes[15] + QueryTimes[16]) * .5,
+				(PresenceTimes[15] + PresenceTimes[16]) * .5, Returned / 32, Visited / 32, Matches / 32,
+				BuildSum / BuildTimes.Num(), BuildTimes[0], BuildTimes.Last()));
 		}
 	}
 	return true;
