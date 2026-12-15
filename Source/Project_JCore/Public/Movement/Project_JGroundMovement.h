@@ -105,6 +105,6 @@ public:
 private:
     friend class UProject_JMoverComponent;
     bool TryCaptureTrajectory(UProject_JMoverComponent& Mover, const FMoverSimContext& SimContext,
-        const FMoverTickStartData& StartState, const FMoverTimeStep& FirstStep,
+        const FMoverInputCmdContext& StartInput, const FMoverSyncState& StartSync, const FMoverTimeStep& FirstStep,
         const FMoverPredictTrajectoryParams& Query, FProject_JGroundTrajectoryPrediction& OutPrediction) const;
 };

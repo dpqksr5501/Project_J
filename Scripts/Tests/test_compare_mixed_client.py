@@ -2,7 +2,8 @@ import runpy
 import unittest
 from pathlib import Path
 
-comparable = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'Validation' / 'Compare-MixedClient.py'))['comparable']
+report = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'Validation' / 'Compare-MixedClient.py'))
+comparable = report['comparable']
 
 
 class MixedPairTests(unittest.TestCase):
@@ -14,6 +15,16 @@ class MixedPairTests(unittest.TestCase):
 
     def test_counterbalanced(self):
         self.assertEqual(comparable(self.cases, self.axis), (1, 0))
+
+    def test_effective_ground_policy(self):
+        read = report['effective_ground_policy']
+        project = 'ProjectJ.Mover.PreparedGroundPrediction = "2" LastSetBy: SystemSettingsIni'
+        override = 'ProjectJ.Mover.PreparedGroundPrediction = "1" LastSetBy: Console'
+        self.assertEqual(read([project], -1), 2)
+        self.assertEqual(read([override], 1), 1)
+        for lines, request in (([], -1), ([project, override], -1), ([override], -1), ([override], 2)):
+            with self.assertRaises(ValueError):
+                read(lines, request)
 
     def test_order(self):
         with self.assertRaises(ValueError):

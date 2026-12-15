@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import re
 import runpy
 import statistics
 from collections import Counter
@@ -39,8 +40,30 @@ def comparable(manifests, axis):
     return a, b
 
 
+def effective_ground_policy(lines, requested):
+    observed = set()
+    pattern = re.compile(r'ProjectJ\.Mover\.PreparedGroundPrediction\s*=\s*"(\d+)"\s+LastSetBy:\s*(\w+)')
+    for line in lines:
+        match = pattern.search(line)
+        if match:
+            observed.add((int(match[1]), match[2]))
+    if len(observed) != 1:
+        raise ValueError('Missing or ambiguous applied ground policy')
+    value, source = observed.pop()
+    if requested == -1:
+        if source not in ('SystemSettingsIni', 'Constructor'):
+            raise ValueError('Expected the project or compiled default')
+    elif (value, source) != (requested, 'Console'):
+        raise ValueError('Requested ground policy did not take effect')
+    return value
+
+
 def describe(root, run, axis):
     manifest = run['manifest']
+    effective = manifest[axis]
+    if axis == 'renderedGroundPrediction':
+        with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
+            effective = effective_ground_policy(log, manifest[axis])
     if (not all(manifest.get(k) for k in ('renderedFullRoster', 'renderedGroundCombat',
             'renderedNoScreenshots', 'renderedMixedCombat', 'renderedClientCSV')) or
             any(manifest.get(k) for k in ('trace', 'renderedTaskTrace', 'renderedEvaluationOwners'))
@@ -66,7 +89,14 @@ def describe(root, run, axis):
         'GameThread/ProjectJLeaderTickPose', 'GameThread/ProjectJLeaderCompletion',
         'RHI/DrawCalls', 'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'GameThread/ProjectJModularBounds',
         'ProjectJBoundsNativeFirst') if k in scopes}
-    costs['trajectory_gt_ms'] = statistics.mean(float(row['trajectory_gt_ms_interval']) for row in rows)
+    durations = [float(row['trajectory_gt_ms_interval']) for row in rows]
+    calls = [int(row['trajectory_gt_calls_interval']) for row in rows]
+    if axis == 'renderedGroundPrediction' and any(n != int(row['direct_bodies']) for n, row in zip(calls, rows)):
+        raise ValueError('Expected one trajectory query per body for this ground comparison')
+    costs['trajectory_gt_ms'] = statistics.mean(durations)
+    costs['trajectory_gt_median_ms'] = statistics.median(durations)
+    if sum(calls):
+        costs['trajectory_gt_us_per_call'] = 1000 * sum(durations) / sum(calls)
     values = {'move': run['phases']['move_pivot']['distribution']['steady']['frame_delta_ms'],
               **{k: v['frame_delta_ms'] for k, v in run['phases']['jump_land']['distribution'].items()},
               **{k: window[k] for k in ('frame_delta_ms', 'gt_ms', 'render_ms', 'gpu_ms', 'rhi_ms')},
@@ -75,7 +105,8 @@ def describe(root, run, axis):
               'age': run['remote_receipts']['attack_max_age_ms']}
     for label, dist in values.items():
         costs.update({label + '.' + stat: dist[stat] for stat in ('mean', 'p95', 'p99', 'maximum')})
-    return dict(run=manifest['run'], variant=manifest[axis], counts=counts, frames=len(frames),
+    return dict(run=manifest['run'], variant=manifest[axis], effective=effective, counts=counts,
+                frames=len(frames), trajectory_calls=sum(calls),
                 over_60=window['over_60hz']['count'], over_30=window['over_30hz']['count'],
                 age_over_250=run['remote_receipts']['attack_actors_over_250ms'], metrics=costs)
 
@@ -84,6 +115,8 @@ def compare(roots, axis):
     reports = [summarize(p, events=True) for p in roots]
     a, b = comparable([r['manifest'] for r in reports], axis)
     cases = [describe(p, r, axis) for p, r in zip(roots, reports, strict=True)]
+    if len({r['effective'] for r in cases}) != 2 or len({(r['variant'], r['effective']) for r in cases}) != 2:
+        raise ValueError('Two consistent applied variants are required')
     if any(case['counts'] != cases[0]['counts'] for case in cases):
         raise ValueError('Mixed visibility, pose, LOD, clothing or equipment populations differ')
     pairs = [sorted(cases[i:i+2], key=lambda r: r['variant'] != a) for i in range(0, len(cases), 2)]

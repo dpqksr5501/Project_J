@@ -2397,11 +2397,6 @@ bool UMoverComponent::WithPredictionContext(const FMoverPredictTrajectoryParams&
         const FMoverTimeStep&, URollbackBlackboard&)> Consumer)
 {
     if (!Simulation) return false;
-	FMoverSimContext SimContext;
-	SimContext.Simulation = Simulation;
-	SimContext.Blackboard = Simulation->GetRollbackBlackboardPredictionWrapper();
-	SimContext.SimulationOwner = this;
-
 	FMoverTickStartData StepState;
 
 	// Use the last-known input if none are specified.
@@ -2429,6 +2424,23 @@ bool UMoverComponent::WithPredictionContext(const FMoverPredictTrajectoryParams&
 		StepState.AuxState = CachedLastAuxState;
 	}
 
+    return WithPredictionScope(PredictionParams, StepState.SyncState,
+        [&](const UBaseMovementMode& Mode, const FMoverSimContext& Context,
+            const FMoverTimeStep& Step, URollbackBlackboard& Blackboard)
+        {
+            return Consumer(Mode, Context, StepState, Step, Blackboard);
+        });
+}
+
+bool UMoverComponent::WithPredictionScope(const FMoverPredictTrajectoryParams& PredictionParams,
+    const FMoverSyncState& StartSync, TFunctionRef<bool(const UBaseMovementMode&,
+        const FMoverSimContext&, const FMoverTimeStep&, URollbackBlackboard&)> Consumer)
+{
+    if (!Simulation) return false;
+	FMoverSimContext SimContext;
+	SimContext.Simulation = Simulation;
+	SimContext.Blackboard = Simulation->GetRollbackBlackboardPredictionWrapper();
+	SimContext.SimulationOwner = this;
 
 	FMoverTimeStep FutureTimeStep;
 	FutureTimeStep.StepMs = (PredictionParams.SecondsPerSample * 1000.f);
@@ -2446,7 +2458,7 @@ bool UMoverComponent::WithPredictionContext(const FMoverPredictTrajectoryParams&
 
 
     const UBaseMovementMode* CurrentMovementMode = GetMovementMode();
-    FMoverDefaultSyncState* StepSyncState = StepState.SyncState.SyncStateCollection.FindMutableDataByType<FMoverDefaultSyncState>();
+    const auto* StepSyncState = StartSync.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
     if (!CurrentMovementMode || !StepSyncState) return false;
     Simulation->RollbackBlackboard->BeginPrediction();
     const bool bOrigHasGravityOverride = bHasGravityOverride;
@@ -2455,7 +2467,7 @@ bool UMoverComponent::WithPredictionContext(const FMoverPredictTrajectoryParams&
     {
         SetGravityOverride(true, FVector::ZeroVector);
     }
-    const bool bResult = Consumer(*CurrentMovementMode, SimContext, StepState, FutureTimeStep, *Simulation->RollbackBlackboard);
+    const bool bResult = Consumer(*CurrentMovementMode, SimContext, FutureTimeStep, *Simulation->RollbackBlackboard);
     if (PredictionParams.bDisableGravity)
     {
         SetGravityOverride(bOrigHasGravityOverride, OrigGravityAccelOverride);

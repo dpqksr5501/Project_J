@@ -1680,6 +1680,14 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
    auto WorkerFuture125=ComputeOwned125(Packet125);const auto Worker125=WorkerFuture125.Get();
    TestTrue(TEXT("Owned packet calculation actually executes on ThreadPool"),Worker125.bWorker);
    TestTrue(TEXT("Every owned worker transform/velocity/acceleration/angular/time matches synchronous query"),SameOwnedSamples125(Synchronous125,Worker125.Samples));
+   FProject_JGroundTrajectoryPrediction BorrowedCapture;
+   Enabled->Set(2,ECVF_SetByCode);
+   const bool bBorrowed=Mover->TryPrepareGroundTrajectory(PacketQuery125,BorrowedCapture);
+   Enabled->Set(1,ECVF_SetByCode);
+   if(!TestTrue(TEXT("Read-only GT snapshot admits the same packet"),bBorrowed)) return false;
+   const auto Detached=ComputeOwned125(BorrowedCapture).Get();
+   TestTrue(TEXT("Worker values after the read-only GT scope match all copied samples"),
+       Detached.bWorker && SameOwnedSamples125(Worker125.Samples,Detached.Samples));
    if (Worker125.Samples.Num() >= 2)
    {
     for (const float Interval : {.008f, .1f})

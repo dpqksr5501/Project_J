@@ -784,6 +784,11 @@ protected:
     MOVER_API bool WithPredictionContext(const FMoverPredictTrajectoryParams& PredictionParams,
         TFunctionRef<bool(const UBaseMovementMode&, const FMoverSimContext&, FMoverTickStartData&,
             const FMoverTimeStep&, URollbackBlackboard&)> Consumer);
+    /** Synchronous prediction lifetime for an already selected start state.
+     * Consumers must not retain references or mutate a borrowed sync buffer. */
+    MOVER_API bool WithPredictionScope(const FMoverPredictTrajectoryParams& PredictionParams,
+        const FMoverSyncState& StartSync, TFunctionRef<bool(const UBaseMovementMode&,
+            const FMoverSimContext&, const FMoverTimeStep&, URollbackBlackboard&)> Consumer);
 	/** Synchronous query extension inside the existing prediction-blackboard lifetime.
 	 * Return false without changing state or output to retain ordinary mode/BP prediction.
 	 * Successful implementations must fill every sample while keeping forecast-only state local to the query. */

@@ -30,7 +30,7 @@ FAutoConsoleVariableRef CVarPreparedFallCount(TEXT("ProjectJ.Mover.PreparedFallC
 int32 PreparedGroundPrediction = 1;
 FAutoConsoleVariableRef CVarPreparedGroundPrediction(
     TEXT("ProjectJ.Mover.PreparedGroundPrediction"), PreparedGroundPrediction,
-    TEXT("Prepare canonical native ground trajectory inputs once per synchronous query. 0 retains ordinary mode/BP prediction, 1 enables the value path for admitted queries."),
+    TEXT("Native ground forecast. 0 ordinary mode/BP, 1 owned value path, 2 additionally borrow read-only GT state while capturing a packet."),
     ECVF_Default);
 #if !UE_BUILD_SHIPPING
 int32 PreparedGroundQueries = 0;
@@ -465,15 +465,15 @@ bool UProject_JMoverComponent::TryPrepareGroundTrajectory(const FMoverPredictTra
 {
     if (!IsInGameThread() || PreparedGroundPrediction <= 0 || IsBackendAsync() || Query.NumPredictionSamples <= 0) return false;
     FProject_JGroundTrajectoryPrediction Captured;
-    const bool bCaptured = WithPredictionContext(Query,
-        [&](const UBaseMovementMode& Mode, const FMoverSimContext& SimContext, FMoverTickStartData& StartState,
+    const auto Capture = [&](const UBaseMovementMode& Mode, const FMoverSimContext& SimContext,
+            const FMoverInputCmdContext& StartInput, const FMoverSyncState& StartSync,
             const FMoverTimeStep& FirstStep, URollbackBlackboard& Blackboard)
         {
             // The base scope restores gravity then closes this real GT lifetime,
             // including unsupported admission. No blackboard reaches the packet.
             Blackboard.BeginPredictionFrame(FirstStep);
             const auto* Ground = Cast<UProject_JGroundWalkingMode>(&Mode);
-            if (!Ground || !Ground->TryCaptureTrajectory(*this, SimContext, StartState, FirstStep, Query, Captured)) return false;
+            if (!Ground || !Ground->TryCaptureTrajectory(*this, SimContext, StartInput, StartSync, FirstStep, Query, Captured)) return false;
             if (Query.bUseVisualComponentRoot)
             {
                 if (const USceneComponent* Visual = GetPrimaryVisualComponent())
@@ -483,7 +483,25 @@ bool UProject_JMoverComponent::TryPrepareGroundTrajectory(const FMoverPredictTra
                 }
             }
             return true;
-        });
+        };
+    // Only the ordinary no-override GT snapshot can be borrowed. The packet
+    // always owns its inputs, including when the worker outlives this call.
+    const bool bBorrow = PreparedGroundPrediction == 2 && Query.OptionalInputCmds.IsEmpty() &&
+        !Query.OptionalStartSyncState.IsSet() && !Query.OptionalStartAuxState.IsSet() && !Query.OptionalStartTime.IsSet();
+    const FMoverSyncState* BorrowedSync = bBorrow ? &GetSyncState() : nullptr;
+    const bool bCaptured = BorrowedSync
+        ? WithPredictionScope(Query, *BorrowedSync,
+            [&](const UBaseMovementMode& Mode, const FMoverSimContext& Context,
+                const FMoverTimeStep& Step, URollbackBlackboard& Board)
+            {
+                return Capture(Mode, Context, GetLastInputCmd(), *BorrowedSync, Step, Board);
+            })
+        : WithPredictionContext(Query,
+            [&](const UBaseMovementMode& Mode, const FMoverSimContext& Context, FMoverTickStartData& State,
+                const FMoverTimeStep& Step, URollbackBlackboard& Board)
+            {
+                return Capture(Mode, Context, State.InputCmd, State.SyncState, Step, Board);
+            });
     if (!bCaptured) return false;
     OutPrediction = MoveTemp(Captured);
 #if !UE_BUILD_SHIPPING
@@ -537,13 +555,13 @@ bool UProject_JGroundWalkingMode::TryPredictTrajectory(UProject_JMoverComponent&
 {
     if (OutSamples.Num() != Query.NumPredictionSamples) return false;
     FProject_JGroundTrajectoryPrediction Captured;
-    if (!TryCaptureTrajectory(Mover, SimContext, StartState, FirstStep, Query, Captured)) return false;
+    if (!TryCaptureTrajectory(Mover, SimContext, StartState.InputCmd, StartState.SyncState, FirstStep, Query, Captured)) return false;
     ComputeGroundPrediction(Captured.Params, Captured.State, FirstStep, Query.SecondsPerSample, OutSamples);
     return true;
 }
 
 bool UProject_JGroundWalkingMode::TryCaptureTrajectory(UProject_JMoverComponent& Mover,
-    const FMoverSimContext& SimContext, const FMoverTickStartData& StartState,
+    const FMoverSimContext& SimContext, const FMoverInputCmdContext& StartInput, const FMoverSyncState& StartSync,
     const FMoverTimeStep& FirstStep, const FMoverPredictTrajectoryParams& Query,
     FProject_JGroundTrajectoryPrediction& OutPrediction) const
 {
@@ -557,10 +575,10 @@ bool UProject_JGroundWalkingMode::TryCaptureTrajectory(UProject_JMoverComponent&
         !FMath::IsFinite(Query.SecondsPerSample) || Query.SecondsPerSample <= FLT_EPSILON || !FMath::IsFinite(FirstStep.StepMs) ||
         FirstStep.StepMs * 0.001f <= FLT_EPSILON || !FMath::IsFinite(FirstStep.BaseSimTimeMs)) return false;
 
-    const auto* Sync = StartState.SyncState.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
-    const auto* Input = StartState.InputCmd.InputCollection.FindDataByType<FCharacterDefaultInputs>();
-    const auto* Intent = StartState.InputCmd.InputCollection.FindDataByType<FProject_JMoverInputs>();
-    const auto* Life = StartState.SyncState.SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
+    const auto* Sync = StartSync.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
+    const auto* Input = StartInput.InputCollection.FindDataByType<FCharacterDefaultInputs>();
+    const auto* Intent = StartInput.InputCollection.FindDataByType<FProject_JMoverInputs>();
+    const auto* Life = StartSync.SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
     if (!Sync || Sync->GetScriptStruct() != FMoverDefaultSyncState::StaticStruct() ||
         (Input && (Input->GetScriptStruct() != FCharacterDefaultInputs::StaticStruct() ||
             (Input->GetMoveInputType() != EMoveInputType::DirectionalIntent && Input->GetMoveInputType() != EMoveInputType::Velocity)))) return false;
@@ -639,7 +657,7 @@ bool UProject_JGroundWalkingMode::TryCaptureTrajectory(UProject_JMoverComponent&
 
     // This read-only capture is the last admission check. After it succeeds,
     // prime the scoped prediction receipt and calculate only owned values.
-    if (!CapturePredictionState(StartState.SyncState, SimContext, State.Spring, Params.bInitializeSpring)) return false;
+    if (!CapturePredictionState(StartSync, SimContext, State.Spring, Params.bInitializeSpring)) return false;
     // Initial reset was captured before this write. The closed calculation has no
     // callbacks/blackboard access, so prime once and use the actual readback for
     // later samples; BeginPredictionFrame does not advance the real read timestamp.
