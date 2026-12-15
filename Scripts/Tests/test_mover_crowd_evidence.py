@@ -13,6 +13,16 @@ summarize = crowd['summarize']
 
 
 class ObserverEvidence(unittest.TestCase):
+    def test_mixed_frame_holes_break_over_budget_streak(self):
+        rows = [dict(trajectory_interval_end_frame=i, frame_delta_ms=t, gt_ms=2, render_ms=3,
+                     rhi_ms=1, gpu_ms=4) for i, t in ((1, 19), (2, 34), (4, 40), (5, 1000 / 60))]
+        dist = crowd['frame_distribution'](rows)
+        self.assertEqual(dist['over_60hz'], dict(count=3, fraction=.75, longest=2))
+        self.assertEqual(dist['over_30hz']['longest'], 1)
+        self.assertEqual(dist['frame_delta_ms']['maximum'], 40)
+        with self.assertRaises(ValueError):
+            crowd['frame_distribution'](rows + rows[-1:])
+
     def test_jump_window_preserves_onset_and_capture_holes(self):
         samples = [dict(phase_game_s=t, frame_delta_ms=dt) for t, dt in
                    ((0, 50), (.1, 40), (.2, 1000), (.3, 60), (.75, 20), (1., 54), (1.75, 10))]
@@ -51,6 +61,8 @@ class ObserverEvidence(unittest.TestCase):
             self.assertAlmostEqual(result['4']['actor_peak_gaps_ms'][key]['p95'], expected)
             self.assertAlmostEqual(result['4']['consecutive_mean_ms'][key], expected)
         self.assertEqual(result['4']['consecutive_over250']['decode'], 0)
+        self.assertEqual(result['4']['consecutive_batch_gap_counts'], {'1': 1})
+        self.assertEqual(result['5']['consecutive_batch_gap_counts'], {})
         self.assertIsNone(result['5']['consecutive_mean_ms']['decode'])
         self.assertEqual(result['5']['skipped_nonconsecutive_pairs'], 1)
         self.assertIsNone(result['5']['actor_peak_gaps_ms']['decode'])

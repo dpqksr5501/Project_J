@@ -14,6 +14,7 @@ def stats(values):
     if not values or any(not math.isfinite(x) for x in values):
         raise ValueError('Missing or non-finite measured samples')
     return dict(samples=len(values), mean=statistics.mean(values), p50=statistics.median(values),
+                minimum=values[0], maximum=values[-1],
                 p95=values[math.ceil(.95*len(values))-1], p99=values[math.ceil(.99*len(values))-1])
 
 
@@ -338,6 +339,7 @@ def remote_receipts(path, roster, *, max_remote_age_ms=None, attackers=200):
             samples.append(n)
             changes.append(changed)
         result.update(attack_onset_age_ms=stats(onset_age), attack_max_age_ms=stats(max_age),
+                      attack_actors_over_ms={str(k): sum(t > k for t in max_age) for k in (200, 225, 240, 250)},
                       attack_samples=stats(samples), attack_decode_changes=stats(changes),
                       # Distinguish late onset from peaks observed later. A
                       # sampled maximum depends on observer frame cadence.
@@ -497,7 +499,61 @@ def screen_policy(root, manifest):
     return requested
 
 
-def mixed_network_combat(frames_root, frames, attackers=200):
+def frame_distribution(rows):
+    """Keep omitted frames as holes, including any loss of simultaneous visibility."""
+    result = {key: stats(float(r[key]) for r in rows)
+              for key in ('frame_delta_ms', 'gt_ms', 'render_ms', 'rhi_ms', 'gpu_ms')}
+    for hz in (60, 30):
+        count = longest = streak = 0
+        previous = None
+        for row in rows:
+            frame = int(row['trajectory_interval_end_frame'])
+            if previous is not None and frame <= previous:
+                raise ValueError('Out-of-order frame sample')
+            if previous is None or frame != previous + 1:
+                streak = 0
+            previous = frame
+            over = float(row['frame_delta_ms']) > 1000 / hz
+            streak = streak + 1 if over else 0
+            count += over
+            longest = max(streak, longest)
+        result[f'over_{hz}hz'] = dict(count=count, fraction=count / len(rows), longest=longest)
+    return result
+
+
+def mixed_profile(path, attack, selected):
+    """Join by the complete phase. Never treat a range between two matches as all mixed."""
+    fields = ('AnimationParallelEvaluation/NumberOfTasks', 'AnimationParallelEvaluation/MaxTaskTime',
+              'Animation/AllWorkers/WorkerThreadTickTime', 'Animation/GameThread/NativeUpdate',
+              'Exclusive/GameThread/Animation', 'GameThread/ProjectJLeaderTickPose',
+              'GameThread/ProjectJLeaderCompletion', 'GameThread/ProjectJLeaderRefresh',
+              'Exclusive/GameThread/NetworkIncoming', 'Exclusive/GameThread/Physics',
+              'Exclusive/GameThread/EventWait', 'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Exclusive/RenderThread/EventWait',
+              'RenderThreadIdle/Total', 'RenderThreadIdle/CriticalPath', 'RHI/DrawCalls',
+              'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
+              *(f'Exclusive/GameThread/EventWait/{k}' for k in
+                ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth', 'EndOfFrameUpdates')))
+    columns = client_csv_samples(path, attack, attack, fields)
+    if not all(k in columns for k in fields[:7]):
+        raise ValueError('Missing or ambiguous mixed animation scopes')
+    picked = {id(row) for row in selected}
+    indices = [i for i, row in enumerate(attack) if id(row) in picked]
+    peak = max(range(len(attack)), key=lambda i: float(attack[i]['frame_delta_ms']))
+    last = max(i for i, r in enumerate(attack) if int(r['montages']))
+    recovery = attack[last + 1:]
+    return dict(scopes={key: stats(values[i] for i in indices) for key, values in columns.items()},
+                peak_attack_frame=dict(frame=int(attack[peak]['trajectory_interval_end_frame']),
+                                       montages=int(attack[peak]['montages']), mixed=peak in indices,
+                                       scopes={k: v[peak] for k, v in columns.items()}),
+                peak_context=[dict(frame=int(attack[i]['trajectory_interval_end_frame']),
+                                   frame_ms=float(attack[i]['frame_delta_ms']), rt_ms=float(attack[i]['render_ms']),
+                                   scopes={k: v[i] for k, v in columns.items()})
+                              for i in range(max(0, peak - 1), min(len(attack), peak + 2))],
+                full_attack=frame_distribution(attack), mixed=frame_distribution(selected),
+                after_last_montage=frame_distribution(recovery) if recovery else None)
+
+
+def mixed_network_combat(frames_root, frames, attackers=200, *, profile=None):
     """Match simultaneous work on the observer's engine frame, including onset."""
     def read(name):
         with (frames_root/name).open(encoding='utf-8-sig', newline='') as stream:
@@ -521,11 +577,14 @@ def mixed_network_combat(frames_root, frames, attackers=200):
             selected.append(row)
     if not selected:
         raise ValueError('No simultaneous visible 200-player, 32-NPC and 128-active-FX frames')
-    return dict(frames=len(selected), frame_ms=stats(float(r['frame_delta_ms']) for r in selected),
+    result = dict(frames=len(selected), frame_ms=stats(float(r['frame_delta_ms']) for r in selected),
                 gt_ms=stats(float(r['gt_ms']) for r in selected), gpu_ms=stats(float(r['gpu_ms']) for r in selected),
                 over_30fps=sum(float(r['frame_delta_ms']) > 1000/30 for r in selected),
                 first_frame=int(selected[0]['trajectory_interval_end_frame']),
                 last_frame=int(selected[-1]['trajectory_interval_end_frame']))
+    if profile:
+        result['profile'] = mixed_profile(profile, attack, selected)
+    return result
 
 
 def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
@@ -590,6 +649,13 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     if type(attackers) is not int or not 0 <= attackers <= count:
         raise ValueError('Invalid caster count')
     phases = {}
+    if events:
+        meta = json.loads((root / 'client-csv-validation.json').read_text(encoding='utf-8-sig'))
+        profile = Path(meta['capture'])
+        if (meta.get('passed') is not True or profile.resolve() !=
+                (root / 'Client1User/Saved/Profiling/CSV' / profile.name).resolve() or
+                hashlib.sha256(profile.read_bytes()).hexdigest().lower() != meta['sha256'].lower()):
+            raise ValueError('Client CSV identity')
     for phase, name in ((2,'idle'),(3,'move_pivot'),(4,'jump_land'),(5,'attack'),(6,'return')):
         group = [r for r in rows if int(r['phase']) == phase]
         if not group:
@@ -660,6 +726,14 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
         phases[name]['over_30fps_budget'] = sum(t > 1000 / 30 for t in frame_times)
         if phase == 4 and network and 'phase_game_s' in group[0]:
             phases[name]['event_windows'] = jump_frame_costs(group, captures)
+        if events and manifest.get('renderedMixedCombat') and phase in (3, 4):
+            windows = {'full': [r for i, r in enumerate(group) if i not in captures]}
+            if phase == 3:
+                windows['steady'] = measured
+            else:
+                for label, (start, end) in JUMP_WINDOWS.items():
+                    windows[label] = [r for r in windows['full'] if start <= float(r['phase_game_s']) < end]
+            phases[name]['distribution'] = {k: frame_distribution(v) for k, v in windows.items() if v}
         if network and manifest.get('renderedClientCSV') is True and (phase == 5 or (events and phase == 4)):
             profiles = list((root / 'Client1User/Saved/Profiling/CSV').glob('*.csv'))
             if len(profiles) != 1:
@@ -839,7 +913,8 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
     if network and manifest.get('renderedMixedCombat'):
         if check.get('mixedCombat') is not True or not ground or not manifest.get('renderedNoScreenshots'):
             raise ValueError('Missing mixed authority or FX retirement evidence')
-        result['mixed_combat'] = mixed_network_combat(frames_root, rows, attackers)
+        result['mixed_combat'] = mixed_network_combat(frames_root, rows, attackers,
+                                                     profile=profile if events else None)
         if 'mixedFrames' in check and check['mixedFrames'] != result['mixed_combat']['frames']:
             raise ValueError('Observer and verification disagree about simultaneous mixed frames')
     air_trial = network and manifest.get('renderedAirInput', 'Default') != 'Default'
@@ -889,7 +964,7 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
             if (time in batches or not 0 <= sent <= flush or not math.isfinite(flush)
                     or packet < 0 or time < 0):
                 raise ValueError('Invalid or ambiguous server flush')
-            batches[time] = (sent, packet)
+            batches[time] = (sent, packet, len(batches))
     samples = {4: {}, 5: {}}
     with decode_file.open(encoding='utf-8-sig', newline='') as stream:
         for row in csv.DictReader(stream):
@@ -898,13 +973,13 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
             decoded, sampled = float(row['decode_s']), float(row['sample_s'])
             if phase not in samples or actor not in cohort or time not in batches or serial <= 0:
                 raise ValueError('Unmatched SP delivery sample')
-            sent, packet = batches[time]
+            sent, packet, batch_index = batches[time]
             # A tick may send several packets. An early one can decode before
             # the last one is sent. Keep signed offsets; do not call them RTT.
             if not (sent > 0 and 0 < decoded <= sampled and math.isfinite(sampled)):
                 raise ValueError('Missing packet clock or invalid observer clock')
             samples[phase].setdefault(actor, []).append(
-                (serial, sent, decoded, sampled, int(row['last_packet']) - packet))
+                (serial, sent, decoded, sampled, int(row['last_packet']) - packet, batch_index))
     result = {}
     for phase, actors in samples.items():
         if set(actors) != {actor for actor, counts in cohort.items() if counts[phase - 4]}:
@@ -913,11 +988,12 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
         sums = [0., 0., 0.]
         over = [0, 0, 0]
         pairs = skipped = 0
+        batch_gaps = {}
         for actor, entries in actors.items():
             if len(entries) != cohort[actor][phase - 4]:
                 raise ValueError('SP receipt count does not match changes')
             gaps = []
-            for serial, sent, decoded, sampled, distance in entries:
+            for serial, sent, decoded, sampled, distance, _ in entries:
                 offsets.append((decoded - sent) * 1000)
                 waits.append((sampled - decoded) * 1000)
                 packets.append(distance)
@@ -927,6 +1003,10 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
                 if b[0] != a[0] + 1:
                     skipped += 1
                     continue
+                step = b[5] - a[5]
+                if step < 0:
+                    raise ValueError('Reversed server batch order')
+                batch_gaps[str(step)] = batch_gaps.get(str(step), 0) + 1
                 gap = tuple((b[i] - a[i]) * 1000 for i in range(1, 4))
                 for i, interval in enumerate(gap):
                     sums[i] += interval
@@ -938,6 +1018,7 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
         keys = ('server_batch', 'decode', 'observation')
         result[str(phase)] = dict(
             actors=len(actors), actors_with_pairs=len(peaks), consecutive_pairs=pairs,
+            consecutive_batch_gap_counts=batch_gaps,
             consecutive_mean_ms={key: sums[i] / pairs if pairs else None for i, key in enumerate(keys)},
             consecutive_over250={key: over[i] for i, key in enumerate(keys)},
             skipped_nonconsecutive_pairs=skipped, decode_minus_batch_end_ms=stats(offsets),
@@ -1022,6 +1103,15 @@ def iris_attack_window(root, receipts):
         raise ValueError('Nonpositive server frame time')
     result['server_phase_frame_ms'] = dict(
         stats(durations), maximum=max(durations), peak_frame_index=durations.index(max(durations)))
+    scopes = ('GameThreadTime', 'Exclusive/GameThread/ServerReplicateActors',
+              'Exclusive/GameThread/Physics', 'Exclusive/GameThread/HandleRPC',
+              'Iris/GameThread/ReplicationSystem_UpdateFiltering', 'Iris/GameThread/ReplicationPollAndCopyTask',
+              'Replication/OutPacketsClientMax', 'Replication/OutgoingReliableMessageQueueMaxSize',
+              'Iris/AvgPendingObjectCount', 'PhysicalUsedMB')
+    result['server_phase_scopes'] = {
+        name: stats(float(row[i]) for _, row in ticks)
+        for i, name in enumerate(header) if name in scopes and header.count(name) == 1
+        and all(len(row) > i and row[i] != '' for _, row in ticks)}
     # Per-frame exclusive waits are different from the time between two
     # markers. Keep every marked server frame, including the last one.
     prefix = 'Exclusive/GameThread/EventWait'
