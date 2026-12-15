@@ -188,3 +188,44 @@
 - **Epic Games — Network Debugging & Push Model (`net.IsPushModelEnabled`)**: https://dev.epicgames.com/documentation/en-us/unreal-engine/console-commands-for-network-debugging-in-unreal-engine — 명시적 Dirty 마킹 기반 복제 최적화(본 작업 전용 서버 적용 완료).
 - **Epic Games — Mover Plugin & Concepts**: https://dev.epicgames.com/documentation/en-us/unreal-engine/mover-in-unreal-engine , https://dev.epicgames.com/documentation/en-us/unreal-engine/mover-features-and-concepts-in-unreal-engine — 차세대 롤백 네트워크 이동 아키텍처(현재 `NPBlob` Dual-Split 코덱 및 물리 라이프사이클 단일 웨이크업으로 확장 적용).
 - **Epic Games — AnimToTexture Vertex Animation Baking**: https://dev.epicgames.com/community/learning/tutorials/daE9/unreal-engine-baking-out-vertex-animation-in-editor-with-animtotexture — 500인+ 원거리/배경 군중용 GPU VAT 기법(현재 200인 커스터마이징 전투 플레이어에는 부적합, 향후 초밀집 원거리 배경 군중용 보조 레이어로 권장).
+
+---
+
+## 8. 잔여 병목·비정상 고비용 지표·아키텍처 근본 과제 총정리 (후속 작업 기준)
+
+`PerfDec129`/`PerfDec130`/`PerfDec133` 원시 CSV 프레임 단위 분해로 확인된 **아직 남아 있는 고비용 병목과 근본 아키텍처 결함**을 우선순위 순으로 정리한다.
+
+### 8-1. 이륙(`28~30ms`)·착지(`30~33ms`) 비용이 아직도 큰 진짜 이유 (3중 결합)
+
+`FootPlacement` ControlRig(-92%)·`RigidBody` RBAN(-96%)·동기 `FootClearance`·네트워크 8틱 공백·이중 공중 웨이크업을 모두 제거한 뒤에도 이륙/착지가 28~33ms로 남는 원인은 아래 3가지가 같은 1~3프레임에 겹치기 때문이다.
+
+1. **RenderThread `26.8 ~ 33.0ms` — 착지·이륙 피크에서 GT보다 RT가 더 느림 (`PerfDec130 row=9505~9506: RT 32.53 / 30.05ms`)**
+   - 원시 수치: `RHI/PrimitivesDrawn = 23,431,874` (최대 **2,441만 삼각형/프레임**), `RHI/DrawCalls = 6,993` (최대 **7,384**), `GPUSceneInstanceCount = 2,366`
+   - 패스별 드로우콜: `ShadowDepths = 1,867~3,764`, `Basepass = 1,851~3,732`, `RenderVelocities = 1,850~3,730`, `BeginOcclusionTests = 903~1,901`
+   - **근본 원인**: ① Spellblade **모듈러 의상 7종이 전부 단일 LOD(LOD 0 ONLY, 의상만으로 37,773 tris/캐릭터)**라 49m 거리에서도 200명 전원이 LOD 0으로 그려짐, ② 캐릭터당 ~10개 분리된 `USkeletalMeshComponent`(머지 미사용)가 각각 Shadow·Basepass·Velocity·Occlusion을 개별 제출해 동시 본 갱신 시 RT `Visibility(4.7~18.5ms)`·`RenderOther(4.3~19.7ms)`·`EventWait(28.3ms)`가 폭발.
+2. **동시 93~100명 ABA 이탈 + 워커 폭주 (`WorkerThreadTickTime = 101~137ms`, `MaxTaskTime = 4.81ms`)**
+   - 평상시 이동은 `NumberOfTasks = 30`, `Worker = 21.2ms`, `AverageTaskTime = 0.71ms`이지만, 이륙/착지 순간에는 0-프레임 정합성 계약(`fresh_remote_edges`) 때문에 **한 프레임에 93~100명**이 ABA에서 동시 탈출하며 `AverageTaskTime`도 **`0.71 → 1.28ms`**로 1.8배 상승한다.
+   - 8코어(서버+클라2 경합)에서 1프레임에 126~137ms치 워커 작업을 던지면 물리적으로 20ms+ 소요되며 `EventWait/EndPhysics(6.44ms)`와 `EndOfFrameUpdates(5.48ms + Wait 3.24ms)`가 발생한다.
+   - **근본 원인**: 원격 49m `Mid` 캐릭터까지 **이중 스켈레톤(`SK_Spellblade_Leader` + `SK_Spellblade_Body`)**과 **무거운 GASP Motion Matching + BlendStack(`NumberOfExtractedAnimations = 884`, 캐릭터당 평균 9개 시퀀스 동시 추출)**을 돌리는 구조.
+3. **로컬 플레이어 단 1명의 Chaos Cloth가 GameThread를 최대 `11.39ms` 블로킹 (`EventWait/Cloth`)**
+   - `Ticks/SkeletalMeshComponentClothTick = 1`이지만 망토 1벌이 **표면 Cloth 3개, 물리 버텍스 2,534개**이며 `@3`에서 `LocalBaseIterationCap=0, LocalMaxIterations=0`으로 비제한 상태.
+   - 착지 직후(`PerfDec130 row=9507`) `GT=15.80ms` 중 **`EventWait/Cloth = 11.39ms`(72%)**, 전투 중 `ClothInternalSolve = 14~17ms`, 전 구간 평균 `EventWait/Cloth = 1.53ms`로 매 프레임 고정 세금을 낸다.
+
+### 8-2. 기타 남아있는 고비용 항목 및 아키텍처 결함 목록
+
+| 순위 | 영역 | 실측 수치 | 근본 원인 | 권장 해결 방향 |
+|---:|---|---|---|---|
+| **1** | **렌더링/LOD/드로우콜** | **2,343만 tris, 7,000~7,384 DrawCalls, RT 26~33ms** | 의상 7종 단일 LOD(LOD0 only) + 캐릭터당 10개 개별 SkelMeshComponent + 전원 Shadow/Velocity 패스 | ① 모듈러 의상 7종 LOD1~3 생성, ② `Mid/Far` 원격 캐릭터 `FSkeletalMeshMerge` 통합 메시 또는 거리별 파츠 그림자/Velocity 패스 컬링 |
+| **2** | **이중 스켈레톤 + GASP 원격 과다 평가** | 이륙 `Worker 126ms`, 전투 `Worker 186ms / GT Anim 16.4ms / Extracted 1,207개` | 원격 49m 캐릭터도 `Leader(GASP Motion Matching 9추출)` + `Body` 이중 그래프 평가 + `@3`에서 `RemotePosePopulation=0` | ① 원격 `Mid/Far` 전용 단일 스켈레톤/경량 State Machine(또는 BlendSpace) 전환, ② `@2/@3`에도 거리 기반 원격 전투 포즈 쓰로틀링 적정 도입 |
+| **3** | **서버 전투 틱 30Hz 초과 (`33.7ms`)** | `srv_row 2322~2330`: `WorldPreActorTick 14.6ms` + **`Animation 9.5ms`** + `Replicate 6.7ms` = **33.7ms** | ① 200인+64NPC Mover 시뮬레이션 GT 단일 스레드 실행, ② 전용 서버가 공격 히트 판정용으로 200명 스켈레탈 본을 매 틱 평가 | ① **다직업 공통 표준 스키마 기반 서버 공격 스윕/궤적 베이크** 재설계(서버 `Animation 9.5ms → <1ms`), ② 서버 Mover/AI 시뮬레이션 병렬화 또는 공간 분할 |
+| **4** | **로컬 1인 Chaos Cloth GT 스톨** | `EventWait/Cloth` avg `1.53ms`, **max `11.39ms`**, `ClothInternalSolve` max `17.2ms` | 망토 1벌 = 표면 Cloth 3개 / 2,534 physics vertices + `@3` 무제한 반복/서브스텝 | 망토 물리 메시 버텍스 축소(500~800 verts) 및 `@3` 합리적 `LocalMaxIterations`/`SubdivisionCount` 상한 설정 |
+| **5** | **접속 초기 RT 스파이크 (`201~279ms`)** | `PerfDec129 row=23`: `RT 254.09ms` (GT는 `39~102ms`로 해소됨) | 첫 렌더링 프레임 200인 씬 프록시 일괄 생성 + 초기 PSO/셰이더 컴파일 | Bundled PSO Cache 프리컴파일 + 원격 캐릭터 렌더 프록시 생성 프레임당 버짓 분산 |
+| **6** | **전용 서버 코스메틱/VFX 하드 레퍼런스** | `LogMaterial` 121건 중 **37건 `/Game` 머티리얼** + 서버 시작 `FlushAsyncLoading 2,552ms` | `BP_Spellblade` SCS·GameplayCue가 코스메틱 메시·머티리얼·Niagara를 하드 레퍼런스로 보유 | 클라이언트 전용 표현 DataAsset(`TSoftObjectPtr`) 분리로 서버 메모리/로드/37건 경고 제거 (나머지 84건은 Cooked DS 빌드에서 자동 소멸) |
+| **7** | **과도한 개별 Actor/Component 틱** | `Ticks/Total = 1,234~1,496` (`MoverLiaison 396`, `ModularMesh 200`, `Coordinator 200`, `PlayerChar 200`), 클라이언트 `WorldPreActorTick 3.8~8.3ms` + `TickActors 3.7~4.1ms` | 200명 × 6개 개별 컴포넌트 가상함수 틱 + `ActorSpawning 49ms` / `ActorDestroying 70ms` (풀링 부재) | ① 원격 `FollowCamera` 틱 누수(`201 → 2`)는 본 작업에서 즉시 수정 완료, ② 향후 `Coordinator`/`ModularMesh` 중앙 서브시스템 배치 처리 + 액터/이펙트 풀링 도입 |
+| **8** | **테스트 측정 하네스 오버헤드 분리 인지** | `ProjectJRenderedCrowdObserver` avg `1.13ms`, p95 `1.53ms`, **max `21.14ms`** | 측정용 옵저버가 매 프레임 200인 상태를 GT에서 스캔 | 실게임 프레임 타임은 현재 측정치보다 평균 ~1.1ms 더 빠름(최대 21ms 스파이크가 측정에 섞일 수 있으므로 해석 시 분리 필요) |
+
+### 8-3. 추가 즉시 수정 완료 (`Project_JCameraComponent.cpp`) 및 실험 롤백 기록
+
+- **채택**: [Project_JCameraComponent.cpp](file:///C:/Users/I/Documents/GitHub/Project_J/Source/Project_JCharacter/Private/Camera/Project_JCameraComponent.cpp) — 원격 199명 `FollowCamera->SetComponentTickEnabled(bIsLocallyControlled)` 추가 → `Ticks/CameraComponent` **`201.0 → 2.0`**, `Ticks/Total` **`1,442 → 1,234`** (-208 틱/프레임, `PerfDec133` 확인).
+- **롤백**: `Project_JCharacterAnimInstance.Budget.cpp`의 공중 단독 프레젠테이션 `Near` 승격 제외 실험은 `PerfDec133`에서 Takeoff 피크 개선을 보이지 못해(`33.63ms`, `row=9401` 워커 `177ms`/RT `33ms` 지배) 원칙에 따라 원복했다.
+

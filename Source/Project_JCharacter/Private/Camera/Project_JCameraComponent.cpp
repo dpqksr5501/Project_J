@@ -95,7 +95,11 @@ void UProject_JCameraComponent::RefreshAbilitySystemBinding()
 	SetComponentTickEnabled(bIsLocallyControlled);
 	// Preserve authored lag settings across remote -> local possession.
 	if (CameraBoom) CameraBoom->SetComponentTickEnabled(bIsLocallyControlled);
-	if (FollowCamera) FollowCamera->SetActive(bIsLocallyControlled);
+	if (FollowCamera)
+	{
+		FollowCamera->SetActive(bIsLocallyControlled);
+		FollowCamera->SetComponentTickEnabled(bIsLocallyControlled);
+	}
 
 	UAbilitySystemComponent* ASC = bIsLocallyControlled
 		? UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetOwner()) : nullptr;
