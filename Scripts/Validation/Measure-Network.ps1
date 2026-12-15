@@ -38,6 +38,8 @@
     [switch]$RenderedGroundCombat,
     [switch]$RenderedMixedCombat,
     [switch]$RenderedFullRoster,
+    [switch]$RenderedCapRecovery,
+    [switch]$RenderedEvaluationOwners,
     [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedDeliveryTiming,
     [switch]$RenderedNoScreenshots,
@@ -159,6 +161,9 @@ if ($PartyUI -and !$PartyRoster) { throw 'PartyUI renders/captures only the expl
 if ($PartyGridReference -and !$PartyRoster) { throw 'PartyGridReference requires PartyRoster.' }
 $usePartyGridReference = $PartyGridReference -or ($PlayerStateAudience -and !$PlayerStateCrowdAudience)
 if ($RenderedFullRoster -and !$RenderedCrowd) { throw 'RenderedFullRoster requires the two-socket render stress fixture.' }
+if (($RenderedCapRecovery -or $RenderedEvaluationOwners) -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
+    throw 'Admission recovery and evaluation ownership require the mixed observer with a client CSV.'
+}
 if ($RenderedPublicMotionProbe -and (!$RenderedFullRoster -or !$RenderedEndpoints -or !$RenderedGroundCombat -or $Executable)) {
     throw 'Public motion observation requires dedicated Editor, full roster, ground combat and receipt evidence.'
 }
@@ -264,6 +269,8 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     run=$RunName
     renderedHeadlessViewsRequested=$(if($RenderedCrowd -and !$Executable){[bool]$RenderedHeadlessViews}else{$null})
     renderedMixedCombat=[bool]$RenderedMixedCombat
+    renderedCapRecovery=[bool]$RenderedCapRecovery
+    renderedEvaluationOwners=[bool]$RenderedEvaluationOwners
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -446,7 +453,8 @@ if ($RenderedPublicMotionProbe) { $serverArgs += '-ProjectJPublicMotionProbe' }
 if ($RenderedDeliveryTiming) { $serverArgs += '-ProjectJRenderedDeliveryTiming' }
 if ($RenderedEndpoints) { $serverArgs += '-ProjectJRenderedDecodedEndpoints' }
 # Opt-in rendering ceiling only. Retain Iris spatial filtering and the live Governor.
-if ($RenderedFullRoster) { $serverArgs += '-ini:Engine:[ConsoleVariables]:ProjectJ.Net.MaxVisibleRemoteActors=0' }
+if ($RenderedCapRecovery) { $serverArgs += '-ProjectJRenderedCapRecovery' }
+elseif ($RenderedFullRoster) { $serverArgs += '-ini:Engine:[ConsoleVariables]:ProjectJ.Net.MaxVisibleRemoteActors=0' }
 if ($IrisPacketsPerFullSend -ge 0) {
     $serverArgs=@($serverArgs|ForEach-Object {if($_ -like '-ExecCmds=*'){$_+",net.Iris.ReplicationWriterMaxAllowedPacketsIfNotHugeObject $IrisPacketsPerFullSend,net.Iris.ReplicationWriterMaxAllowedPacketsIfNotHugeObject"}else{$_}})
 }
@@ -534,6 +542,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedOmitMaterial) { $clientCommon += "-ProjectJRenderedOmitMaterial=$RenderedOmitMaterial" }
         if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
         if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
+        if ($RenderedEvaluationOwners) { $clientCommon += '-ProjectJRenderedEvaluationOwners' }
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
         if ($InitialBudgetDelay) { $policy+=",a.Budget.StateChangeThrottleInFrames $InitialBudgetDelay,a.Budget.StateChangeThrottleInFrames" }
         if ($RenderedSkipSharedPlayerStream) {
@@ -1446,8 +1455,12 @@ if($CanonicalMelee){
   $owner=Get-Content -LiteralPath $ownerPaths[0].FullName -Raw|ConvertFrom-Json
   foreach($row in @($authority,$owner)){
    $requiresRawContact=!$CanonicalMeleeMovingRecipient -or [int]$row.role -ne 3
-   $valid=$valid -and $row.schema -eq 1 -and $row.success -and !$row.failure -and $row.prediction_key -gt 0 -and $row.actual_handle -match '^[0-9]+$' -and $row.matching_grant_count -gt 0 -and $row.native_frame -ge 0 -and
-    !!$row.trajectory_stamp -and $row.authored_keys -ge 2 -and !!$row.node_tag -and !!$row.attack_tag -and $row.native_active -and $row.montage -and $row.raw_contacts -ge 0 -and (!$requiresRawContact -or $row.raw_contacts -ge 1) -and $row.natural_ends -eq 1 -and $row.attack_finalizations -gt 0 -and $row.delegates_retired -and $row.cleanup_passed -and !$row.rpc_invocation_inferred_from_effect
+   # UE 5.9 FGameplayAbilitySpecHandle inherits FGloballyUniqueHandleBase.
+   # Require the same valid handle on both sides and role-specific pose work.
+   $poseValid = if ([int]$row.role -eq 3) { $null -ne $row.attack_finalizations -and $row.attack_finalizations -eq 0 } else { $row.attack_finalizations -gt 0 }
+   $valid=$valid -and $row.schema -eq 1 -and $row.success -and !$row.failure -and $row.prediction_key -gt 0 -and
+    $row.actual_handle -cmatch '^valid-[0-9]+-[0-9]+$' -and $row.matching_grant_count -gt 0 -and $row.native_frame -ge 0 -and
+    !!$row.trajectory_stamp -and $row.authored_keys -ge 2 -and !!$row.node_tag -and !!$row.attack_tag -and $row.native_active -and $row.montage -and $row.raw_contacts -ge 0 -and (!$requiresRawContact -or $row.raw_contacts -ge 1) -and $row.natural_ends -eq 1 -and $poseValid -and $row.delegates_retired -and $row.cleanup_passed -and !$row.rpc_invocation_inferred_from_effect
    $valid=$valid -and $row.equipment -ceq '/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_CanonicalEquip.DA_Greatsword_CanonicalEquip' -and
     $row.style -ceq '/Game/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword_Canonical.DA_CombatStyle_Greatsword_Canonical' -and
     $row.combo -ceq '/Game/DataAssetSets/Combo/Greatsword/DA_Combo_Greatsword_Canonical.DA_Combo_Greatsword_Canonical' -and
@@ -1613,6 +1626,12 @@ if ($RenderedMixedCombat) {
     $renderedValidation.mixedFrames=$overlap
     $renderedValidation.mixedCombat=$renderedValidation.mixedCombat -and !$fxByFrame.Count -and $overlap -gt 0
     $passed = $passed -and $renderedValidation.mixedCombat
+}
+if ($RenderedCapRecovery) {
+    $entry = @(Select-String -LiteralPath "$runRoot/Server.log" -Pattern 'RENDERED_CAPPED_ADMISSION base=\d+ cap=\d+ tracked=\d+ allowed=\d+ exempt=\d+ over=\d+ culled=\d+')
+    $recovery = @(Select-String -LiteralPath "$runRoot/Server.log" -Pattern 'RENDERED_RECOVERED_ADMISSION cap=0 tracked=\d+ allowed=\d+')
+    $renderedValidation.capRecovery = $entry.Count -eq 1 -and $recovery.Count -eq 1 -and $entry[0].LineNumber -lt $recovery[0].LineNumber
+    $passed = $passed -and $renderedValidation.capRecovery
 }
 if ($RenderedClientTrace) {
     $clientTrace = Get-Item -LiteralPath "$runRoot/Client1.utrace" -ErrorAction SilentlyContinue

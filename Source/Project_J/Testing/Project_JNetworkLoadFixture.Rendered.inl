@@ -787,6 +787,28 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
     }
     const int32 Phase=Stage-39;
 #if !UE_BUILD_SHIPPING
+    // Observe the real filter during admission. Only this isolated server then
+    // switches to the usual stress policy. Stage 40 still requires both full
+    // rosters, private-state isolation, correct equipment and presentation.
+    if (Stage == 40 && FPlatformTime::Seconds() - StageStarted >= 4.0 &&
+        FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCapRecovery")) &&
+        UProject_JCrowdDensityNetObjectFilter::GetConfiguredBaseCrowdCap() > 0)
+    {
+        const auto Crowd = UProject_JCrowdDensityNetObjectFilter::GetLatestStats(GetWorld());
+        auto* Cap = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Net.MaxVisibleRemoteActors"));
+        if (!Cap || Crowd.TrackedObjects < RenderedPopulation || Crowd.EffectiveCap <= 0 ||
+            Crowd.LastPassOverCapPairs <= 0 || Crowd.LastPassAllowedPairs <= Crowd.LastPassExemptPairs)
+        {
+            Finish(false, TEXT("No capped admission evidence before full-roster recovery"));
+            return;
+        }
+        UE_LOG(LogProjectJDNetwork, Display,
+            TEXT("RENDERED_CAPPED_ADMISSION base=%d cap=%d tracked=%d allowed=%lld exempt=%lld over=%lld culled=%lld"),
+            Cap->GetInt(), Crowd.EffectiveCap, Crowd.TrackedObjects, Crowd.LastPassAllowedPairs,
+            Crowd.LastPassExemptPairs, Crowd.LastPassOverCapPairs, Crowd.LastPassCulledPairs);
+        Cap->Set(0, ECVF_SetByCode);
+        if (Cap->GetInt() != 0) { Finish(false, TEXT("Could not start full-roster recovery")); return; }
+    }
     if (PublicMotionProbe && !PublicMotionProbe->Observe(Phase, RenderedPlayers))
     { Finish(false, TEXT("Public motion probe lost its fixed roster or encoding contract")); return; }
 #endif
@@ -905,6 +927,18 @@ bool AProject_JNetworkLoadGameMode::VerifyMixedHits() const
 
 void AProject_JNetworkLoadGameMode::StartRenderedStage(int32 InStage)
 {
+    if (InStage == 41 && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCapRecovery")))
+    {
+        const auto Crowd = UProject_JCrowdDensityNetObjectFilter::GetLatestStats(GetWorld());
+        if (Crowd.EffectiveCap != 0 || Crowd.LastPassOverCapPairs != 0 ||
+            Crowd.TrackedObjects < RenderedPopulation || Crowd.LastPassAllowedPairs < 2 * RenderedPopulation)
+        {
+            Finish(false, TEXT("Full-roster filter did not recover"));
+            return;
+        }
+        UE_LOG(LogProjectJDNetwork, Display, TEXT("RENDERED_RECOVERED_ADMISSION cap=0 tracked=%d allowed=%lld"),
+            Crowd.TrackedObjects, Crowd.LastPassAllowedPairs);
+    }
     Stage=InStage; StageStarted=FPlatformTime::Seconds(); RenderedPhaseAt=GetWorld()->GetTimeSeconds();
     StageOutBytes=GetWorld()->GetNetDriver()->OutTotalBytes;
     bRenderedJump=bRenderedAttack=false; RequiredPulse=Pulse+1;

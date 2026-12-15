@@ -500,6 +500,39 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation)
 {
 	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderCompletion);
+#if !UE_BUILD_SHIPPING
+	// Read owner/role only on the game thread, before post-evaluation can
+	// dispatch notifies or replace a mesh. Completion is not a worker wait.
+	static const bool bMeasureOwners = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedEvaluationOwners"));
+	if (bMeasureOwners && IsInGameThread() && IsRunningParallelEvaluation())
+	{
+		const auto* Character = Cast<AProject_JBaseCharacter>(GetOwner());
+		if (!Character || Character->GetMesh() != this || !bDoPostAnimEvaluation)
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJOtherCompletion, 1, ECsvCustomStatOp::Accumulate);
+		}
+		else if (Character->IsA<AProject_JNPCCharacter>())
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJNPCCompletion, 1, ECsvCustomStatOp::Accumulate);
+		}
+		else if (Character->IsA<AProject_JPlayerCharacter>() && Character->GetLocalRole() == ROLE_SimulatedProxy)
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJProxyCompletion, 1, ECsvCustomStatOp::Accumulate);
+			if (GetPostProcessInstance() && !GetDisablePostProcessBlueprint())
+			{
+				CSV_CUSTOM_STAT_GLOBAL(ProjectJProxyPostProcessEnabled, 1, ECsvCustomStatOp::Accumulate);
+			}
+		}
+		else if (Character->IsA<AProject_JPlayerCharacter>() && Character->GetLocalRole() == ROLE_AutonomousProxy)
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJOwnerCompletion, 1, ECsvCustomStatOp::Accumulate);
+		}
+		else
+		{
+			CSV_CUSTOM_STAT_GLOBAL(ProjectJOtherCompletion, 1, ECsvCustomStatOp::Accumulate);
+		}
+	}
+#endif
 	const bool bTrackExternalAnim = !bManaged && bUseVisibleLeaderBudget && Service.IsValid() && IsInGameThread();
 	const double ExternalStart = bTrackExternalAnim ? FPlatformTime::Seconds() : 0.0;
 	Super::CompleteParallelAnimationEvaluation(bDoPostAnimEvaluation);

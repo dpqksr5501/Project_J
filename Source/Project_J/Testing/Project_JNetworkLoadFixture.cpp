@@ -153,6 +153,10 @@ bool UsesEntryFixtureFloor(const UWorld& World)
 	return World.GetPackage()->GetFName() == EntryMap;
 }
 double AuthoredFixtureLaneY(int32 Slot, double Radius) { return Slot * 4.0 * Radius; }
+// Keep both AOI clusters and their observers at the same relative distances
+// as Entry. The crossing map also needs lane zero at the navigation origin
+// because the initial combat inputs move the attacker before route admission.
+double FixtureAOIOffsetX() { return CanonicalMovingRecipientEnabled() ? -5000.0 : 0.0; }
 bool CleaveEnabled() { return AnimationEnabled() && FParse::Param(FCommandLine::Get(), TEXT("ProjectJNPCCleaveFixture")); }
 int32 CombatFanoutCount() { int32 Count=0; FParse::Value(FCommandLine::Get(),TEXT("ProjectJNPCCleaveFanout="),Count); return Count; }
 bool CombatFanoutEnabled() { return CleaveEnabled() && CombatFanoutCount()==32; }
@@ -1701,8 +1705,12 @@ void AProject_JNetworkLoadGameMode::UpdateCanonicalMelee()
  ObserveCanonicalActive(CanonicalMelee);
  if(CanonicalMelee.bViolation) { Finish(false,*CanonicalMelee.Error);return; }
  if(!CanonicalMelee.bEnded || Clients[0]->ConfirmedStage!=53) return;
+ // The dedicated server consumes the baked multi-segment sweep. Requiring
+ // a bone finalization here would admit a live-pose regression instead.
+ if(CanonicalMelee.AttackFinalizations != 0)
+ { Finish(false,TEXT("Canonical authority unexpectedly finalized live attack bones"));return; }
  if(CanonicalMelee.NaturalEnds!=1 || (!CanonicalMovingRecipientEnabled() && CanonicalMelee.RawContacts<1) || CanonicalMelee.Effects!=1 || CanonicalMelee.OpenPackets<1 || CanonicalMelee.MaxPacketSegments<2 ||
-    !CanonicalMelee.bMontage || CanonicalMelee.NativeFrame<0 || !CanonicalMelee.AttackFinalizations || CanonicalMelee.HealthAfter>=CanonicalMelee.HealthBefore)
+    !CanonicalMelee.bMontage || CanonicalMelee.NativeFrame<0 || CanonicalMelee.HealthAfter>=CanonicalMelee.HealthBefore)
  { Finish(false,TEXT("Canonical native contact/multi-piece packet/GE/natural end evidence incomplete"));return; }
  if(CanonicalMelee.Hit->GetActiveAttackDefinition() || CanonicalMelee.Anim->IsAnyMontagePlaying() ||
     CanonicalMelee.ASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Attacking)) return;
@@ -1813,7 +1821,7 @@ void AProject_JNetworkLoadGameMode::BeginPlay()
 	for (int32 I = 0; I < FixtureNPCs(); ++I)
 	{
 		UClass* Class = bAllRelevant ? AProject_JAlwaysRelevantProbeNPC::StaticClass() : AProject_JNetworkProbeNPC::StaticClass();
-		auto* NPC = GetWorld()->SpawnActor<AProject_JNetworkProbeNPC>(Class, FVector((I < FixtureNPCs() / 2 ? 0 : 20000) + (I % 32) * 20, ((I % (FixtureNPCs() / 2)) / 32) * 20, 100), FRotator::ZeroRotator, Params);
+		auto* NPC = GetWorld()->SpawnActor<AProject_JNetworkProbeNPC>(Class, FVector(FixtureAOIOffsetX() + (I < FixtureNPCs() / 2 ? 0 : 20000) + (I % 32) * 20, ((I % (FixtureNPCs() / 2)) / 32) * 20, 100), FRotator::ZeroRotator, Params);
 		NPC->ProbeId = I + 1;
 		NPC->SetActorEnableCollision(false); NPCs.Add(NPC);
 	}
@@ -1916,17 +1924,17 @@ void AProject_JNetworkLoadGameMode::StartStage(int32 NewStage)
 	const FString Region = FString::Printf(TEXT("ProjectJ.Network.Stage%d"), NewStage);
 	RegionId = TRACE_BEGIN_REGION_WITH_ID(*Region);
 	Stage = NewStage; StageStarted = FPlatformTime::Seconds(); RequiredPulse = Pulse + 1;
-	const bool bUseEntryLanes = AnimationEnabled() && UsesEntryFixtureFloor(*GetWorld());
-	double EntryLaneRadius = 0.0;
-	if (bUseEntryLanes)
+	const bool bUseAvatarLanes = AnimationEnabled() && (UsesEntryFixtureFloor(*GetWorld()) || CanonicalMovingRecipientEnabled());
+	double LaneRadius = 0.0;
+	if (bUseAvatarLanes)
 	{
 		for (const auto& PC : Clients)
 		{
 			const auto* Capsule = Project_J::Movement::FindCapsule(PC->GetPawn());
 			const double Radius = Capsule ? Capsule->GetScaledCapsuleRadius() : 0.0;
 			if (!FMath::IsFinite(Radius) || Radius <= 0.0)
-			{ Finish(false, TEXT("Entry AOI lanes require live player capsules")); return; }
-			EntryLaneRadius = FMath::Max(EntryLaneRadius, Radius);
+			{ Finish(false, TEXT("AOI lanes require live player capsules")); return; }
+			LaneRadius = FMath::Max(LaneRadius, Radius);
 		}
 	}
 	auto* Driver = GetWorld()->GetNetDriver(); StageOutBytes = Driver ? Driver->OutTotalBytes : 0;
@@ -1969,15 +1977,15 @@ void AProject_JNetworkLoadGameMode::StartStage(int32 NewStage)
 		}
 		if (APawn* Pawn = PC->GetPawn())
 		{
-			const double LaneY = bUseEntryLanes ? AuthoredFixtureLaneY(Slot, EntryLaneRadius) : 0.0;
+			const double LaneY = bUseAvatarLanes ? AuthoredFixtureLaneY(Slot, LaneRadius) : 0.0;
 			const int32 Cluster = Stage == 2 ? 1 - Slot % 2 : Slot % 2;
 			// Keep each observer within its 80 m probe cluster while the authored
-			// pawns remain within their 150 m scope during the animation checks.
+			// pawns stay 100 m apart (inside both pawn and crowd filter scope).
 			// The later party stages still exercise the saved far-pawn cull radius.
 			// The animation preflight asserts a full remote roster even when the
 			// production PlayerState audience filter follows the pawn.
-			const double TargetX = (PartyRosterEnabled() || bUseEntryLanes)
-				? 5000.0 + Cluster * 10000.0 : Cluster * 20000.0;
+			const double TargetX = (PartyRosterEnabled() || bUseAvatarLanes)
+				? FixtureAOIOffsetX() + 5000.0 + Cluster * 10000.0 : Cluster * 20000.0;
 			const FVector Target(TargetX, LaneY, Pawn->GetActorLocation().Z);
             if(auto* Player=Cast<AProject_JPlayerCharacter>(Pawn))
             {

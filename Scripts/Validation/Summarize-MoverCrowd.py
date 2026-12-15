@@ -531,6 +531,8 @@ def mixed_profile(path, attack, selected):
               'Exclusive/GameThread/EventWait', 'Exclusive/GameThread/ProjectJRenderedCrowdObserver', 'Exclusive/RenderThread/EventWait',
               'RenderThreadIdle/Total', 'RenderThreadIdle/CriticalPath', 'RHI/DrawCalls',
               'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'PSO/PSOMisses', 'PSO/PSOComputeMisses',
+              'ProjectJOwnerCompletion', 'ProjectJProxyCompletion', 'ProjectJNPCCompletion',
+              'ProjectJOtherCompletion', 'ProjectJProxyPostProcessEnabled',
               *(f'Exclusive/GameThread/EventWait/{k}' for k in
                 ('PrePhysics', 'StartPhysics', 'EndPhysics', 'PostPhysics', 'Cloth', 'EndOfFrameUpdates')))
     columns = client_csv_samples(path, attack, attack, fields)
@@ -917,6 +919,13 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                                                      profile=profile if events else None)
         if 'mixedFrames' in check and check['mixedFrames'] != result['mixed_combat']['frames']:
             raise ValueError('Observer and verification disagree about simultaneous mixed frames')
+        if manifest.get('renderedCapRecovery') and check.get('capRecovery') is not True:
+            raise ValueError('Missing capped admission or subsequent full roster')
+        if events and manifest.get('renderedEvaluationOwners'):
+            scopes = result['mixed_combat']['profile']['scopes']
+            if any(name not in scopes for name in ('ProjectJOwnerCompletion', 'ProjectJProxyCompletion',
+                                                    'ProjectJNPCCompletion')):
+                raise ValueError('Missing player or NPC completion evidence')
     air_trial = network and manifest.get('renderedAirInput', 'Default') != 'Default'
     if manifest.get('locomotionMetrics') or work >= 0 or air_trial:
         result['pose_freshness_all_samples'] = pose_freshness(
