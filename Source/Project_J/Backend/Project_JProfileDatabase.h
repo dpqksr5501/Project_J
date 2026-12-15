@@ -21,6 +21,10 @@ class FProject_JProfileStatement
 	{
 		Other.Handle = nullptr;
 	}
+	bool ResetForReuse()
+	{
+		return Handle && sqlite3_reset(Handle) == SQLITE_OK && sqlite3_clear_bindings(Handle) == SQLITE_OK;
+	}
 	bool IsValid() const
 	{
 		return Handle != nullptr;

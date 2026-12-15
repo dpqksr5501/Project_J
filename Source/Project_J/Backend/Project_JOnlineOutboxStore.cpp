@@ -384,6 +384,8 @@ bool FProject_JOnlineOutboxStore::ApplyBatch(TConstArrayView<FProject_JOutboxSto
 	bool bAllOk = !BossSettlement || StageBossSettlementLocked(*BossSettlement, ManifestHash, NowMs);
 	if (BossSettlement && BossSettlement->bAlreadyCommitted) Ops = TConstArrayView<FProject_JOutboxStoreOp>();
 
+	// Only prepare the conflict lookup on demand. Never share a cursor across transactions.
+	TOptional<FProject_JProfileStatement> Lookup;
 	for (const FProject_JOutboxStoreOp& Op : Ops)
 	{
 		if (!bAllOk || (BossSettlement && Op.Kind != EProject_JOutboxStoreOpKind::UpsertPending)) { bAllOk = false; break; }
@@ -422,11 +424,16 @@ bool FProject_JOnlineOutboxStore::ApplyBatch(TConstArrayView<FProject_JOutboxSto
 			}
 			else if (Step == ESQLitePreparedStatementStepResult::Done && OutExisting)
 			{
-				auto Existing = Database->PrepareStatement(*FString::Printf(TEXT(
-					"SELECT %s FROM outbox_entries WHERE idempotency_key = ?1;"), RecordColumns));
+				if (!Lookup.IsSet())
+				{
+					Lookup.Emplace(Database->PrepareStatement(*FString::Printf(TEXT(
+						"SELECT %s FROM outbox_entries WHERE idempotency_key = ?1;"), RecordColumns)));
+				}
+				auto& Existing = Lookup.GetValue();
 				FProject_JPersistedOutboxRecord Record;
 				bAllOk = Existing.IsValid() && Existing.SetBindingValueByIndex(1, Op.Record.IdempotencyKey)
-					&& Existing.Step() == ESQLitePreparedStatementStepResult::Row && ReadRecord(Existing, Record);
+					&& Existing.Step() == ESQLitePreparedStatementStepResult::Row && ReadRecord(Existing, Record)
+					&& Existing.ResetForReuse();
 				if (bAllOk) OutExisting->Add(Record.IdempotencyKey, MoveTemp(Record));
 			}
 			else
@@ -464,6 +471,8 @@ bool FProject_JOnlineOutboxStore::ApplyBatch(TConstArrayView<FProject_JOutboxSto
 		}
 	}
 
+	// Finalize even a partially stepped statement on the failure path before rollback.
+	Lookup.Reset();
 	bAllOk = bAllOk && ReadDeadLetterCountLocked(OutDeadLetterCount);
 #if WITH_DEV_AUTOMATION_TESTS
 	if (bAllOk && bCrashOnNextBatchCommit)

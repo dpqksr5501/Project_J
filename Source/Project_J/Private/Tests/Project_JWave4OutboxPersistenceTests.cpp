@@ -101,6 +101,86 @@ TSharedRef<FJsonObject> MakeReply(const FString& Status)
 }
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJOutboxBatchRoundTripTest, "ProjectJ.Online.OutboxBatchRoundTrip", Wave4TestFlags)
+bool FProjectJOutboxBatchRoundTripTest::RunTest(const FString&)
+{
+	const bool bPassed = Async(EAsyncExecution::ThreadPool, []()
+	{
+		constexpr int32 Count = 200;
+		TArray<FProject_JOutboxStoreOp> Ops;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			auto& Op = Ops.Add_GetRef(SeedPending(FGuid(1, 2, 3, I), *FString::Printf(TEXT("{\"recipient\":%d}"), I)));
+			Op.Record.DebugContext = FString::FromInt(I);
+		}
+		const FString Path = MakeTempOutboxDbPath(TEXT("BatchRoundTrip"));
+		ON_SCOPE_EXIT { CleanupOutboxDbFiles(Path); };
+		FProject_JOnlineOutboxStore Store(Path);
+		int32 Dead = 0;
+		TArray<FProject_JPersistedOutboxRecord> Rows;
+		TMap<FGuid, FProject_JPersistedOutboxRecord> Existing;
+		if (!Store.OpenAndLoadPending(Count, Rows, Dead) || !Rows.IsEmpty() || Dead != 0) return false;
+		FProject_JBossRewardSettlement Boss;
+		Boss.EncounterKey = TEXT("Test.Batch");
+		Boss.DefeatId = FGuid::NewGuid();
+		Boss.CooldownMilliseconds = 60000;
+		const double Begin = FPlatformTime::Seconds();
+		if (!Store.ApplyBatch(Ops, Dead, nullptr, &Boss) || Boss.bAlreadyCommitted || Dead != 0) return false;
+		const double InsertMs = (FPlatformTime::Seconds() - Begin) * 1000;
+		if (!Store.ApplyBatch(Ops, Dead, nullptr, &Boss) || !Boss.bAlreadyCommitted) return false;
+		const double Duplicate = FPlatformTime::Seconds();
+		if (!Store.ApplyBatch(Ops, Dead, &Existing) || Existing.Num() != Count || Dead != 0) return false;
+		const double DuplicateMs = (FPlatformTime::Seconds() - Duplicate) * 1000;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			const auto& Expected = Ops[I].Record;
+			const auto* Saved = Existing.Find(Expected.IdempotencyKey);
+			if (!Saved || Saved->SerializedPayload != Expected.SerializedPayload || Saved->DebugContext != Expected.DebugContext
+				|| Saved->CreatedSeq != I + 1 || Saved->bDeadLetter) return false;
+		}
+
+		// A collision late in a new settlement must roll back all earlier inserts and its header.
+		auto Collision = Ops;
+		for (int32 I = 0; I < Count - 1; ++I) Collision[I].Record.IdempotencyKey = FGuid(4, 5, 6, I);
+		Boss.EncounterKey = TEXT("Test.Collision");
+		Boss.DefeatId = FGuid::NewGuid();
+		if (Store.ApplyBatch(Collision, Dead, nullptr, &Boss)) return false;
+		TMap<FString, int64> Cooldowns;
+		if (!Store.Close() || !Store.OpenAndLoadPending(Count + 1, Rows, Dead, 0, &Cooldowns)
+			|| Rows.Num() != Count || Cooldowns.Contains(Boss.EncounterKey) || !Cooldowns.Contains(TEXT("Test.Batch"))) return false;
+		for (int32 I = 0; I < Count; ++I)
+		{
+			if (Rows[I].IdempotencyKey != Ops[I].Record.IdempotencyKey) return false;
+			Ops[I].Kind = EProject_JOutboxStoreOpKind::MarkDeadLetter;
+			Ops[I].Record.TotalAttempts = I + 1;
+			Ops[I].Record.LastStatus = FString::FromInt(I);
+		}
+		const double Mark = FPlatformTime::Seconds();
+		if (!Store.ApplyBatch(Ops, Dead) || Dead != Count) return false;
+		const double Redrive = FPlatformTime::Seconds();
+		if (!Store.RedriveDeadLetters(Count, Rows, Dead) || Dead != 0 || Rows.Num() != Count) return false;
+		const double End = FPlatformTime::Seconds();
+		for (int32 I = 0; I < Count; ++I)
+		{
+			if (Rows[I].IdempotencyKey != Ops[I].Record.IdempotencyKey || Rows[I].TotalAttempts != I + 1
+				|| Rows[I].LastStatus != Ops[I].Record.LastStatus || Rows[I].SerializedPayload != Ops[I].Record.SerializedPayload) return false;
+			Ops[I].Kind = EProject_JOutboxStoreOpKind::DeleteConfirmed;
+		}
+		if (!Store.Close() || !Store.OpenAndLoadPending(Count, Rows, Dead) || Rows.Num() != Count || Dead != 0) return false;
+		for (const auto& Row : Rows)
+		{
+			if (Row.bDeadLetter || Row.TotalAttempts != 0 || Row.LastStatus != TEXT("REDRIVEN")) return false;
+		}
+		const double Delete = FPlatformTime::Seconds();
+		if (!Store.ApplyBatch(Ops, Dead) || Dead != 0) return false;
+		const double DeleteMs = (FPlatformTime::Seconds() - Delete) * 1000;
+		UE_LOG(LogTemp, Display, TEXT("OutboxBatch rows=%d insert=%.4f duplicate=%.4f mark=%.4f redrive=%.4f delete=%.4f ms"),
+			Count, InsertMs, DuplicateMs, (Redrive - Mark) * 1000, (End - Redrive) * 1000, DeleteMs);
+		return Store.Close() && Store.OpenAndLoadPending(Count, Rows, Dead) && Rows.IsEmpty() && Dead == 0;
+	}).Get();
+	return TestTrue(TEXT("Settlement replay, rollback, per-row payloads, FIFO redrive and confirmed deletion survive restart"), bPassed);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJBossRewardSettlementTest, "ProjectJ.Online.BossRewardSettlement", Wave4TestFlags)
 bool FProjectJBossRewardSettlementTest::RunTest(const FString&)
 {
