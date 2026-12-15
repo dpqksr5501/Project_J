@@ -59,6 +59,7 @@ private:
 	FDelegateHandle TickHandle;
 	FDelegateHandle CleanupHandle;
 	bool bOwnAllocatorEnable = false, bEnding = false;
+	bool bOwnEvaluationPriority = false;
 	bool bObserveNativeClothFrame = false;
 	static constexpr int32 MaxMeshes = 4096;
 };

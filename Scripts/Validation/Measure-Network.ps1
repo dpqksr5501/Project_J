@@ -58,7 +58,7 @@
     [ValidateRange(-1,1)][int]$RenderedFallPrediction = -1,
     [ValidateRange(-1,1)][int]$RenderedBoundsReuse = -1,
     [ValidateRange(-1,2)][int]$RenderedGroundPrediction = -1,
-    [ValidateSet('Inherit','Engine','Normal')][string]$RenderedEvaluationPriority = 'Inherit',
+    [ValidateSet('Inherit','Engine','Normal','Dense')][string]$RenderedEvaluationPriority = 'Inherit',
     [ValidateRange(-1,2)][int]$RenderedCompact = -1,
     [ValidateRange(-1,7)][int]$RenderedMotion = -1,
     [ValidateRange(-1,1023)][int]$RenderedCrowdWork = -1,
@@ -581,6 +581,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         elseif ($RenderedMixedCombat) { $policy+=",ProjectJ.Mover.PreparedGroundPrediction" }
         if ($RenderedEvaluationPriority -ne 'Inherit') {
             $evalName='TaskGraph.TaskPriorities.ParallelAnimationEvaluationTask'
+            if ($RenderedEvaluationPriority -eq 'Engine') { $policy+=",ProjectJ.AnimationBudget.DenseEvaluationPriority 0,ProjectJ.AnimationBudget.DenseEvaluationPriority" }
             if ($RenderedEvaluationPriority -eq 'Normal') { $policy+=",$evalName nnh" }
             $policy+=",$evalName"
         }
@@ -1771,6 +1772,13 @@ if ($RenderedGroundPrediction -ge 0) {
 if ($RenderedEvaluationPriority -ne 'Inherit') {
     $expected = if ($RenderedEvaluationPriority -eq 'Normal') {'"nnh"\s+LastSetBy:\s*Console'} else {'"hn[nh]"\s+LastSetBy:\s*Constructor'}
     $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern ('TaskGraph\.TaskPriorities\.ParallelAnimationEvaluationTask\s*=\s*' + $expected) -Quiet)
+    if ($RenderedEvaluationPriority -eq 'Dense') {
+        $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch 'DenseEvaluationPriority active=1 value=nnh' -Quiet)
+    }
+    if ($RenderedEvaluationPriority -eq 'Engine') {
+        $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -Pattern 'ProjectJ\.AnimationBudget\.DenseEvaluationPriority\s*=\s*"0"\s+LastSetBy:\s*Console' -Quiet)
+        $passed = $passed -and !(Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch 'DenseEvaluationPriority active=1' -Quiet)
+    }
 }
 if ($RenderedFallPrediction -ge 0) {
     $renderedValidation.fallPrediction = $RenderedFallPrediction

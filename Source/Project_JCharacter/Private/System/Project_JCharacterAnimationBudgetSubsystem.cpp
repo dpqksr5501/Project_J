@@ -19,6 +19,7 @@
 #include "Engine/LocalPlayer.h"
 #include "SceneView.h"
 #include "HAL/IConsoleManager.h"
+#include "Async/TaskGraphInterfaces.h"
 #include "Misc/App.h"
 #include "IAnimationBudgetAllocator.h"
 #include "Misc/MemStack.h"
@@ -31,6 +32,32 @@ DEFINE_LOG_CATEGORY_STATIC(LogProjectJCharacterABA, Log, All);
 
 namespace
 {
+TAutoConsoleVariable<int32> CVarDenseEvaluationPriority(TEXT("ProjectJ.AnimationBudget.DenseEvaluationPriority"), 1,
+	TEXT("Windows game clients: use normal evaluation priority in dense views. 0 keeps the engine default."));
+
+// TaskGraph priority is process-wide. Only claim an unconfigured engine value
+// in a dedicated game process, never a PIE world. Unset just our tagged entry.
+void UpdateDenseEvaluationPriority(bool bWanted, bool& bOwned)
+{
+	if (bWanted == bOwned) return;
+	check(IsInGameThread());
+	static const FName Tag(TEXT("ProjectJ.DenseEvaluation"));
+	static IConsoleVariable* const Priority = IConsoleManager::Get().FindConsoleVariable(
+		TEXT("TaskGraph.TaskPriorities.ParallelAnimationEvaluationTask"));
+	if (!Priority) return;
+	if (bWanted)
+	{
+		if ((Priority->GetFlags() & ECVF_SetByMask) != ECVF_SetByConstructor) return;
+		Priority->Set(TEXT("nnh"), ECVF_SetByPluginLowPriority, Tag);
+	}
+	else
+	{
+		Priority->Unset(ECVF_SetByPluginLowPriority, Tag);
+	}
+	bOwned = bWanted;
+	UE_LOG(LogProjectJCharacterABA, Log, TEXT("DenseEvaluationPriority active=%d value=%s"), bOwned, *Priority->GetString());
+}
+
 TAutoConsoleVariable<int32> CVarCharacterABA(TEXT("ProjectJ.AnimationBudget.Enabled"), 1,
 	TEXT("Use ABA for eligible non-local, non-combat Character meshes. Requires a.Budget.Enabled=1. 0 restores normal mesh ticking."));
 TAutoConsoleVariable<int32> CVarHeadlessViews(TEXT("ProjectJ.AnimationBudget.HeadlessViews"), 0,
@@ -200,6 +227,10 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const uint16 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128 | 256 | 512) : 0;
 	const uint16 Work = GetCrowdWork() & RequestedWork;
 	int32 VisiblePlayers = 0;
+	const bool bObservePriority = PLATFORM_WINDOWS && bEnabled && !GIsEditor && FApp::CanEverRender() &&
+		GetWorld()->WorldType == EWorldType::Game && GetWorld()->GetNetMode() == NM_Client &&
+		ENamedThreads::bHasHighPriorityThreads && CVarDenseEvaluationPriority.GetValueOnGameThread() != 0 &&
+		DenseView(bOwnEvaluationPriority, Meshes.Num());
 	struct FPriorityView
 	{
 		const APawn* Pawn;
@@ -306,7 +337,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				if (FMath::IsFinite(Squared)) { NearestSquared = FMath::Min(NearestSquared, Squared); bHasFiniteDistance = true; }
 			}
 			const auto* Native = Cast<UProject_JCharacterAnimInstance>(Mesh->GetAnimInstance());
-			if (RequestedWork && (bDenseClient || bCompactWorld) && VisiblePlayers < 112 && Native && Native->IsA<UProject_JPlayerAnimInstance>() &&
+			if ((bObservePriority || (RequestedWork && (bDenseClient || bCompactWorld))) && VisiblePlayers < 112 &&
+				Native && Native->IsA<UProject_JPlayerAnimInstance>() &&
 				Mesh->IsRegistered() && !Mesh->LeaderPoseComponent.IsValid())
 			{
 				RecentlyVisible = Native->WasOwnerVisualRecentlyRendered(.25f);
@@ -526,6 +558,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			++Managed;
 		}
 	}
+	UpdateDenseEvaluationPriority(bObservePriority && DenseView(bOwnEvaluationPriority, VisiblePlayers), bOwnEvaluationPriority);
+	CSV_CUSTOM_STAT_GLOBAL(ProjectJDenseEvaluationPriority, int32(bOwnEvaluationPriority), ECsvCustomStatOp::Set);
 	const bool bFreshView = (bDenseClient || bCompactWorld) && !Views.IsEmpty() && DenseView(Work != 0, VisiblePlayers);
 	CrowdWork = bFreshView ? RequestedWork : 0;
 	CrowdFrame = GFrameCounter + 1;
@@ -657,6 +691,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::OnWorldCleanup(UWorld* World, 
 {
 	if (World != GetWorld() || bEnding) { return; }
 	bEnding = true;
+	UpdateDenseEvaluationPriority(false, bOwnEvaluationPriority);
 	CrowdWork = 0;
 
 	for (const auto& Entry:Meshes)

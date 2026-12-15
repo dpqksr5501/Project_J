@@ -10,9 +10,23 @@ from pathlib import Path
 
 summarize = runpy.run_path(str(Path(__file__).with_name('Summarize-MoverCrowd.py')))['summarize']
 PER_RUN = {'run', 'port', 'scratchRoot', 'serverUserDirectory', 'clientUserDirectories'}
+COMBINED = 'renderedAnimationPair'
+
+
+def contrast(manifest, axis):
+    """Permit only the predeclared pair of policies when explicitly requested."""
+    if axis != COMBINED:
+        return manifest
+    result = manifest.copy()
+    pair = (result.pop('renderedEvaluationPriority'), result.pop('renderedGroundPrediction'))
+    if COMBINED in result or pair not in (('Engine', 1), ('Normal', 2)):
+        raise ValueError('Expected Engine/1 or Normal/2')
+    result[COMBINED] = pair
+    return result
 
 
 def comparable(manifests, axis):
+    manifests = [contrast(m, axis) for m in manifests]
     if len(manifests) < 4 or len(manifests) % 2:
         raise ValueError('Supply at least two complete pairs')
     ref = manifests[0]
@@ -58,12 +72,38 @@ def effective_ground_policy(lines, requested):
     return value
 
 
+def verify_priority(lines, variant):
+    pattern = re.compile(r'TaskGraph\.TaskPriorities\.ParallelAnimationEvaluationTask\s*=\s*"(\w+)"\s+LastSetBy:\s*(\w+)')
+    transition = re.compile(r'DenseEvaluationPriority active=([01]) value=(\w+)')
+    observed, changes = set(), []
+    for line in lines:
+        if match := pattern.search(line):
+            observed.add(match.groups())
+        if match := transition.search(line):
+            changes.append(match.groups())
+    expected = {'Engine': {('hnn', 'Constructor'), ('hnh', 'Constructor')},
+                'Dense': {('hnn', 'Constructor'), ('hnh', 'Constructor')},
+                'Normal': {('nnh', 'Console')}}
+    if len(observed) != 1 or not observed.issubset(expected.get(variant, set())):
+        raise ValueError('Missing or inconsistent animation evaluation priority')
+    if variant == 'Dense':
+        cycle = [('1', 'nnh'), ('0', next(iter(observed))[0])]
+        if not changes or changes != cycle * (len(changes) // 2):
+            raise ValueError('Missing or unbalanced dense priority activation and restoration')
+    elif changes:
+        raise ValueError('Unexpected automatic priority change')
+
+
 def describe(root, run, axis):
     manifest = run['manifest']
-    effective = manifest[axis]
-    if axis == 'renderedGroundPrediction':
+    variant = effective = contrast(manifest, axis)[axis]
+    if axis in ('renderedGroundPrediction', COMBINED):
         with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
-            effective = effective_ground_policy(log, manifest[axis])
+            value = effective_ground_policy(log, manifest['renderedGroundPrediction'])
+            effective = (variant[0], value) if axis == COMBINED else value
+    if axis in ('renderedEvaluationPriority', COMBINED):
+        with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
+            verify_priority(log, manifest['renderedEvaluationPriority'])
     if (not all(manifest.get(k) for k in ('renderedFullRoster', 'renderedGroundCombat',
             'renderedNoScreenshots', 'renderedMixedCombat', 'renderedClientCSV')) or
             any(manifest.get(k) for k in ('trace', 'renderedTaskTrace', 'renderedEvaluationOwners'))
@@ -72,6 +112,12 @@ def describe(root, run, axis):
     mixed = run['mixed_combat']
     profile = mixed['profile']
     scopes, window = profile['scopes'], profile['mixed']
+    policy = manifest.get('renderedEvaluationPriority')
+    observed = scopes.get('ProjectJDenseEvaluationPriority')
+    if policy == 'Dense' or (policy == 'Engine' and observed is not None):
+        required = int(policy == 'Dense')
+        if not observed or observed['minimum'] != required or observed['maximum'] != required:
+            raise ValueError('Dense priority was not stable throughout the mixed workload')
     frames = Counter(mixed['frame_ids'])
     with (root/'Client1/Rendered/frames.csv').open(encoding='utf-8-sig') as f:
         rows = [r for r in csv.DictReader(f) if int(r['trajectory_interval_end_frame']) in frames]
@@ -91,7 +137,7 @@ def describe(root, run, axis):
         'ProjectJBoundsNativeFirst') if k in scopes}
     durations = [float(row['trajectory_gt_ms_interval']) for row in rows]
     calls = [int(row['trajectory_gt_calls_interval']) for row in rows]
-    if axis == 'renderedGroundPrediction' and any(n != int(row['direct_bodies']) for n, row in zip(calls, rows)):
+    if axis in ('renderedGroundPrediction', COMBINED) and any(n != int(row['direct_bodies']) for n, row in zip(calls, rows)):
         raise ValueError('Expected one trajectory query per body for this ground comparison')
     costs['trajectory_gt_ms'] = statistics.mean(durations)
     costs['trajectory_gt_median_ms'] = statistics.median(durations)
@@ -105,7 +151,7 @@ def describe(root, run, axis):
               'age': run['remote_receipts']['attack_max_age_ms']}
     for label, dist in values.items():
         costs.update({label + '.' + stat: dist[stat] for stat in ('mean', 'p95', 'p99', 'maximum')})
-    return dict(run=manifest['run'], variant=manifest[axis], effective=effective, counts=counts,
+    return dict(run=manifest['run'], variant=variant, effective=effective, counts=counts,
                 frames=len(frames), trajectory_calls=sum(calls),
                 over_60=window['over_60hz']['count'], over_30=window['over_30hz']['count'],
                 age_over_250=run['remote_receipts']['attack_actors_over_250ms'], metrics=costs)

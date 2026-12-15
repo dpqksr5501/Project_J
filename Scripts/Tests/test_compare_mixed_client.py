@@ -16,6 +16,35 @@ class MixedPairTests(unittest.TestCase):
     def test_counterbalanced(self):
         self.assertEqual(comparable(self.cases, self.axis), (1, 0))
 
+    def test_combination_requires_both_measured_settings_and_no_other_changes(self):
+        variants = [('Engine', 1), ('Normal', 2)]
+        cases = [dict(row, renderedBoundsReuse=1, renderedEvaluationPriority=p, renderedGroundPrediction=g)
+                 for row, (p, g) in zip(self.cases, variants + variants[::-1])]
+        self.assertEqual(comparable(cases, report['COMBINED']), tuple(variants))
+        with self.assertRaises(ValueError):
+            comparable(cases, 'renderedGroundPrediction')
+        for override in (dict(renderedGroundPrediction=1), dict(renderedBoundsReuse=0)):
+            with self.assertRaises(ValueError):
+                comparable([cases[0], dict(cases[1], **override), *cases[2:]], report['COMBINED'])
+
+    def test_priority_log(self):
+        verify = report['verify_priority']
+        engine = 'TaskGraph.TaskPriorities.ParallelAnimationEvaluationTask = "hnn" LastSetBy: Constructor'
+        normal = 'TaskGraph.TaskPriorities.ParallelAnimationEvaluationTask = "nnh" LastSetBy: Console'
+        verify([engine], 'Engine')
+        verify([normal], 'Normal')
+        start = 'DenseEvaluationPriority active=1 value=nnh'
+        stop = 'DenseEvaluationPriority active=0 value=hnn'
+        verify([engine, start, stop, start, stop], 'Dense')
+        for rows in ([engine], [engine, start], [engine, stop, start], [engine, start, stop.replace('hnn', 'nnh')]):
+            with self.assertRaises(ValueError):
+                verify(rows, 'Dense')
+        with self.assertRaises(ValueError):
+            verify([engine, start, stop], 'Engine')
+        for rows in ([], [engine], [normal, engine], [normal.replace('Console', 'Constructor')]):
+            with self.assertRaises(ValueError):
+                verify(rows, 'Normal')
+
     def test_effective_ground_policy(self):
         read = report['effective_ground_policy']
         project = 'ProjectJ.Mover.PreparedGroundPrediction = "2" LastSetBy: SystemSettingsIni'
