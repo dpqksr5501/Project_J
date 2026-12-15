@@ -16,7 +16,7 @@ $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundat
 $attackContracts=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract',
     'ProjectJ.NPCGameplay.CanonicalMeleeCompatibleSkeleton','ProjectJ.Combat.AuthoredDamageContract')
 $tests+='+'+($attackContracts -join '+')
-$serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.GovernorTierHold','ProjectJ.Server.CrowdAudienceGovernorTransitions200','ProjectJ.Server.IrisConnectionLimits')
+$serverTests=@('ProjectJ.Server.GovernorAndCrowdDensity500','ProjectJ.Server.GovernorTierHold','ProjectJ.Server.GovernorBurstRecovery','ProjectJ.Server.CrowdAudienceGovernorTransitions200','ProjectJ.Server.IrisConnectionLimits','ProjectJ.Combat.DedicatedLiveSocketWindows')
 $tests+='+'+($serverTests -join '+')
 $ownershipTests=@('ProjectJ.Components.AnimationDemandComposition','ProjectJ.RuntimeOwnership.MontageBlendOutDrainsBeforeBudget')
 $tests+='+'+($ownershipTests -join '+')

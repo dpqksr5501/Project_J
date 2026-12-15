@@ -434,6 +434,7 @@ bool FProjectJServerWindowTest::RunTest(const FString&)
 				TestTrue(TEXT("Live socket orientation matches full evaluation"), Actual.GetRotation().AngularDistance(Expected.GetRotation()) < .0001);
 				const FVector X = Actual.TransformPosition(Tip);
 				const FVector Y = Expected.TransformPosition(Tip);
+				if (!Compared) AddInfo(FString::Printf(TEXT("Live socket=%s first=%s"), *Socket.ToString(), *Y.ToString()));
 				MaxError=FMath::Max(MaxError,FVector::Distance(X,Y));
 				const auto ControlHand=B->GetSocketTransform(TEXT("hand_r"),RTS_Component);
 				const auto ActualHand=A->GetSocketTransform(TEXT("hand_r"),RTS_Component);

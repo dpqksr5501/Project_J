@@ -234,6 +234,33 @@ void UProject_JServerLoadGovernorSubsystem::EvaluateTierTransitions(double NowSe
 	// Hold the least severe step supported throughout this direction of
 	// travel. A late change cannot borrow the time needed to skip Yellow.
 	const bool bEscalating = TargetTier > CurrentTier;
+	if (bEscalating)
+	{
+		// At 30 Hz the p95 window outlives the escalation hold. A single
+		// burst can therefore be present in every overlapping window even
+		// after the server has recovered. Require fresh samples at both ends.
+		if (PendingTier < CurrentTier || (PendingTier > CurrentTier &&
+			(NowSeconds < LastPressureSampleSeconds || NowSeconds - LastPressureSampleSeconds > EscalateHoldSeconds)))
+		{
+			PendingTier = CurrentTier;
+		}
+		const auto SampleTier = LastTickMs >= RedEnterMs ? EProject_JServerLoadTier::Red :
+			LastTickMs >= YellowEnterMs ? EProject_JServerLoadTier::Yellow : EProject_JServerLoadTier::Green;
+		if (SampleTier <= CurrentTier)
+		{
+			// A lower rolling percentile can still revoke a pending direct jump.
+			if (PendingTier > TargetTier) PendingTier = TargetTier;
+			return;
+		}
+		LastPressureSampleSeconds = NowSeconds;
+		// A direct jump to Red needs a Red observation when the hold
+		// starts and when it expires. Between those endpoints the rolling
+		// percentile still determines whether that candidate is sustained.
+		if (SampleTier < TargetTier && (PendingTier == CurrentTier || NowSeconds - CandidateSince >= EscalateHoldSeconds))
+		{
+			TargetTier = SampleTier;
+		}
+	}
 	if (PendingTier == CurrentTier || (PendingTier > CurrentTier) != bEscalating)
 	{
 		PendingTier = TargetTier;
@@ -251,8 +278,8 @@ void UProject_JServerLoadGovernorSubsystem::EvaluateTierTransitions(double NowSe
 	if (bEscalating)
 	{
 		UE_LOG(LogProjectJServerGovernor, Warning,
-			TEXT("ServerLoadGovernor escalated %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d)"),
-			static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU);
+			TEXT("ServerLoadGovernor escalated %d -> %d (p95=%.2fms ewma=%.2fms ccu=%d) confirming_tick=%.2fms"),
+			static_cast<int32>(OldTier), static_cast<int32>(CurrentTier), CachedP95Ms, EwmaTickMs, LastCCU, LastTickMs);
 	}
 	else
 	{

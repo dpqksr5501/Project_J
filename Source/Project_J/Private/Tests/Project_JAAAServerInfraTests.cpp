@@ -352,6 +352,42 @@ bool FProjectJGovernorTierHoldTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJGovernorBurstTest, "ProjectJ.Server.GovernorBurstRecovery", AAAServerTestFlags)
+bool FProjectJGovernorBurstTest::RunTest(const FString&)
+{
+	UGameInstance* GI = NewObject<UGameInstance>(GEngine);
+	GI->AddToRoot();
+	GI->Init();
+	ON_SCOPE_EXIT { GI->Shutdown(); GI->RemoveFromRoot(); };
+	auto* Gov = GI->GetSubsystem<UProject_JServerLoadGovernorSubsystem>();
+	if (!TestNotNull(TEXT("Server load governor"), Gov)) return false;
+	using ETier = EProject_JServerLoadTier;
+	int32 Tick = 0;
+	const auto Feed = [&](double CostMs, int32 Count)
+	{
+		for (int32 I = 0; I < Count; ++I)
+			Gov->RecordTickSample(CostMs, 200, 100.0 + Tick++ / 30.0);
+	};
+	Feed(8., 128);
+	Feed(36., 10);
+	Feed(8., 70);
+	const auto Snapshot = Gov->GetSnapshot();
+	TestTrue(TEXT("Previous burst remains visible in p95"), Snapshot.TickP95Ms >= Gov->RedEnterMs);
+	TestEqual(TEXT("All over-budget samples are still reported"), Snapshot.OverBudgetTicksTotal, int64(10));
+	TestEqual(TEXT("No late escalation after the burst ended"), Snapshot.Tier, ETier::Green);
+	Feed(22., 1);
+	TestEqual(TEXT("New pressure cannot inherit the old hold"), Gov->GetCurrentTier(), ETier::Green);
+	AddExpectedMessage(TEXT("ServerLoadGovernor escalated"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 2);
+	Feed(22., 62);
+	TestEqual(TEXT("Continued yellow pressure is protected"), Gov->GetCurrentTier(), ETier::Yellow);
+	Feed(29., 10);
+	Feed(16., 70);
+	TestEqual(TEXT("An ended red burst cannot escalate yellow"), Gov->GetCurrentTier(), ETier::Yellow);
+	Feed(29., 62);
+	TestEqual(TEXT("Sustained red pressure is protected"), Gov->GetCurrentTier(), ETier::Red);
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCrowdAudienceTransitionTest, "ProjectJ.Server.CrowdAudienceGovernorTransitions200", AAAServerTestFlags)
 bool FProjectJCrowdAudienceTransitionTest::RunTest(const FString&)
 {

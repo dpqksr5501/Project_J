@@ -1244,6 +1244,19 @@ bool FProjectJCanonicalMeleeCompatibleSkeletonTest::RunTest(const FString&)
     const bool Built=Project_J::CanonicalMeleeAuthoring::BuildCandidate(*SelectedAttack,*SelectedMesh,ActualPath,Failure);
     if (!TestTrue(FString::Printf(TEXT("Actual compatible player RAW producer succeeds: %s"),*Failure),Built)) return false;
     TestTrue(TEXT("Actual compatible result passes native shape"),ActualPath.GetValidationFailure().IsEmpty());
+    // Compare with the live sweep in mesh space, including the strike reach
+    // applied at runtime. Raw keys alone do not include that offset.
+    TArray<FProject_JAuthoritativeTraceSegment> CandidateSegments;
+    const FTransform Identity = FTransform::Identity;
+    if (!TestTrue(TEXT("Player trajectory builds the full sweep window"),
+        ActualPath.BuildWorldSegments(ActualPath.WindowStart, ActualPath.WindowEnd, ActualPath.WindowStart, ActualPath.WindowEnd,
+            Identity, Identity, Identity, CandidateSegments, SelectedAttack->HitSpec.SlashReachCm) &&
+        CandidateSegments.Num() == ActualPath.Keys.Num()-1 && !CandidateSegments.IsEmpty())) return false;
+    double PathLength = 0.;
+    for (const auto& Segment : CandidateSegments)
+        PathLength += FVector::Distance(Segment.TraceStart, Segment.TraceEnd);
+    AddInfo(FString::Printf(TEXT("Canonical candidate socket=%s keys=%d first=%s travel_cm=%.6f"),
+        *ActualPath.SocketName.ToString(), ActualPath.Keys.Num(), *CandidateSegments[0].TraceStart.ToString(), PathLength));
     TestTrue(TEXT("Actual compatible source stamp validates without pose rebake"),
         Project_J::CanonicalMeleeAuthoring::ValidateCurrentSource(*SelectedAttack,*SelectedMesh,ActualPath,Failure));
 

@@ -142,6 +142,7 @@ private:
 	int32 ForcedTierOverride = -1;
 	EProject_JServerLoadTier PendingTier = EProject_JServerLoadTier::Green;
 	double CandidateSince = 0.0;
+	double LastPressureSampleSeconds = 0.0;
 
 	double LastTickMs = 0.0;
 	double EwmaTickMs = 0.0;
