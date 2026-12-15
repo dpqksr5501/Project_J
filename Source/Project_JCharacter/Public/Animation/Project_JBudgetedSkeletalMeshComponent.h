@@ -89,6 +89,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Budgeting|ProjectJ")
 	bool bUseVisibleLeaderBudget = false;
 protected:
+#if WITH_EDITOR
+	virtual void ParallelAnimationEvaluation() override;
+#endif
 	virtual void CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation) override;
     virtual void OnRegister() override;
     virtual void OnUnregister() override;

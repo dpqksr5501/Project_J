@@ -41,6 +41,7 @@
     [switch]$RenderedCapRecovery,
     [switch]$RenderedOfflineAudio,
     [switch]$RenderedEvaluationOwners,
+    [switch]$RenderedTaskTrace,
     [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedDeliveryTiming,
     [switch]$RenderedNoScreenshots,
@@ -165,6 +166,10 @@ if ($RenderedFullRoster -and !$RenderedCrowd) { throw 'RenderedFullRoster requir
 if ($RenderedOfflineAudio -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
     throw 'Offline mixer observation requires a mixed combat observer with client CSV.'
 }
+if ($RenderedTaskTrace -and (!$RenderedEvaluationOwners -or !$RenderedFullRoster -or !$RenderedNoScreenshots -or
+        $RenderedClientTrace -or $RenderedServerTrace -or $Executable -or !$NoTrace)) {
+    throw 'Task tracing requires the full Editor observer with evaluation owners, NoTrace, no screenshots and no other trace.'
+}
 if (($RenderedCapRecovery -or $RenderedEvaluationOwners) -and (!$RenderedMixedCombat -or !$RenderedClientCSV)) {
     throw 'Admission recovery and evaluation ownership require the mixed observer with a client CSV.'
 }
@@ -276,6 +281,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedCapRecovery=[bool]$RenderedCapRecovery
     renderedOfflineAudio=[bool]$RenderedOfflineAudio
     renderedEvaluationOwners=[bool]$RenderedEvaluationOwners
+    renderedTaskTrace=[bool]$RenderedTaskTrace
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -555,6 +561,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedMergeOutfits) { $clientCommon += '-ProjectJRenderedMergeOutfits' }
         if(@($clientCommon|Where-Object {$_ -like '-ExecCmds=*'}).Count -ne 1){throw 'Missing Client1 command argument.'}
         if ($RenderedEvaluationOwners) { $clientCommon += '-ProjectJRenderedEvaluationOwners' }
+        if ($RenderedTaskTrace) { $clientCommon += "-ProjectJCombatTaskTrace=$runRoot/Client1.utrace" }
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
         if ($InitialBudgetDelay) { $policy+=",a.Budget.StateChangeThrottleInFrames $InitialBudgetDelay,a.Budget.StateChangeThrottleInFrames" }
         if ($RenderedSkipSharedPlayerStream) {
@@ -1681,7 +1688,10 @@ if ($RenderedCapRecovery) {
     $renderedValidation.capRecovery = $entry.Count -eq 1 -and $recovery.Count -eq 1 -and $entry[0].LineNumber -lt $recovery[0].LineNumber
     $passed = $passed -and $renderedValidation.capRecovery
 }
-if ($RenderedClientTrace) {
+if ($RenderedTaskTrace) {
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch 'COMBAT_TASK_TRACE closed' -Quiet)
+}
+if ($RenderedClientTrace -or $RenderedTaskTrace) {
     $clientTrace = Get-Item -LiteralPath "$runRoot/Client1.utrace" -ErrorAction SilentlyContinue
     $renderedValidation.clientTraceBytes = if ($clientTrace) { $clientTrace.Length } else { 0 }
     $passed = $passed -and $renderedValidation.clientTraceBytes -gt 0

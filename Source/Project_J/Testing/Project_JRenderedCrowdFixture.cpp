@@ -711,6 +711,35 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 ClothSimulations=0,ClothSubsteps1=0,ClothSubsteps3=0,RemoteMaxIterations=0,LocalClothSubsteps=0,LocalClothIterations=0;
 	int32 WeaponMeshes=0, VisibleWeapons=0, RenderedWeapons=0, AutoLODWeapons=0, MatchingWeapons=0;
 	const double PhaseAge = World->GetTimeSeconds() - PhaseAt;
+#if WITH_EDITOR
+	if (bNetworkObserver && (Phase == 4 || Phase == 5))
+	{
+		static const FString Path = [] {
+			FString Value;
+			FParse::Value(FCommandLine::Get(), TEXT("ProjectJCombatTaskTrace="), Value);
+			return Value;
+		}();
+		if (!Path.IsEmpty() && Phase == 4 && PhaseAge >= 7.75 && OwnedTrace.IsEmpty())
+		{
+			// Exclude editor startup, roster creation and the trace tail from Task Graph Insights.
+			FTraceAuxiliary::FOptions Options;
+			Options.bExcludeTail = true;
+			if (FTraceAuxiliary::IsConnected() || IFileManager::Get().FileExists(*Path) ||
+				!FTraceAuxiliary::Start(FTraceAuxiliary::EConnectionType::File, *Path, TEXT("cpu,frame,bookmark,task"), &Options))
+			{ Finish(false, TEXT("Could not start a separate combat task trace")); return false; }
+			OwnedTrace = FTraceAuxiliary::GetTraceDestinationString();
+			UE_LOG(LogTemp, Display, TEXT("COMBAT_TASK_TRACE opened frame=%llu"), GFrameCounter);
+		}
+		if (!Path.IsEmpty() && Phase == 5 && PhaseAge >= 3.0 && !OwnedTrace.IsEmpty())
+		{
+			if (!FTraceAuxiliary::IsConnected() || FTraceAuxiliary::GetTraceDestinationString() != OwnedTrace ||
+				!FTraceAuxiliary::Stop())
+			{ Finish(false, TEXT("Could not finalize combat task trace")); return false; }
+			OwnedTrace.Reset();
+			UE_LOG(LogTemp, Display, TEXT("COMBAT_TASK_TRACE closed frame=%llu"), GFrameCounter);
+		}
+	}
+#endif
 	int32 GameplayRequests = 0, RemoteVisualRequests = 0, EarlyVisualRequests = 0, TimingOnly = 0, Evaluated = 0, RemoteVariants = 0;
 	int32 CompactCandidates = 0, CompactSlots = 0, CompactForecasts = 0, CompactAudits = 0, CompactMismatches = 0, CompactLocal = 0;
 	int32 GroundGraphs = 0, BodyAnchors = 0, SharedWrists = 0, FootProjections = 0, MotionLocal = 0;

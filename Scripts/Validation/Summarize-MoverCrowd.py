@@ -628,7 +628,8 @@ def mixed_network_combat(frames_root, frames, attackers=200, *, profile=None):
             selected.append(row)
     if not selected:
         raise ValueError('No simultaneous visible 200-player, 32-NPC and 128-active-FX frames')
-    result = dict(frames=len(selected), frame_ms=stats(float(r['frame_delta_ms']) for r in selected),
+    result = dict(frames=len(selected), frame_ids=[int(r['trajectory_interval_end_frame']) for r in selected],
+                frame_ms=stats(float(r['frame_delta_ms']) for r in selected),
                 gt_ms=stats(float(r['gt_ms']) for r in selected), gpu_ms=stats(float(r['gpu_ms']) for r in selected),
                 over_30fps=sum(float(r['frame_delta_ms']) > 1000/30 for r in selected),
                 first_frame=int(selected[0]['trajectory_interval_end_frame']),

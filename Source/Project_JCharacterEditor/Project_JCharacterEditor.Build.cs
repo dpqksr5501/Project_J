@@ -17,6 +17,7 @@ public class Project_JCharacterEditor : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[] {
 			"Project_JCore", "Project_JMount", "Mover", "IKRig", "IKRigEditor", "IKRigDeveloper", "ControlRig", "ControlRigDeveloper",
 			"DataValidation",
+			"TraceAnalysis",
 			"RHI",
 			"Landscape",
 			"MeshDescription", "StaticMeshDescription", "SkeletalMeshDescription",

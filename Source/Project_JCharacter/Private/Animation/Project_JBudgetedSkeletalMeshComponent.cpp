@@ -30,6 +30,22 @@
 #include "Engine/SkeletalMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UObject/StrongObjectPtr.h"
+#if WITH_EDITOR
+#include "Async/TaskTrace.h"
+#include "Trace/Trace.inl"
+
+UE_TRACE_EVENT_BEGIN(ProjectJCrowd, Evaluation)
+	UE_TRACE_EVENT_FIELD(uint64, Timestamp)
+	UE_TRACE_EVENT_FIELD(uint32, Mesh)
+UE_TRACE_EVENT_END()
+
+UE_TRACE_EVENT_BEGIN(ProjectJCrowd, Completion)
+	UE_TRACE_EVENT_FIELD(uint64, Timestamp)
+	UE_TRACE_EVENT_FIELD(uint64, Frame)
+	UE_TRACE_EVENT_FIELD(uint32, Mesh)
+	UE_TRACE_EVENT_FIELD(uint8, Role)
+UE_TRACE_EVENT_END()
+#endif
 #include "UObject/GarbageCollection.h"
 
 namespace Project_J::Anim
@@ -497,6 +513,23 @@ void UProject_JBudgetedSkeletalMeshComponent::TickPose(float DeltaTime, bool bNe
 	}
 }
 
+#if WITH_EDITOR
+void UProject_JBudgetedSkeletalMeshComponent::ParallelAnimationEvaluation()
+{
+#if UE_TASK_TRACE_ENABLED
+	// The address is only hashed. No owner, role, frame or mesh state is read on this thread.
+	static const bool bTrace = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedEvaluationOwners"));
+	if (bTrace)
+	{
+		UE_TRACE_LOG(ProjectJCrowd, Evaluation, TaskTrace::TaskChannel)
+			<< Evaluation.Timestamp(FPlatformTime::Cycles64())
+			<< Evaluation.Mesh(PointerHash(this));
+	}
+#endif
+	Super::ParallelAnimationEvaluation();
+}
+#endif
+
 void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluation(bool bDoPostAnimEvaluation)
 {
 	CSV_SCOPED_TIMING_STAT_GLOBAL(ProjectJLeaderCompletion);
@@ -507,6 +540,7 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 	if (bMeasureOwners && IsInGameThread() && IsRunningParallelEvaluation())
 	{
 		const auto* Character = Cast<AProject_JBaseCharacter>(GetOwner());
+		[[maybe_unused]] uint8 Role = 0;
 		if (!Character || Character->GetMesh() != this || !bDoPostAnimEvaluation)
 		{
 			CSV_CUSTOM_STAT_GLOBAL(ProjectJOtherCompletion, 1, ECsvCustomStatOp::Accumulate);
@@ -514,10 +548,12 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 		else if (Character->IsA<AProject_JNPCCharacter>())
 		{
 			CSV_CUSTOM_STAT_GLOBAL(ProjectJNPCCompletion, 1, ECsvCustomStatOp::Accumulate);
+			Role = 3;
 		}
 		else if (Character->IsA<AProject_JPlayerCharacter>() && Character->GetLocalRole() == ROLE_SimulatedProxy)
 		{
 			CSV_CUSTOM_STAT_GLOBAL(ProjectJProxyCompletion, 1, ECsvCustomStatOp::Accumulate);
+			Role = 2;
 			if (GetPostProcessInstance() && !GetDisablePostProcessBlueprint())
 			{
 				CSV_CUSTOM_STAT_GLOBAL(ProjectJProxyPostProcessEnabled, 1, ECsvCustomStatOp::Accumulate);
@@ -526,11 +562,19 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 		else if (Character->IsA<AProject_JPlayerCharacter>() && Character->GetLocalRole() == ROLE_AutonomousProxy)
 		{
 			CSV_CUSTOM_STAT_GLOBAL(ProjectJOwnerCompletion, 1, ECsvCustomStatOp::Accumulate);
+			Role = 1;
 		}
 		else
 		{
 			CSV_CUSTOM_STAT_GLOBAL(ProjectJOtherCompletion, 1, ECsvCustomStatOp::Accumulate);
 		}
+#if WITH_EDITOR && UE_TASK_TRACE_ENABLED
+		UE_TRACE_LOG(ProjectJCrowd, Completion, TaskTrace::TaskChannel)
+			<< Completion.Timestamp(FPlatformTime::Cycles64())
+			<< Completion.Frame(GFrameCounter)
+			<< Completion.Mesh(PointerHash(this))
+			<< Completion.Role(Role);
+#endif
 	}
 #endif
 	const bool bTrackExternalAnim = !bManaged && bUseVisibleLeaderBudget && Service.IsValid() && IsInGameThread();
