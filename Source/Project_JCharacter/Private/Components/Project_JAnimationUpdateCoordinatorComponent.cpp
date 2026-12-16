@@ -375,6 +375,18 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshVisualBudget(float De
 			if (auto* Anim = Mesh->GetPostProcessInstance()) Anim->ResetDynamics(ETeleportType::TeleportPhysics);
 		}
 	}
+	// Hidden -> visible also wakes the source when no secondary graph exists.
+	// Keep discovery, LOD, cloth and that transition alive. Only the secondary
+	// evaluation clock can sleep, and a newly discovered mesh starts fresh.
+	if (Visuals.IsEmpty())
+	{
+		bVisualHidden = bHidden;
+		VisualSchedule = {};
+		AccumulatedVisualDelta = VisualInterval = 0.f;
+		DowngradeSince = -1;
+		bEvaluateVisuals = !bHidden;
+		return;
+	}
 	// Protected/hidden cases never use distance or external tick rate.
 	const float DesiredInterval = (bProtected || bHidden) ? 0.f : ProjectJ::Animation::ResolveVisualInterval(false, false,
 		Source->GetAnimationDistanceTier(), Source->IsManagedByBudget() && Source->GetExternalTickRate() > 1);

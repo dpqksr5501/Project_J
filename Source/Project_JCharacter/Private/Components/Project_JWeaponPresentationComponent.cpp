@@ -121,13 +121,13 @@ void UProject_JWeaponPresentationComponent::TickComponent(float DeltaTime, ELeve
 		if (bRetryBudget) { SetComponentTickEnabled(true); }
 		return;
 	}
-	RefreshAttackMotion();
+	const auto* MotionSource = RefreshAttackMotion();
 
 	if (bIndependentMotionActive)
 	{
 		if (LastMotionEvaluationFrame != GFrameCounter)
 		{
-			UpdateIndependentMotion(DeltaTime);
+			UpdateIndependentMotion(DeltaTime, MotionSource);
 			LastMotionEvaluationFrame = GFrameCounter;
 		}
 	}
@@ -161,7 +161,10 @@ void UProject_JWeaponPresentationComponent::TickComponent(float DeltaTime, ELeve
 		AttachmentTraceNextSampleTime = 0.0;
 	}
 
-	UpdateTickState();
+	// Active motion and recovery already own this tick. Re-evaluate polling
+	// when they release it, including completion inside this tick.
+	if ((!bIndependentMotionActive && !bContactRecoveryActive) || !CanCreatePresentation())
+		UpdateTickState();
 }
 
 void UProject_JWeaponPresentationComponent::InvalidateOwnerWeaponPresentationCache() const
@@ -1112,7 +1115,7 @@ void UProject_JWeaponPresentationComponent::EndTwoHandGripNotify(int32 NotifyIns
 	}
 }
 
-void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaTime)
+void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaTime, const USkeletalMeshComponent* MotionSource)
 {
 	if (!FMath::IsFinite(DeltaTime) || DeltaTime < 0.f) return;
 	// Source notifies can dispatch after a direct post process has consumed its
@@ -1133,7 +1136,7 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 	}
 
 	const APawn* OwnerCharacter = Cast<APawn>(GetOwner());
-	const USkeletalMeshComponent* CharacterMesh = OwnerCharacter ? Project_J::Movement::FindPoseSource(OwnerCharacter) : nullptr;
+	const auto* CharacterMesh = MotionSource ? MotionSource : Project_J::Movement::FindPoseSource(OwnerCharacter);
 	if (!CharacterMesh || !CharacterMesh->DoesSocketExist(PresentationProfile->DrawnSocketName))
 	{
 		EndIndependentMotion();
@@ -1148,9 +1151,14 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 	// blade lag behind that hand while it accelerates into the montage.
 	const bool bLiveEntry = bContactHandoff && bAutoAttackMotionActive && ActiveMotionKeys.IsEmpty()
 		&& ActivePrimaryGripIKAlpha <= UE_SMALL_NUMBER && ReturnMesh == CharacterMesh;
-	const FTransform ReturnSocketWorld = (!bContactHandoff || bLiveEntry) && ReturnMesh
-		&& !ActiveMotionReturnSocket.IsNone() && ReturnMesh->DoesSocketExist(ActiveMotionReturnSocket)
-		? ActiveMotionReturnRelative * ReturnMesh->GetSocketTransform(ActiveMotionReturnSocket, RTS_World) : SourceSocketWorld;
+	FTransform ReturnSocketWorld = SourceSocketWorld;
+	if ((!bContactHandoff || bLiveEntry) && ReturnMesh && !ActiveMotionReturnSocket.IsNone())
+	{
+		if (ReturnMesh == CharacterMesh && ActiveMotionReturnSocket == PresentationProfile->DrawnSocketName)
+			ReturnSocketWorld = ActiveMotionReturnRelative * SourceSocketWorld;
+		else if (ReturnMesh->DoesSocketExist(ActiveMotionReturnSocket))
+			ReturnSocketWorld = ActiveMotionReturnRelative * ReturnMesh->GetSocketTransform(ActiveMotionReturnSocket, RTS_World);
+	}
 	const FTransform EntryWorld = bLiveEntry ? ReturnSocketWorld : ActiveMotionEntryWorld;
 	auto EvaluateWorld = [&](const FVector& Correction)
 	{
@@ -1165,7 +1173,16 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 	const FTransform UncorrectedWorld = EvaluateWorld(FVector::ZeroVector);
 	const FTransform UncorrectedRelative = UncorrectedWorld.GetRelativeTransform(SourceSocketWorld);
 	if (UncorrectedWorld.ContainsNaN() || UncorrectedRelative.ContainsNaN()) return;
-	WeaponRoot->SetRelativeTransform(UncorrectedRelative, false, nullptr, ETeleportType::TeleportPhysics);
+	// Compare with the live transform, not the previous authored key. Parent
+	// motion, a corrected pose or an external edit can invalidate equal keys.
+	auto ApplyPose = [WeaponRoot](const FTransform& Relative, const FTransform& World)
+	{
+		if (WeaponRoot->GetRelativeTransform().Equals(Relative, UE_SMALL_NUMBER) &&
+			WeaponRoot->GetComponentTransform().Equals(World, UE_SMALL_NUMBER) &&
+			!WeaponRoot->IsSimulatingPhysics()) return;
+		WeaponRoot->SetRelativeTransform(Relative, false, nullptr, ETeleportType::TeleportPhysics);
+	};
+	ApplyPose(UncorrectedRelative, UncorrectedWorld);
 
 	FVector GroundCorrectionComponentSpace = FVector::ZeroVector;
 	if ((GroundContactStateCount > 0 || !GroundContactNotifyTokens.IsEmpty()) && TryGetGroundCorrection(DeltaTime, GroundCorrectionComponentSpace))
@@ -1174,7 +1191,7 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 		const FTransform CorrectedWorld = EvaluateWorld(GroundCorrectionWorld);
 		const FTransform CorrectedRelative = CorrectedWorld.GetRelativeTransform(SourceSocketWorld);
 		if (!CorrectedWorld.ContainsNaN() && !CorrectedRelative.ContainsNaN())
-			WeaponRoot->SetRelativeTransform(CorrectedRelative, false, nullptr, ETeleportType::TeleportPhysics);
+			ApplyPose(CorrectedRelative, CorrectedWorld);
 	}
 
 	UpdateGripTargets();
@@ -1381,21 +1398,15 @@ bool UProject_JWeaponPresentationComponent::IsWeaponDrawn() const
 	return CurrentPresentationSocket == EProject_JWeaponPresentationSocket::Drawn;
 }
 
-bool UProject_JWeaponPresentationComponent::GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha)
+const UProject_JAttackDefinition* UProject_JWeaponPresentationComponent::ResolveMotionAttack(
+	const UProject_JWeaponPresentationProfile* Profile)
 {
-	if (!bCombatPresentationActive || !ActiveAttackPresentationTag.IsValid() || !SpawnedWeapon || !IsWeaponDrawn())
-	{
-		return false;
-	}
-	const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
+	if (!Profile || !Profile->MotionPresentation.bSupportsIndependentMotion) return nullptr;
 	const AProject_JPlayerCharacter* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
 	const AProject_JBaseCharacter* Base = Cast<AProject_JBaseCharacter>(GetOwner());
 	const UProject_JCombatStyleDefinition* Style = Player ? Player->GetCombatStyleDefinition()
 		: (PresentationCombatStyle ? PresentationCombatStyle.Get() : (Base ? Base->GetClassCombatStyleDefinition() : nullptr));
-	if (!Profile || !Profile->MotionPresentation.bSupportsIndependentMotion || !Style)
-	{
-		return false;
-	}
+	if (!Style) return nullptr;
 	if (ResolvedAttackPresentationTag != ActiveAttackPresentationTag || ResolvedAttackStyle.Get() != Style)
 	{
 		ResolvedAttackPresentationTag = ActiveAttackPresentationTag;
@@ -1404,45 +1415,51 @@ bool UProject_JWeaponPresentationComponent::GetAutoAttackMotionSettings(float& O
 		ResolvedAttackDefinition = AttackSet ? AttackSet->FindAttack(ActiveAttackPresentationTag) : nullptr;
 	}
 	const UProject_JAttackDefinition* Attack = ResolvedAttackDefinition.Get();
-	if (!Attack || !Attack->bMontageDriven || !Attack->Montage ||
-		Attack->WeaponDrive == EProject_JAttackWeaponDrive::VisualHand ||
-		(Attack->WeaponDrive == EProject_JAttackWeaponDrive::WeaponDefault && !Profile->MotionPresentation.bSourceDrivenMontageAttacks))
+	return Attack && Attack->bMontageDriven && Attack->Montage &&
+		Attack->WeaponDrive != EProject_JAttackWeaponDrive::VisualHand &&
+		(Attack->WeaponDrive != EProject_JAttackWeaponDrive::WeaponDefault || Profile->MotionPresentation.bSourceDrivenMontageAttacks)
+		? Attack : nullptr;
+}
+
+const USkeletalMeshComponent* UProject_JWeaponPresentationComponent::GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha)
+{
+	if (!bCombatPresentationActive || !ActiveAttackPresentationTag.IsValid() || !SpawnedWeapon || !IsWeaponDrawn())
 	{
-		return false;
+		return nullptr;
 	}
+	const auto* Profile = GetCurrentPresentationProfile();
+	const auto* Attack = ResolveMotionAttack(Profile);
+	if (!Attack) return nullptr;
 	const APawn* Character = Cast<APawn>(GetOwner());
-	UAnimInstance* Anim = Character && Project_J::Movement::FindPoseSource(Character) ? Project_J::Movement::FindPoseSource(Character)->GetAnimInstance() : nullptr;
-	if (!Anim || !Anim->Montage_IsActive(Attack->Montage))
-	{
-		return false;
-	}
-	if (const FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Attack->Montage))
-	{
-		AutoAttackSourceAnim = Anim;
-		AutoAttackSourceInstanceID = Instance->GetInstanceID();
-	}
+	const auto* Source = Project_J::Movement::FindPoseSource(Character);
+	UAnimInstance* Anim = Source ? Source->GetAnimInstance() : nullptr;
+	const auto* Instance = Anim ? Anim->GetActiveInstanceForMontage(Attack->Montage) : nullptr;
+	if (!Instance) return nullptr;
+	AutoAttackSourceAnim = Anim;
+	AutoAttackSourceInstanceID = Instance->GetInstanceID();
 	OutPrimaryAlpha = Attack->bOverrideGripIK ? FMath::Clamp(Attack->PrimaryGripIKAlpha, 0.0f, 1.0f)
 		: Profile->MotionPresentation.DefaultAttackPrimaryIKAlpha;
 	OutSecondaryAlpha = Attack->bOverrideGripIK ? FMath::Clamp(Attack->SecondaryGripIKAlpha, 0.0f, 1.0f)
 		: Profile->MotionPresentation.DefaultAttackSecondaryIKAlpha;
-	return true;
+	return Source;
 }
 
-void UProject_JWeaponPresentationComponent::RefreshAttackMotion()
+const USkeletalMeshComponent* UProject_JWeaponPresentationComponent::RefreshAttackMotion()
 {
 	if (bNotifyOwnsMotion)
 	{
-		return;
+		return nullptr;
 	}
 	float PrimaryAlpha = 0.0f;
 	float SecondaryAlpha = 0.0f;
-	if (!GetAutoAttackMotionSettings(PrimaryAlpha, SecondaryAlpha))
+	const auto* Source = GetAutoAttackMotionSettings(PrimaryAlpha, SecondaryAlpha);
+	if (!Source)
 	{
 		if (bAutoAttackMotionActive)
 		{
 			EndIndependentMotion();
 		}
-		return;
+		return nullptr;
 	}
 	if (!bAutoAttackMotionActive)
 	{
@@ -1454,12 +1471,13 @@ void UProject_JWeaponPresentationComponent::RefreshAttackMotion()
 			bAutoAttackMotionActive = true;
 			LogGripTraceEvent(TEXT("AutoAttackBegin"));
 		}
+		// Attachment changes may have dispatched callbacks. Resolve again
+		// after a transition, even when it began and ended in one frame.
+		return nullptr;
 	}
-	else
-	{
-		ActivePrimaryGripIKAlpha = PrimaryAlpha;
-		ActiveSecondaryGripIKAlpha = SecondaryAlpha;
-	}
+	ActivePrimaryGripIKAlpha = PrimaryAlpha;
+	ActiveSecondaryGripIKAlpha = SecondaryAlpha;
+	return Source;
 }
 
 bool UProject_JWeaponPresentationComponent::FindWeaponSocketTransform(FName SocketName, FTransform& OutWorldTransform) const
@@ -1594,36 +1612,12 @@ bool UProject_JWeaponPresentationComponent::TryGetGroundCorrection(float DeltaTi
 
 void UProject_JWeaponPresentationComponent::UpdateTickState()
 {
-	bool bNeedsAttackPoll = false;
-	if (SpawnedWeapon && ActiveAttackPresentationTag.IsValid())
-	{
-		const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
-		if (Profile && Profile->MotionPresentation.bSupportsIndependentMotion)
-		{
-			const AProject_JPlayerCharacter* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
-			const AProject_JBaseCharacter* Base = Cast<AProject_JBaseCharacter>(GetOwner());
-			const UProject_JCombatStyleDefinition* Style = Player ? Player->GetCombatStyleDefinition()
-				: (PresentationCombatStyle ? PresentationCombatStyle.Get() : (Base ? Base->GetClassCombatStyleDefinition() : nullptr));
-			if (Style)
-			{
-				if (ResolvedAttackPresentationTag != ActiveAttackPresentationTag || ResolvedAttackStyle.Get() != Style)
-				{
-					ResolvedAttackPresentationTag = ActiveAttackPresentationTag;
-					ResolvedAttackStyle = Style;
-					const UProject_JAttackSet* AttackSet = Style->GetRuntimeAttackSet();
-					ResolvedAttackDefinition = AttackSet ? AttackSet->FindAttack(ActiveAttackPresentationTag) : nullptr;
-				}
-				const UProject_JAttackDefinition* Attack = ResolvedAttackDefinition.Get();
-				bNeedsAttackPoll = Attack && Attack->bMontageDriven && Attack->Montage &&
-					Attack->WeaponDrive != EProject_JAttackWeaponDrive::VisualHand &&
-					(Attack->WeaponDrive != EProject_JAttackWeaponDrive::WeaponDefault || Profile->MotionPresentation.bSourceDrivenMontageAttacks);
-			}
-		}
-	}
-	SetComponentTickEnabled(CanCreatePresentation() && (bRetryBudget || bIndependentMotionActive || bContactRecoveryActive ||
-		bNeedsAttackPoll ||
-		(SpawnedWeapon && Project_J::WeaponPresentation::IsGripTraceEnabled()) ||
-		(SpawnedWeapon && Project_J::WeaponPresentation::IsDebugEnabled())));
+	const bool bEnable = CanCreatePresentation() &&
+		(bRetryBudget || bIndependentMotionActive || bContactRecoveryActive ||
+		 (SpawnedWeapon && (Project_J::WeaponPresentation::IsGripTraceEnabled() ||
+			Project_J::WeaponPresentation::IsDebugEnabled() ||
+			(ActiveAttackPresentationTag.IsValid() && ResolveMotionAttack(GetCurrentPresentationProfile())))));
+	if (IsComponentTickEnabled() != bEnable) SetComponentTickEnabled(bEnable);
 }
 
 const UProject_JWeaponPresentationProfile* UProject_JWeaponPresentationComponent::GetCurrentPresentationProfile() const
@@ -1652,10 +1646,10 @@ FProject_JWeaponGripTargets UProject_JWeaponPresentationComponent::GetWeaponGrip
 	if (AnimationGripTargetsFrame == GFrameCounter) return AnimationGripTargets;
 	// Turning diagnostics on in Idle must wake the existing late sample tick.
 	if (Project_J::WeaponPresentation::IsGripTraceEnabled() && !IsComponentTickEnabled()) { UpdateTickState(); }
-	RefreshAttackMotion();
+	const auto* MotionSource = RefreshAttackMotion();
 	if (bIndependentMotionActive && LastMotionEvaluationFrame != GFrameCounter)
 	{
-		UpdateIndependentMotion(DeltaSeconds);
+		UpdateIndependentMotion(DeltaSeconds, MotionSource);
 		LastMotionEvaluationFrame = GFrameCounter;
 	}
 	else if (!bIndependentMotionActive && SpawnedWeapon)

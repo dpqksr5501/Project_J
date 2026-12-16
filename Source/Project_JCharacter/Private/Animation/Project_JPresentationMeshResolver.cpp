@@ -6,6 +6,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/Pawn.h"
 #include "Movement/Project_JMovementQueries.h"
+#include "Movement/Project_JMoverPawn.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 bool Project_J::Animation::UsesIndependentClothSimulation(const USkeletalMeshComponent& Mesh)
@@ -18,20 +19,26 @@ bool Project_J::Animation::UsesIndependentClothSimulation(const USkeletalMeshCom
 bool Project_J::Animation::WasCharacterVisualRecentlyRendered(const APawn& Character, float Tolerance)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_VisualDemandResolve);
-	const USkeletalMeshComponent* Leader = Project_J::Movement::FindPoseSource(&Character);
-	// Pure GT visibility queries cannot mutate component ownership. Visit the
-	// actor's same owned set directly and stop at demand, instead of collecting
-	// every skeletal pointer into a temporary array before scanning it again.
+	// A visible, rendered body is sufficient evidence even if equipment or
+	// pose-source tags have changed. Hidden leaders still need the full query.
+	if (const auto* Avatar = Cast<AProject_JMoverPawn>(&Character))
+	{
+		const auto* Body = Avatar->GetMesh();
+		if (IsValid(Body) && Body->GetOwner() == Avatar && Body->IsRegistered() &&
+			Body->GetVisibleFlag() && !Body->bHiddenInGame && Body->WasRecentlyRendered(Tolerance))
+			return true;
+	}
+	// Only the hidden leader's shadow timestamp is excluded. At most one
+	// mesh is the leader, so only a lone hidden result needs role resolution.
+	const USkeletalMeshComponent* HiddenCandidate = nullptr;
 	for (const UActorComponent* Component : Character.GetComponents())
 	{
 		const USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(Component);
-		if (!IsValid(Mesh) || !Mesh->IsRegistered()) { continue; }
-		// A hidden leader's shadow timestamp is not presentation demand. Its
-		// visible follower/equipment independently keeps the source pose awake.
-		if (Mesh == Leader && (Mesh->bHiddenInGame || !Mesh->GetVisibleFlag())) { continue; }
-		if (Mesh->WasRecentlyRendered(Tolerance)) { return true; }
+		if (!IsValid(Mesh) || !Mesh->IsRegistered() || !Mesh->WasRecentlyRendered(Tolerance)) continue;
+		if (HiddenCandidate || (!Mesh->bHiddenInGame && Mesh->GetVisibleFlag())) return true;
+		HiddenCandidate = Mesh;
 	}
-	return false;
+	return HiddenCandidate && HiddenCandidate != Project_J::Movement::FindPoseSource(&Character);
 }
 
 USkeletalMeshComponent* Project_J::Animation::ResolveEquipmentPoseSource(const APawn& Character,

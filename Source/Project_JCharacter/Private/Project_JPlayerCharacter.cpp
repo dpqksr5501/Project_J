@@ -1484,7 +1484,7 @@ UProject_JInventoryComponent* AProject_JPlayerCharacter::GetInventoryComponent()
 
 bool AProject_JPlayerCharacter::IsCombatModeActive() const
 {
-	return (CombatStateComponent && CombatStateComponent->IsCombatModeActive()) || bReplicatedCombatModePresentation;
+	return bReplicatedCombatModePresentation || (CombatStateComponent && CombatStateComponent->IsCombatModeActive());
 }
 
 void AProject_JPlayerCharacter::SetCurrentCombatStyle(UProject_JCombatStyleDefinition* InCombatStyle)

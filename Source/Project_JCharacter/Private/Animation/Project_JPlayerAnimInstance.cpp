@@ -518,7 +518,10 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		PrepareGroundPoseSearch();
 #endif
 	auto* Pawn = TryGetPawnOwner();
-	auto* Mover = Project_J::Movement::FindMover(Pawn);
+	const auto* ComparisonPawn = Cast<AProject_JMoverPawn>(Pawn);
+	auto* Mover = ComparisonPawn ? ComparisonPawn->GetMover() : nullptr;
+	if (!IsValid(Mover) || Mover->GetOwner() != Pawn || Mover->IsBeingDestroyed())
+		Mover = Project_J::Movement::FindMover(Pawn);
 	if (!Mover)
 	{
 		HandoffMontageInstanceId = INDEX_NONE;
@@ -556,7 +559,6 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const uint8 InputDirection = Intent ? FMath::Min<uint8>(Intent->MovementDirection, 5) : 0;
 	const bool bWalk = Intent && Intent->bWalk;
 	const auto* PhysicalLife = Mover->GetSyncState().SyncStateCollection.FindDataByType<FProject_JMoverLifecycle>();
-	const auto* ComparisonPawn = Cast<AProject_JMoverPawn>(Pawn);
 	const bool bStrafe = PhysicalLife ? PhysicalLife->bStrafe : Intent ? Intent->bStrafe : ComparisonPawn && ComparisonPawn->WantsStrafe();
 	const bool bSprint = PhysicalLife ? PhysicalLife->bSprint : Intent ? Intent->bSprint : ComparisonPawn && ComparisonPawn->WantsSprint();
 	const bool bHasLife = PhysicalLife != nullptr;

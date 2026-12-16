@@ -178,6 +178,20 @@ bool FProjectJPresentationMeshResolverTest::RunTest(const FString&)
 	NextPoseFrame();Presentation->GetWeaponGripTargetsForAnimation(1.0f / 60.0f);
 	TestTrue(TEXT("The next animation frame consumes the latest montage position"),
 		FMath::IsNearlyEqual(WeaponRoot->GetRelativeLocation().X, 75.0f, 0.1f));
+	const FTransform Authored = WeaponRoot->GetRelativeTransform();
+	WeaponRoot->SetRelativeLocation(Authored.GetTranslation() + FVector(1.0, 0.0, 0.0));
+	NextPoseFrame();
+	Presentation->GetWeaponGripTargetsForAnimation(0.f);
+	TestTrue(TEXT("An unchanged key still repairs an external relative transform change"),
+		WeaponRoot->GetRelativeTransform().Equals(Authored, UE_SMALL_NUMBER));
+	const FVector BeforeParentMove = WeaponRoot->GetComponentLocation();
+	const FVector ParentDelta(20.0, 0.0, 0.0);
+	Character->AddActorWorldOffset(ParentDelta);
+	NextPoseFrame();
+	Presentation->GetWeaponGripTargetsForAnimation(0.f);
+	TestTrue(TEXT("An unchanged key follows the moving socket"),
+		WeaponRoot->GetComponentLocation().Equals(BeforeParentMove + ParentDelta, UE_KINDA_SMALL_NUMBER));
+	Character->AddActorWorldOffset(-ParentDelta);
 	// Initialization clears stale contact alpha. Exercise the completed pose
 	// which the handoff reads, rather than assuming BeginMotion evaluates it.
 	auto* EvaluatedFollower=CastChecked<UProject_JBodyAnimInstance>(Follower->GetAnimInstance());

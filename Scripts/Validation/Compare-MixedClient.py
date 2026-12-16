@@ -122,10 +122,23 @@ def verify_translation(lines, variant, method='Inherit'):
     return int(expected[limit])
 
 
+def verify_skeletal_support(lines, variant):
+    """Check the startup switch separately from the scalable runtime geometry switch."""
+    pattern = re.compile(r'^(?:\[[^\]]*\]){2}r\.RayTracing\.Geometry\.SupportSkeletalMeshes\s*=\s*"(\d+)"\s+LastSetBy:\s*(\w+)\s*$')
+    found = {match.groups() for line in lines if (match := pattern.match(line))}
+    if variant not in (0, 1) or found != {(str(variant), 'SystemSettingsIni')}:
+        raise ValueError('Missing or inconsistent skeletal ray tracing startup override')
+    return variant
+
+
 def describe(root, run, axis):
     manifest = run['manifest']
     variant = effective = contrast(manifest, axis)[axis]
     render_trial = axis in ('renderedTranslateLimit', 'renderedOcclusionMethod')
+    skeletal_trial = axis == 'renderedSkeletalRayTracingSupport'
+    if skeletal_trial:
+        with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
+            effective = verify_skeletal_support(log, variant)
     if render_trial:
         limit, method = manifest['renderedTranslateLimit'], manifest.get('renderedOcclusionMethod', 'Inherit')
         with (root/'Client1.log').open(encoding='utf-8-sig', errors='replace') as log:
@@ -176,13 +189,14 @@ def describe(root, run, axis):
         'RHI/DrawCalls', 'PhysicalUsedMB', 'GPUMem/LocalUsedMB', 'GameThread/ProjectJModularBounds',
         'ProjectJBoundsNativeFirst') if k in scopes}
     durations = [float(row['trajectory_gt_ms_interval']) for row in rows]
-    if render_trial:
+    if render_trial or skeletal_trial:
         tasks = scopes['AnimationParallelEvaluation/NumberOfTasks']
         if tasks['minimum'] != 232 or tasks['maximum'] != 232:
             raise ValueError('Mixed evaluation count changed')
-        for phase in ('move_pivot', 'jump_land', 'attack'):
-            for k, sample in run['phases'][phase]['render_sync'].items():
-                costs.update({f'{phase}.{k}.{s}': sample[s] for s in ('mean', 'p95', 'maximum')})
+        if render_trial or manifest.get('renderedTranslateLimit', 'Inherit') != 'Inherit':
+            for phase in ('move_pivot', 'jump_land', 'attack'):
+                for k, sample in run['phases'][phase]['render_sync'].items():
+                    costs.update({f'{phase}.{k}.{s}': sample[s] for s in ('mean', 'p95', 'maximum')})
         for k in ('Exclusive/RenderThread/EventWait/Visibility', 'RenderThreadIdle/GPUQuery',
                   'Exclusive/RenderThread/InitViews_Scene', 'Exclusive/RenderThread/EventWait'):
             if k in scopes:

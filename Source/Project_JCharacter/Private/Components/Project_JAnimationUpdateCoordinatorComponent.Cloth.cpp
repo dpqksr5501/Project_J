@@ -116,6 +116,13 @@ bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Bind(UProject_JM
 bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Apply(bool bReduce, int32 LocalIterationCap, int32 LocalBaseCap, bool bLimitSubsteps)
 {
     if(!IsCurrent()) return false;
+    return ApplyCurrent(bReduce, LocalIterationCap, LocalBaseCap, bLimitSubsteps);
+}
+
+// RefreshClothBudget already checked the binding in this pass. Do not cache
+// that result across a native tick, registration change or garment swap.
+bool UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::ApplyCurrent(bool bReduce, int32 LocalIterationCap, int32 LocalBaseCap, bool bLimitSubsteps)
+{
     if(bReduce) { LocalIterationCap=LocalBaseCap=0; bLimitSubsteps=false; }
     if(bReduced==bReduce && bLocalSubstepBudget==bLimitSubsteps && ActiveLocalIterationCap==LocalIterationCap && ActiveLocalBaseCap==LocalBaseCap &&
         (!bReduce || bAppliedDiscrete==Mesh->bAllowDiscreteRemoteClothCollision)) return true;
@@ -181,7 +188,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::FClothMesh::Restore(UActorCo
     ReleaseExecution();
     // An asset or simulation replacement owns a new configuration. Never write
     // the previous garment's defaults into that new simulation.
-    if((bReduced || bLocalSubstepBudget || ActiveLocalIterationCap>0 || ActiveLocalBaseCap>0) && IsCurrent()) Apply(false);
+    if(bReduced || bLocalSubstepBudget || ActiveLocalIterationCap>0 || ActiveLocalBaseCap>0) Apply(false);
     ActiveLocalIterationCap=ActiveLocalBaseCap=0;
     bLocalSubstepBudget=false;
     if(bAddedCoordinatorPrerequisite && Coordinator && Mesh.IsValid()) Mesh->RemoveTickPrerequisiteComponent(Coordinator);
@@ -238,12 +245,13 @@ void UProject_JAnimationUpdateCoordinatorComponent::ObserveClothNativeFrameCompl
     check(IsInGameThread());
     if(!GetWorld() || GetWorld()->TickGroup!=TG_NewlySpawned) return;
     for(auto& Entry:ClothMeshes)
-        {
-        if(Entry.IsCurrent()) Entry.Mesh->ObserveClothNativeFrameCompletion();
+    {
+        if(!Entry.IsCurrent()) continue;
+        Entry.Mesh->ObserveClothNativeFrameCompletion();
         // Unregistering a queued native tick is not cancellation. Its two
         // copied completion events must close before this reservation is free.
         if(Entry.bExecutionOwned && Entry.Execution==EClothExecution::Parked && Entry.bExecutionReserved &&
-            Entry.IsCurrent() && Entry.ExecutionLeader.Get()==Entry.Mesh->LeaderPoseComponent.Get() &&
+            Entry.ExecutionLeader.Get()==Entry.Mesh->LeaderPoseComponent.Get() &&
             Entry.DrainTickCompletion.IsValid() && Entry.DrainEndCompletion.IsValid() &&
             Entry.DrainTickCompletion->IsComplete() && Entry.DrainEndCompletion->IsComplete())
         {
@@ -300,8 +308,8 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         Entry.PrioritizeLaunch((Work & 1) && !Mesh->bDisableClothSimulation && !Mesh->bWaitForParallelClothTask);
         // Full quality upgrades immediately, including possession and rollback.
         // Cosmetic downgrades wait briefly without adding another timer or tick.
-        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.Apply(bReduce,LocalCap,BaseCap,(Work & 256)!=0);
-        else if(Entry.bLocalSubstepBudget || Entry.ActiveLocalIterationCap>0 || Entry.ActiveLocalBaseCap>0) Entry.Apply(false);
+        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.ApplyCurrent(bReduce,LocalCap,BaseCap,(Work & 256)!=0);
+        else if(Entry.bLocalSubstepBudget || Entry.ActiveLocalIterationCap>0 || Entry.ActiveLocalBaseCap>0) Entry.ApplyCurrent(false);
     }
     RefreshClothExecution(Source,DeltaTime);
 }

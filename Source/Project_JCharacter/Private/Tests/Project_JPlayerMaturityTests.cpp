@@ -607,6 +607,10 @@ bool FProjectJPlayerVisibilityTest::RunTest(const FString&)
 	StaticVisual->SetLastRenderTime(W.World->GetTimeSeconds());
 	TestFalse(TEXT("Recently rendered non-skeletal component preserves the existing criterion"), Anim->WasOwnerVisualRecentlyRendered(0.25f));
 	Leader->SetHiddenInGame(false);
+	TestTrue(TEXT("A visible body wakes presentation in the same frame"), Anim->WasOwnerVisualRecentlyRendered(0.25f));
+	Leader->SetVisibility(false);
+	TestFalse(TEXT("The visibility flag also excludes a hidden leader"), Anim->WasOwnerVisualRecentlyRendered(0.25f));
+	Leader->SetVisibility(true);
 	return true;
 }
 

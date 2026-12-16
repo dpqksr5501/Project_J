@@ -77,7 +77,7 @@ bool IsFiniteLocalBounds(const FBoxSphereBounds& V)
 // solver. Local-cache mode calls CalcMeshBound with Identity, not caller world T.
 bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const UProject_JBudgetedSkeletalMeshComponent& Source,
     const FTransform& Query,Project_J::Bounds::FKey& Key,FSharedBodyValues& Values,
-    const Project_J::Bounds::FEntry* Previous=nullptr)
+    TConstArrayView<Project_J::Bounds::FBodyValue> IndexHints)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Bounds_SharedKey);
     static const IConsoleVariable* CacheLocal=nullptr;
@@ -113,7 +113,10 @@ bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const
     Key.DetailMode=GetCachedScalabilityCVars().DetailMode;
     Values.Reset();
     const auto& LeaderMap=Part.GetLeaderBoneMap();
-    const bool bHaveHints=Previous && Previous->bValid && Previous->Key==Key && Previous->Bodies.Num()==Count;
+    // A frame boundary retires bounds, not skeleton indices. Use only the
+    // integer hints and validate each against the live name and leader map.
+    const bool bHaveHints=IndexHints.Num()==Count;
+    const auto& SourceTransforms=Source.GetComponentSpaceTransforms();
     const auto ResolveIndex=[](const USkeletalMeshComponent& Mesh,const FReferenceSkeleton& Skeleton,FName Name,int32 Hint)
     {
         return Hint>=0 && Hint<Skeleton.GetNum() && Skeleton.GetBoneName(Hint)==Name ? Hint : Mesh.GetBoneIndex(Name);
@@ -128,7 +131,7 @@ bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const
         V.bConsider=Body->bConsiderForBounds || Part.bConsiderAllBodiesForBounds;
         if(V.bConsider)
         {
-            const auto* Hint=bHaveHints?&Previous->Bodies[I]:nullptr;
+            const auto* Hint=bHaveHints?&IndexHints[I]:nullptr;
             V.PartIndex=ResolveIndex(Part,Asset->GetRefSkeleton(),Body->BoneName,Hint?Hint->PartIndex:INDEX_NONE);
             const int32 BoneIndex=V.PartIndex;
             V.bPresent=BoneIndex!=INDEX_NONE;
@@ -138,8 +141,10 @@ bool CaptureSharedPhysicsBounds(const UProject_JModularMeshComponent& Part,const
                 // missing-bone ancestor fallback. Bone index itself is not the key.
                 V.SourceIndex=ResolveIndex(Source,SourceAsset->GetRefSkeleton(),Body->BoneName,Hint?Hint->SourceIndex:INDEX_NONE);
                 const int32 SourceIndex=V.SourceIndex;
-                if(!LeaderMap.IsValidIndex(BoneIndex) || SourceIndex<0 || SourceIndex>=Source.GetNumComponentSpaceTransforms() || LeaderMap[BoneIndex]!=SourceIndex) return false;
-                V.Transform=Part.GetBoneTransform(BoneIndex,FTransform::Identity);
+                if(!LeaderMap.IsValidIndex(BoneIndex) || !SourceTransforms.IsValidIndex(SourceIndex) || LeaderMap[BoneIndex]!=SourceIndex) return false;
+                // The canonical leader branch of GetBoneTransform with an
+                // identity query reads this exact component-space transform.
+                V.Transform=SourceTransforms[SourceIndex];
                 if(V.Transform.ContainsNaN() || !V.Transform.GetRotation().IsNormalized()) return false;
             }
         }
@@ -183,7 +188,7 @@ FBoxSphereBounds UProject_JModularMeshComponent::CalcBounds(const FTransform& Lo
     // sibling meshes may differ while their actual selected body values agree.
     const auto* ChildAsset=GetSkeletalMeshAsset();
     Project_J::Bounds::FKey Key;FSharedBodyValues Values;
-    if(!CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,Key,Values,&Source->SharedPhysicsBounds) || GetSkeletalMeshAsset()!=ChildAsset)
+    if(!CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,Key,Values,Source->SharedPhysicsBounds.Bodies) || GetSkeletalMeshAsset()!=ChildAsset)
         return Super::CalcBounds(LocalToWorld);
     FBoxSphereBounds Shared(FVector::ZeroVector,FVector::ZeroVector,0.);
     if(Source->TryReadSharedPhysicsBounds(Key,Values,Shared) && GetSkeletalMeshAsset()==ChildAsset && IsFiniteLocalBounds(Shared))
@@ -209,7 +214,7 @@ FBoxSphereBounds UProject_JModularMeshComponent::CalcBounds(const FTransform& Lo
         !bCachedLocalBoundsUpToDate || bCachedWorldSpaceBoundsUpToDate || !CachedWorldToLocalTransform.Equals(FMatrix::Identity,0.) ||
         !IsFiniteLocalBounds(CachedWorldOrLocalSpaceBounds)) return Result;
     Project_J::Bounds::FKey AfterKey;FSharedBodyValues AfterValues;
-    if(CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,AfterKey,AfterValues) && Key==AfterKey && Project_J::Bounds::SameBodies(Values,AfterValues))
+    if(CaptureSharedPhysicsBounds(*this,*Source,LocalToWorld,AfterKey,AfterValues,Values) && Key==AfterKey && Project_J::Bounds::SameBodies(Values,AfterValues))
         Source->PublishSharedPhysicsBounds(Key,Values,CachedWorldOrLocalSpaceBounds);
     return Result;
 }
@@ -241,6 +246,8 @@ double UProject_JModularMeshComponent::GetLastClothIntervalTickForTest() const
 
 void UProject_JModularMeshComponent::ResetClothNativeObservation()
 {
+    if (ClothObservationArmedFrame == MAX_uint64 && !ClothObservationTickCompletion.IsValid() &&
+        !ClothObservationEndCompletion.IsValid()) return;
     ClothObservationArmedFrame = ClothObservationQualifiedFrame = MAX_uint64;
     ClothObservationArmedRegistration = 0; ClothObservationLOD = INDEX_NONE;
     ClothObservationAsset.Reset(); ClothObservationLeader.Reset(); ClothObservationInteractors.Reset();
@@ -317,6 +324,7 @@ void UProject_JModularMeshComponent::TickComponent(float DeltaTime, ELevelTick T
     // its normal engine behavior and is never treated as completion evidence.
     if (!IsInGameThread()) return;
     ResetClothNativeObservation();
+    if (bDisableClothSimulation || IsClothingSimulationSuspended()) return;
     if (GetClothingSimulationInstances().IsEmpty() || !IsClothExecutionObservationEnabled()
         || TickType != LEVELTICK_All || !FMath::IsFinite(DeltaTime) || DeltaTime <= 0
         || !IsClothNativeObservationEligible() || !ClothTickFunction.IsCompletionHandleValid()
@@ -339,6 +347,7 @@ void UProject_JModularMeshComponent::TickComponent(float DeltaTime, ELevelTick T
 void UProject_JModularMeshComponent::ObserveClothNativeFrameCompletion()
 {
     check(IsInGameThread());
+    if (ClothObservationArmedFrame == MAX_uint64) return;
     const UWorld* ClothWorld = GetWorld();
     if (!IsClothExecutionObservationEnabled() || !ClothWorld || ClothWorld->TickGroup != TG_NewlySpawned
         || ClothObservationArmedFrame != GFrameCounter || !IsClothNativeObservationCurrent())

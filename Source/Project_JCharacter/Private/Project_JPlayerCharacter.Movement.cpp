@@ -38,8 +38,11 @@ FProject_JCombatMovementPolicy BuildCombatMovementPolicy(const AProject_JPlayerC
 void AProject_JPlayerCharacter::ApplyCombatRotationMode(bool bEnableCombatRotation)
 {
 	// Physical facing is part of the predicted Mover command. GASP handles pose/root offset.
-	bUseControllerRotationYaw = false;
-	SetStrafe(bEnableCombatRotation && ShouldUseCombatRotationMode());
+	// Reconcile the actual flags: possession and Blueprint input can change
+	// them even when the combat tag and the active profile are unchanged.
+	if (bUseControllerRotationYaw) bUseControllerRotationYaw = false;
+	const bool bStrafeRequested = bEnableCombatRotation && ShouldUseCombatRotationMode();
+	if (WantsStrafe() != bStrafeRequested) SetStrafe(bStrafeRequested);
 }
 
 

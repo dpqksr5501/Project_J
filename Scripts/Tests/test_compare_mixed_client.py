@@ -15,6 +15,16 @@ class MixedPairTests(unittest.TestCase):
 
     def test_counterbalanced(self):
         self.assertEqual(comparable(self.cases, self.axis), (1, 0))
+    def test_skeletal_support_requires_unambiguous_startup_reply(self):
+        verify = report['verify_skeletal_support']
+        off = '[time][0]r.RayTracing.Geometry.SupportSkeletalMeshes = "0" LastSetBy: SystemSettingsIni'
+        on = off.replace('"0"', '"1"')
+        self.assertEqual(verify([off], 0), 0)
+        self.assertEqual(verify([on], 1), 1)
+        for lines in ([], [off, on], [on], ['Cmd: ' + off], [off.replace('Support', '')],
+                      [off.replace('SystemSettingsIni', 'Console')]):
+            with self.assertRaises(ValueError):
+                verify(lines, 0)
 
     def test_translate_limit_requires_effective_settings_and_unchanged_visibility(self):
         verify = report['verify_translation']

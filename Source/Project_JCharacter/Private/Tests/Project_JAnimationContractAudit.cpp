@@ -4,6 +4,7 @@
 #include "Animation/AnimSubsystem_Base.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/Project_JWeaponAnimProfile.h"
+#include "Animation/Project_JPlayerAnimInstance.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Project_JPlayerCharacter.h"
@@ -19,6 +20,9 @@ bool FProjectJAnimationContractAudit::RunTest(const FString&)
  if (!TestNotNull(TEXT("Character fixture"), CharacterClass) || !TestNotNull(TEXT("Combat style fixture"), Style) || !TestNotNull(TEXT("Weapon animation profile"), Style->WeaponAnimationProfile.Get())) { return false; }
  auto* Character = CastChecked<AProject_JPlayerCharacter>(CharacterClass->GetDefaultObject());
  TArray<UClass*> Classes { Character->GetMesh()->GetAnimClass(), Style->WeaponAnimationProfile->CombatAnimationLayerClass.LoadSynchronous() };
+ TestTrue(TEXT("The authored master owns the Mover sample"), Classes[0] && Classes[0]->IsChildOf(UProject_JPlayerAnimInstance::StaticClass()));
+ TestTrue(TEXT("The linked combat graph consumes character inputs independently of player locomotion"),
+  Classes[1] && Classes[1]->IsChildOf(UProject_JCharacterAnimInstance::StaticClass()) && !Classes[1]->IsChildOf(UProject_JPlayerAnimInstance::StaticClass()));
  for (auto* Class : Classes)
  {
   if (!TestNotNull(TEXT("Authored animation class"), Class)) { continue; }

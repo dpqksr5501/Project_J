@@ -314,6 +314,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const bool bBudgetRemoteVariants=UProject_JAnimationUpdateCoordinatorComponent::IsRemoteVariantClothBudgetEnabled();
 	const bool bExecutionEnabled=(bParkOptional || bBudgetRemoteVariants || ExecutionCap>0) && GetWorld() && !bEnding &&
 		!GetWorld()->bIsTearingDown && FApp::CanEverRender() && GetWorld()->GetNetMode()!=NM_DedicatedServer;
+	const bool bHasPartyView = PriorityViews.ContainsByPredicate([](const FPriorityView& View) { return !View.Party.IsNone(); });
 	for (int32 Index = Meshes.Num() - 1; Index >= 0; --Index)
 	{
 		auto* Mesh = Meshes[Index].Get();
@@ -374,19 +375,41 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		}
 		Mesh->RefreshAnimationUpdateRequirements();
 		Mesh->RefreshMontageUpdateRequirement();
+		const auto* OwnerPawn = Cast<APawn>(Mesh->GetOwner());
+		// Evaluate only on demand. Compact motion, pose grants and cadence
+		// share observer checks, but use different neighbourhood rules.
+		struct FViewProtection
+		{
+			bool bProtected = false;
+			double NearestPawnSquared = TNumericLimits<double>::Max();
+		};
+		TOptional<FViewProtection> Protection;
+		auto GetProtection = [&]() -> const FViewProtection&
+		{
+			if (Protection.IsSet()) return Protection.GetValue();
+			auto& Result = Protection.Emplace();
+			const FName Party = bHasPartyView ? GetPartyId(OwnerPawn->GetPlayerState()) : NAME_None;
+			const FVector Location = OwnerPawn->GetActorLocation();
+			for (const auto& View : PriorityViews)
+			{
+				if (!IsValid(View.Pawn) || View.Focus == OwnerPawn || View.Target == OwnerPawn ||
+					(!Party.IsNone() && Party == View.Party))
+				{
+					Result.bProtected = true;
+					break;
+				}
+				const double Distance = FVector::DistSquared(View.Pawn->GetActorLocation(), Location);
+				if (Distance < Result.NearestPawnSquared) Result.NearestPawnSquared = Distance;
+			}
+			return Result;
+		};
 		Mesh->RemoteCompactGrant = MAX_uint64;
 		Mesh->RemoteMotionGrant = MAX_uint64;
 		const bool bCompact = CompactMode > 0 && Mesh->bMontageUpdateRequirement;
 		if ((bCompact || MotionMode) && Mesh->ObservedDistanceTier.IsSet() &&
 			!PriorityViews.IsEmpty() && PriorityViews.Num() == Views.Num() && NearestSquared > FMath::Square(1000.))
 		{
-			const auto* Pawn = Cast<APawn>(Mesh->GetOwner());
-			const FName Party = Pawn ? GetPartyId(Pawn->GetPlayerState()) : NAME_None;
-			if (Pawn && !PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
-			{
-				return !IsValid(View.Pawn) || View.Focus == Pawn || View.Target == Pawn || (!Party.IsNone() && Party == View.Party)
-					|| FVector::DistSquared(View.Pawn->GetActorLocation(), Pawn->GetActorLocation()) <= FMath::Square(600.);
-			}))
+			if (OwnerPawn && !GetProtection().bProtected && GetProtection().NearestPawnSquared > FMath::Square(600.))
 			{
 				if (bCompact) Mesh->RemoteCompactGrant = GFrameCounter + 1;
 				if (MotionMode) Mesh->RemoteMotionGrant = GFrameCounter + 1;
@@ -403,15 +426,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		if (((bDenseClient && bAir) || (bRemotePolicy && Mesh->HasRemoteVisualPoseDemand())) && Mesh->ObservedDistanceTier.IsSet()
 			&& !PriorityViews.IsEmpty())
 		{
-			const auto* Proxy = Cast<APawn>(Mesh->GetOwner());
-			const auto Party = Proxy ? GetPartyId(Proxy->GetPlayerState()) : NAME_None;
-			// A pulled-back camera can be far from the fight. Protect the
-			// physical player neighbourhood as well as every local viewport.
-			if (Proxy && !PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
-			{
-				return !IsValid(View.Pawn) || View.Focus == Proxy || View.Target == Proxy || (!Party.IsNone() && Party == View.Party)
-					|| FVector::DistSquared(View.Pawn->GetActorLocation(), Proxy->GetActorLocation()) <= FMath::Square(1200.);
-			}))
+			const auto* Proxy = OwnerPawn;
+			if (Proxy && !GetProtection().bProtected && GetProtection().NearestPawnSquared > FMath::Square(1200.))
 			{
 				bool bEligible = Mesh->ObservedDistanceTier.GetValue() >= 1.f;
 				if (!bAir && !bEligible && bValidScreenRange && CameraScales.Num() == Views.Num()
@@ -448,7 +464,6 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				else if (bEligible) RemotePoses.Add(Mesh);
 			}
 		}
-		const auto* OwnerPawn = Cast<APawn>(Mesh->GetOwner());
 		const bool bIsRemoteClientProxy = GetWorld() && GetWorld()->GetNetMode() == NM_Client &&
 			OwnerPawn && OwnerPawn->GetLocalRole() == ROLE_SimulatedProxy &&
 			!ProjectJ::Animation::IsLocalPlayerAvatar(OwnerPawn);
@@ -484,21 +499,8 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				!Mesh->bNoSkeletonUpdate && !Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")) &&
 				Mesh->ObservedDistanceTier.Get(0.f) >= 1.f && !PriorityViews.IsEmpty() && PriorityViews.Num()==Views.Num() &&
 				PlayerAnim && !Mesh->GetFollowerPoseComponents().IsEmpty();
-			const FName Party = bCandidate ? GetPartyId(Proxy->GetPlayerState()) : NAME_None;
-			bool bNearPawn = false;
-			const bool bHardProtected = bCandidate && PriorityViews.ContainsByPredicate([&](const FPriorityView& View)
-			{
-				if (!IsValid(View.Pawn) || View.Focus == Proxy || View.Target == Proxy || (!Party.IsNone() && Party == View.Party))
-				{
-					return true;
-				}
-				if (FVector::DistSquared(View.Pawn->GetActorLocation(), Proxy->GetActorLocation()) <= FMath::Square(1200.))
-				{
-					bNearPawn = true;
-				}
-				return false;
-			});
-			const bool bEligible = bCandidate && !bHardProtected;
+			const bool bEligible = bCandidate && !GetProtection().bProtected;
+			const bool bNearPawn = bEligible && GetProtection().NearestPawnSquared <= FMath::Square(1200.);
 			if (bEligible)
 			{
 				const uint64 AnimEvalFrame = PlayerAnim->GetLastLocomotionEvaluationFrame();
@@ -532,10 +534,10 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			if (bUseNearPriority && !PriorityViews.IsEmpty() && Mesh->ObservedDistanceTier.IsSet() && Tier == 0.f &&
 				NearestSquared < TNumericLimits<double>::Max())
 			{
-				const auto* Owner = Cast<APawn>(Mesh->GetOwner());
+				const auto* Owner = OwnerPawn;
 				const auto* NPC = Cast<AProject_JNPCCharacter>(Owner);
 				const auto* Threat = NPC ? NPC->GetThreatComponent() : nullptr;
-				const FName Party = Owner ? GetPartyId(Owner->GetPlayerState()) : NAME_None;
+				const FName Party = bHasPartyView && Owner ? GetPartyId(Owner->GetPlayerState()) : NAME_None;
 				for (const FPriorityView& View : PriorityViews)
 				{
 					if (Owner && View.Focus == Owner)

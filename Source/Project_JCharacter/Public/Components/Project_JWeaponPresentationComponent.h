@@ -292,12 +292,13 @@ private:
 #endif
 	bool CanCreatePresentation() const;
 	const UProject_JWeaponPresentationProfile* GetCurrentPresentationProfile() const;
-	void UpdateIndependentMotion(float DeltaTime);
+	void UpdateIndependentMotion(float DeltaTime, const USkeletalMeshComponent* MotionSource = nullptr);
 	void UpdateContactRecovery(double NowSeconds);
 	void CancelContactRecovery();
-	void RefreshAttackMotion();
+	const USkeletalMeshComponent* RefreshAttackMotion();
+	const UProject_JAttackDefinition* ResolveMotionAttack(const UProject_JWeaponPresentationProfile* Profile);
 	bool IsWeaponDrawn() const;
-	bool GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha);
+	const USkeletalMeshComponent* GetAutoAttackMotionSettings(float& OutPrimaryAlpha, float& OutSecondaryAlpha);
 	void UpdateGripTargets();
 	bool FindWeaponSocketTransform(FName SocketName, FTransform& OutWorldTransform) const;
 	USceneComponent* FindWeaponSocketComponent(FName SocketName) const;

@@ -92,7 +92,8 @@
     [switch]$NPBlobObservation,
     [ValidateRange(-1,2)][int]$NPBlobDelta = -1,
     [ValidateRange(0,2000000)][int]$ConnectionBytesPerSecond = 0,
-    [ValidateRange(-1,64)][int]$IrisPacketsPerFullSend = -1
+    [ValidateRange(-1,64)][int]$IrisPacketsPerFullSend = -1,
+    [ValidateSet(-1,0,1)][int]$RenderedSkeletalRayTracingSupport = -1
 )
 # Pure log reader: also callable offline by loading only this function's AST.
 function Get-ProjectJCanonicalSSRObservation {
@@ -143,6 +144,9 @@ function Get-ProjectJCanonicalSSRObservation {
  return [ordered]@{duplicate=$duplicate;geometry=$geometry;acceptedSubmission=$acceptedSubmission;tracePending=(($null -ne $acceptedSubmission) -or !($duplicate -or $null -ne $geometry))}
 }
 $ErrorActionPreference = 'Stop'
+if ($RenderedSkeletalRayTracingSupport -ge 0 -and (!$RenderedCrowd -or $Executable)) {
+    throw 'Skeletal ray tracing startup comparisons require a rendered editor observer.'
+}
 if ($ServerCombatPriority -ge 0 -and (!$RenderedMixedCombat -or !$RenderedDeliveryTiming -or !$IrisCSV -or $Executable)) {
     throw 'Combat priority comparisons require dedicated mixed combat, Iris CSV and delivery timing.'
 }
@@ -306,6 +310,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedOfflineAudio=[bool]$RenderedOfflineAudio
     renderedEvaluationOwners=[bool]$RenderedEvaluationOwners
     renderedBoundsReuse=$RenderedBoundsReuse
+    renderedSkeletalRayTracingSupport=$RenderedSkeletalRayTracingSupport
     renderedGroundPrediction=$RenderedGroundPrediction
     renderedEvaluationPriority=$RenderedEvaluationPriority
     renderedTaskTrace=[bool]$RenderedTaskTrace
@@ -600,6 +605,11 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedTaskTrace) { $clientCommon += "-ProjectJCombatTaskTrace=$runRoot/Client1.utrace" }
         if ($RenderedGpuTrace) { $clientCommon += '-ProjectJCombatGpuTrace' }
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
+        if ($RenderedSkeletalRayTracingSupport -ge 0) {
+            # Read-only after startup. Only the rendered observer receives this override.
+            $clientCommon+="-ini:Engine:[SystemSettings]:r.RayTracing.Geometry.SupportSkeletalMeshes=$RenderedSkeletalRayTracingSupport"
+            $policy+=',r.RayTracing.Geometry.SupportSkeletalMeshes,r.RayTracing.Geometry.SkeletalMeshes,ProjectJ.Bounds.SharedPhysicsCache'
+        }
         if ($RenderedTranslateLimit -ne 'Inherit') {
             if ($RenderedSyncTrial -ne 'Inherit') {
                 if ($RenderedSyncTrial -eq 'Graphics') { $policy+=',r.RDG.AsyncCompute 0' }
@@ -1790,6 +1800,16 @@ if ($RenderedObserverFPS) {
 if ($RenderedHeight -ne 720) {
     $renderedValidation.viewportMatched = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern "PROJECT_J_RENDERED_POLICY .* width=$renderedWidth height=$RenderedHeight$" -Quiet
     $passed = $passed -and $renderedValidation.viewportMatched
+}
+if ($RenderedSkeletalRayTracingSupport -ge 0) {
+    $renderedValidation.skeletalRayTracingSupport = $RenderedSkeletalRayTracingSupport
+    $supportPattern = '^(?:\[[^\]]*\]){2}r\.RayTracing\.Geometry\.SupportSkeletalMeshes\s*=\s*"(\d+)"\s+LastSetBy:\s*(\w+)\s*$'
+    $replies = @(Select-String -LiteralPath "$runRoot/Client1.log" -Pattern $supportPattern -CaseSensitive)
+    if (!$replies.Count -or ($replies | Where-Object {
+        $_.Matches[0].Groups[1].Value -cne "$RenderedSkeletalRayTracingSupport" -or $_.Matches[0].Groups[2].Value -cne 'SystemSettingsIni'
+    })) {
+        throw 'Rendered observer did not confirm the requested skeletal ray tracing support at startup.'
+    }
 }
 if ($RenderedSyncTrial -ne 'Inherit') {
     $logPath = "$runRoot/Client1.log"
