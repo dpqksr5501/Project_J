@@ -128,6 +128,45 @@ class ObserverEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure(roster, poses, receipts)
 
+    def test_engagement_joins_owner_by_actor_and_rejects_missing_or_duplicate_marks(self):
+        server = self.root/'Server'
+        server.mkdir(exist_ok=True)
+        (server/'engagement.csv').write_text(
+            'index,actor_id,input_s,active_s,d0_cm,d1_cm\n'
+            '0,101,0,10.04,0,210\n1,102,0,10.05,210,0\n' +
+            ''.join(f'{i},{101+i},10,10.02,900,{550 if i == 2 else 551}\n' for i in range(2, 200)))
+        (self.frames.parent/'delivery-decode.csv').write_text('phase,actor_id,serial,decode_s\n')
+        (self.root/'Client1.log').write_text('ENGAGEMENT_OWNER actor=102 input=10.01\n')
+        peer = self.root/'Client2.log'
+        receipts = [dict(actor_id=a, first_montage_clock=10.125, attack_max_age_ms=155)
+                    for a in reversed(range(101, 301)) if a != 102]
+        def join():
+            return crowd['engagement_timing'](self.root, dict(observer_pawn_actor_id='102'), receipts)
+        mark = 'ENGAGEMENT_OWNER actor=101 input=10.025\n'
+        peer.write_text(mark)
+        result = join()
+        self.assertAlmostEqual(result['peer']['input_to_montage_ms']['mean'], 100)
+        self.assertEqual(result['near']['actors'], 1)
+        self.assertEqual(result['far']['actors'], 197)
+        self.assertEqual(result['active_actors'], 200)
+        self.assertAlmostEqual(result['observer_input_to_active_flush_ms'], 40)
+        for invalid in ('', mark*2, mark.replace('101', '103'), mark.replace('10.025', '11.0')):
+            peer.write_text(invalid)
+            with self.assertRaises(ValueError):
+                join()
+
+    def test_engagement_keeps_peer_separate_and_skips_missing_serials(self):
+        groups = {'near': {51: (90, 180), 52: (150, 220)}, 'peer': {53: (240, 260)}}
+        rows = [dict(actor_id=a, serial=s, decode_s=t, phase=p)
+                for a, s, t, p in [(51, 1, 1, '4'), (51, 2, 2, '5'), (53, 8, 2, '5'),
+                                   (51, 3, 2.125, '5'), (52, 1, 2.125, '5'), (51, 5, 2.5, '5')]]
+        result = crowd['engagement_groups'](groups, rows)
+        self.assertEqual(result['near']['input_to_montage_ms']['mean'], 120)
+        self.assertEqual(result['near']['actors_with_pairs'], 1)
+        self.assertEqual(result['near']['decode_ms']['mean'], 125)
+        self.assertIsNone(result['peer']['decode_ms'])
+        self.assertEqual(result['peer']['input_to_montage_ms']['mean'], 240)
+
     def test_local_delivery_batch_and_observation_are_separate(self):
         flush = self.root/'delivery-flush.csv'
         decode = self.root/'delivery-decode.csv'

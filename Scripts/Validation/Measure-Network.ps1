@@ -59,6 +59,8 @@
     [switch]$RenderedServerTrace,
     [ValidateRange(-1,1)][int]$ServerMeleeWindow = -1,
     [ValidateRange(-1,1)][int]$ServerCombatPriority = -1,
+    [ValidateRange(-1,1)][int]$ServerEngagementPriority = -1,
+    [switch]$RenderedCloseOwners,
     [ValidateRange(-1,1)][int]$RenderedParallelUpdates = -1,
     [ValidateRange(-1,1)][int]$RenderedFallPrediction = -1,
     [ValidateRange(-1,1)][int]$RenderedBoundsReuse = -1,
@@ -147,7 +149,11 @@ $ErrorActionPreference = 'Stop'
 if ($RenderedSkeletalRayTracingSupport -ge 0 -and (!$RenderedCrowd -or $Executable)) {
     throw 'Skeletal ray tracing startup comparisons require a rendered editor observer.'
 }
-if ($ServerCombatPriority -ge 0 -and (!$RenderedMixedCombat -or !$RenderedDeliveryTiming -or !$IrisCSV -or $Executable)) {
+if ($RenderedCloseOwners -and $ServerEngagementPriority -lt 0) { throw 'Close owners require an explicit engagement comparison.' }
+if ($ServerEngagementPriority -ge 0 -and ($NetworkAttackers -ne 200 -or $ServerCombatPriority -eq 0)) {
+    throw 'Engagement comparisons require 200 attackers and active Iris combat tiers.'
+}
+if (($ServerCombatPriority -ge 0 -or $ServerEngagementPriority -ge 0) -and (!$RenderedMixedCombat -or !$RenderedDeliveryTiming -or !$IrisCSV -or $Executable)) {
     throw 'Combat priority comparisons require dedicated mixed combat, Iris CSV and delivery timing.'
 }
 if ($RenderedSyncTrial -ne 'Inherit' -and ($RenderedTranslateLimit -ne 'Baseline' -or $RenderedOcclusionMethod -ne 'Inherit')) {
@@ -319,6 +325,8 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedOcclusionMethod=$RenderedOcclusionMethod
     renderedSyncTrial=$RenderedSyncTrial
     serverCombatPriority=$ServerCombatPriority
+    serverEngagementPriority=$ServerEngagementPriority
+    renderedCloseOwners=[bool]$RenderedCloseOwners
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -497,6 +505,11 @@ if ($usePartyGridReference) { $serverArgs += '-ini:Engine:[ConsoleVariables]:Pro
 if (!$Executable) { $serverArgs += '-server' }
 # Supported engine process policy, server argv only. Default and client argv remain unchanged.
 if ($ServerPerformanceThreads) { $serverArgs += '-useperfthreads' }
+if ($RenderedCloseOwners) { $serverArgs += '-ProjectJRenderedCloseOwners' }
+if ($ServerEngagementPriority -ge 0) {
+    $priority = 'ProjectJ.Net.EngagementPriority'
+    $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",$priority $ServerEngagementPriority,$priority" } else { $_ } })
+}
 if ($ServerCombatPriority -ge 0) {
     $priority = 'ProjectJ.Net.CombatIrisPrioritizer'
     $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",$priority $ServerCombatPriority,$priority" } else { $_ } })
@@ -563,6 +576,7 @@ if (!$serverModeVerified -or $excludedLocalHosts -ne $expectedExcludedLocalHosts
 $clients = @(1..$ClientCount | ForEach-Object {
     $clientCommon=$common
     if ($RenderedCrowd -and !$Executable -and $_ -eq 2) {
+        if ($ServerEngagementPriority -ge 0) { $clientCommon += '-ProjectJRenderedDeliveryTiming' }
         if ($clientCommon -notcontains '-NullRHI') { throw 'Expected a NullRHI peer.' }
         # Query the default too. Never force it to zero and mask a changed project setting.
         $peerPolicy=if ($RenderedHeadlessViews) { ',ProjectJ.AnimationBudget.HeadlessViews 1' } else { '' }
@@ -1788,6 +1802,10 @@ if ($RenderedServerTrace) {
 if ($ServerMeleeWindow -ge 0) {
     $renderedValidation.serverMeleeWindow = $ServerMeleeWindow
     $passed = $passed -and (Select-String -LiteralPath "$runRoot/Server.log" -Pattern ('ProjectJ\.Animation\.ServerMeleeWindow\s*=\s*"' + $ServerMeleeWindow + '"\s+LastSetBy:\s*Console') -Quiet)
+}
+if ($ServerEngagementPriority -ge 0) {
+    $renderedValidation.serverEngagementPriority = $ServerEngagementPriority
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Server.log" -Pattern ('ProjectJ\.Net\.EngagementPriority\s*=\s*"' + $ServerEngagementPriority + '"\s+LastSetBy:\s*Console') -Quiet)
 }
 if ($ServerCombatPriority -ge 0) {
     $renderedValidation.serverCombatPriority = $ServerCombatPriority

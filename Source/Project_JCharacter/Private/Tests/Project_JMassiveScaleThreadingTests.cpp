@@ -482,6 +482,12 @@ bool FProjectJMassZeroAllocCrowdTest::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJIrisCombatPrioritizerPolicyTest, "ProjectJ.Net.IrisCombatPrioritizerPolicy", MassiveScaleTestFlags)
 bool FProjectJIrisCombatPrioritizerPolicyTest::RunTest(const FString&)
 {
+	using FActive = UProject_JEngagementPrioritizer;
+	TestEqual(TEXT("Melee boundary"), FActive::Score(3.f, 350.*350., false), 6.f);
+	TestEqual(TEXT("Nearby boundary"), FActive::Score(3.f, 550.*550., false), 4.5f);
+	TestEqual(TEXT("Distant observer keeps spatial score"), FActive::Score(1.5f, 551.*551., false), 1.5f);
+	TestEqual(TEXT("Direct contact survives distance"), FActive::Score(1.5f, 700.*700., true), 9.f);
+	TestEqual(TEXT("Higher existing priority retained"), FActive::Score(10.f, 0., true), 10.f);
 	const auto* DefaultCfg = GetDefault<UProject_JPlayerMoverPrioritizerConfig>();
 	const auto* ActiveCfg = GetDefault<UProject_JCombatActivePrioritizerConfig>();
 	const auto* ModeCfg = GetDefault<UProject_JCombatModePrioritizerConfig>();
@@ -575,6 +581,8 @@ bool FProjectJIrisCombatPrioritizerRuntimeTest::RunTest(const FString&)
 	TestEqual(TEXT("The engine spatial prioritizer still occupies handle zero"),
 		System->GetPrioritizerHandle(TEXT("DefaultPrioritizer")), UE::Net::DefaultSpatialNetObjectPrioritizerHandle);
 	TSet<uint32> Handles;
+	TestNotNull(TEXT("Active combat has the per-connection policy"),
+		Cast<UProject_JEngagementPrioritizer>(System->GetPrioritizer(FPolicy::PrioritizerName_CombatActive)));
 	for (const FName Tier : {FPolicy::PrioritizerName_DefaultMover, FPolicy::PrioritizerName_CombatMode,
 		FPolicy::PrioritizerName_CombatActive, FPolicy::PrioritizerName_CombatDead, FPolicy::PrioritizerName_CombatBoss})
 	{

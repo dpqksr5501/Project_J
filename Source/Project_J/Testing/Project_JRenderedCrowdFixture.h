@@ -61,6 +61,7 @@ private:
 		uint64 Epoch=0, Serial=0, Coalesced=0;
 		int32 SimID=0, Observations=0, Distinct=0, Over250=0;
 		double LastDecode=0., MaxAgeMS=0., MaxGapMS=0., FirstMontageSeconds=-1.;
+		double FirstMontageClock = 0.;
 		uint64 AttackSerial=0;
 		double AttackDecode=0., OnsetAgeMS=-1., AttackMaxAgeMS=0.;
 		int32 AttackSamples=0, AttackChanges=0;

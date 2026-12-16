@@ -120,7 +120,7 @@ bool UProject_JRenderedCrowdFixture::WriteRemoteReceipts() const
 	if (bCombatReceipts)
 	{
 		Data.RemoveFromEnd(TEXT("\n"));
-		Data += TEXT(",attack_samples,attack_changes,onset_age_ms,attack_max_age_ms\n");
+		Data += TEXT(",attack_samples,attack_changes,onset_age_ms,attack_max_age_ms,first_montage_clock\n");
 	}
 	for (int32 Index = 1; Index < 200; ++Index)
 	{
@@ -137,8 +137,8 @@ bool UProject_JRenderedCrowdFixture::WriteRemoteReceipts() const
 			if (!bStable || (Sample.AttackSamples > 0) != bool(ObservedAttacks[Index]) ||
 				(Sample.FirstMontageSeconds >= 0.) != bool(ObservedAttacks[Index])) return false;
 			Data.RemoveFromEnd(TEXT("\n"));
-			Data += FString::Printf(TEXT(",%d,%d,%.6f,%.6f\n"), Sample.AttackSamples, Sample.AttackChanges,
-				Sample.OnsetAgeMS, Sample.AttackMaxAgeMS);
+			Data += FString::Printf(TEXT(",%d,%d,%.6f,%.6f,%.9f\n"), Sample.AttackSamples, Sample.AttackChanges,
+				Sample.OnsetAgeMS, Sample.AttackMaxAgeMS, Sample.FirstMontageClock);
 		}
 	}
 	return FFileHelper::SaveStringToFile(Data, *(Output / TEXT("remote-receipts.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);

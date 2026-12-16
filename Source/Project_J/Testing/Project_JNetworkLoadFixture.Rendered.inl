@@ -26,7 +26,12 @@ FVector RenderedGrid(int32 Index)
 {
     // The independent input clocks of the two owners can drift relative to the AI.
     // Keep their sweep lanes clear so the jump cannot end on another capsule.
-    if (Index < 2 && RenderedGroundCombat()) return FVector(900 + Index * 1450, -220, 100);
+    if (Index < 2 && RenderedGroundCombat())
+    {
+        static const bool bClose = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCloseOwners"));
+        if (bClose) return FVector(1640 + Index * 190, -310 + Index * 130, 100);
+        return FVector(900 + Index * 1450, -220, 100);
+    }
     return FVector((Index%20)*180,(Index/20)*200,100);
 }
 int32 RenderedIndex(const AProject_JPlayerState* State)
@@ -326,7 +331,14 @@ void AProject_JNetworkLoadController::DriveRenderedOwner()
     if (!OwnedAvatar || OwnedAvatar->GetLocalRole()!=ROLE_AutonomousProxy || !OwnedAvatar->IsLocallyControlled()) return;
     const TStrongObjectPtr<AProject_JPlayerCharacter> KeepPlayer(OwnedAvatar);
     const int32 InputStage=CurrentStage;
+#if !UE_BUILD_SHIPPING
+    const double InputClock = CurrentStage == 44 && !bRenderedOwnerAttack &&
+        FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedDeliveryTiming")) ? FPlatformTime::Seconds() : 0.;
+#endif
     DriveRenderedInput(OwnedAvatar,CurrentStage-39,GetWorld()->GetTimeSeconds()-RenderedOwnerPhaseAt,bRenderedOwnerJump,bRenderedOwnerAttack);
+#if !UE_BUILD_SHIPPING
+    if (InputClock > 0.) UE_LOG(LogProjectJDNetwork, Display, TEXT("ENGAGEMENT_OWNER actor=%llu input=%.9f"), RenderedPublicId(OwnedAvatar), InputClock);
+#endif
     if (IsActorBeingDestroyed() || !IsValid(OwnedAvatar) || GetPawn()!=OwnedAvatar || CurrentStage!=InputStage) return;
     bRenderedOwnerJump|=CurrentStage==43; bRenderedOwnerAttack|=CurrentStage==44;
 #if WITH_EDITOR
@@ -820,6 +832,21 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
     const uint64 Revision=RenderedRevision;
     auto* MotionCollector=GetGameInstance()->GetSubsystem<UProject_JRenderedCrowdFixture>();
     const double MotionPhaseAge=GetWorld()->GetTimeSeconds()-RenderedPhaseAt;
+#if !UE_BUILD_SHIPPING
+    if (DeliveryFlushHandle.IsValid() && Phase == 5 && !bRenderedAttack)
+    {
+        AttackTimings.SetNum(ProjectJAuthoredAnimationFixture::NetworkAttackers());
+        for (int32 I = 0; I < AttackTimings.Num(); ++I)
+        {
+            const auto* Participant = RenderedPlayers[I].Get();
+            if (!IsValid(Participant)) { Finish(false, TEXT("Lost attack timing participant")); return; }
+            auto& Timing = AttackTimings[I];
+            Timing.ActorId = RenderedPublicId(Participant);
+            for (int32 Slot = 0; Slot < 2; ++Slot)
+                Timing.Distance[Slot] = FVector::Dist(Participant->GetActorLocation(), RenderedPlayers[Slot]->GetActorLocation());
+        }
+    }
+#endif
     for (int32 I=2; I<RenderedPlayers.Num(); ++I)
     {
         auto* Player=RenderedPlayers[I].Get();
@@ -830,6 +857,9 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
             MotionCollector->ObserveNetworkMotion(Phase,I,Player,Player->GetActorLocation(),Player->GetVelocity(),MotionPhaseAge);
         // Keep bystanders moving and pivoting during the combat wave.
         const bool bBystander = Phase == 5 && I >= ProjectJAuthoredAnimationFixture::NetworkAttackers();
+#if !UE_BUILD_SHIPPING
+        if (Phase == 5 && !bRenderedAttack && AttackTimings.IsValidIndex(I)) AttackTimings[I].Input = FPlatformTime::Seconds();
+#endif
         DriveRenderedInput(Player,bBystander ? 3 : Phase,MotionPhaseAge,bRenderedJump,bRenderedAttack);
         if (bFinished || bRenderedRetiring || RenderedRevision!=Revision) return;
     }
@@ -852,6 +882,17 @@ void AProject_JNetworkLoadGameMode::UpdateRenderedCrowd()
             if (PublicMotionProbe && !FFileHelper::SaveStringToFile(PublicMotionProbe->Rows, *(OutputRoot()/TEXT("public-motion.csv")),
                 FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             { Finish(false, TEXT("Failed to save public motion observations")); return; }
+            if (!AttackTimings.IsEmpty())
+            {
+                FString Data = TEXT("index,actor_id,input_s,active_s,d0_cm,d1_cm\n");
+                for (int32 I = 0; I < AttackTimings.Num(); ++I)
+                {
+                    const auto& Row = AttackTimings[I];
+                    Data.Appendf(TEXT("%d,%llu,%.9f,%.9f,%.4f,%.4f\n"), I, Row.ActorId, Row.Input, Row.Active, Row.Distance[0], Row.Distance[1]);
+                }
+                if (!FFileHelper::SaveStringToFile(Data, *(OutputRoot()/TEXT("engagement.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+                { Finish(false, TEXT("Failed to save engagement timing")); return; }
+            }
             if (DeliveryFlushHandle.IsValid() && !FFileHelper::SaveStringToFile(DeliveryFlushRows,
                 *(OutputRoot()/TEXT("delivery-flush.csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             { Finish(false, TEXT("Failed to save delivery timing")); return; }
@@ -954,6 +995,14 @@ void AProject_JNetworkLoadGameMode::StartRenderedStage(int32 InStage)
         DeliveryFlushHandle = GetWorld()->OnPostTickFlush().AddWeakLambda(this, [this]()
         {
             if (bFinished || bRenderedRetiring || Stage < 42 || Stage > 44 || DeliveryFlushRows.Len() > 512000) return;
+            if (Stage == 44)
+            {
+                static const FName ActiveTier(TEXT("ProjectJCombatActive"));
+                const double Now = FPlatformTime::Seconds();
+                for (int32 I = 0; I < AttackTimings.Num(); ++I)
+                    if (!AttackTimings[I].Active && IsValid(RenderedPlayers[I].Get()) && RenderedPlayers[I]->GetAppliedIrisPrioritizerName() == ActiveTier)
+                        AttackTimings[I].Active = Now;
+            }
             const auto* Manager = GetWorld()->GetSubsystem<UNetworkPredictionWorldManager>();
             if (!Manager) return;
             const auto& State = Manager->GetVariableTickState();
@@ -1004,6 +1053,7 @@ void AProject_JNetworkLoadGameMode::CleanupRenderedCrowd()
         if (UWorld* World = GetWorld()) World->OnPostTickFlush().Remove(DeliveryFlushHandle);
         DeliveryFlushHandle.Reset();
         DeliveryFlushRows.Empty();
+        AttackTimings.Empty();
     }
 #endif
     const uint64 Token=RenderedPreparationToken; RenderedPreparationToken=0;

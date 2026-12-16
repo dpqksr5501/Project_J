@@ -1025,7 +1025,10 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		Montages += bMontagePlaying;
 		if (Phase == 5 && bMontagePlaying && RemoteReceipts.IsValidIndex(Index) &&
 			RemoteReceipts[Index].FirstMontageSeconds < 0.)
+		{
 			RemoteReceipts[Index].FirstMontageSeconds = PhaseAge;
+			RemoteReceipts[Index].FirstMontageClock = FPlatformTime::Seconds();
+		}
 		if (bCombatReceipts && Phase == 5 && bMontagePlaying && Index > 0 && RemoteReceipts.IsValidIndex(Index))
 			ObserveRemoteReceipt(Index, *Player, true);
 		if (Phase == 5 && bMontagePlaying) ObservedAttacks[Index] = true;

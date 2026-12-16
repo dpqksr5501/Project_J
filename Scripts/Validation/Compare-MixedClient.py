@@ -30,7 +30,7 @@ def comparable(manifests, axis):
     if len(manifests) < 4 or len(manifests) % 2:
         raise ValueError('Supply at least two complete pairs')
     ref = manifests[0]
-    if axis in PER_RUN or not axis.startswith('rendered') or axis not in ref:
+    if axis in PER_RUN or (not axis.startswith('rendered') and axis != 'serverEngagementPriority') or axis not in ref:
         raise ValueError('Expected a single recorded rendered option')
     if any(axis not in m for m in manifests):
         raise ValueError('Missing contrast setting')
@@ -216,6 +216,15 @@ def describe(root, run, axis):
               'age': run['remote_receipts']['attack_max_age_ms']}
     for label, dist in values.items():
         costs.update({label + '.' + stat: dist[stat] for stat in ('mean', 'p95', 'p99', 'maximum')})
+    if axis == 'serverEngagementPriority':
+        if variant not in (0, 1) or run['engagement']['active_actors'] != 200:
+            raise ValueError('Expected a verified 200-actor CombatActive wave')
+        for band in ('near', 'far', 'peer'):
+            group = run['engagement'][band]
+            for metric in ('input_to_montage_ms', 'attack_max_age_ms', 'decode_ms'):
+                if group[metric]:
+                    for stat in ('mean', 'p95'):
+                        costs[f'{band}.{metric}.{stat}'] = group[metric][stat]
     return dict(run=manifest['run'], variant=variant, effective=effective, counts=counts,
                 frames=len(frames), trajectory_calls=sum(calls),
                 over_60=window['over_60hz']['count'], over_30=window['over_30hz']['count'],

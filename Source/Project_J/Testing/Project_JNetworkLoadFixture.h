@@ -241,6 +241,12 @@ private:
 	TSharedPtr<struct FProjectJPublicMotionProbe> PublicMotionProbe;
 	FDelegateHandle DeliveryFlushHandle;
 	FString DeliveryFlushRows;
+	struct FAttackTiming
+	{
+		uint64 ActorId = 0;
+		double Input = 0., Active = 0., Distance[2] = {};
+	};
+	TArray<FAttackTiming> AttackTimings;
 #endif
 	UPROPERTY(Transient) TArray<TObjectPtr<AProject_JPlayerCharacter>> RenderedPlayers;
 	UPROPERTY(Transient) TArray<TObjectPtr<class AAIController>> RenderedControllers;
@@ -320,7 +326,7 @@ private:
 	TArray<float> CleaveHealthAfterAttack;
 	TArray<int32> CleavePreparationFrames;
 	uint64 CleaveRevision = 1;
-	int32 CleaveRegisteredTargets = 0;
+	bool bCleaveNPCRegistered = false;
 	float CleaveFirstImpact = 0;
 	bool bCleavePublished = false, bCleaveStageReady = false, bCleaveStartedAttack = false;
 	bool bCleaveNaturalEnd = false, bCleaveCancelling = false, bCleaveCancelled = false, bCleaveViolation = false;

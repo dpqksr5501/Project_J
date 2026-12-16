@@ -260,6 +260,7 @@ void UProject_JCrowdDensityNetObjectFilter::OnInit(const FNetObjectFilterInitPar
 void UProject_JCrowdDensityNetObjectFilter::OnDeinit()
 {
 	TrackedActors.Reset();
+	FrameActorIndices.Reset();
 	FrameActors.Reset();
 	BuildCandidateIndex(0);
 	Viewers.Empty(); ViewerCells.Empty(); ImpactViewers.Empty();
@@ -314,6 +315,7 @@ bool UProject_JCrowdDensityNetObjectFilter::AddObject(UE::Net::FInternalNetRefIn
 void UProject_JCrowdDensityNetObjectFilter::RemoveObject(UE::Net::FInternalNetRefIndex ObjectIndex, const FNetObjectFilteringInfo&)
 {
 	TrackedActors.Remove(ObjectIndex);
+	FrameActorIndices.Remove(ObjectIndex);
 	ImpactViewers.Remove(ObjectIndex);
 	for (auto& PreviouslyAllowed : PreviousAllowedByConnection) PreviouslyAllowed.Remove(ObjectIndex);
 }
@@ -321,6 +323,7 @@ void UProject_JCrowdDensityNetObjectFilter::RemoveObject(UE::Net::FInternalNetRe
 void UProject_JCrowdDensityNetObjectFilter::PreFilter(FNetObjectPreFilteringParams&)
 {
 	FrameActors.Reset();
+	FrameActorIndices.Reset();
 	Viewers.Reset(); ViewerCells.Reset(); ImpactViewers.Reset();
 	ViewerCellSize = 0;
 	FeedbackFrame = MAX_uint64;
@@ -365,7 +368,7 @@ void UProject_JCrowdDensityNetObjectFilter::PreFilter(FNetObjectPreFilteringPara
 			Entry.CombatWeight = UProject_JNetObjectPrioritizer_Combat::ResolveCrowdWeight(Actor);
 		// Take one authoritative snapshot per object. The selection loop never
 		// traverses components or threat tables for each viewer.
-		if (!Entry.bIsBoss && !Entry.bAlwaysRelevant && ActiveEffectiveCap > 0)
+		if (!Entry.bIsBoss && !Entry.bAlwaysRelevant)
 		{
 			if (const auto* NPC = Cast<AProject_JNPCCharacter>(Actor))
 			{
@@ -385,7 +388,7 @@ void UProject_JCrowdDensityNetObjectFilter::PreFilter(FNetObjectPreFilteringPara
 			Entry.PartyId = IProject_JSocialStateInterface::Execute_GetPartyId(Social);
 			Entry.GuildId = IProject_JSocialStateInterface::Execute_GetGuildId(Social);
 		}
-		FrameActors.Add(MoveTemp(Entry));
+		FrameActorIndices.Add(It.Key(), FrameActors.Add(MoveTemp(Entry)));
 	}
 
 	BuildCandidateIndex(DefaultDist);
@@ -399,6 +402,17 @@ void UProject_JCrowdDensityNetObjectFilter::PreFilter(FNetObjectPreFilteringPara
 			}
 		}
 	}
+}
+
+const AActor* UProject_JCrowdDensityNetObjectFilter::GetActiveParticipant(uint32 Index, const APawn* Viewer, bool& bTargetingViewer) const
+{
+	bTargetingViewer = false;
+	if (FeedbackFrame != GFrameCounter) return nullptr;
+	const int32* Slot = FrameActorIndices.Find(Index);
+	if (!Slot) return nullptr;
+	const auto& Entry = FrameActors[*Slot];
+	bTargetingViewer = Viewer && Entry.AttackTarget.Get() == Viewer;
+	return Entry.Actor.Get();
 }
 
 bool UProject_JCrowdDensityNetObjectFilter::TracksActor(uint32 Index, const AActor* Actor) const

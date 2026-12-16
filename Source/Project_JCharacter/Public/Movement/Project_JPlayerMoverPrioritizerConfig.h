@@ -13,6 +13,23 @@ public:
 	UProject_JPlayerMoverPrioritizerConfig();
 };
 
+/** Connection-local floor for the active tier. Never changes relevancy or polling. */
+UCLASS(Transient)
+class PROJECT_JCHARACTER_API UProject_JEngagementPrioritizer : public USphereWithOwnerBoostNetObjectPrioritizer
+{
+	GENERATED_BODY()
+public:
+	static float Score(float Base, double DistanceSquared, bool bDirect);
+
+protected:
+	virtual void Init(FNetObjectPrioritizerInitParams& Params) override;
+	virtual void Deinit() override;
+	virtual void Prioritize(FNetObjectPrioritizationParams& Params) override;
+
+private:
+	TWeakObjectPtr<const UReplicationSystem> System;
+};
+
 /** High-priority Iris tier for actors actively attacking, dodging, or hit-reacting (3.0x). */
 UCLASS(Transient, Config=Engine)
 class PROJECT_JCHARACTER_API UProject_JCombatActivePrioritizerConfig : public USphereWithOwnerBoostNetObjectPrioritizerConfig

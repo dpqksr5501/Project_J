@@ -102,6 +102,7 @@ public:
 
 	void RegisterTrackedActor(UE::Net::FNetRefHandle Handle, AActor* Actor);
 	bool TracksActor(uint32 Index, const AActor* Actor) const;
+	const AActor* GetActiveParticipant(uint32 Index, const APawn* Viewer, bool& bTargetingViewer) const;
 	/** Same-pass selection shared by Pawn and PlayerState regardless of Iris filter order. */
 	const TSet<uint32>* GetPassSelection(const FNetObjectFilteringParams& Params);
 	/** Last completed pass only. A false result requires normal GAS multicast. */
@@ -150,6 +151,7 @@ private:
 
 	TMap<UE::Net::FInternalNetRefIndex, TWeakObjectPtr<AActor>> TrackedActors;
 	TArray<FPreFilteredActor> FrameActors;
+	TMap<uint32, int32> FrameActorIndices;
 	// Each frame index is in one cell and zero or more distance-independent lists.
 	TMultiMap<FIntPoint, int32> Cells;
 	TMultiMap<FName, int32> Parties, Guilds;

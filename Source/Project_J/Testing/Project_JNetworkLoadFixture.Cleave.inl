@@ -102,6 +102,11 @@ bool AProject_JNetworkLoadController::ObserveCleave()
 
 bool AProject_JNetworkLoadGameMode::PrepareCleave()
 {
+    const auto Reject = [](const TCHAR* Contract)
+    {
+        UE_LOG(LogProjectJDNetwork, Display, TEXT("Cleave preparation rejected: %s"), Contract);
+        return false;
+    };
     CleaveDefinition = LoadObject<UProject_JNPCActivationDefinition>(nullptr, TEXT("/Game/DataAssetSets/NPC/DA_NPC_PrototypeCleaveActivation.DA_NPC_PrototypeCleaveActivation"));
     CleaveAttack = LoadObject<UProject_JAttackDefinition>(nullptr, TEXT("/Game/DataAssetSets/AttackDefinition/NPC/DA_Attack_NPC_PrototypeCleave.DA_Attack_NPC_PrototypeCleave"));
     auto* NPCClass = LoadClass<AProject_JNPCCharacter>(nullptr, TEXT("/Game/NPCs/BP_NPC_Test.BP_NPC_Test_C"));
@@ -111,42 +116,42 @@ bool AProject_JNetworkLoadGameMode::PrepareCleave()
     const auto* TagProperty = Ability ? FindFProperty<FStructProperty>(Ability->GetClass(), TEXT("HitEventTag")) : nullptr;
     if (!CleaveAttack || CleaveAttack->NPCMaxMeleeTargets != 2 || !CleaveAttack->Montage || !CleaveAttack->DamageEffect || !NPCClass || !Ability
         || !UProject_JNPCActionComponent::SupportsAttackAbility(Ability) || !AttackProperty || !TagProperty
-        || AttackProperty->GetObjectPropertyValue_InContainer(Ability) != CleaveAttack) return false;
+        || AttackProperty->GetObjectPropertyValue_InContainer(Ability) != CleaveAttack) return Reject(TEXT("AttackAsset"));
     CleaveHitTag = *TagProperty->ContainerPtrToValuePtr<FGameplayTag>(Ability);
     int32 MeleeNotifies = 0; CleaveFirstImpact = 0;
-    if (CleaveAttack->Montage->Notifies.Num() > 64) return false;
+    if (CleaveAttack->Montage->Notifies.Num() > 64) return Reject(TEXT("NotifyCount"));
     for (const auto& Notify : CleaveAttack->Montage->Notifies)
         if (Notify.NotifyStateClass && Notify.NotifyStateClass->IsA<UProject_JAnimNotifyState_MeleeHit>())
         {
             ++MeleeNotifies; const auto* State = Notify.NotifyStateClass.Get();
             const auto* Event = FindFProperty<FStructProperty>(State->GetClass(), TEXT("HitEventTag"));
-            if (!Event || *Event->ContainerPtrToValuePtr<FGameplayTag>(State) != CleaveHitTag) return false;
+            if (!Event || *Event->ContainerPtrToValuePtr<FGameplayTag>(State) != CleaveHitTag) return Reject(TEXT("HitTag"));
             CleaveFirstImpact = Notify.GetTriggerTime();
         }
-    if (MeleeNotifies != 1 || !CleaveHitTag.IsValid() || !FMath::IsFinite(CleaveFirstImpact) || CleaveFirstImpact <= 0) return false;
+    if (MeleeNotifies != 1 || !CleaveHitTag.IsValid() || !FMath::IsFinite(CleaveFirstImpact) || CleaveFirstImpact <= 0) return Reject(TEXT("Impact"));
     FActorSpawnParameters P; P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     CleaveCaster = GetWorld()->SpawnActor<AProject_JNPCCharacter>(NPCClass, CleaveOrigin, FRotator::ZeroRotator, P);
     CleaveNPCVictim = GetWorld()->SpawnActor<AProject_JNPCCharacter>(AProject_JNPCCharacter::StaticClass(), FVector(3200, 0, 100), FRotator::ZeroRotator, P);
-    if (!CleaveCaster || !CleaveNPCVictim || !CleaveCaster->GetMesh() || !CleaveCaster->GetMesh()->GetAnimInstance()) return false;
+    if (!CleaveCaster || !CleaveNPCVictim || !CleaveCaster->GetMesh() || !CleaveCaster->GetMesh()->GetAnimInstance()) return Reject(TEXT("Spawn"));
     auto* AI = Cast<AAIController>(CleaveCaster->GetController());
     if (!AI)
     {
-        AI = GetWorld()->SpawnActor<AAIController>(P); if (!AI) return false;
+        AI = GetWorld()->SpawnActor<AAIController>(P); if (!AI) return Reject(TEXT("Controller"));
         CleaveController = AI; AI->Possess(CleaveCaster);
     }
     if (CleaveCaster->GetController() != AI || (AI->GetBrainComponent() && AI->GetBrainComponent()->IsRunning())
-        || !CleaveNoPlayerConnection(CleaveCaster) || !CleaveNoPlayerConnection(CleaveNPCVictim)) return false;
+        || !CleaveNoPlayerConnection(CleaveCaster) || !CleaveNoPlayerConnection(CleaveNPCVictim)) return Reject(TEXT("Ownership"));
     auto* Scoring = CleaveComponent<UProject_JTargetScoringComponent>(CleaveCaster);
     auto* Action = CleaveComponent<UProject_JNPCActionComponent>(CleaveCaster);
     auto* Activation = CleaveComponent<UProject_JNPCActivationComponent>(CleaveCaster);
     auto* Hit = CleaveComponent<UProject_JCombatHitValidationComponent>(CleaveCaster);
     if (!Scoring || !Action || !Activation || !Hit || Scoring->IsBatchedNPCDecisionRegistered() || Activation->HasOwnedActivation()
-        || Action->GetActionState() != EProjectJNPCActionState::Disabled || Hit->GetActiveAttackDefinition()) return false;
+        || Action->GetActionState() != EProjectJNPCActionState::Disabled || Hit->GetActiveAttackDefinition()) return Reject(TEXT("Components"));
     CleaveVictims.Reset(); CleavePreparationFrames.Init(INDEX_NONE, 3);
     for (int32 Slot = 0; Slot < 2; ++Slot)
     {
         auto* Player = Cast<AProject_JPlayerCharacter>(Clients[Slot]->GetPawn());
-        if (!Player || !Player->GetMover()) return false;
+        if (!Player || !Player->GetMover()) return Reject(TEXT("PlayerMover"));
         CleavePreparationFrames[Slot] = Player->GetMover()->GetLastTimeStep().ServerFrame;
         auto Teleport = MakeShared<FTeleportEffect>(); Teleport->TargetLocation = FVector(3200, Slot == 0 ? -24 : 24, 100);
         Teleport->bUseActorRotation = false; Teleport->TargetRotation = FRotator::ZeroRotator;
@@ -155,13 +160,19 @@ bool AProject_JNetworkLoadGameMode::PrepareCleave()
     }
     CleaveVictims.Add(CleaveNPCVictim); CleaveEffects.Init(0, 3); CleaveHealthAfterAttack.Reset();
     auto* Scheduler = GetWorld()->GetSubsystem<UProject_JNPCDecisionSubsystem>();
-    if (!Scheduler || Scheduler->GetTargetCount() != 0 || Scheduler->GetAgentCount() != 0) return false;
+    // Possession owns both player targets. This fixture only owns the NPC victim.
+    if (!Scheduler || Scheduler->GetTargetCount() != Clients.Num() || Scheduler->GetAgentCount() != 0)
+        return Reject(TEXT("Scheduler"));
     for (int32 Slot = 0; Slot < 3; ++Slot)
     {
         auto* Victim = CleaveVictims[Slot].Get();
         auto* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Victim);
-        if (!Victim || !ASC || ASC->GetAvatarActor() != Victim || !Scheduler->RegisterTarget(Victim, 2)) return false;
-        ++CleaveRegisteredTargets;
+        if (!Victim || !ASC || ASC->GetAvatarActor() != Victim) return Reject(TEXT("TargetAvatar"));
+        if (Victim == CleaveNPCVictim)
+        {
+            bCleaveNPCRegistered = Scheduler->RegisterTarget(Victim, 2);
+            if (!bCleaveNPCRegistered || Scheduler->GetTargetCount() != CleaveVictims.Num()) return Reject(TEXT("TargetRegistration"));
+        }
         ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetMaxHealthAttribute(), CleaveInitialHealth);
         ASC->SetNumericAttributeBase(UProject_JAttributeSet::GetHealthAttribute(), CleaveInitialHealth);
         auto* Base = CastChecked<AProject_JBaseCharacter>(Victim);
@@ -600,9 +611,9 @@ void AProject_JNetworkLoadGameMode::CleanupCleave()
     for (int32 Slot = 0; Slot < CleaveObservedASCs.Num(); ++Slot)
         if (auto* ASC = CleaveObservedASCs[Slot].Get()) ASC->OnGameplayEffectAppliedDelegateToSelf.Remove(CleaveEffectHandles[Slot]);
     CleaveObservedASCs.Reset(); CleaveEffectHandles.Reset(); CleaveEventHandle.Reset(); CleaveEndHandle.Reset();
-    if (auto* Registry = GetWorld() ? GetWorld()->GetSubsystem<UProject_JNPCDecisionSubsystem>() : nullptr)
-        for (int32 Slot = 0; Slot < CleaveRegisteredTargets; ++Slot) Registry->UnregisterTarget(CleaveVictims[Slot].Get());
-    CleaveRegisteredTargets = 0;
+    if (bCleaveNPCRegistered && NPCVictim && GetWorld())
+        if (auto* Registry = GetWorld()->GetSubsystem<UProject_JNPCDecisionSubsystem>()) Registry->UnregisterTarget(NPCVictim.Get());
+    bCleaveNPCRegistered = false;
     CleaveVictims.Reset(); CleaveCaster = nullptr; CleaveNPCVictim = nullptr; CleaveController.Reset();
     if (IsValid(Caster.Get()) && !Caster->IsActorBeingDestroyed())
     {

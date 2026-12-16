@@ -15,6 +15,15 @@ class MixedPairTests(unittest.TestCase):
 
     def test_counterbalanced(self):
         self.assertEqual(comparable(self.cases, self.axis), (1, 0))
+
+    def test_engagement_requires_matching_owner_placement(self):
+        cases = [dict(case, renderedBoundsReuse=1, serverEngagementPriority=case[self.axis],
+                      renderedCloseOwners=True) for case in self.cases]
+        self.assertEqual(comparable(cases, 'serverEngagementPriority'), (1, 0))
+        cases[-1]['renderedCloseOwners'] = False
+        with self.assertRaises(ValueError):
+            comparable(cases, 'serverEngagementPriority')
+
     def test_skeletal_support_requires_unambiguous_startup_reply(self):
         verify = report['verify_skeletal_support']
         off = '[time][0]r.RayTracing.Geometry.SupportSkeletalMeshes = "0" LastSetBy: SystemSettingsIni'

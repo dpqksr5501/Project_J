@@ -168,6 +168,12 @@ public:
 	/** Routes CC duration and boss stagger through target's UProject_JCCResistanceComponent (BP04). */
 	float ApplyValidatedCC(AActor* Target, EProject_JCCCategory Category, float BaseDurationSeconds, float BossStaggerDamage = 0.0f) const;
 
+	/** Authority contact in the current attack window. Does not imply damage. */
+	bool HasServerContact(const AActor* Other) const
+	{
+		return Other && !ServerHitActors.IsEmpty() && ServerHitActors.Contains(Other);
+	}
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;

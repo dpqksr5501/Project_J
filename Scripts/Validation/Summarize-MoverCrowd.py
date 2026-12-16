@@ -1006,6 +1006,12 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                 raise ValueError('Delivery timing observer changed')
             cohort = {int(r['actor_id']): (int(r['distinct']), (1 + int(r['attack_changes']) if int(r['attack_samples']) else 0)) for r in receipts}
             result['local_delivery_timing'] = delivery_timing(flush, decode, probes[0]['observer_slot'], cohort)
+            if manifest.get('serverEngagementPriority', -1) >= 0:
+                if check.get('serverEngagementPriority') != manifest['serverEngagementPriority']:
+                    raise ValueError('Unverified server engagement setting')
+                result['engagement'] = engagement_timing(root, probes[0], receipts)
+                if manifest.get('renderedCloseOwners') and result['engagement']['peer_distance_cm'] > 350:
+                    raise ValueError('Owners were outside the melee band when the attack wave began')
             poses = frames_root/'pose_age.csv'
             if poses.is_file():
                 with poses.open(encoding='utf-8-sig', newline='') as stream:
@@ -1192,6 +1198,71 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
             observation_after_decode_ms=stats(waits), observer_minus_batch_packet_id=stats(packets),
             actor_peak_gaps_ms={key: stats([row[i] for row in peaks]) if peaks else None
                                 for i, key in enumerate(keys)})
+    return result
+
+
+def engagement_timing(root, observer, receipts):
+    """Same-host attack wave. Group by initial distance, not camera LOD or inferred hit."""
+    with (root/'Server/engagement.csv').open(encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    local = int(observer['observer_pawn_actor_id'])
+    authority = {int(row['actor_id']): row for row in rows}
+    remote = {int(row['actor_id']): row for row in receipts}
+    if (len(rows) != 200 or len(remote) != len(receipts) or local in remote
+            or set(authority) != set(remote) | {local} or len(authority) != 200
+            or [int(row['index']) for row in rows] != list(range(200))):
+        raise ValueError('Expected 200 distinct attack participants')
+    slot = int(authority[local]['index'])
+    if slot not in (0, 1):
+        raise ValueError('Observer is not an owner')
+    owners = {}
+    for number in (1, 2):
+        with (root/f'Client{number}.log').open(encoding='utf-8-sig', errors='replace') as log:
+            marks = [m.groups() for line in log if (m := re.search(r'ENGAGEMENT_OWNER actor=(\d+) input=([\d.]+)', line))]
+        if len(marks) != 1:
+            raise ValueError('Missing or ambiguous owner attack input')
+        owners[int(marks[0][0])] = float(marks[0][1])
+    if set(owners) != {int(row['actor_id']) for row in rows[:2]}:
+        raise ValueError('Attack owners changed')
+    groups = {}
+    for actor, row in remote.items():
+        source = authority[actor]
+        distance = float(source[f'd{slot}_cm'])
+        start = owners.get(actor, float(source['input_s']))
+        visible = float(row['first_montage_clock'])
+        if not (0 <= distance < math.inf and 0 < start <= visible < math.inf and visible-start < 8):
+            raise ValueError('Invalid same-host attack clocks or distance')
+        band = 'peer' if actor in owners else 'near' if distance <= 550 else 'far'
+        groups.setdefault(band, {})[actor] = ((visible-start)*1000, float(row['attack_max_age_ms']))
+    if set(groups) != {'peer', 'near', 'far'}:
+        raise ValueError('Missing attack distance group')
+    with (root/'Client1/Rendered/delivery-decode.csv').open(encoding='utf-8-sig', newline='') as stream:
+        result = engagement_groups(groups, csv.DictReader(stream))
+    result['active_actors'] = sum(float(row['active_s']) > 0 for row in rows)
+    peer = next(iter(groups['peer']))
+    result['peer_distance_cm'] = float(authority[peer][f'd{slot}_cm'])
+    result['peer_input_to_active_flush_ms'] = 1000 * (float(authority[peer]['active_s']) - owners[peer])
+    result['observer_input_to_active_flush_ms'] = 1000 * (float(authority[local]['active_s']) - owners[local])
+    return result
+
+
+def engagement_groups(groups, samples):
+    # delivery_timing has already validated order, actor identities and receipt counts.
+    intervals, last = {}, {}
+    for row in samples:
+        if row['phase'] != '5':
+            continue
+        actor, serial, decoded = int(row['actor_id']), int(row['serial']), float(row['decode_s'])
+        if actor in last and serial == last[actor][0] + 1:
+            intervals.setdefault(actor, []).append((decoded-last[actor][1])*1000)
+        last[actor] = serial, decoded
+    result = {}
+    for name, actors in groups.items():
+        gaps = [g for actor in actors for g in intervals.get(actor, [])]
+        result[name] = dict(actors=len(actors), actors_with_pairs=len(actors.keys() & intervals.keys()),
+                            input_to_montage_ms=stats(a[0] for a in actors.values()),
+                            attack_max_age_ms=stats(a[1] for a in actors.values()),
+                            decode_ms=stats(gaps) if gaps else None, over200=sum(g > 200 for g in gaps))
     return result
 
 
