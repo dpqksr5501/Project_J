@@ -1,5 +1,43 @@
 # 성능 설계·수집·결과
 
+## 2026-12-16 · 현재 최적화 기준선·기본 설정·남은 병목
+
+이 절은 2026-12-16 시점의 실제 적용 상태, 기각된 실험, 선택형(opt-in) 기능과 남은 병목을 한곳에 정리한 기준선이다. 개별 실험의 원자료와 반복 A/B 근거는 아래 날짜별 보고서를 참조한다.
+
+### 최신 검증 보고서 (2026-12-15 ~ 2026-12-16)
+
+- **[애니메이션 예측 입력·보간 최적화 (`f6c8a24e`)](Reports/ProjectJ_Forecast_2026-12-16.md)** · **채택.** 317~322차 3쌍 교차 검증(D3D12 1080p, 200명+NPC 32+FX 128+, 효과 3): 혼합 전투 평균 **21.913 → 21.243ms**, P95 **28.835 → 24.818ms**(앞뒤 2프레임 포함 28.835 → 24.929ms), GT 배타 애니메이션 평균 **9.989 → 9.834ms** / P95 **12.001 → 11.304ms**, 병렬 완료 평균 **3.108 → 2.993ms**, 평가 232개 유지.
+- **[GT 애니메이션 상태 소유권 검증 (`b578e109` → `6d5f0b63` 복원)](Reports/ProjectJ_Animation_Snapshot_2026-12-16.md)** · **기각(복원).** 국소 저장은 12.758 → 0.887µs였으나 200인 5쌍 모두 착지 P95가 증가(22.077 → 23.890ms)해 원본 소스로 복원.
+- **[200인 혼합 전투 종합 검증 (`a7dc132a`, `01e2ac0b`)](Reports/ProjectJ_MMO_Integrated_2026-12-16.md)** · 공간 스냅샷 ID 중복 검사 비트 배열 적용(200개 기준 7.737 → 4.910µs) 및 동일 골격 몸체 교체 시 장비·접촉 보정 유지 수정 채택; 포즈 원본 조회 후보 2종(294~302차)은 프레임 악화로 기각.
+- **[GPU 가림 결과 대기와 렌더 동기화 (283~293차)](Reports/ProjectJ_MMO_Render_Sync_2026-12-15.md)** · GPU 가림 쿼리 대기(240차 급증 40.663ms)와 현재 기준(283차 평균 0.209ms)을 분리 추적. RHI 명령 변환 한도 64/1024(284~289차)와 HZB 가림(290~293차) 모두 기각하고 기본 하드웨어 쿼리(`r.HZBOcclusion=0`) 및 변환 한도 256 유지.
+- **[200인 혼합 전투 Unreal Insights 작업 추적 (239~282차)](Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md)** · 9,280쌍 워커·GT 완료 선행 검증. 밀집 화면 자동 평가 우선순위 전환(`ProjectJ.AnimationBudget.DenseEvaluationPriority=1`, 279~282차 혼합 P95 28.10 → 25.68ms) 채택. 수요 기반 바운드(241~246차), 바운드 재사용 해제(247~252차), 상시 `Normal` 우선순위+읽기 전용 지상 예측 조합(271~278차) 기각.
+- **[기본 몸체 전환과 혼합 부하 검증](Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)** · 숨김 리더·실시간 리타깃 제거, `BP_Spellblade.CharacterMesh0` 직접 포즈 소유 및 의상 공유 유지.
+- **2026-12-16 종합 점검 마감 검증** · GT/워커 원격 정책 데이터 경쟁 지연 적용, `ComboWindow` PostGC 정리, `Project_JMoverComponent.Prediction` 핫패스 CVar `Set()` → delegated atomic 카운터 교체, `AvatarAppearanceComponent` PushModel 전환, `HandoverManager` 지연 티커 등 수정 후 Direct UBT 0오류/0경고, UE 자동화 490건(D3D12 RHI 15건 포함) + Python 145건 통과, 200인 혼합 전투 단일 확인(`FinalAudit20261216_Mixed`: 46프레임 평균 21.520ms, P95 25.032ms, 최대 32.248ms, 33.33ms 초과 0프레임, 평가 232개, 서버/클라 로그 오류 0건). 단일 실행이므로 별도 A/B 향상으로 주장하지 않고 무회귀 확인으로 기록한다.
+
+### 현재 적용된 최적화 vs 기각·선택형(Opt-In) 구분
+
+| 구분 | 항목 | 실제 기본 설정 / 위치 | 비고 |
+| --- | --- | --- | --- |
+| **채택(기본 활성)** | 직접 몸체 + UAF 평가 | `ProjectJ.Animation.UAFBlendStack=3` | 호환 포즈 UAF 평가, 비호환/전용 서버 기존 폴백 |
+| **채택(기본 활성)** | 밀집 화면 평가 우선순위 자동 전환 | `ProjectJ.AnimationBudget.DenseEvaluationPriority=1` | Windows 렌더 네트워크 클라이언트, 112명 진입 / 80명 미만 해제 |
+| **채택(기본 활성)** | 이동 모드별 예측 입력 단일화 + 지상 포즈 끝점 보간 | `ProjectJ.PlayerTrajectory.DeferGroundPrediction=1` | `f6c8a24e` 채택. `2`(Flying 워커 이관)는 선택형 |
+| **채택(기본 활성)** | 공유 물리 바운드 캐시 & 원격 완료·후처리 정책 | `ProjectJ.Bounds.SharedPhysicsCache=1` (`DefaultEngine.ini`) | 병렬 평가 중 GT-워커 경쟁 방지 지연 적용 포함 |
+| **채택(기본 활성)** | PushModel 복제 & Iris 무손실 차분 | `Net.IsPushModelEnabled=1`, `np.ProjectJ.ReplicationBlobDelta=2`, `net.Iris.MinimumNumberOfFramesBetweenBaselines=2` (`DedicatedServerEngine.ini`) | 전투 표현·장비·외형 PushModel, 프로토콜 27, 3패킷·100,000 B/s 유지 |
+| **채택(기본 활성)** | 효과 프리셋별 군중·천 예산 | `DefaultScalability.ini` (`EffectsQuality@0~3/@Cine`) | `@0`: `CrowdWork=208, RemotePoseHold=2`; `@1`: `1023, 2`; `@2/@3`: `471, 0`; `@Cine`: `0, 0` |
+| **채택(기본 활성)** | 공간 스냅샷 비트 배열 중복 제거 | `Project_JTargetSpatialSnapshot.cpp` | 0~4095 ID 스택 비트맵 검사 (200개 7.737 → 4.910µs) |
+| **선택형(기본 0/1)** | Mover 읽기 전용 지상 캡처 / 원격 낙하 예측 | `ProjectJ.Mover.PreparedGroundPrediction=1` (`2` 선택형), `PreparedFallingPrediction=0` | `2`는 궤적 GT 23.1% 단축 검증 완료, 전체 프레임 무회귀 미확정으로 기본 1 유지 |
+| **선택형(기본 0)** | 원격 경량 공격·이동·GPU 의상·GPU 이펙트 | `RemoteCompact=0`, `RemoteMotion=0`, `Player.GPUOutfit=0`, `GPUImpacts=0`, `GPUWorldBursts=0`, `CombatCrowdMontage=0` | 명시적 실험/옵션 경로로 보존 |
+| **기각(미적용)** | GT 표시 상태 분리(`b578e109`), 포즈 원본 조회 변경(294~302), HZB 가림(290~293), RHI 한도 64/1024(284~289), 수요 바운드(241~246), 조기 전투 분할(187), 전송 상한 동시 상향(193), 머리 Nanite(199) | 원복 완료 | 반복 P95/착지 악화 또는 비용 전이로 기각 |
+
+### 알려진 남은 병목과 향후 우선순위
+
+1. **GT 애니메이션 비중 (혼합 전투 GT의 약 46%, 평균 ~9.8~10.1ms):** `ProjectJLeaderTickPose`(~5.3ms)와 `CompleteParallelAnimationEvaluation`(~3.0ms, 그중 원격 199명 91% 이상)의 내부 엔진 반영·후처리 분해가 60fps(16.67ms) 달성의 핵심 과제다.
+2. **간헐적 50ms+ RT 가시성 대기 및 GPU 가림/제출 동기화:** 혼합 전투·착지 구간에서 드물게 발생하는 RT `WaitForVisibilityTasks`·`Sync_RenderingThread`·GPU 큐 공백의 드라이버/제출 원인 분리.
+3. **착지 구간 P95 변동성 및 원격 수신 250ms 경계:** 30Hz 전용 서버·3패킷/100,000 B/s 한도 아래 200인 전원 동시 공격 시 서버 배치 간격이 7~8틱에 닿아 간헐적으로 250ms를 초과하는 구간(실제 운영은 `ProjectJ.Net.MaxVisibleRemoteActors=60` 필터와 서버 부하 조절기가 적용됨).
+4. **미검증 운영 게이트:** 200인 60fps 미달, 독립 원격 호스트 200연결·WAN·장시간 상주(soak)·Cook/Shipping 패키지 성능 및 다직업(Spellblade 외) 전투 베이크 확장은 향후 우선 검증 대상이다.
+
+---
+
 **2026-12-15 · [200인 전투와 월드 성능 종합 계획](Planning/ProjectJ_MMO_System_Plan_2026-12-15.md)** · [기존 측정 재집계와 검증안](CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md) · [공식 문서·논문·구현 사례](Planning/ProjectJ_MMO_Research_2026-12-15.md)
 조사·설계 단계다. 기존 204·205차의 200명 표시와 독립 200접속을 구분하고, 전투·네트워크·NPC·물리·렌더·자산·온라인 시스템과 신규 직업 검증 순서를 정리했다. 이번 조사에서 새 성능 실험이나 기본 설정 변경은 하지 않았다.
 

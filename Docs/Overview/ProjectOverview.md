@@ -143,7 +143,7 @@ Gateway와 handover는 서버 이동 계약을 제공한다. 실제 로컬 던�
 
 공통 `ABP_Player_Master`와 `UProject_JPlayerAnimInstance`를 사용한다. Mover가 이동을 시뮬레이션하고 GT snapshot/AnimInstanceProxy가 worker에 값을 전달한다. 상태·전환·Chooser 실행·핀 계산은 C++가 담당하며 ABP는 포즈 연결·콜백 시점·직업/탈것 레이어를 담당한다.
 
-지상은 상태 선택·Pose Match·BlendStack, 공중은 프로젝트의 방향 재선택과 playhead 연속성을 사용한다. 모션 라이브러리는 Manny로 공용화하고, UE5 호환 몸체 직접 재생과 비표준 골격의 Family/Body 리타깃을 구분한다. Local/Near/Mid/Far/Hidden 예산과 필수 전투 포즈 보호는 별도 정책이다. NPC가 공통 그래프를 사용한다는 사실을 같은 갱신 비용이나 모든 NPC의 동일 품질 정책으로 해석하지 않는다.
+지상은 상태 선택·Pose Match·BlendStack, 공중은 프로젝트의 방향 재선택과 playhead 연속성을 사용한다. 모션 라이브러리는 Manny로 공용화하고, UE5 호환 골격의 보이는 기본 몸체가 마스터 ABP·UAF(기본값 `ProjectJ.Animation.UAFBlendStack=3`)를 직접 평가하며 의상이 포즈를 공유한다(실시간 리타깃·숨김 리더 경로는 제거됨). Local/Near/Mid/Far/Hidden 예산과 필수 전투 포즈 보호는 별도 정책이다. NPC가 공통 그래프를 사용한다는 사실을 같은 갱신 비용이나 모든 NPC의 동일 품질 정책으로 해석하지 않는다.
 
 [현재 로코모션 구조](../Animation/Architecture/Player_Locomotion_Architecture.md)에서 실제 에셋 경로·제작·회귀를 확인한다. `MotionMatchingAssetSet`과 CMC 전용 이전 제작 경로를 새 콘텐츠 기준으로 복원하지 않는다.
 
