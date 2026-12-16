@@ -13,11 +13,9 @@ public class Project_JTarget : TargetRules
 		// Match the installed engine's Default dependency-cache partition
 		// while retaining non-unity compilation without -DisableUnity.
 		bUseUnityBuild = false;
-		// Installed engines ship a fixed SQLiteCore and reject unique target environments.
-		if (Target.Platform == UnrealTargetPlatform.Linux && !bIsEngineInstalled)
+		// Use native SQLite locking only when UBT already permits a separate SQLiteCore build.
+		if (Target.Platform == UnrealTargetPlatform.Linux && BuildEnvironment == TargetBuildEnvironment.Unique)
 		{
-			// Match Project_JServer.Target.cs: use upstream POSIX SQLite VFS for local profile DBs.
-			BuildEnvironment = TargetBuildEnvironment.Unique;
 			bCompileCustomSQLitePlatform = false;
 		}
 		ExtraModuleNames.AddRange(new string[] { "Project_J", "Project_JCore", "Project_JMMO", "Project_JGAS", "Project_JMount", "Project_JCharacter" });

@@ -12,10 +12,9 @@ public class Project_JServerTarget : TargetRules
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_9;
 		bUseUnityBuild = false;
 		bUseLoggingInShipping = true;
-		if (Target.Platform == UnrealTargetPlatform.Linux)
+		// Use native SQLite locking only when UBT already permits a separate SQLiteCore build.
+		if (Target.Platform == UnrealTargetPlatform.Linux && BuildEnvironment == TargetBuildEnvironment.Unique)
 		{
-			// Build SQLiteCore with upstream POSIX file locking for the persistent outbox.
-			BuildEnvironment = TargetBuildEnvironment.Unique;
 			bCompileCustomSQLitePlatform = false;
 		}
 		ExtraModuleNames.AddRange(new string[] { "Project_J", "Project_JCore", "Project_JMMO", "Project_JGAS", "Project_JMount", "Project_JCharacter" });

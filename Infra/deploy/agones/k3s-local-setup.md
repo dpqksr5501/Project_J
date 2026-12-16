@@ -60,7 +60,9 @@ Linux 이미지, Pod 준비 상태, SIGTERM 종료는 Kubernetes에서 별도로
 
 ### 설치형 엔진과 서버 배포 구분
 
-Windows 에디터와 일반 Windows 게임에는 위 Linux 배포 절차가 필요 없습니다. Linux 게임에서 로컬 프로필을 사용할 때는 SQLiteCore에 표준 `unix` VFS가 있어야 합니다. Epic 설치형 엔진은 독립 빌드 환경을 허용하지 않아 기존 SQLiteCore를 그대로 사용합니다. VFS가 없으면 오류를 기록하고 DB 열기를 거부합니다. 이 경우 Epic 소스 엔진으로 Linux 게임 타깃을 빌드해 프로젝트의 `bCompileCustomSQLitePlatform=false` 설정을 적용합니다. 엔진 파일 변경이나 시스템 SQLite 교체는 필요 없습니다. [Epic 전용 서버 빌드 안내](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine?lang=en-US)
+Windows 에디터와 Windows 게임에는 위 Linux 배포 절차가 필요 없습니다. Linux에서 `-ProjectJLocalProfile=`로 실행하는 독립 게임과 전용 서버의 영속 Outbox는 SQLite의 표준 `unix` 파일 잠금이 필요합니다. 일반 온라인 클라이언트는 서버의 프로필 DB를 열지 않습니다.
+
+Game과 Server 모두 빌드 환경을 강제하지 않습니다. UE 5.9.0의 UBT는 설치형 엔진에서 공유 환경을, 소스 엔진의 기본 모놀리식 게임·서버에서 독립 환경을 선택합니다. 후자의 Linux 빌드에서만 [공식 UBT 옵션](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-build-tool-target-reference) `bCompileCustomSQLitePlatform=false`로 SQLiteCore의 네이티브 파일 잠금을 사용합니다. 설치형 엔진에 `unix` VFS가 없으면 DB 열기를 거부하고 원인을 기록합니다. 이 저장 기능이 필요하면 Epic 소스 엔진의 기본 Linux 게임·서버 빌드를 사용합니다. 시스템 SQLite를 따로 로드하거나 엔진 파일을 수정하지 않습니다. [Epic 전용 서버 빌드 안내](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-dedicated-servers-in-unreal-engine)
 
 종료 시 퇴장과 저장을 확인합니다. 저장 대기 한도 10초가 지나면 미완료 항목을 경고로 남기고 진행합니다. Agones SDK 포트가 있으면 `Notifying` 상태에서 `POST /shutdown`을 보내 2xx 응답을 확인합니다. 실패 시 재시도하고 4초 안에 확인되지 않으면 경고 후 종료합니다. 포트가 없으면 이 단계를 건너뜁니다. 시간 초과한 저장이나 종료 통지는 성공으로 간주할 수 없습니다.
 

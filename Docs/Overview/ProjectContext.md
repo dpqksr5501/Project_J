@@ -2,7 +2,7 @@
 
 **2026-12-16 · 푸시 후 회귀 검토 및 공식 엔진 호환 범위**
 
-- Windows 클라이언트와 에디터는 Linux SDK나 외부 SQLite 설치가 필요 없다. `Project_J.Target.cs`의 Linux 전용 SQLiteCore 재빌드는 소스 엔진에서만 요청한다. 설치형 엔진에서는 UBT의 공유 빌드 설정을 유지한다. Linux 로컬 저장에 필요한 파일 잠금과 서버 배포 조건은 [운영 가이드](../../Infra/deploy/agones/k3s-local-setup.md)를 따른다.
+- Windows 클라이언트와 에디터는 Linux SDK나 외부 SQLite 설치가 필요 없다. Game과 Server는 빌드 환경 선택을 UBT에 맡긴다. Linux에서 UBT가 독립 빌드를 선택한 경우에만 SQLiteCore의 기본 파일 잠금을 POSIX 방식으로 설정한다. 로컬 저장과 배포 조건은 [운영 가이드](../../Infra/deploy/agones/k3s-local-setup.md)를 따른다.
 - 탈것 프록시는 실제로 부착한 탑승자의 상태를 소유한다. 새 탈것이 먼저 부착되면 원래 이동 모드와 충돌 상태를 인계하고, 이전 탈것의 늦은 해제 통지나 종료가 새 부착을 되돌리지 않도록 한다.
 - 종료 시 플레이어와 로컬 저장·온라인 Outbox·지역 체크포인트를 먼저 확인하고 Agones 응답을 기다린다. 던전 티켓은 기본 HMAC-SHA256을 유지하며 구형 서버 전환 기간만 명시적으로 지정할 수 있다.
 - Epic 설치형 UE 5.9.0(CL 61469031)에서 Win64 Development Editor 빌드 성공. UBT QueryTargets가 Game·Editor·Server를 인식했다. 최종 코드의 D3D12 오프스크린과 NullRHI에서 각 27건 통과, 경고·실패·미실행 0건. 탑승 인계와 종료, 서명 변조·만료·재사용, 로컬 저장, 루프백 HTTP 503 후 200 및 응답 기한 만료를 포함한다.
