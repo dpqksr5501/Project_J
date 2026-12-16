@@ -293,7 +293,12 @@ private:
 	FGuid OnlineWorkerId;
 	bool bOnlineClearEnqueued = false;
 	bool bPollingOnlineWorker = false;
-	FString ComputeTicketSignature(const FProject_JDungeonJoinTicket& Ticket) const;
+	friend class FProjectJBugHuntRegressionsTest;
+	// Optional, absolute UTC deadline for a coordinated rolling upgrade. Zero is SHA-256 only.
+	int64 TicketCutoverUtc = 0;
+	bool IssueLegacyTicket(double IssuedAt) const;
+	FString ComputeTicketSignature(const FProject_JDungeonJoinTicket& Ticket, bool bLegacy) const;
+	bool VerifyTicketSignature(const FProject_JDungeonJoinTicket& Ticket, double NowSeconds) const;
 	bool ReadSiblingReturnRoute(const FString& Route, FProject_JReturnAnchor& OutAnchor) const;
 
 	UPROPERTY(Config)

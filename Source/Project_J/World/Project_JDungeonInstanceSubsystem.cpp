@@ -60,6 +60,18 @@ void UProject_JDungeonInstanceSubsystem::Initialize(FSubsystemCollectionBase& Co
 	Super::Initialize(Collection);
 	const FString RuntimeSecret = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_DUNGEON_TICKET_KEY"));
 	if (RuntimeSecret.Len() >= 32 && RuntimeSecret.Len() <= 256) TicketSigningSecret = RuntimeSecret;
+	const FString Cutover = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_DUNGEON_SHA256_CUTOVER_UTC"));
+	TicketCutoverUtc = 0;
+	if (!Cutover.IsEmpty())
+	{
+		int64 Parsed = 0;
+		const double Now = GetCurrentUtcEpochSeconds();
+		if (LexTryParseString(Parsed, *Cutover) && LexToString(Parsed) == Cutover &&
+			Parsed > Now - DefaultTicketTTLSeconds && Parsed <= Now + 86400.)
+			TicketCutoverUtc = Parsed;
+		else if (Parsed <= 0 || Parsed > Now + 86400. || LexToString(Parsed) != Cutover)
+			UE_LOG(LogTemp, Warning, TEXT("Invalid dungeon cutover UTC. Using SHA-256 only."));
+	}
 	UAssetManager::CallOrRegister_OnCompletedInitialScan(FSimpleMulticastDelegate::FDelegate::CreateUObject(this, &ThisClass::LoadCatalog));
 }
 
@@ -272,7 +284,31 @@ bool UProject_JDungeonInstanceSubsystem::HasActiveDungeonInstance(const FGuid& C
 	return Record && !Record->bCleared;
 }
 
-FString UProject_JDungeonInstanceSubsystem::ComputeTicketSignature(const FProject_JDungeonJoinTicket& Ticket) const
+bool UProject_JDungeonInstanceSubsystem::IssueLegacyTicket(double IssuedAt) const
+{
+	return TicketCutoverUtc > 0 && IssuedAt >= TicketCutoverUtc - 86400. && IssuedAt < TicketCutoverUtc;
+}
+
+bool UProject_JDungeonInstanceSubsystem::VerifyTicketSignature(const FProject_JDungeonJoinTicket& Ticket, double NowSeconds) const
+{
+	const bool bLegacy = Ticket.SignatureHex.Len() == 40;
+	if (bLegacy)
+	{
+		// The URL rounds timestamps to milliseconds. A ticket minted just before
+		// cutover can carry the cutover timestamp, but never outlive its TTL.
+		if (TicketCutoverUtc <= 0 || NowSeconds >= TicketCutoverUtc + DefaultTicketTTLSeconds ||
+			Ticket.IssuedAtSeconds > TicketCutoverUtc ||
+			Ticket.ExpiresAtSeconds > TicketCutoverUtc + DefaultTicketTTLSeconds ||
+			Ticket.ExpiresAtSeconds - Ticket.IssuedAtSeconds > DefaultTicketTTLSeconds + .001)
+			return false;
+	}
+	else if (Ticket.SignatureHex.Len() != 64) return false;
+
+	return FProject_JHttpHandoverTransport::ConstantTimeEquals(
+		ComputeTicketSignature(Ticket, bLegacy).ToLower(), Ticket.SignatureHex.ToLower());
+}
+
+FString UProject_JDungeonInstanceSubsystem::ComputeTicketSignature(const FProject_JDungeonJoinTicket& Ticket, bool bLegacy) const
 {
 	FString Canonical = FString::Printf(
 		TEXT("v3|%d|%s|%d:%s|%s|%s|%d:%s|%.3f|%.3f"),
@@ -289,6 +325,14 @@ FString UProject_JDungeonInstanceSubsystem::ComputeTicketSignature(const FProjec
 	if (!Ticket.SiblingReturnRoute.IsEmpty()) Canonical += TEXT("|route|") + Ticket.SiblingReturnRoute;
 
 	const FTCHARToUTF8 Utf8(*Canonical);
+	if (bLegacy)
+	{
+		// Preserve the historical v3 wire bytes, including uppercase hex for old receivers.
+		const FTCHARToUTF8 Key(*TicketSigningSecret);
+		FSHAHash Hash;
+		FSHA1::HMACBuffer(Key.Get(), Key.Length(), Utf8.Get(), Utf8.Length(), Hash.Hash);
+		return Hash.ToString();
+	}
 	TArray<uint8> MessageBytes;
 	MessageBytes.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
 	return FProject_JHttpHandoverTransport::ComputeHmacSha256Hex(TicketSigningSecret, MessageBytes);
@@ -392,7 +436,7 @@ bool UProject_JDungeonInstanceSubsystem::MakeJoinTicket(const FProject_JDungeonI
 	OutTicket.ServerEndpoint = Record.ServerEndpoint;
 	OutTicket.IssuedAtSeconds = NowSeconds;
 	OutTicket.ExpiresAtSeconds = FMath::Min(Record.ExpiresAtSeconds, NowSeconds + DefaultTicketTTLSeconds);
-	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket);
+	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket, IssueLegacyTicket(OutTicket.IssuedAtSeconds));
 	return true;
 }
 
@@ -555,7 +599,7 @@ bool UProject_JDungeonInstanceSubsystem::ParseJoinTicketOptions(const FString& O
 	const FString Dungeon = UGameplayStatics::ParseOption(Options, TEXT("TicketDungeon"));
 	const FString Signature = UGameplayStatics::ParseOption(Options, TEXT("TicketSig"));
 	const FString Endpoint = UGameplayStatics::ParseOption(Options, TEXT("TicketEndpoint"));
-	if (Dungeon.IsEmpty() || Dungeon.Len() > 64 || Signature.Len() != 64 || Endpoint.IsEmpty() || Endpoint.Len() > 256) return false;
+	if (Dungeon.IsEmpty() || Dungeon.Len() > 64 || (Signature.Len() != 64 && Signature.Len() != 40) || Endpoint.IsEmpty() || Endpoint.Len() > 256) return false;
 	for (TCHAR Digit : Signature)
 		if (!FChar::IsHexDigit(Digit)) return false;
 	for (TCHAR Character : Endpoint)
@@ -601,7 +645,7 @@ bool UProject_JDungeonInstanceSubsystem::CanAdmitJoinTicket(const FProject_JDung
 	{
 		return false;
 	}
-	if (!FProject_JHttpHandoverTransport::ConstantTimeEquals(ComputeTicketSignature(Ticket), Ticket.SignatureHex.ToLower())) return false;
+	if (!VerifyTicketSignature(Ticket, NowSeconds)) return false;
 	if (Ticket.bReturnToWorld)
 	{
 		FProject_JReturnAnchor Anchor;
@@ -721,7 +765,7 @@ bool UProject_JDungeonInstanceSubsystem::TryIssueReconnectTicket(
 	OutTicket.ServerEndpoint = Record->ServerEndpoint;
 	OutTicket.IssuedAtSeconds = NowSeconds;
 	OutTicket.ExpiresAtSeconds = FMath::Min(*Deadline, NowSeconds + DefaultTicketTTLSeconds);
-	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket);
+	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket, IssueLegacyTicket(OutTicket.IssuedAtSeconds));
 	Record->PendingReconnectTickets.Add(CharacterId, OutTicket);
 	return true;
 }
@@ -905,7 +949,7 @@ bool UProject_JDungeonInstanceSubsystem::TryIssueReturnTicket(
 			Anchor.Rotation.Pitch, Anchor.Rotation.Yaw, Anchor.Rotation.Roll);
 		if (OutTicket.SiblingReturnRoute.Len() > 256) return false;
 	}
-	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket);
+	OutTicket.SignatureHex = ComputeTicketSignature(OutTicket, IssueLegacyTicket(OutTicket.IssuedAtSeconds));
 	Record->PendingReturnTickets.Add(CharacterId, OutTicket);
 	return true;
 }
@@ -944,7 +988,7 @@ bool UProject_JDungeonInstanceSubsystem::GetReturnPlacement(const FProject_JDung
 
 bool UProject_JDungeonInstanceSubsystem::FinishCharacterReturn(const FProject_JDungeonJoinTicket& Ticket)
 {
-	if (!Ticket.bReturnToWorld || !ConsumedTicketNonces.Contains(Ticket.Nonce) || !FProject_JHttpHandoverTransport::ConstantTimeEquals(ComputeTicketSignature(Ticket), Ticket.SignatureHex.ToLower())) return false;
+	if (!Ticket.bReturnToWorld || !ConsumedTicketNonces.Contains(Ticket.Nonce) || !VerifyTicketSignature(Ticket, GetCurrentUtcEpochSeconds())) return false;
 	if (CharacterToInstance.FindRef(Ticket.CharacterId) != Ticket.InstanceId) return !Ticket.SiblingReturnRoute.IsEmpty();
 	auto* Record = ActiveInstances.Find(Ticket.InstanceId);
 	if (!Record || !Record->ReturnAnchors.Remove(Ticket.CharacterId)) return false;

@@ -348,7 +348,7 @@ bool FProjectJBugHuntRegressionsTest::RunTest(const FString&)
 {
 	ProjectJWiringTests::FWorldScope Scope;
 
-	// Bug #1: BuildDungeonTravelURL carries TicketEndpoint so PreLogin SHA-1 signature matches.
+	// Bug #1: BuildDungeonTravelURL carries TicketEndpoint so PreLogin signature matches.
 	auto* Dungeon = Scope.GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>();
 	const FGuid CharA = FGuid::NewGuid();
 	TMap<FGuid, FProject_JReturnAnchor> Anchors;
@@ -366,16 +366,34 @@ bool FProjectJBugHuntRegressionsTest::RunTest(const FString&)
 
 	// Full PreLogin parse -> VerifyAndConsumeJoinTicket round-trip proof.
 	FProject_JDungeonJoinTicket ParsedTicket;
-	FGuid::Parse(UGameplayStatics::ParseOption(Options, TEXT("TicketInstance")), ParsedTicket.InstanceId);
-	ParsedTicket.DungeonId = FName(*UGameplayStatics::ParseOption(Options, TEXT("TicketDungeon")));
-	FGuid::Parse(UGameplayStatics::ParseOption(Options, TEXT("TicketChar")), ParsedTicket.CharacterId);
-	FGuid::Parse(UGameplayStatics::ParseOption(Options, TEXT("TicketNonce")), ParsedTicket.Nonce);
-	ParsedTicket.ServerEndpoint = ParsedEndpoint;
-	ParsedTicket.IssuedAtSeconds = FCString::Atod(*UGameplayStatics::ParseOption(Options, TEXT("TicketIssued")));
-	ParsedTicket.ExpiresAtSeconds = FCString::Atod(*UGameplayStatics::ParseOption(Options, TEXT("TicketExp")));
-	ParsedTicket.SignatureHex = UGameplayStatics::ParseOption(Options, TEXT("TicketSig"));
-	TestTrue(TEXT("Parsed PreLogin ticket passes SHA-1 signature & single-use verification"),
-		Dungeon->VerifyAndConsumeJoinTicket(ParsedTicket, 60.0));
+	if (!TestTrue(TEXT("Production parser accepts the travel URL"),
+		Dungeon->ParseJoinTicketOptions(Options, ParsedTicket))) return false;
+	TestEqual(TEXT("SHA-256 is the normal issuer"), ParsedTicket.SignatureHex.Len(), 64);
+	const int64 OriginalCutover = Dungeon->TicketCutoverUtc;
+	Dungeon->TicketCutoverUtc = 75;
+	TestTrue(TEXT("New receivers always accept modern tickets"), Dungeon->CanAdmitJoinTicket(ParsedTicket, 60.0));
+	TestTrue(TEXT("Compatibility deployment issues old wire format until switch"), Dungeon->IssueLegacyTicket(74.999));
+	TestFalse(TEXT("SHA-256 issuance begins at switch"), Dungeon->IssueLegacyTicket(75.0));
+	auto Legacy = ParsedTicket;
+	Legacy.SignatureHex = Dungeon->ComputeTicketSignature(Legacy, true);
+	const FString OldUrl = UProject_JMMOClientBridgeComponent::BuildDungeonTravelURL(Legacy);
+	FProject_JDungeonJoinTicket ReceivedLegacy;
+	TestTrue(TEXT("Historical URL parses"), Dungeon->ParseJoinTicketOptions(OldUrl.Mid(OldUrl.Find(TEXT("?"))), ReceivedLegacy));
+	TestTrue(TEXT("In-flight legacy ticket survives switch"), Dungeon->CanAdmitJoinTicket(ReceivedLegacy, 76.0));
+	TestFalse(TEXT("Old receiver window closes automatically"), Dungeon->VerifyTicketSignature(ReceivedLegacy, 135.0));
+	auto Tampered = ReceivedLegacy;
+	Tampered.Nonce = FGuid::NewGuid();
+	TestFalse(TEXT("Compatibility still checks signed fields"), Dungeon->CanAdmitJoinTicket(Tampered, 76.0));
+	Tampered = ParsedTicket;
+	Tampered.SignatureHex.LeftInline(40);
+	TestFalse(TEXT("Shortening a SHA-256 tag does not bypass verification"), Dungeon->CanAdmitJoinTicket(Tampered, 76.0));
+	Dungeon->TicketCutoverUtc = 0;
+	TestFalse(TEXT("No legacy acceptance by default"), Dungeon->CanAdmitJoinTicket(ReceivedLegacy, 76.0));
+	TestTrue(TEXT("Parsed PreLogin ticket passes SHA-256 signature and single-use verification"),
+		Dungeon->VerifyAndConsumeJoinTicket(ParsedTicket, 76.0));
+	Dungeon->TicketCutoverUtc = 75;
+	TestFalse(TEXT("The same nonce cannot be consumed in a second format"), Dungeon->VerifyAndConsumeJoinTicket(ReceivedLegacy, 77.0));
+	Dungeon->TicketCutoverUtc = OriginalCutover;
 
 	// Bug #3: ClaimMailAttachments pre-validates missing item BEFORE crediting gold (no partial-commit gold exploit).
 	auto* Econ = Scope.GI->GetSubsystem<UProject_JEconomySubsystem>();
