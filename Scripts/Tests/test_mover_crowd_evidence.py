@@ -104,6 +104,30 @@ class ObserverEvidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             crowd['jump_frame_costs'](samples, set())
 
+    def test_batch_coverage_counts_unique_remotes_and_empty_interior_batches(self):
+        measure = crowd['observed_batch_coverage']
+        self.assertIsNone(measure({}))
+        entries = {i: [(1, 0, 0, 0, 0, 3), (2, 0, 0, 0, 0, 3)] for i in range(500)}
+        entries[0].append((3, 0, 0, 0, 0, 5))
+        result = measure(entries)
+        self.assertEqual((result['samples'], result['minimum'], result['maximum'], result['mean']),
+                         (3, 0, 500, 167))
+
+    def test_distance_receipts_swap_autonomous_slot_and_keep_transitions(self):
+        roster, poses, receipts = (self.root/name for name in ('roster', 'poses', 'receipts'))
+        roster.write_text('actor_index,actor_id,local\n0,11,0\n1,12,1\n2,13,0\n')
+        poses.write_text('phase,actor,observer_distance_tier\n4,1,1\n5,0,0\n5,1,2\n5,2,2\n5,2,1\n')
+        header = 'actor_id,attack_max_age_ms\n'
+        receipts.write_text(header + '11,260\n13,100\n')
+        measure = crowd['distance_receipts']
+        groups = measure(roster, poses, receipts)
+        self.assertEqual(groups['2']['over250'], 1)
+        self.assertEqual(groups['changed']['p95'], 100)
+        for invalid in ('11,260\n', '11,260\n11,270\n', '12,260\n13,100\n', '11,nan\n13,100\n'):
+            receipts.write_text(header + invalid)
+            with self.assertRaises(ValueError):
+                measure(roster, poses, receipts)
+
     def test_local_delivery_batch_and_observation_are_separate(self):
         flush = self.root/'delivery-flush.csv'
         decode = self.root/'delivery-decode.csv'

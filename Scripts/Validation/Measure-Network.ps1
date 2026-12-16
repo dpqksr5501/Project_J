@@ -58,6 +58,7 @@
     [switch]$RenderedHeadlessViews,
     [switch]$RenderedServerTrace,
     [ValidateRange(-1,1)][int]$ServerMeleeWindow = -1,
+    [ValidateRange(-1,1)][int]$ServerCombatPriority = -1,
     [ValidateRange(-1,1)][int]$RenderedParallelUpdates = -1,
     [ValidateRange(-1,1)][int]$RenderedFallPrediction = -1,
     [ValidateRange(-1,1)][int]$RenderedBoundsReuse = -1,
@@ -142,6 +143,9 @@ function Get-ProjectJCanonicalSSRObservation {
  return [ordered]@{duplicate=$duplicate;geometry=$geometry;acceptedSubmission=$acceptedSubmission;tracePending=(($null -ne $acceptedSubmission) -or !($duplicate -or $null -ne $geometry))}
 }
 $ErrorActionPreference = 'Stop'
+if ($ServerCombatPriority -ge 0 -and (!$RenderedMixedCombat -or !$RenderedDeliveryTiming -or !$IrisCSV -or $Executable)) {
+    throw 'Combat priority comparisons require dedicated mixed combat, Iris CSV and delivery timing.'
+}
 if ($RenderedSyncTrial -ne 'Inherit' -and ($RenderedTranslateLimit -ne 'Baseline' -or $RenderedOcclusionMethod -ne 'Inherit')) {
     throw 'Sync trials require the baseline translator and unchanged occlusion method.'
 }
@@ -238,6 +242,9 @@ if ($poseFromProfile -and $RenderedEffectsQuality -le 1) {
     $RenderedMontageClock = $true
 }
 if ($RenderedMontageClock) { $RenderedHoldPose = $true }
+if (($RenderedCompact -gt 0 -or $RenderedMotion -gt 0) -and !$RenderedRemotePosePopulation) {
+    throw 'Remote graph trials require a nonzero remote pose threshold. Match it in the control run.'
+}
 if ($RenderedHoldPose -and !$RenderedRemotePosePopulation) { throw 'RenderedHoldPose requires a positive RenderedRemotePosePopulation.' }
 if ($NetworkAttackers -ne 200 -and (!$RenderedMixedCombat -or !$RenderedGroundCombat -or $RenderedHoldPose -or $RenderedGPUOutfit -gt 0)) { throw 'Partial attacks require ordinary mixed ground combat.' }
 if ($InitialBudgetDelay -and (!$RenderedCrowd -or !$RenderedGroundCombat -or $Executable)) { throw 'The ABA control requires an editor crowd run.' }
@@ -306,6 +313,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedTranslateLimit=$RenderedTranslateLimit
     renderedOcclusionMethod=$RenderedOcclusionMethod
     renderedSyncTrial=$RenderedSyncTrial
+    serverCombatPriority=$ServerCombatPriority
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -484,6 +492,10 @@ if ($usePartyGridReference) { $serverArgs += '-ini:Engine:[ConsoleVariables]:Pro
 if (!$Executable) { $serverArgs += '-server' }
 # Supported engine process policy, server argv only. Default and client argv remain unchanged.
 if ($ServerPerformanceThreads) { $serverArgs += '-useperfthreads' }
+if ($ServerCombatPriority -ge 0) {
+    $priority = 'ProjectJ.Net.CombatIrisPrioritizer'
+    $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",$priority $ServerCombatPriority,$priority" } else { $_ } })
+}
 if ($ServerMeleeWindow -ge 0) {
     $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",ProjectJ.Animation.ServerMeleeWindow $ServerMeleeWindow,ProjectJ.Animation.ServerMeleeWindow" } else { $_ } })
 }
@@ -1766,6 +1778,10 @@ if ($RenderedServerTrace) {
 if ($ServerMeleeWindow -ge 0) {
     $renderedValidation.serverMeleeWindow = $ServerMeleeWindow
     $passed = $passed -and (Select-String -LiteralPath "$runRoot/Server.log" -Pattern ('ProjectJ\.Animation\.ServerMeleeWindow\s*=\s*"' + $ServerMeleeWindow + '"\s+LastSetBy:\s*Console') -Quiet)
+}
+if ($ServerCombatPriority -ge 0) {
+    $renderedValidation.serverCombatPriority = $ServerCombatPriority
+    $passed = $passed -and (Select-String -LiteralPath "$runRoot/Server.log" -Pattern ('ProjectJ\.Net\.CombatIrisPrioritizer\s*=\s*"' + $ServerCombatPriority + '"\s+LastSetBy:\s*Console') -Quiet)
 }
 if ($RenderedObserverFPS) {
     $renderedValidation.observerFPS = $RenderedObserverFPS

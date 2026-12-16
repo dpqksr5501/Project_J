@@ -645,6 +645,15 @@ def mixed_network_combat(frames_root, frames, attackers=200, *, profile=None):
                 last_frame=int(selected[-1]['trajectory_interval_end_frame']))
     if profile:
         result['profile'] = mixed_profile(profile, attack, selected)
+        # Count actual work on the same simultaneous frames, not just CVar requests.
+        result['work'] = {
+            key: stats(int(row[key]) for row in selected)
+            for key in ('remote_interpolation_requests', 'locomotion_evaluated', 'remote_pose_holds',
+                        'compact_candidates', 'compact_slots', 'compact_forecasts', 'compact_audits',
+                        'compact_mismatches', 'compact_local', 'trajectory_gt_calls_interval',
+                        'nanite_parts', 'direct_bodies', 'cloth_simulations')
+            if key in selected[0]
+        }
     return result
 
 
@@ -997,6 +1006,13 @@ def summarize(root, *, schedule=False, diagnose_observer=False, events=False):
                 raise ValueError('Delivery timing observer changed')
             cohort = {int(r['actor_id']): (int(r['distinct']), (1 + int(r['attack_changes']) if int(r['attack_samples']) else 0)) for r in receipts}
             result['local_delivery_timing'] = delivery_timing(flush, decode, probes[0]['observer_slot'], cohort)
+            poses = frames_root/'pose_age.csv'
+            if poses.is_file():
+                with poses.open(encoding='utf-8-sig', newline='') as stream:
+                    columns = csv.DictReader(stream).fieldnames or []
+                if 'observer_distance_tier' in columns and manifest.get('renderedMixedCombat'):
+                    result['attack_age_by_animation_distance'] = distance_receipts(
+                        root/'Client1/rendered-roster.csv', poses, frames_root/'remote-receipts.csv')
         if 'attack_observations' in result['remote_receipts'] and (root/'iris-csv-validation.json').exists():
             series = receipt_frames([r for r in rows if r['phase'] == '5'], receipts)
             result['attack_server_window'] = iris_attack_window(root, series)
@@ -1051,6 +1067,55 @@ def receipt_frames(frames, actors):
             or abs(max(r[4] for r in data)-max(float(r['attack_max_age_ms']) for r in actors)) > .000001):
         raise ValueError('Combat frame/actor receipt mismatch')
     return data
+
+
+def distance_receipts(roster, poses, receipts):
+    """Match fixture-local sample indices to network IDs. Count each remote once."""
+    def rows(path):
+        with path.open(encoding='utf-8-sig', newline='') as stream:
+            yield from csv.DictReader(stream)
+    entries = list(rows(roster))
+    ids = {int(row['actor_index']): int(row['actor_id']) for row in entries}
+    local = [int(row['actor_index']) for row in entries if row['local'] == '1']
+    if (len(local) != 1 or set(ids) != set(range(len(entries))) or len(set(ids.values())) != len(entries)
+            or min(ids.values()) <= 0):
+        raise ValueError('Ambiguous network roster')
+    # BindNetworkPlayers swaps the connection's actual owner to sample zero.
+    ids[0], ids[local[0]] = ids[local[0]], ids[0]
+    tiers = {actor: set() for index, actor in ids.items() if index}
+    for row in rows(poses):
+        if row['phase'] != '5':
+            continue
+        index = int(row['actor'])
+        if index == 0:
+            continue
+        tier = int(row['observer_distance_tier'])
+        if index not in ids or tier < 0:
+            raise ValueError('Invalid pose sample')
+        tiers[ids[index]].add(tier)
+    groups = {}
+    for row in rows(receipts):
+        values = tiers.pop(int(row['actor_id']), None)
+        age = float(row['attack_max_age_ms'])
+        if not values or not math.isfinite(age) or age < 0:
+            raise ValueError('Incomplete remote receipt or distance evidence')
+        label = str(next(iter(values))) if len(values) == 1 else 'changed'
+        groups.setdefault(label, []).append(age)
+    if tiers:
+        raise ValueError('Missing remote receipts')
+    return {key: dict(stats(values), over250=sum(x > 250 for x in values))
+            for key, values in sorted(groups.items())}
+
+
+def observed_batch_coverage(actors):
+    """Unique actors decoded per server batch, including empty interior batches."""
+    counts = {}
+    for entries in actors.values():
+        for index in {entry[5] for entry in entries}:
+            counts[index] = counts.get(index, 0) + 1
+    if not counts:
+        return None
+    return stats(counts.get(i, 0) for i in range(min(counts), max(counts) + 1))
 
 
 def delivery_timing(flush_file, decode_file, slot, cohort):
@@ -1120,6 +1185,7 @@ def delivery_timing(flush_file, decode_file, slot, cohort):
         result[str(phase)] = dict(
             actors=len(actors), actors_with_pairs=len(peaks), consecutive_pairs=pairs,
             consecutive_batch_gap_counts=batch_gaps,
+            decoded_actors_per_batch=observed_batch_coverage(actors),
             consecutive_mean_ms={key: sums[i] / pairs if pairs else None for i, key in enumerate(keys)},
             consecutive_over250={key: over[i] for i, key in enumerate(keys)},
             skipped_nonconsecutive_pairs=skipped, decode_minus_batch_end_ms=stats(offsets),
@@ -1346,6 +1412,8 @@ def mixed_statistics(run):
         yield 'mixed', key, window[key]
     for key, values in profile['scopes'].items():
         yield 'client_csv', key, values
+    for key, values in mixed.get('work', {}).items():
+        yield 'mixed_work', key, values
     for key, values in run['remote_receipts'].items():
         if key in ('attack_max_age_ms', 'attack_onset_age_ms', 'first_montage_ms'):
             yield 'remote', key, values
@@ -1355,6 +1423,10 @@ def mixed_statistics(run):
         yield 'server_csv', key, values
     timing = run.get('local_delivery_timing', {}).get('5')
     if timing:
+        if timing.get('decoded_actors_per_batch'):
+            yield 'delivery', 'decoded_actors_per_batch', timing['decoded_actors_per_batch']
+        for tier, ages in run.get('attack_age_by_animation_distance', {}).items():
+            yield 'remote', f'attack_max_age_ms_distance_{tier}', ages
         for key, values in timing['actor_peak_gaps_ms'].items():
             if values is not None:
                 yield 'delivery', key + '_max_gap_ms', values
