@@ -50,7 +50,6 @@ class PROJECT_JCHARACTER_API UProject_JPlayerAnimInstance : public UProject_JCha
 	// Both the game and editor may enter a state before the first Pose History update.
 	bool bGroundSelectionDeferred = false;
  friend struct FProject_JCharacterAnimInstanceProxy;
- friend class FProjectJPlayerLocomotionSnapshotBoundaryTest;
  friend struct FProject_JAnimNode_AttackRecovery;
  bool TryPrepareNativeTrajectory(float DeltaSeconds,int32 PredictionHz,FProject_JAnimThreadSafeData& Data,FProject_JPreparedAnimTrajectory& Out);
  bool TryCoveredForecast(float DeltaSeconds, FProject_JAnimThreadSafeData& Data);

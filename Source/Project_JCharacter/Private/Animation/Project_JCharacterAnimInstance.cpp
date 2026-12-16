@@ -28,7 +28,7 @@ TAutoConsoleVariable<int32> CVarRemoteMidNPCControlRig(
 UProject_JCharacterAnimInstance::UProject_JCharacterAnimInstance() { bUseMultiThreadedAnimationUpdate=true; }
 void UProject_JCharacterAnimInstance::NativeInitializeAnimation()
 {
- VisualUpdate = {};
+ ThreadSafeData={};
  bHasStateControllerFootContactCurves=bHasStateControllerFootPhaseHistory=false;
  CachedStateControllerLeftFootContact=CachedStateControllerRightFootContact=0.f;
  StateControllerFootPhaseHistory=EProject_JStateControllerFoot::None;
@@ -88,25 +88,6 @@ void UProject_JCharacterAnimInstance::UpdateManagedControlRigGates()
   if (Gate.LODThresholdPtr) *Gate.LODThresholdPtr = bSuppress ? -2 : Gate.AuthoredLODThreshold;
  }
 }
-void UProject_JCharacterAnimInstance::FVisualUpdateState::UpdateForecast(const FProject_JAnimMovementThreadSafeData& Movement)
-{
- FutureTrajectoryVelocity = Movement.FutureTrajectoryVelocity;
- FutureTrajectoryTurnAngle = Movement.FutureTrajectoryTurnAngle;
- bHasTrajectory = Movement.bHasTrajectory;
-}
-
-void UProject_JCharacterAnimInstance::FVisualUpdateState::Capture(const FProject_JAnimThreadSafeData& Data)
-{
- Velocity = Data.Movement.Velocity;
- Acceleration = Data.Movement.Acceleration;
- GroundSpeed = Data.Movement.GroundSpeed;
- FullBodyMontageWeight = Data.Montage.FullBodyMontageWeight;
- bHasMoveInput = Data.Input.bHasMoveInput;
- bIsInAir = Data.Air.bIsInAir;
- bCombatActive = Data.Combat.bIsAttacking || Data.Combat.bIsDodging || Data.Combat.bIsHitReacting;
- UpdateForecast(Data.Movement);
-}
-
 void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(Project_J_AnimNativeUpdate);
@@ -139,7 +120,7 @@ void UProject_JCharacterAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
   FillMountThreadSafeData(Data);
   FillMontageThreadSafeData(Data);
  }
- VisualUpdate.Capture(Data);
+ ThreadSafeData=Data;
  GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>().QueueGameThreadData(MoveTemp(Data));
 }
 void UProject_JCharacterAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
@@ -470,14 +451,15 @@ FString UProject_JCharacterAnimInstance::GetAnimationDebugSummary() const
  return FString::Printf(TEXT("PlayerLocomotion Playback=%s Time=%.3f/%.3f Rate=%.3f Node=%d Weight=%.3f Frame=%llu Speed=%.1f Air=%d Montage=%.3f"),
   *Playback.SelectedAnimation.ToString(),Playback.SelectedAnimationTime,Playback.SelectedAnimationLength,
   Playback.WantedPlayRate,Playback.ProducerNodeIndex,Playback.CachedNodeWeight,Playback.CaptureFrame,
-  VisualUpdate.GroundSpeed,VisualUpdate.bIsInAir,VisualUpdate.FullBodyMontageWeight);
+  ThreadSafeData.Movement.GroundSpeed,ThreadSafeData.Air.bIsInAir,ThreadSafeData.Montage.FullBodyMontageWeight);
 }
 bool UProject_JCharacterAnimInstance::NeedsFullRateVisualUpdate() const
 {
  check(IsInGameThread());
- const bool bPivot = VisualUpdate.bHasMoveInput && VisualUpdate.Velocity.SizeSquared2D() > FMath::Square(50.f) &&
-  !VisualUpdate.Acceleration.IsNearlyZero() &&
-  FVector::DotProduct(VisualUpdate.Velocity.GetSafeNormal2D(), VisualUpdate.Acceleration.GetSafeNormal2D()) < .5f;
- return VisualUpdate.bIsInAir || VisualUpdate.bCombatActive || VisualUpdate.FullBodyMontageWeight > ZERO_ANIMWEIGHT_THRESH ||
-  bPivot || FMath::Abs(VisualUpdate.FutureTrajectoryTurnAngle) >= 60.f;
+ const auto& Movement=ThreadSafeData.Movement;
+ const bool bPivot=ThreadSafeData.Input.bHasMoveInput && Movement.Velocity.SizeSquared2D()>FMath::Square(50.f) &&
+  !Movement.Acceleration.IsNearlyZero() && FVector::DotProduct(Movement.Velocity.GetSafeNormal2D(),Movement.Acceleration.GetSafeNormal2D())<.5f;
+ return ThreadSafeData.Air.bIsInAir || ThreadSafeData.Combat.bIsAttacking || ThreadSafeData.Combat.bIsDodging ||
+  ThreadSafeData.Combat.bIsHitReacting || ThreadSafeData.Montage.FullBodyMontageWeight>ZERO_ANIMWEIGHT_THRESH ||
+  bPivot || FMath::Abs(Movement.FutureTrajectoryTurnAngle)>=60.f;
 }

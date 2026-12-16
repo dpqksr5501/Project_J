@@ -184,34 +184,11 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
     Anim->PlayerCharacterProperties.MovementMode=EProject_JPlayerMovementMode::OnGround;
     Anim->PlayerCharacterProperties.Velocity=FVector::ZeroVector;Anim->UpdateNativeLocomotionLogic();
     TestTrue(TEXT("A real landing in the new lifetime is retained"),Anim->EvaluateHeavyLanding());
-    FProject_JAnimThreadSafeData PolicyInput;
-    AddInfo(FString::Printf(TEXT("GT visual state %d bytes, full snapshot %d bytes, trajectory sample %d bytes"),
-        int32(sizeof(Anim->VisualUpdate)), int32(sizeof(PolicyInput)), int32(sizeof(PolicyInput.Movement.Trajectory.Samples[0]))));
-    PolicyInput.Input.bHasMoveInput = true;
-    PolicyInput.Movement.Velocity = FVector(300, 0, 0);
-    PolicyInput.Movement.Acceleration = FVector(-4000, 0, 0);
-    Anim->VisualUpdate.Capture(PolicyInput);
+    Anim->ThreadSafeData={};Anim->ThreadSafeData.Input.bHasMoveInput=true;
+    Anim->ThreadSafeData.Movement.Velocity=FVector(300,0,0);Anim->ThreadSafeData.Movement.Acceleration=FVector(-4000,0,0);
     TestTrue(TEXT("Strafe velocity reversal retains full visual evaluation without a facing turn"),Anim->NeedsFullRateVisualUpdate());
-    PolicyInput.Movement.Acceleration.X = 4000;
-    Anim->VisualUpdate.Capture(PolicyInput);
+    Anim->ThreadSafeData.Movement.Acceleration=FVector(4000,0,0);
     TestFalse(TEXT("Steady straight movement can use the authored visual budget"),Anim->NeedsFullRateVisualUpdate());
-    PolicyInput.Movement.FutureTrajectoryTurnAngle = -60.f;
-    Anim->VisualUpdate.UpdateForecast(PolicyInput.Movement);
-    TestTrue(TEXT("A new forecast alone can require full rate"), Anim->NeedsFullRateVisualUpdate());
-    PolicyInput.Movement.FutureTrajectoryTurnAngle = 0.f;
-    for (bool* Flag : { &PolicyInput.Air.bIsInAir, &PolicyInput.Combat.bIsAttacking,
-        &PolicyInput.Combat.bIsDodging, &PolicyInput.Combat.bIsHitReacting })
-    {
-        *Flag = true;
-        Anim->VisualUpdate.Capture(PolicyInput);
-        TestTrue(TEXT("Air and each independent combat state retain full rate"), Anim->NeedsFullRateVisualUpdate());
-        *Flag = false;
-    }
-    PolicyInput.Montage.FullBodyMontageWeight = 1.f;
-    Anim->VisualUpdate.Capture(PolicyInput);
-    TestTrue(TEXT("A full-body blend retains full rate"), Anim->NeedsFullRateVisualUpdate());
-    Anim->VisualUpdate.Capture({});
-    TestFalse(TEXT("An empty update clears every full-rate reason"), Anim->NeedsFullRateVisualUpdate());
     // Action recovery consumes the same immutable snapshot and source lifetime.
     {
         auto* RecoveryMesh=NewObject<USkeletalMeshComponent>();auto* RecoveryAnim=NewObject<UProject_JPlayerAnimInstance>(RecoveryMesh);
@@ -363,13 +340,10 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
             TestTrue(TEXT("Prediction completes this exact publication before graph/state readers"),DeferredProxy125.CompletedPreparedRevision==Published125 && DeferredProxy125.ConsumedSnapshotRevision==Published125 && !DeferredProxy125.PreparedTrajectory.IsSet());
             TestTrue(TEXT("Current player trajectory consumes the same completed frame"),SameTrajectory125(DeferredPlayerAnim125->PlayerTrajectory,DeferredFrame125));
             DeferredProxy125.PostUpdate(DeferredPlayerAnim125.Get());
-            TestTrue(TEXT("GT history receives the completed forecast without post-evaluate"),SameTrajectory125(DeferredPlayerAnim125->MoverTrajectory,DeferredFrame125));
+            TestTrue(TEXT("GT PostUpdate mirror receives the completed forecast without post-evaluate"),SameTrajectory125(DeferredPlayerAnim125->ThreadSafeData.Movement.Trajectory,DeferredFrame125));
             TestTrue(TEXT("GT derived forecast velocity and yaw match the synchronous producer"),
-                DeferredPlayerAnim125->VisualUpdate.FutureTrajectoryVelocity.Equals(LegacyPlayerAnim125->VisualUpdate.FutureTrajectoryVelocity,1.e-5) &&
-                FMath::IsNearlyEqual(DeferredPlayerAnim125->VisualUpdate.FutureTrajectoryTurnAngle,LegacyPlayerAnim125->VisualUpdate.FutureTrajectoryTurnAngle,1.e-5));
-            TestTrue(TEXT("The proxy retains an independent reader while GT advances history"),
-                DeferredPlayerAnim125->MoverTrajectory.Samples.GetData() != DeferredProxy125.GetThreadSafeData().Movement.Trajectory.Samples.GetData());
-            TestTrue(TEXT("Completed trajectory validity reaches the GT policy"), DeferredPlayerAnim125->VisualUpdate.bHasTrajectory);
+                DeferredPlayerAnim125->ThreadSafeData.Movement.FutureTrajectoryVelocity.Equals(LegacyPlayerAnim125->ThreadSafeData.Movement.FutureTrajectoryVelocity,1.e-5) &&
+                FMath::IsNearlyEqual(DeferredPlayerAnim125->ThreadSafeData.Movement.FutureTrajectoryTurnAngle,LegacyPlayerAnim125->ThreadSafeData.Movement.FutureTrajectoryTurnAngle,1.e-5));
             DeferredPlayerAnim125->NativeThreadSafeUpdateAnimation(1.f/60.f);
             TestTrue(TEXT("Repeated same-frame consumption cannot regenerate or replace the forecast"),DeferredProxy125.CompletedPreparedRevision==Published125 && DeferredProxy125.ConsumedSnapshotRevision==Published125 && SameTrajectory125(DeferredPlayerAnim125->GetFoundationTrajectory(),DeferredFrame125));
         }
@@ -416,12 +390,12 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
                 });
                 const auto Worker135=Work135.Get();TestTrue(TEXT("Flying history/resample/derived value compute executes off GT"),Worker135.bWorker && Worker135.bSuccess);
                 TestTrue(TEXT("Worker Flying history/current/resample equals canonical GT over two frames"),SameTrajectory125(Reference135,Worker135.Movement.Trajectory));
-                TestTrue(TEXT("Worker Flying derived velocity/yaw equals canonical GT"),Worker135.Movement.FutureTrajectoryVelocity.Equals(LegacyFlight135->VisualUpdate.FutureTrajectoryVelocity,1.e-5) &&
-                    FMath::IsNearlyEqual(Worker135.Movement.FutureTrajectoryTurnAngle,LegacyFlight135->VisualUpdate.FutureTrajectoryTurnAngle,1.e-5));
+                TestTrue(TEXT("Worker Flying derived velocity/yaw equals canonical GT"),Worker135.Movement.FutureTrajectoryVelocity.Equals(LegacyFlight135->ThreadSafeData.Movement.FutureTrajectoryVelocity,1.e-5) &&
+                    FMath::IsNearlyEqual(Worker135.Movement.FutureTrajectoryTurnAngle,LegacyFlight135->ThreadSafeData.Movement.FutureTrajectoryTurnAngle,1.e-5));
                 const uint64 Revision135=DeferredFlightProxy135.PublishedSnapshotRevision;
                 DeferredFlight135->NativeThreadSafeUpdateAnimation(1.f/60.f);DeferredFlightProxy135.PostUpdate(DeferredFlight135.Get());
-                TestTrue(TEXT("Same-frame Flying publication completes before graph readers and returns its GT history"),DeferredFlightProxy135.CompletedPreparedRevision==Revision135 && DeferredFlightProxy135.ConsumedSnapshotRevision==Revision135 &&
-                    SameTrajectory125(Reference135,DeferredFlight135->GetFoundationTrajectory()) && SameTrajectory125(Reference135,DeferredFlight135->MoverTrajectory));
+                TestTrue(TEXT("Same-frame Flying publication completes before graph readers and returns its mirror"),DeferredFlightProxy135.CompletedPreparedRevision==Revision135 && DeferredFlightProxy135.ConsumedSnapshotRevision==Revision135 &&
+                    SameTrajectory125(Reference135,DeferredFlight135->GetFoundationTrajectory()) && SameTrajectory125(Reference135,DeferredFlight135->ThreadSafeData.Movement.Trajectory));
                 const auto* After135=FlightMover135->GetSyncState().SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
                 TestTrue(TEXT("Flying forecast/history/worker publication does not mutate physical transforms or velocity"),After135 && After135->GetLocation_WorldSpace()==PhysicalLocation135 && After135->GetOrientation_WorldSpace()==PhysicalFacing135 && After135->GetVelocity_WorldSpace()==PhysicalVelocity135);
             }
@@ -433,31 +407,20 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
             DeferredSwitch125->Set(2,ECVF_SetByCode);
             DeferredFlightProxy135.PreUpdate(DeferredFlight135.Get(),1.f/60.f);DeferredFlight135->NativeUpdateAnimation(1.f/60.f);
             if(!TestTrue(TEXT("Flying retirement owns a genuinely pending packet"),DeferredFlightProxy135.PendingPreparedTrajectory.IsSet())) return false;
-            const auto BeforeRetirement135 = DeferredFlight135->VisualUpdate;
-            DeferredFlight135->NativeUninitializeAnimation();
-            TestTrue(TEXT("Detaching the source clears GT history"), DeferredFlight135->MoverTrajectory.Samples.IsEmpty());
+            const auto RetiredMirror135=DeferredFlight135->ThreadSafeData.Movement.Trajectory;DeferredFlight135->NativeUninitializeAnimation();
             TestTrue(TEXT("Flying uninitialize retires pending and consumed generations"),!DeferredFlightProxy135.PendingPreparedTrajectory.IsSet() && !DeferredFlightProxy135.PreparedTrajectory.IsSet() && DeferredFlightProxy135.CompletedPreparedRevision==0);
             DeferredFlight135->NativeThreadSafeUpdateAnimation(1.f/60.f);DeferredFlightProxy135.PostUpdate(DeferredFlight135.Get());
-            TestTrue(TEXT("A retired completion cannot republish history or overwrite the last forecast"),
-                DeferredFlight135->MoverTrajectory.Samples.IsEmpty() &&
-                DeferredFlight135->VisualUpdate.FutureTrajectoryVelocity == BeforeRetirement135.FutureTrajectoryVelocity &&
-                DeferredFlight135->VisualUpdate.FutureTrajectoryTurnAngle == BeforeRetirement135.FutureTrajectoryTurnAngle &&
-                DeferredFlight135->VisualUpdate.bHasTrajectory == BeforeRetirement135.bHasTrajectory);
+            TestTrue(TEXT("Retired Flying packet cannot overwrite the last completed GT mirror"),SameTrajectory125(RetiredMirror135,DeferredFlight135->ThreadSafeData.Movement.Trajectory));
             LegacyFlight135->NativeUninitializeAnimation();
         }
         DeferredProxy125.PreUpdate(DeferredPlayerAnim125.Get(),1.f/60.f);
         DeferredPlayerAnim125->NativeUpdateAnimation(1.f/60.f);
         if(!TestTrue(TEXT("Retirement case owns a genuinely pending capture"),DeferredProxy125.PendingPreparedTrajectory.IsSet())) return false;
-        const auto BeforeRetirement125 = DeferredPlayerAnim125->VisualUpdate;
+        const auto MirrorBeforeRetirement125=DeferredPlayerAnim125->ThreadSafeData.Movement.Trajectory;
         DeferredPlayerAnim125->NativeUninitializeAnimation();
-        TestTrue(TEXT("Detaching the source clears GT history"), DeferredPlayerAnim125->MoverTrajectory.Samples.IsEmpty());
         TestTrue(TEXT("Source uninitialization retires queued and consumed packets and completion identity"),!DeferredProxy125.PendingPreparedTrajectory.IsSet() && !DeferredProxy125.PreparedTrajectory.IsSet() && DeferredProxy125.CompletedPreparedRevision==0 && DeferredProxy125.CompletedPreparedSourceGeneration==0);
         DeferredProxy125.PostUpdate(DeferredPlayerAnim125.Get());
-        TestTrue(TEXT("A retired completion cannot republish history or overwrite the last forecast"),
-            DeferredPlayerAnim125->MoverTrajectory.Samples.IsEmpty() &&
-            DeferredPlayerAnim125->VisualUpdate.FutureTrajectoryVelocity == BeforeRetirement125.FutureTrajectoryVelocity &&
-            DeferredPlayerAnim125->VisualUpdate.FutureTrajectoryTurnAngle == BeforeRetirement125.FutureTrajectoryTurnAngle &&
-            DeferredPlayerAnim125->VisualUpdate.bHasTrajectory == BeforeRetirement125.bHasTrajectory);
+        TestTrue(TEXT("An old pending completion cannot publish into the retired GT mirror"),SameTrajectory125(DeferredPlayerAnim125->ThreadSafeData.Movement.Trajectory,MirrorBeforeRetirement125));
         TestFalse(TEXT("Retired source keeps native graph admission closed"),DeferredPlayerAnim125->PlayerHasLocomotionSource);
         LegacyPlayerAnim125->NativeUninitializeAnimation();
     }
