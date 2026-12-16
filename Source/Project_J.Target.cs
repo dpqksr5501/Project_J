@@ -13,7 +13,8 @@ public class Project_JTarget : TargetRules
 		// Match the installed engine's Default dependency-cache partition
 		// while retaining non-unity compilation without -DisableUnity.
 		bUseUnityBuild = false;
-		if (Target.Platform == UnrealTargetPlatform.Linux)
+		// Installed engines ship a fixed SQLiteCore and reject unique target environments.
+		if (Target.Platform == UnrealTargetPlatform.Linux && !bIsEngineInstalled)
 		{
 			// Match Project_JServer.Target.cs: use upstream POSIX SQLite VFS for local profile DBs.
 			BuildEnvironment = TargetBuildEnvironment.Unique;

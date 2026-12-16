@@ -334,7 +334,10 @@ bool FProject_JProfileDatabase::Open(const TCHAR *Filename, ESQLiteDatabaseOpenM
 #else
 	const char* VfsName = "unix";
 	if (!sqlite3_vfs_find(VfsName))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Linux profile storage requires SQLiteCore with the unix VFS. Build the Linux target with a source engine and bCompileCustomSQLitePlatform=false."));
 		return false;
+	}
 #endif
 	const int Flags =
 		Mode == ESQLiteDatabaseOpenMode::ReadOnly
