@@ -51,6 +51,7 @@ class UProject_JNetworkFixtureLifetime : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
 public:
+	virtual bool ShouldCreateSubsystem(UObject* Outer) const override { return !UE_BUILD_SHIPPING; }
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 private:

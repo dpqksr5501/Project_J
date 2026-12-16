@@ -93,6 +93,7 @@ void UProject_JMinimapWidget::Sample()
 		return;
 	const auto *PC = GetOwningPlayer();
 	const APawn *Pawn = PC ? PC->GetPawn() : nullptr;
+	CachedBridge = PC ? PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>() : nullptr;
 	bHasPlayer = Pawn != nullptr;
 	if (Pawn)
 	{
@@ -195,16 +196,15 @@ int32 UProject_JMinimapWidget::NativePaint(const FPaintArgs &Args, const FGeomet
 			DrawMarker(Marker);
 	for (const auto &Marker : QuestMarkers)
 		DrawMarker(Marker);
-	if (const auto* PC = GetOwningPlayer())
-		if (const auto* Bridge = PC->FindComponentByClass<UProject_JMMOClientBridgeComponent>())
-			for (const auto& Remote : Bridge->VisibleBoundaryMarkers())
-			{
-				FProject_JMapMarker Marker;
-				Marker.Position = Remote.Position;
-				Marker.Color = (Remote.Flags & 2) ? FLinearColor(1.f, .25f, .12f)
-					: (Remote.Flags & 1) ? FLinearColor(.94f, .7f, .22f) : FLinearColor(.25f, .82f, 1.f);
-				DrawMarker(Marker);
-			}
+	if (const auto* Bridge = CachedBridge.Get())
+		for (const auto& Remote : Bridge->VisibleBoundaryMarkers())
+		{
+			FProject_JMapMarker Marker;
+			Marker.Position = Remote.Position;
+			Marker.Color = (Remote.Flags & 2) ? FLinearColor(1.f, .25f, .12f)
+				: (Remote.Flags & 1) ? FLinearColor(.94f, .7f, .22f) : FLinearColor(.25f, .82f, 1.f);
+			DrawMarker(Marker);
+		}
 	++Layer;
 	FVector2D P;
 	if (bHasPlayer && FMath::IsFinite(PlayerYaw) && PositionOnMap(PlayerPosition, P))
@@ -220,8 +220,8 @@ int32 UProject_JMinimapWidget::NativePaint(const FPaintArgs &Args, const FGeomet
 		FSlateDrawElement::MakeLines(Out, ++Layer, Geometry.ToPaintGeometry(), ReusableArrowPoints, ESlateDrawEffect::None,
 									 FLinearColor::White, true, 2);
 	}
-	static const FSlateFontInfo CompassFont = FCoreStyle::GetDefaultFontStyle("Regular", 11);
-	static const FSlateFontInfo MapNameFont = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+	const FSlateFontInfo CompassFont = FCoreStyle::GetDefaultFontStyle("Regular", 11);
+	const FSlateFontInfo MapNameFont = FCoreStyle::GetDefaultFontStyle("Regular", 10);
 	FSlateDrawElement::MakeText(
 		Out, ++Layer, Geometry.ToPaintGeometry(FVector2f(Size), FSlateLayoutTransform(FVector2f(5, 3))), TEXT("N"),
 		CompassFont, ESlateDrawEffect::None, FLinearColor::White);

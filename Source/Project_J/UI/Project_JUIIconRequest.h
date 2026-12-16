@@ -9,6 +9,13 @@ struct FStreamableHandle;
 /** One widget's icon request; no row, quick-slot or gameplay state is owned here. */
 struct FProject_JUIIconRequest
 {
+	FProject_JUIIconRequest() = default;
+	~FProject_JUIIconRequest() { Reset(); }
+	FProject_JUIIconRequest(const FProject_JUIIconRequest&) = delete;
+	FProject_JUIIconRequest& operator=(const FProject_JUIIconRequest&) = delete;
+	FProject_JUIIconRequest(FProject_JUIIconRequest&&) = delete;
+	FProject_JUIIconRequest& operator=(FProject_JUIIconRequest&&) = delete;
+
 	/** False retains the current request/brush for an unchanged icon. */
 	bool Select(const FSoftObjectPath& Desired);
 	void Load(UObject* Owner, TFunction<void(UTexture2D*, uint64)> Apply);

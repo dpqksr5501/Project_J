@@ -52,6 +52,7 @@ class PROJECT_J_API UProject_JMinimapWidget : public UUserWidget
 	void ReleaseMapPresentation();
 	FTimerHandle SampleTimer;
 	TWeakObjectPtr<UWorld> SampleWorld;
+	TWeakObjectPtr<class UProject_JMMOClientBridgeComponent> CachedBridge;
 	TArray<FProject_JMapMarker> QuestMarkers;
 	FVector PlayerPosition = FVector::ZeroVector;
 	float PlayerYaw = 0;

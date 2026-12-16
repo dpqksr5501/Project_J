@@ -69,7 +69,7 @@ namespace ProjectJDistortionPrecache
 	private:
 		ERHIFeatureLevel::Type FeatureLevel;
 	};
-#if IS_MONOLITHIC
+#if IS_MONOLITHIC && !UE_SERVER
 	// UE 5.8's public registration increments a non-exported inline count.
 	// Register only in monolithic games; doing so from an Editor game DLL can
 	// overwrite an engine collector. Editor retains the unmodified engine path.
@@ -143,7 +143,7 @@ namespace ProjectJSkyCapturePrecache
 	private:
 		ERHIFeatureLevel::Type FeatureLevel;
 	};
-#if IS_MONOLITHIC
+#if IS_MONOLITHIC && !UE_SERVER
 	// Same public registration boundary as the rough-refraction supplement above.
 	// The inline collector count is not shared by modular Editor game DLLs.
 	static IPSOCollector* Create(ERHIFeatureLevel::Type FeatureLevel) { return new FCollector(FeatureLevel); }

@@ -394,7 +394,10 @@ void UProject_JPlayerHUDWidget::InitializeScreen(UProject_JPlayerUIComponent *Ow
 	if (auto *LocalPlayer = GetOwningLocalPlayer())
 	{
 		LayoutSettings = LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>();
-		LayoutSettings->OnSaveStateChanged.AddUObject(this, &ThisClass::RefreshSaveStatus);
+		if (LayoutSettings.IsValid())
+		{
+			LayoutSettings->OnSaveStateChanged.AddUObject(this, &ThisClass::RefreshSaveStatus);
+		}
 	}
 	RefreshSaveStatus();
 	InventoryModel = Owner ? Owner->GetInventoryModel() : nullptr;
@@ -581,7 +584,8 @@ void UProject_JPlayerHUDWidget::SetLayoutIdentity(const FGuid &CharacterId, FNam
 		Pair.Value->SetIdentity(LayoutKey);
 	NormalizedMenuPosition = FVector2D(0.2, 0.2);
 	if (auto *LocalPlayer = GetOwningLocalPlayer())
-		LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>()->Read(LayoutKey, NormalizedMenuPosition);
+		if (auto *Settings = LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->Read(LayoutKey, NormalizedMenuPosition);
 	ApplyMenuLayout();
 }
 void UProject_JPlayerHUDWidget::ApplyMenuLayout()
@@ -689,7 +693,8 @@ int32 UProject_JPlayerHUDWidget::NativePaint(const FPaintArgs& Args, const FGeom
 void UProject_JPlayerHUDWidget::StoreMenuLayout()
 {
 	if (auto *LocalPlayer = GetOwningLocalPlayer(); LocalPlayer && !LayoutKey.IsEmpty())
-		LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>()->Write(LayoutKey, NormalizedMenuPosition);
+		if (auto *Settings = LocalPlayer->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->Write(LayoutKey, NormalizedMenuPosition);
 }
 void UProject_JPlayerHUDWidget::UpdateSkills(const TArray<FText> &Labels, const TArray<bool> &Enabled)
 {
@@ -725,6 +730,18 @@ void UProject_JPlayerHUDWidget::SetMenuOpen(bool bOpen)
 		CapturingKey = INDEX_NONE;
 		SplitSource = nullptr;
 		MergeSource = nullptr;
+		ReleaseMarket();
+		if (auto* Bridge = MailBridge.Get())
+		{
+			Bridge->OnMailInbox.RemoveAll(this);
+			Bridge->OnMMOActionResult.RemoveAll(this);
+		}
+		MailBridge.Reset();
+		DisplayedMail.Reset();
+		NextMailPage.Invalidate();
+		DungeonEntrance.Reset();
+		EntranceDungeonId = NAME_None;
+		PendingDungeonAction = NAME_None;
 		for (const auto &Pair : Windows)
 			Pair.Value->SetVisibility(ESlateVisibility::Collapsed);
 		WindowStack.Reset();
@@ -748,6 +765,18 @@ void UProject_JPlayerHUDWidget::ResetTransientInteraction()
 	CapturingKey = INDEX_NONE;
 	SplitSource = nullptr;
 	MergeSource = nullptr;
+	ReleaseMarket();
+	if (auto* Bridge = MailBridge.Get())
+	{
+		Bridge->OnMailInbox.RemoveAll(this);
+		Bridge->OnMMOActionResult.RemoveAll(this);
+	}
+	MailBridge.Reset();
+	DisplayedMail.Reset();
+	NextMailPage.Invalidate();
+	DungeonEntrance.Reset();
+	EntranceDungeonId = NAME_None;
+	PendingDungeonAction = NAME_None;
 	BagFilter = 0;
 	bSortBag = false;
 	if (SearchBox) SearchBox->SetText(FText::GetEmpty());
@@ -1856,12 +1885,16 @@ void UProject_JPlayerHUDWidget::RefreshBossHealth()
 	const float Maximum = Attributes ? Attributes->GetMaxHealth() : 0.f;
 	const bool bVisible = Maximum > 0.f && Attributes->GetHealth() > 0.f;
 	const auto BossVisibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (!BossBox) return;
 	if (BossBox->GetVisibility() != BossVisibility)
 	{
 		BossBox->SetVisibility(BossVisibility);
-		if (auto* TargetSlot = Cast<UCanvasPanelSlot>(TargetBox->Slot)) TargetSlot->SetPosition(FVector2D(0, bVisible ? 62 : 16));
+		if (TargetBox)
+		{
+			if (auto* TargetSlot = Cast<UCanvasPanelSlot>(TargetBox->Slot)) TargetSlot->SetPosition(FVector2D(0, bVisible ? 62 : 16));
+		}
 	}
-	if (bVisible) BossHealth->SetPercent(FMath::Clamp(Attributes->GetHealth() / Maximum, 0.f, 1.f));
+	if (bVisible && BossHealth) BossHealth->SetPercent(FMath::Clamp(Attributes->GetHealth() / Maximum, 0.f, 1.f));
 }
 
 void UProject_JPlayerHUDWidget::PresentTarget(const FText &Name, float Current, float Maximum)

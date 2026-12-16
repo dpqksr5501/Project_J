@@ -317,7 +317,8 @@ void UProject_JPlayerUIComponent::BindMenuInput(UInputComponent *Input)
 	MenuInput = Input;
 	if (auto *PC = Cast<APlayerController>(GetOwner()); PC && PC->GetLocalPlayer())
 	{
-		InputKeys = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>()->ReadKeys();
+		if (auto *Settings = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>())
+			InputKeys = Settings->ReadKeys();
 		if (auto *Enhanced = PC->GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
 			Enhanced->ControlMappingsRebuiltDelegate.AddUniqueDynamic(this, &ThisClass::RebuildKeyBindings);
 	}
@@ -384,7 +385,8 @@ bool UProject_JPlayerUIComponent::RebindKey(int32 Index, FKey Key, FText &Reason
 	InputKeys.Rebind(Index, Key);
 	RebuildKeyBindings();
 	if (auto *PC = Cast<APlayerController>(GetOwner()); PC && PC->GetLocalPlayer())
-		PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>()->WriteKeys(InputKeys);
+		if (auto *Settings = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->WriteKeys(InputKeys);
 	UpdateSkills();
 	Reason = NSLOCTEXT("ProjectJUI", "KeyChanged", "키 설정 적용됨 · 겹치는 UI 키는 서로 교환됩니다.");
 	return true;
@@ -396,7 +398,8 @@ void UProject_JPlayerUIComponent::ResetKeys()
 	InputKeys = FProject_JUIKeys();
 	RebuildKeyBindings();
 	if (auto *PC = Cast<APlayerController>(GetOwner()); PC && PC->GetLocalPlayer())
-		PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>()->WriteKeys(InputKeys);
+		if (auto *Settings = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->WriteKeys(InputKeys);
 	UpdateSkills();
 }
 bool UProject_JPlayerUIComponent::HandleMenuKey(FKey Key)
@@ -873,13 +876,15 @@ void UProject_JPlayerUIComponent::LoadPreferences(bool bRefreshSlots)
 		HUDPreferences.Slots[I].InputTag = PresentedSkills[I].InputTag;
 	}
 	if (auto *PC = Cast<APlayerController>(GetOwner()); PC && PC->GetLocalPlayer())
-		PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>()->ReadHUD(Key, HUDPreferences);
+		if (auto *Settings = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->ReadHUD(Key, HUDPreferences);
 	Screen->ApplyPreferences(HUDPreferences);
 }
 void UProject_JPlayerUIComponent::StorePreferences()
 {
 	if (auto *PC = Cast<APlayerController>(GetOwner()); PC && PC->GetLocalPlayer())
-		PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>()->WriteHUD(PreferencesKey, HUDPreferences);
+		if (auto *Settings = PC->GetLocalPlayer()->GetSubsystem<UProject_JUILayoutSettings>())
+			Settings->WriteHUD(PreferencesKey, HUDPreferences);
 	if (Screen)
 		Screen->ApplyPreferences(HUDPreferences);
 	UpdateSkills();

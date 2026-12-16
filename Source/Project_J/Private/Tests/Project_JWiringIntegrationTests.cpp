@@ -26,6 +26,9 @@
 #include "Mass/Project_JNPCPoolSubsystem.h"
 #include "Misc/AutomationTest.h"
 #include "Mount/Project_JMountMoverComponent.h"
+#include "Mount/Project_JMountMoverTypes.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Network/Project_JMMOClientBridgeComponent.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JAttributeSet.h"
@@ -451,11 +454,16 @@ bool FProjectJCrossDomainPerfBugRegressionsTest::RunTest(const FString&)
 		MultiPart->VerifyRewoundSegmentHit(std::numeric_limits<double>::quiet_NaN(), FVector(0, 0, 150), FVector(400, 0, 150), 25.f, PartName, Mult, HitCenter));
 	TestFalse(TEXT("MultiPart rejects +Inf AttackRadius"),
 		MultiPart->VerifyRewoundSegmentHit(1.0, FVector(0, 0, 150), FVector(400, 0, 150), std::numeric_limits<float>::infinity(), PartName, Mult, HitCenter));
+	TestFalse(TEXT("MultiPart rejects far-future timestamp when HistoryCount == 1"),
+		MultiPart->VerifyRewoundSegmentHit(50.0, FVector(0, 0, 150), FVector(400, 0, 150), 25.f, PartName, Mult, HitCenter));
 	for (int32 i = 0; i < 30; ++i)
 	{
 		MultiPart->RecordSample(2.0 + i * 0.033);
 	}
 	TestTrue(TEXT("MultiPart ring buffer still hits after wrapping > MaxHistoryFrames"),
+		MultiPart->VerifyRewoundSegmentHit(2.5, FVector(0, 0, 150), FVector(400, 0, 150), 25.f, PartName, Mult, HitCenter));
+	MultiPart->DisablePartCollision();
+	TestFalse(TEXT("MultiPart rejects rewound segment hits after DisablePartCollision"),
 		MultiPart->VerifyRewoundSegmentHit(2.5, FVector(0, 0, 150), FVector(400, 0, 150), 25.f, PartName, Mult, HitCenter));
 
 	// 2. CCResistanceComponent: NaN duration & stagger must not permanently poison DR bucket or Boss stagger.
@@ -495,9 +503,53 @@ bool FProjectJCrossDomainPerfBugRegressionsTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("Guild audit logs stay bounded <= 500"), GuildExt->GetGuildBankAuditLogCount(GuildId) <= 500);
 
-	// 6. Dungeon UTC epoch seconds & nonce pruning.
+	// 6. Dungeon UTC epoch seconds, HMAC-SHA256 ticket format & nonce pruning.
 	const double UtcNow = UProject_JDungeonInstanceSubsystem::GetCurrentUtcEpochSeconds();
 	TestTrue(TEXT("UTC epoch seconds is valid (> 1.7e9)"), UtcNow > 1700000000.0);
+
+	// 7. EconomySubsystem rejects equal-gold direct trade when neither player owns the offered gold.
+	if (auto* Economy = Scope.GI->GetSubsystem<UProject_JEconomySubsystem>())
+	{
+		const FGuid PoorA = FGuid::NewGuid();
+		const FGuid PoorB = FGuid::NewGuid();
+		const FGuid TradeId = Economy->StartDirectTrade(PoorA, PoorB);
+		TestTrue(TEXT("Direct trade created"), TradeId.IsValid());
+		TestTrue(TEXT("Offer A set"), Economy->UpdateTradeOffer(TradeId, PoorA, 100, {}));
+		TestTrue(TEXT("Offer B set"), Economy->UpdateTradeOffer(TradeId, PoorB, 100, {}));
+		TestTrue(TEXT("A locks"), Economy->SetTradeLocked(TradeId, PoorA, true));
+		TestTrue(TEXT("B locks"), Economy->SetTradeLocked(TradeId, PoorB, true));
+		TestTrue(TEXT("A confirms"), Economy->ConfirmDirectTrade(TradeId, PoorA, FGuid::NewGuid()));
+		TestFalse(TEXT("Equal-gold 0-balance direct trade rejected"), Economy->ConfirmDirectTrade(TradeId, PoorB, FGuid::NewGuid()));
+	}
+
+	// 8. MountMover NetSerialize sanitizes NaN inputs and invalid FlightState enum bytes.
+	{
+		FProject_JMountMoverInputs BadIn;
+		BadIn.ThrottleTurn = FVector2D(std::numeric_limits<double>::quiet_NaN(), 42.0);
+		BadIn.PitchInput = std::numeric_limits<float>::infinity();
+		TArray<uint8> Bytes;
+		FMemoryWriter Writer(Bytes);
+		bool bSuccess = false;
+		TestTrue(TEXT("MountMoverInputs NetSerialize write succeeds"), BadIn.NetSerialize(Writer, nullptr, bSuccess) && bSuccess);
+		FProject_JMountMoverInputs Loaded;
+		FMemoryReader Reader(Bytes);
+		TestTrue(TEXT("MountMoverInputs NetSerialize read succeeds"), Loaded.NetSerialize(Reader, nullptr, bSuccess) && bSuccess);
+		TestTrue(TEXT("NaN throttle sanitized to finite 0"), FMath::IsFinite(Loaded.ThrottleTurn.X) && FMath::IsNearlyZero(Loaded.ThrottleTurn.X));
+		TestTrue(TEXT("Out-of-range turn clamped to 1"), FMath::IsNearlyEqual(Loaded.ThrottleTurn.Y, 1.0));
+		TestTrue(TEXT("Infinite pitch sanitized to finite 0"), FMath::IsFinite(Loaded.PitchInput) && FMath::IsNearlyZero(Loaded.PitchInput));
+
+		FProject_JMountMoverSyncState BadSync;
+		BadSync.FlightState = static_cast<EProject_JMountFlightState>(250);
+		BadSync.AirSpeed = std::numeric_limits<float>::quiet_NaN();
+		TArray<uint8> SyncBytes;
+		FMemoryWriter SyncWriter(SyncBytes);
+		TestTrue(TEXT("MountMoverSyncState NetSerialize write succeeds"), BadSync.NetSerialize(SyncWriter, nullptr, bSuccess) && bSuccess);
+		FProject_JMountMoverSyncState LoadedSync;
+		FMemoryReader SyncReader(SyncBytes);
+		TestTrue(TEXT("MountMoverSyncState NetSerialize read succeeds"), LoadedSync.NetSerialize(SyncReader, nullptr, bSuccess) && bSuccess);
+		TestEqual(TEXT("Invalid FlightState enum clamped to Grounded"), LoadedSync.FlightState, EProject_JMountFlightState::Grounded);
+		TestTrue(TEXT("NaN AirSpeed sanitized"), FMath::IsFinite(LoadedSync.AirSpeed));
+	}
 
 	return true;
 }

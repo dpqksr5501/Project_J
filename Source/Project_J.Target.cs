@@ -13,6 +13,12 @@ public class Project_JTarget : TargetRules
 		// Match the installed engine's Default dependency-cache partition
 		// while retaining non-unity compilation without -DisableUnity.
 		bUseUnityBuild = false;
-		ExtraModuleNames.AddRange(new string[] { "Project_J", "Project_JCore", "Project_JGAS", "Project_JCharacter" });
+		if (Target.Platform == UnrealTargetPlatform.Linux)
+		{
+			// Match Project_JServer.Target.cs: use upstream POSIX SQLite VFS for local profile DBs.
+			BuildEnvironment = TargetBuildEnvironment.Unique;
+			bCompileCustomSQLitePlatform = false;
+		}
+		ExtraModuleNames.AddRange(new string[] { "Project_J", "Project_JCore", "Project_JMMO", "Project_JGAS", "Project_JMount", "Project_JCharacter" });
 	}
 }
