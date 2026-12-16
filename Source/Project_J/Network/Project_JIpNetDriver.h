@@ -6,16 +6,16 @@
 /** Iris indexes parent IDs directly. Zero is invalid and pending sockets are not player seats. */
 struct FProjectJConnectionLimits
 {
-	static constexpr int32 MaxPlayers = 256;
+	// The driver supplies the table size. Operational seat limits belong to the server profile.
 	static constexpr int32 TransitionSlots = 31;
 	int32 Players = 0;
 	int32 Sockets = 0;
 
 	static FProjectJConnectionLimits ForIris(uint32 Slots, int32 PlayerLimit)
 	{
-		const int32 Usable = Slots > 0 ? static_cast<int32>(FMath::Min(Slots - 1, uint32(MaxPlayers + TransitionSlots))) : 0;
-		const int32 Approved = FMath::Min(Usable, FMath::Clamp(PlayerLimit, 1, MaxPlayers));
-		return { Approved, FMath::Min(Usable, Approved + TransitionSlots) };
+		const int32 Usable = Slots > 0 ? static_cast<int32>(FMath::Min(Slots - 1, uint32(MAX_int32))) : 0;
+		const int32 Approved = FMath::Min(Usable, FMath::Max(1, PlayerLimit));
+		return { Approved, Approved + FMath::Min(TransitionSlots, Usable - Approved) };
 	}
 };
 

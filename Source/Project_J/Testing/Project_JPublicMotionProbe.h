@@ -6,16 +6,16 @@
 // struct padding or a platform-dependent FName into a public row.
 struct FProjectJPublicMotionRow
 {
-	bool Encode(uint16 Slot, uint16 Generation, const FVector& CellRelativeCm, double Yaw,
+	bool Encode(uint32 Slot, uint16 Generation, const FVector& CellRelativeCm, double Yaw,
 		uint8 Motion, uint16 Action, uint8 Progress, uint8 Status)
 	{
-		if (!Slot || Slot > 256 || !Generation || !FMath::IsFinite(Yaw) || (!Action && Progress)) return false;
+		if (!Slot || Slot > MAX_uint16 || !Generation || !FMath::IsFinite(Yaw) || (!Action && Progress)) return false;
 		for (int32 Axis = 0; Axis < 3; ++Axis)
 		{
 			const double Cm = CellRelativeCm[Axis];
 			if (!FMath::IsFinite(Cm) || Cm < -32768. || Cm > 32767.) return false;
 		}
-		Put(0, Slot);
+		Put(0, uint16(Slot));
 		Put(2, Generation);
 		for (int32 Axis = 0; Axis < 3; ++Axis)
 			Put(4 + Axis * 2, uint16(FMath::RoundToInt(CellRelativeCm[Axis])));
@@ -27,7 +27,7 @@ struct FProjectJPublicMotionRow
 		return true;
 	}
 
-	bool Matches(uint16 Slot, uint16 Generation) const { return Slot && Generation && Read(0) == Slot && Read(2) == Generation; }
+	bool Matches(uint32 Slot, uint16 Generation) const { return Slot && Generation && Read(0) == Slot && Read(2) == Generation; }
 	FVector PositionCm() const { return FVector(Coordinate(4), Coordinate(6), Coordinate(8)); }
 	double YawDegrees() const { return FRotator::DecompressAxisFromByte(Data[10]); }
 	uint8 MotionFlags() const { return Data[11]; }

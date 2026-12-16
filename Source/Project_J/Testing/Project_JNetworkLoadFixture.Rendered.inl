@@ -575,7 +575,7 @@ struct FProjectJPublicMotionProbe
                 Progress = uint8(FMath::RoundToInt(FMath::Clamp(Position / Length, 0.f, 1.f) * 255.f));
             }
             Sample.Source = Player->GetActorLocation();
-            if (!Sample.Current.Encode(uint16(I + 1), 1, Sample.Source, Player->GetActorRotation().Yaw,
+            if (!Sample.Current.Encode(uint32(I + 1), 1, Sample.Source, Player->GetActorRotation().Yaw,
                 Player->GetMover()->IsAirborne(), Action, Progress, ASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Attacking)))
                 return false;
         }
@@ -597,7 +597,7 @@ struct FProjectJPublicMotionProbe
                 ++Sent;
             }
             if (!S.RefreshedAt) continue;
-            if (!S.Held.Matches(uint16(I + 1), 1)) return false;
+            if (!S.Held.Matches(uint32(I + 1), 1)) return false;
             ++Ready;
             HeldError = FMath::Max(HeldError, FVector::Dist(S.Source, S.Held.PositionCm()));
             AirMismatch += S.Held.MotionFlags() != S.Current.MotionFlags();

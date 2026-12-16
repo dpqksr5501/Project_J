@@ -534,7 +534,10 @@ bool FProjectJPublicMotionRowTest::RunTest(const FString&)
 	TestTrue(TEXT("Reject reused slot"), Row.Matches(256, 65535) && !Row.Matches(256, 1) && !Row.Matches(255, 65535));
 	for (const double Invalid : { -32768.1, 32767.1, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity() })
 		TestFalse(TEXT("Require explicit rebase"), Row.Encode(1, 1, FVector(1., Invalid, 0.), 0., 0, 0, 0, 0));
-	TestFalse(TEXT("No overflow slot"), Row.Encode(257, 1, FVector::ZeroVector, 0., 0, 0, 0, 0));
+	FProjectJPublicMotionRow Expanded;
+	TestTrue(TEXT("Preserve the whole nonzero slot field"), Expanded.Encode(500, 1, FVector::ZeroVector, 0., 0, 0, 0, 0) && Expanded.Matches(500, 1));
+	TestFalse(TEXT("Large slot must not alias"), Expanded.Matches(65536u + 500u, 1));
+	TestFalse(TEXT("No overflow slot"), Row.Encode(65537, 1, FVector::ZeroVector, 0., 0, 0, 0, 0));
 	TestFalse(TEXT("No empty generation"), Row.Encode(1, 0, FVector::ZeroVector, 0., 0, 0, 0, 0));
 	TestFalse(TEXT("No invalid yaw"), Row.Encode(1, 1, FVector::ZeroVector, std::numeric_limits<double>::quiet_NaN(), 0, 0, 0, 0));
 	TestFalse(TEXT("No progress without action"), Row.Encode(1, 1, FVector::ZeroVector, 0., 0, 0, 1, 0));
@@ -550,11 +553,22 @@ bool FProjectJIrisConnectionLimitsTest::RunTest(const FString&)
 		const auto Stock = FProjectJConnectionLimits::ForIris(128, Seats);
 		TestEqual(TEXT("Reserved ID never admitted"), Stock.Players, FMath::Min(127, Seats));
 		TestTrue(TEXT("Stock sockets fit the actual ID range"), Stock.Sockets <= 127 && Stock.Sockets >= Stock.Players);
-		const auto Expanded = FProjectJConnectionLimits::ForIris(288, Seats);
+		const auto Expanded = FProjectJConnectionLimits::ForIris(288, FMath::Min(256, Seats));
 		TestEqual(TEXT("Expansion never overrides player policy"), Expanded.Players, FMath::Min(256, Seats));
 		TestEqual(TEXT("Transient sockets do not become player seats"), Expanded.Sockets, Expanded.Players + 31);
 	}
 	TestEqual(TEXT("256 slots support 255 seats"), FProjectJConnectionLimits::ForIris(256, 256).Players, 255);
+	for (int32 Seats : { 127, 199, 200, 257, 500, 512 })
+	{
+		const auto Exact = FProjectJConnectionLimits::ForIris(Seats + 1, Seats);
+		TestEqual(TEXT("Only the invalid ID is excluded"), Exact.Players, Seats);
+		TestEqual(TEXT("No spare IDs for transitions"), Exact.Sockets, Seats);
+		const auto Partial = FProjectJConnectionLimits::ForIris(Seats + 8, Seats);
+		TestEqual(TEXT("Configured seats remain authoritative"), Partial.Players, Seats);
+		TestEqual(TEXT("Only real spare sockets are admitted"), Partial.Sockets, Seats + 7);
+	}
+	TestEqual(TEXT("Stock Iris stays capped"), FProjectJConnectionLimits::ForIris(128, 500).Players, 127);
+	TestEqual(TEXT("Socket sum cannot overflow"), FProjectJConnectionLimits::ForIris(MAX_uint32, MAX_int32).Sockets, MAX_int32);
 	TestEqual(TEXT("No IDs fail closed"), FProjectJConnectionLimits::ForIris(0, 256).Sockets, 0);
 	TestEqual(TEXT("Only reserved ID fails closed"), FProjectJConnectionLimits::ForIris(1, 256).Players, 0);
 	return !HasAnyErrors();

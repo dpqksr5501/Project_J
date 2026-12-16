@@ -125,7 +125,9 @@ void AProject_JLoopbackCohort::BeginPlay()
 	Super::BeginPlay();
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 	const TCHAR* CommandLine = FCommandLine::Get();
-	bFixtureEnabled = FParse::Value(CommandLine, TEXT("ProjectJCohort="), Expected) && Expected > 0 && Expected <= FProjectJConnectionLimits::MaxPlayers;
+	// Keep the local load generator bounded independently of production admission.
+	constexpr int32 MaxCohortPlayers = 256;
+	bFixtureEnabled = FParse::Value(CommandLine, TEXT("ProjectJCohort="), Expected) && Expected > 0 && Expected <= MaxCohortPlayers;
 	if (!bFixtureEnabled) return;
 	FParse::Value(CommandLine, TEXT("ProjectJCohortLaunchBatchSize="), LaunchBatchSize);
 	if (LaunchBatchSize < 1 || LaunchBatchSize > 4) { FinishCohort(false); return; }
