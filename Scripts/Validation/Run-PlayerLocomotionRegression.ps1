@@ -12,6 +12,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 $tests='ProjectJ.PlayerLocomotion+ProjectJ.Mover+ProjectJ.NetworkPrediction+ProjectJ.Warnings+ProjectJ.Foley+ProjectJ.RuntimeOwnership.SprintMovePrediction+ProjectJ.RuntimeOwnership.AnimationProxyPinsQueuedAssets+ProjectJ.RuntimeOwnership.LocomotionTagLease+ProjectJ.SourceAudit2.RemoteJumpDeadline+ProjectJ.Integrated.NativeNavMovement+ProjectJ.Integrated.MovingTargetPursuit+ProjectJ.Animation.VisualBudget.Lifecycle'
 $tests+='+System.Core.Experimental.UnifiedError.CreateErrorMessage+Core.Logging.StructuredLogFormat'
 $tests+='+ProjectJ.Internal.Updates.UrgentAnimationWindow'
+$tests+='+ProjectJ.Crowd.OptimizationDefaults+ProjectJ.Net.IrisCombatPrioritizerPolicy'
 $tests+='+ProjectJ.Foundation.Network.InterpolationViewLifetime+ProjectJ.Foundation.Network.RealtimeProtocolAdmission'
 $attackContracts=@('ProjectJ.NPCGameplay.GroundRootMotion','ProjectJ.Integrated.NPCAttackContract',
     'ProjectJ.NPCGameplay.CanonicalMeleeCompatibleSkeleton','ProjectJ.Combat.AuthoredDamageContract')
@@ -48,6 +49,7 @@ $required+=$serverTests
 $required+=$ownershipTests
 $required+='ProjectJ.Mover.RemoteFallingTrajectory'
 $required+='ProjectJ.Internal.Updates.UrgentAnimationWindow'
+$required+=@('ProjectJ.Crowd.OptimizationDefaults','ProjectJ.Net.IrisCombatPrioritizerPolicy','ProjectJ.PlayerLocomotion.AimEquilibrium')
 $required+='ProjectJ.Mover.TrajectoryHistory'
 $required+=@('ProjectJ.Foundation.Network.InterpolationViewLifetime','ProjectJ.Foundation.Network.RealtimeProtocolAdmission','ProjectJ.Mover.PreparedGroundPrediction','ProjectJ.Mover.SyncModeCodec','ProjectJ.Mover.InterpolatedInputOwnership','ProjectJ.NetworkPrediction.BlobDelta.BoundedWordCodec')
 foreach($name in $required){if(@($report.tests|Where-Object {$_.fullTestPath -eq $name -and $_.state -eq 'Success' -and $_.errors -eq 0 -and $_.warnings -eq 0}).Count -ne 1){throw "Required Mover regression missing/failed: $name"}}

@@ -1,10 +1,10 @@
 # 성능 설계·수집·결과
 
-## 2026-12-16 · 현재 최적화 기준선·기본 설정·남은 병목
+## 2026-12-17 · 최적화 기준과 남은 병목
 
-이 절은 2026-12-16 시점의 실제 적용 상태, 기각된 실험, 선택형(opt-in) 기능과 남은 병목을 한곳에 정리한 기준선이다. 개별 실험의 원자료와 반복 A/B 근거는 아래 날짜별 보고서를 참조한다.
+[최적화 옵션과 200인 회귀 검증](Reports/ProjectJ_Optimization_2026-12-17.md)에서 비교 분기 제거를 보류한 이유와 실효값·표시 수·프레임·교전 지연 검증을 확인한다. [연결별 Iris 우선순위](Reports/ProjectJ_Engagement_2026-12-16.md)는 기본 활성 상태다. 과거 실험은 해당 날짜의 빌드·설정을 기준으로 읽는다.
 
-### 최신 검증 보고서 (2026-12-15 ~ 2026-12-16)
+### 선행 검증 보고서 (2026-12-15 ~ 2026-12-16)
 
 - **[애니메이션 예측 입력·보간 최적화 (`f6c8a24e`)](Reports/ProjectJ_Forecast_2026-12-16.md)** · **채택.** 317~322차 3쌍 교차 검증(D3D12 1080p, 200명+NPC 32+FX 128+, 효과 3): 혼합 전투 평균 **21.913 → 21.243ms**, P95 **28.835 → 24.818ms**(앞뒤 2프레임 포함 28.835 → 24.929ms), GT 배타 애니메이션 평균 **9.989 → 9.834ms** / P95 **12.001 → 11.304ms**, 병렬 완료 평균 **3.108 → 2.993ms**, 평가 232개 유지.
 - **[GT 애니메이션 상태 소유권 검증 (`b578e109` → `6d5f0b63` 복원)](Reports/ProjectJ_Animation_Snapshot_2026-12-16.md)** · **기각(복원).** 국소 저장은 12.758 → 0.887µs였으나 200인 5쌍 모두 착지 P95가 증가(22.077 → 23.890ms)해 원본 소스로 복원.
@@ -22,7 +22,7 @@
 | **채택(기본 활성)** | 밀집 화면 평가 우선순위 자동 전환 | `ProjectJ.AnimationBudget.DenseEvaluationPriority=1` | Windows 렌더 네트워크 클라이언트, 112명 진입 / 80명 미만 해제 |
 | **채택(기본 활성)** | 이동 모드별 예측 입력 단일화 + 지상 포즈 끝점 보간 | `ProjectJ.PlayerTrajectory.DeferGroundPrediction=1` | `f6c8a24e` 채택. `2`(Flying 워커 이관)는 선택형 |
 | **채택(기본 활성)** | 공유 물리 바운드 캐시 & 원격 완료·후처리 정책 | `ProjectJ.Bounds.SharedPhysicsCache=1` (`DefaultEngine.ini`) | 병렬 평가 중 GT-워커 경쟁 방지 지연 적용 포함 |
-| **채택(기본 활성)** | PushModel 복제 & Iris 무손실 차분 | `Net.IsPushModelEnabled=1`, `np.ProjectJ.ReplicationBlobDelta=2`, `net.Iris.MinimumNumberOfFramesBetweenBaselines=2` (`DedicatedServerEngine.ini`) | 전투 표현·장비·외형 PushModel, 프로토콜 27, 3패킷·100,000 B/s 유지 |
+| **채택(기본 활성)** | PushModel 복제와 Iris 무손실 차분 | [DefaultEngine.ini](../../Config/DefaultEngine.ini)의 `np.ProjectJ.ReplicationBlobDelta=2`, [DedicatedServerEngine.ini](../../Config/DedicatedServerEngine.ini)의 `Net.IsPushModelEnabled=1`과 `net.Iris.MinimumNumberOfFramesBetweenBaselines=2` | 전투 표현·장비·외형 PushModel, [실시간 프로토콜 28](../../Source/Project_J/Project_J.h), 3패킷·100,000 B/s 유지 |
 | **채택(기본 활성)** | 효과 프리셋별 군중·천 예산 | `DefaultScalability.ini` (`EffectsQuality@0~3/@Cine`) | `@0`: `CrowdWork=208, RemotePoseHold=2`; `@1`: `1023, 2`; `@2/@3`: `471, 0`; `@Cine`: `0, 0` |
 | **채택(기본 활성)** | 공간 스냅샷 비트 배열 중복 제거 | `Project_JTargetSpatialSnapshot.cpp` | 0~4095 ID 스택 비트맵 검사 (200개 7.737 → 4.910µs) |
 | **선택형(기본 0/1)** | Mover 읽기 전용 지상 캡처 / 원격 낙하 예측 | `ProjectJ.Mover.PreparedGroundPrediction=1` (`2` 선택형), `PreparedFallingPrediction=0` | `2`는 궤적 GT 23.1% 단축 검증 완료, 전체 프레임 무회귀 미확정으로 기본 1 유지 |

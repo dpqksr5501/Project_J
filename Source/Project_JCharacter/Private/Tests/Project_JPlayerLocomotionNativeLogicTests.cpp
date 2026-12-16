@@ -309,6 +309,27 @@ bool FProjectJStrafeDirectionPolicyTest::RunTest(const FString&)
  return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJAimEquilibriumTest, "ProjectJ.PlayerLocomotion.AimEquilibrium", EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FProjectJAimEquilibriumTest::RunTest(const FString&)
+{
+    auto* Anim = NewObject<UProject_JPlayerAnimInstance>(NewObject<USkeletalMeshComponent>());
+    Anim->PlayerRotationMode = EProject_JPlayerRotationMode::OrientToMovement;
+    Anim->PlayerRootTransform = FTransform::Identity;
+    for (const double Yaw : {-181., -179., 179., 181.})
+    {
+        const FRotator Target(10., Yaw, 0.);
+        Anim->PlayerCharacterProperties.AimingRotation = Target;
+        Anim->PlayerSmoothedAimTarget = Target;
+        Anim->PlayerAimAngularVelocity = FVector::ZeroVector;
+        Anim->UpdateNativeAimOffset();
+        TestTrue(TEXT("Settled aim stays canonical across the yaw seam"),
+            Anim->PlayerAO.Equals(FVector2D(FRotator::NormalizeAxis(Yaw), 10.), .001));
+        TestFalse(TEXT("Orient-to-movement does not activate aim offset"), Anim->PlayerEnableAO);
+        TestTrue(TEXT("Settled input leaves no spring velocity"), Anim->PlayerAimAngularVelocity.IsZero());
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJStrafeInputFamilyTest,"ProjectJ.PlayerLocomotion.StrafeInputFamily",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FProjectJStrafeInputFamilyTest::RunTest(const FString&)
 {
@@ -332,6 +353,28 @@ bool FProjectJStrafeInputFamilyTest::RunTest(const FString&)
     TestTrue(TEXT("The existing curve keeps the front of the body in the camera-facing hemisphere"),FMath::Abs(Intent->RotationOffset)<90.f);
     TestTrue(TEXT("Strafe orientation still comes from the camera"),FMath::Abs(FMath::FindDeltaAngleDegrees(Input->OrientationIntent.Rotation().Yaw,View))<.001f);
    }
+ }
+ // Compare a warm selector with a fresh one away from the direction hysteresis bands.
+ Controller->SetControlRotation(FRotator::ZeroRotator);
+ for (const float Angle : {10.f, 40.f, 20.f, -40.f, 135.f, 150.f, 20.f})
+ {
+  const float Radians = FMath::DegreesToRadians(Angle);
+  const FVector2D Move(FMath::Sin(Radians), FMath::Cos(Radians));
+  auto* Reference = World->SpawnActor<AProject_JMoverPawn>();
+  auto* ReferenceController = World->SpawnActor<APlayerController>();
+  ReferenceController->Possess(Reference);
+  ReferenceController->SetControlRotation(FRotator::ZeroRotator);
+  Reference->SetStrafe(true);
+  FMoverInputCmdContext Cached, Fresh;
+  Pawn->SetMoveIntent(Move);
+  Pawn->ProduceInput_Implementation(0, Cached);
+  Reference->SetMoveIntent(Move);
+  Reference->ProduceInput_Implementation(0, Fresh);
+  const auto* Actual = Cached.InputCollection.FindDataByType<FProject_JMoverInputs>();
+  const auto* Expected = Fresh.InputCollection.FindDataByType<FProject_JMoverInputs>();
+  if (!TestNotNull(TEXT("Repeated strafe input"), Actual) || !TestNotNull(TEXT("Fresh strafe input"), Expected)) return false;
+  TestEqual(TEXT("Strafe family matches a fresh selection"), Actual->MovementDirection, Expected->MovementDirection);
+  TestEqual(TEXT("Reusing a curve still evaluates the current angle"), Actual->RotationOffset, Expected->RotationOffset);
  }
  auto* Player=World->SpawnActor<AProject_JSpellbladeCharacter>();
  auto* Profile=NewObject<UProject_JLocomotionProfile>(Player);

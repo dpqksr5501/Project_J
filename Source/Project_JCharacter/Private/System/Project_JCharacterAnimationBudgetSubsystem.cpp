@@ -1,4 +1,5 @@
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "System/Project_JCrowdWork.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
@@ -68,7 +69,7 @@ TAutoConsoleVariable<int32> CVarNearPosePriority(TEXT("ProjectJ.AnimationBudget.
 TAutoConsoleVariable<int32> CVarCompleteAirPose(TEXT("ProjectJ.AnimationBudget.CompleteAirPose"), 1,
 	TEXT("Return distant visual proxies to the allocator after the requested air boundary is evaluated."));
 TAutoConsoleVariable<int32> CVarCrowdWork(TEXT("ProjectJ.AnimationBudget.CrowdWork"), 0,
-	TEXT("Dense client views: 1 prioritize local cloth launch, 2 bound local solver, 4 reserved, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 budget distant air boundaries, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
+	TEXT("Dense client views: 1 prioritize local cloth launch, 2 bound local solver, 4 reserved, 8 overlap remote visual combat, 16 defer remote fall prediction, 32 distinguish index-only pose search annotations, 64 stream combat provider at world start, 128 budget air boundaries and visible poses, 256 bound dense local cloth substeps, 512 allow a second short remote clock tick."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteCompact(TEXT("ProjectJ.AnimationBudget.RemoteCompact"), 0,
 	TEXT("0 full graph, 1 verified full body slot, 2 compare every eligible slot with the authored graph."), ECVF_Scalability);
 TAutoConsoleVariable<int32> CVarRemoteMotion(TEXT("ProjectJ.AnimationBudget.RemoteMotion"), 0,
@@ -212,7 +213,7 @@ bool UProject_JCharacterAnimationBudgetSubsystem::IsOutsideEveryLocalView(const 
 
 bool UProject_JCharacterAnimationBudgetSubsystem::ShouldWarmNPCProviders() const
 {
-	return IsEnabledForWorld() && (CVarCrowdWork.GetValueOnGameThread() & 64) != 0;
+	return IsEnabledForWorld() && (CVarCrowdWork.GetValueOnGameThread() & ProjectJ::CrowdWork::WarmNPCProviders) != 0;
 }
 
 void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
@@ -224,7 +225,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 	const bool bTickWhenNotRendered = Project_J::Anim::GetBudgetTickWhenNotRendered();
 	const bool bUseNearPriority = Allocator && CVarNearPosePriority.GetValueOnGameThread() != 0;
 	// The world startup lease is not a per-frame pose policy.
-	const uint16 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & (63 | 128 | 256 | 512) : 0;
+	const uint16 RequestedWork = bEnabled ? CVarCrowdWork.GetValueOnGameThread() & ProjectJ::CrowdWork::FrameMask : 0;
 	const uint16 Work = GetCrowdWork() & RequestedWork;
 	int32 VisiblePlayers = 0;
 	const bool bObservePriority = PLATFORM_WINDOWS && bEnabled && !GIsEditor && FApp::CanEverRender() &&
@@ -244,7 +245,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 		GetWorld() && GetWorld()->GetNetMode() == NM_Client;
 	// Air boundaries and fall prediction have no dependency on montage pose holding.
 	const bool bDenseClient = bEnabled && GetWorld() && GetWorld()->GetNetMode() == NM_Client &&
-		(bRemotePolicy || (RequestedWork & (16 | 128)) != 0);
+		(bRemotePolicy || (RequestedWork & (ProjectJ::CrowdWork::DeferFallPrediction | ProjectJ::CrowdWork::BudgetAirAndVisiblePoses)) != 0);
 	const bool bFinishAir = Allocator && CVarCompleteAirPose.GetValueOnGameThread() != 0;
 	bool bCompactWorld = bRemotePolicy;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -418,7 +419,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			}
 		}
 		Mesh->AirEvaluationGrant = MAX_uint64;
-		const bool bAir = (Work & 128) && Mesh->HasAnimationUpdateRequirement() &&
+		const bool bAir = (Work & ProjectJ::CrowdWork::BudgetAirAndVisiblePoses) && Mesh->HasAnimationUpdateRequirement() &&
 			!Mesh->HasRemoteVisualPoseDemand() && !Mesh->HasGameplayPoseDemand() && !Mesh->IsCombatCritical();
 		if (bAir && Coordinator && Coordinator->IsExclusiveAirUpdate()) ++AirUpdates;
 		const bool bGranted = Mesh->RemoteEvaluationGrant == GFrameCounter;
@@ -492,7 +493,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 			const auto* Proxy = OwnerPawn;
 			const auto* Avatar = Cast<AProject_JBaseCharacter>(Proxy);
 			const auto* PlayerAnim = Cast<UProject_JPlayerAnimInstance>(Mesh->GetAnimInstance());
-			const bool bCandidate = (Work & 128) && bDenseClient && Avatar && Avatar->GetMesh()==Mesh && Proxy->GetLocalRole()==ROLE_SimulatedProxy &&
+			const bool bCandidate = (Work & ProjectJ::CrowdWork::BudgetAirAndVisiblePoses) && bDenseClient && Avatar && Avatar->GetMesh()==Mesh && Proxy->GetLocalRole()==ROLE_SimulatedProxy &&
 				!Proxy->IsLocallyControlled() && !Proxy->GetAttachParentActor() && Proxy->CustomTimeDilation == 1.f &&
 				Coordinator && Coordinator->IsVisualBudgetEnabled() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 				Mesh->IsVisible() && !Mesh->bHiddenInGame && Mesh->WasRecentlyRendered(.25f) && !Mesh->bPauseAnims &&

@@ -154,7 +154,11 @@ UE5 호환 몸체에 추가 망토 뼈만 있다는 이유로 실시간 리타�
 
 ### 5.9 로코모션과 군중 검증
 
-궤적의 누적 회전각과 마지막 예상 방향은 같은 샘플을 사용한다. 스티어링 커브는 한 번의 AnimInstance 갱신 중 같은 시퀀스와 재생 시각에 한해 재사용하며, 소스 교체와 다음 AnimInstance 갱신에 초기화한다. OTM 조준 스프링의 생략 조건은 목표 회전과 현재 회전이 같고 각속도가 정확히 0인 경우다. `ProjectJ.Locomotion.ReuseSamples`와 `ProjectJ.Locomotion.SkipSettledOTMAimSpring`은 각각 0으로 원래 계산과 비교할 수 있다.
+궤적의 누적 회전각과 마지막 예상 방향은 같은 샘플을 사용한다. 스티어링 커브는 한 번의 AnimInstance 갱신 중 같은 시퀀스와 재생 시각에 한해 재사용하며, 소스 교체와 다음 갱신에 초기화한다. OTM 조준 스프링은 유효한 목표 회전과 현재 회전이 정확히 같고 각속도가 0일 때만 계산을 생략하고 오일러각을 정규화한다.
+
+Strafe는 게임 스레드에서 이동 모드와 방향만으로 고정 커브를 선택할 수 있을 때 선택 결과를 재사용한다. 각도별 값은 입력마다 평가한다. Chooser 변경, 편집기 디버그, 동적 입력은 일반 평가 경로를 유지한다.
+
+`ProjectJ.Locomotion.ReuseSamples`, `ProjectJ.Locomotion.SkipSettledOTMAimSpring`, `ProjectJ.Mover.CacheStrafeRotationCurve`는 기본 1이다. 0은 원래 계산과 비교할 때만 사용한다. [2026-12-17 회귀 검증](../../Performance/Reports/ProjectJ_Optimization_2026-12-17.md)에서 세 분기를 제거한 후보를 시험했으나 긴 프레임이 늘어 기존 구현을 유지했다.
 
 [2026-12-12의 포즈 갱신 비교](../../Performance/Reports/ProjectJ_MMO_Implementation_2026-12-12.md)는 이전 숨김 리더 구조에서 수집했다. 당시 실험의 전용 설정은 퇴역했다. 현재는 [캐릭터 애니메이션 예산](../../../Source/Project_JCharacter/Private/System/Project_JCharacterAnimationBudgetSubsystem.cpp)의 `ProjectJ.AnimationBudget.VisibleLeaderMaxAdmissions`이 보이는 일반 플레이어 갱신 수를 제한한다. 첫 포즈와 게임플레이 요구는 별도 기준으로 처리한다.
 

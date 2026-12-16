@@ -30,6 +30,7 @@
 #include "Mount/Project_JMountMoverComponent.h"
 #include "Project_JSpellbladeCharacter.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "System/Project_JCrowdWork.h"
 #include "TimerManager.h"
 #include "UObject/UnrealType.h"
 #include <limits>
@@ -422,7 +423,7 @@ bool FProjectJBodyMontageTimingTest::RunTest(const FString&)
 	{
 		Follower->SetLastRenderTime(World->GetTimeSeconds());
 		Mesh->RemoteEvaluationGrant = Budget->CrowdFrame = GFrameCounter + 1;
-		Budget->CrowdWork = 512 | 32;
+		Budget->CrowdWork = ProjectJ::CrowdWork::ExtendMontageClock | ProjectJ::CrowdWork::IndexOnlyPoseAnnotations;
 		Mesh->ObservedDistanceTier = 1.f;
 		const float Position = Anim->Montage_GetPosition(Attack);
 		Step(true);

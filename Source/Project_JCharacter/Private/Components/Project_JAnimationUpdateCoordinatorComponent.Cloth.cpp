@@ -1,5 +1,6 @@
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "System/Project_JCrowdWork.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -289,7 +290,7 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
     int32 BaseCap=bBudget && bLocal?FMath::Max(0,LocalClothBaseCap.GetValueOnGameThread()):0;
     const auto* Budget = bBudget && bLocal && IsVisualBudgetEnabled() ? Source->Service.Get() : nullptr;
     const uint16 Work = Budget ? Budget->GetCrowdWork() : 0;
-    if (Work & 2)
+    if (Work & ProjectJ::CrowdWork::LimitClothSolver)
     {
         // Reuse the tested low-effects solver envelope under crowd pressure.
         LocalCap = LocalCap ? FMath::Min(LocalCap, 6) : 6;
@@ -305,10 +306,10 @@ void UProject_JAnimationUpdateCoordinatorComponent::RefreshClothBudget(UProject_
         if(!Entry.IsCurrent() || !Mesh->bAllowClothQualityBudget || !Mesh->LeaderPoseComponent.IsValid() ||
             Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")))
         { Entry.Restore(this);ClothMeshes.RemoveAtSwap(Index);continue; }
-        Entry.PrioritizeLaunch((Work & 1) && !Mesh->bDisableClothSimulation && !Mesh->bWaitForParallelClothTask);
+        Entry.PrioritizeLaunch((Work & ProjectJ::CrowdWork::PrioritizeClothLaunch) && !Mesh->bDisableClothSimulation && !Mesh->bWaitForParallelClothTask);
         // Full quality upgrades immediately, including possession and rollback.
         // Cosmetic downgrades wait briefly without adding another timer or tick.
-        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.ApplyCurrent(bReduce,LocalCap,BaseCap,(Work & 256)!=0);
+        if(!bReduce || Now-ClothDowngradeSince>=.2) Entry.ApplyCurrent(bReduce,LocalCap,BaseCap,(Work & ProjectJ::CrowdWork::LimitClothSubsteps)!=0);
         else if(Entry.bLocalSubstepBudget || Entry.ActiveLocalIterationCap>0 || Entry.ActiveLocalBaseCap>0) Entry.ApplyCurrent(false);
     }
     RefreshClothExecution(Source,DeltaTime);

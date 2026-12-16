@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "Tests/Project_JScopedTestCVar.h"
+#include "System/Project_JCrowdWork.h"
 #include "Combat/Project_JCombatSpatialHistorySubsystem.h"
 #include "Combat/Project_JMultiPartHitComponent.h"
 #include "Combat/Project_JProjectileManagerSubsystem.h"
@@ -487,11 +488,25 @@ bool FProjectJCrowdDefaultsTest::RunTest(const FString&)
 		TEXT("ProjectJ.Net.CombatIrisPrioritizer"), TEXT("ProjectJ.Net.EngagementPriority"),
 		TEXT("ProjectJ.Net.EnableIrisCrowdDensityFilter"), TEXT("ProjectJ.AnimationBudget.Enabled"),
 		TEXT("ProjectJ.AnimationBudget.DenseEvaluationPriority"), TEXT("ProjectJ.AnimationBudget.CompleteAirPose"),
-		TEXT("ProjectJ.PlayerTrajectory.DeferGroundPrediction"), TEXT("ProjectJ.Mover.PreparedGroundPrediction")})
+		TEXT("ProjectJ.PlayerTrajectory.DeferGroundPrediction"), TEXT("ProjectJ.Mover.PreparedGroundPrediction"),
+		TEXT("ProjectJ.Locomotion.ReuseSamples"), TEXT("ProjectJ.Locomotion.SkipSettledOTMAimSpring"),
+		TEXT("ProjectJ.Mover.CacheStrafeRotationCurve"), TEXT("ProjectJ.Animation.ServerMeleeWindow")})
 	{
 		auto* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
 		if (TestNotNull(Name, Variable)) TestEqual(Name, Variable->GetDefaultValue(), FString(TEXT("1")));
 	}
+	auto* Early = IConsoleManager::Get().FindConsoleVariable(TEXT("Project_J.Anim.EarlyRenderedLeaders"));
+	if (TestNotNull(TEXT("Early leader comparison"), Early))
+		TestEqual(TEXT("Early evaluation stays opt-in"), Early->GetDefaultValue(), FString(TEXT("0")));
+	using namespace ProjectJ::CrowdWork;
+	constexpr uint16 High = PrioritizeClothLaunch | LimitClothSolver | Reserved | DeferFallPrediction |
+		BudgetAirAndVisiblePoses | LimitClothSubsteps;
+	TestEqual(TEXT("Low keeps fall and air work"), 208 & FrameMask, DeferFallPrediction | BudgetAirAndVisiblePoses);
+	TestEqual(TEXT("Medium adds overlap, annotations and a second clock tick"), 1023 & FrameMask,
+		High | OverlapRemoteCombat | IndexOnlyPoseAnnotations | ExtendMontageClock);
+	TestEqual(TEXT("High/Epic retain full combat poses"), 471 & FrameMask, int32(High));
+	TestEqual(TEXT("The frame snapshot preserves the retired bit but excludes startup"), (64 | 4) & FrameMask, int32(Reserved));
+	TestEqual(TEXT("Startup uses the shared NPC provider flag"), int32(WarmNPCProviders), 64);
 	return !HasAnyErrors();
 }
 

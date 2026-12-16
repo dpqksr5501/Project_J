@@ -246,6 +246,10 @@ if ($RenderedEffectsQuality -ge 0 -and !$RenderedCrowd) { throw 'Effects quality
 # An explicit profile with no overrides must exercise the actual project settings.
 # Keep historical comparisons independent of the user's saved quality level.
 $poseFromProfile = $RenderedEffectsQuality -ge 0 -and !$RenderedRemotePosePopulation -and !$RenderedFullPose
+# Bit 7 drives both air and visible pose budgets. The reserved bit and
+# independent cloth/overlap experiments must not bypass the cadence check.
+$visibleLeaderPolicy = $RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and
+    ($RenderedCrowdWork -lt 0 -or ($RenderedCrowdWork -band 128) -ne 0)
 if ($poseFromProfile -and ($RenderedMontageClock -or $RenderedHoldPose)) { throw 'Use the profile or explicit pose switches.' }
 if ($poseFromProfile -and $RenderedEffectsQuality -le 1) {
     $RenderedRemotePosePopulation = 32
@@ -327,7 +331,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     serverCombatPriority=$ServerCombatPriority
     serverEngagementPriority=$ServerEngagementPriority
     renderedCloseOwners=[bool]$RenderedCloseOwners
-    poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
+    poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]$visibleLeaderPolicy; attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
     renderedSkipSharedPlayerStream=[bool]$RenderedSkipSharedPlayerStream;
@@ -506,6 +510,30 @@ if (!$Executable) { $serverArgs += '-server' }
 # Supported engine process policy, server argv only. Default and client argv remain unchanged.
 if ($ServerPerformanceThreads) { $serverArgs += '-useperfthreads' }
 if ($RenderedCloseOwners) { $serverArgs += '-ProjectJRenderedCloseOwners' }
+if ($RenderedMixedCombat) {
+    # Read back the effective policies. Avoid raising default values to Console priority.
+    $serverDefaults = [ordered]@{
+        'ProjectJ.Net.EnableIrisCrowdDensityFilter'=1
+        'a.Budget.Enabled'=0
+    }
+    if (!$RenderedCapRecovery) { $serverDefaults['ProjectJ.Net.MaxVisibleRemoteActors']=0 }
+    if ($ServerCombatPriority -lt 0) { $serverDefaults['ProjectJ.Net.CombatIrisPrioritizer']=1 }
+    if ($ServerEngagementPriority -lt 0) { $serverDefaults['ProjectJ.Net.EngagementPriority']=1 }
+    if ($ServerMeleeWindow -lt 0) { $serverDefaults['ProjectJ.Animation.ServerMeleeWindow']=1 }
+    $clientDefaults = [ordered]@{
+        'a.Budget.Enabled'=1
+        'ProjectJ.AnimationBudget.Enabled'=1
+        'ProjectJ.AnimationBudget.CompleteAirPose'=1
+        'ProjectJ.PlayerTrajectory.DeferGroundPrediction'=1
+        'ProjectJ.Locomotion.ReuseSamples'=1
+        'ProjectJ.Locomotion.SkipSettledOTMAimSpring'=1
+        'ProjectJ.Mover.CacheStrafeRotationCurve'=1
+        'Project_J.Anim.EarlyRenderedLeaders'=0
+        'mover.Prediction.ReuseFlyingParams'=$RenderedFlyingReuseLevel
+    }
+    if ($RenderedEvaluationPriority -ne 'Engine') { $clientDefaults['ProjectJ.AnimationBudget.DenseEvaluationPriority']=1 }
+    $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ',' + ($serverDefaults.Keys -join ',') } else { $_ } })
+}
 if ($ServerEngagementPriority -ge 0) {
     $priority = 'ProjectJ.Net.EngagementPriority'
     $serverArgs = @($serverArgs | ForEach-Object { if ($_ -like '-ExecCmds=*') { $_ + ",$priority $ServerEngagementPriority,$priority" } else { $_ } })
@@ -619,6 +647,7 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedTaskTrace) { $clientCommon += "-ProjectJCombatTaskTrace=$runRoot/Client1.utrace" }
         if ($RenderedGpuTrace) { $clientCommon += '-ProjectJCombatGpuTrace' }
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
+        if ($RenderedMixedCombat) { $policy += ',' + ($clientDefaults.Keys -join ',') }
         if ($RenderedSkeletalRayTracingSupport -ge 0) {
             # Read-only after startup. Only the rendered observer receives this override.
             $clientCommon+="-ini:Engine:[SystemSettings]:r.RayTracing.Geometry.SupportSkeletalMeshes=$RenderedSkeletalRayTracingSupport"
@@ -1440,7 +1469,7 @@ if($RenderedCrowd){
     if ($InitialBudgetDelay -and !(Select-String -LiteralPath "$runRoot/Client1.log" -SimpleMatch "a.Budget.StateChangeThrottleInFrames = `"$InitialBudgetDelay`"" -Quiet)) {
         throw 'Missing ABA state-change setting on observer.'
     }
-    if ($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -in @(-1,471,479)) {
+    if ($visibleLeaderPolicy) {
         $profile = @($csvArchives | Where-Object role -eq 'Client1')
         if ($profile.Count -ne 1 -or !(Select-String -LiteralPath $profile[0].archive -SimpleMatch 'ProjectJVisibleCadenceDeferred' -Quiet)) {
             throw 'No evidence of scheduled visible pose deferrals.'
@@ -1869,6 +1898,44 @@ if ($RenderedSkipSharedPlayerStream) {
     $renderedValidation.sharedStreamObserved = [bool]($clientCSVValidation.passed -and
         (Select-String -LiteralPath $clientCSVValidation.capture -Pattern 'ProjectJ_SharedPlayer(Request|Ready|Unavailable)' -Quiet))
     $passed = $passed -and $renderedValidation.sharedStreamDisabled -and !$renderedValidation.sharedStreamObserved
+}
+if ($RenderedMixedCombat) {
+    # Explicit tests issue their own readbacks after the command, so include them here only.
+    if ($ServerEngagementPriority -ge 0) { $serverDefaults['ProjectJ.Net.EngagementPriority']=$ServerEngagementPriority }
+    if ($ServerCombatPriority -ge 0) { $serverDefaults['ProjectJ.Net.CombatIrisPrioritizer']=$ServerCombatPriority }
+    if ($ServerMeleeWindow -ge 0) { $serverDefaults['ProjectJ.Animation.ServerMeleeWindow']=$ServerMeleeWindow }
+    if ($RenderedGroundPrediction -lt 0) { $clientDefaults['ProjectJ.Mover.PreparedGroundPrediction']=1 }
+    if ($RenderedBoundsReuse -lt 0 -and $RenderedSkeletalRayTracingSupport -ge 0) { $clientDefaults['ProjectJ.Bounds.SharedPhysicsCache']=1 }
+    if ($NPBlobObservation -and $NPBlobDelta -lt 0) { $serverDefaults['np.ProjectJ.ReplicationBlobDelta']=2 }
+    if ($poseFromProfile -and $RenderedCrowdWork -lt 0) {
+        $clientDefaults['ProjectJ.AnimationBudget.CrowdWork']=@(208,1023,471,471,0)[$RenderedEffectsQuality]
+    }
+    if ($poseFromProfile) {
+        $clientDefaults['ProjectJ.AnimationBudget.RemotePosePopulation']=$RenderedRemotePosePopulation
+        $clientDefaults['ProjectJ.AnimationBudget.RemotePoseHold']=2 * [int][bool]$RenderedMontageClock
+    }
+    $observed = [ordered]@{}
+    foreach ($role in 'Server','Client1') {
+        $expected = if ($role -eq 'Server') { $serverDefaults } else { $clientDefaults }
+        $values = [ordered]@{}
+        $pattern = '^(?:\[[^\]]*\]){2}([\w.]+)\s*=\s*"(-?\d+)"\s+LastSetBy:\s*(\w+)\s*$'
+        foreach ($hit in Select-String -LiteralPath "$runRoot/$role.log" -Pattern $pattern) {
+            $fields = $hit.Matches[0].Groups
+            $name = $fields[1].Value
+            if ($expected.Contains($name)) {
+                $values[$name] = [ordered]@{value=[int]$fields[2].Value; lastSetBy=$fields[3].Value}
+            }
+        }
+        foreach ($key in $expected.Keys) {
+            if (!$values.Contains($key) -or $values[$key].value -ne $expected[$key] -or
+                ($key -in @('ProjectJ.AnimationBudget.CrowdWork','ProjectJ.AnimationBudget.RemotePosePopulation',
+                    'ProjectJ.AnimationBudget.RemotePoseHold') -and $values[$key].lastSetBy -ne 'Scalability')) {
+                throw "Unexpected or missing $role setting $key (expected $($expected[$key])). Inspect $runRoot/$role.log"
+            }
+        }
+        $observed[$role]=$values
+    }
+    $renderedValidation.optimizationSettings=$observed
 }
 if ($RenderedCrowdWork -ge 0) {
     $renderedValidation.crowdWork = $RenderedCrowdWork

@@ -148,6 +148,11 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
         Anim->PlayerMovementDirection=Anim->PlayerMovementDirectionRecent=Value;
         Anim->UpdateNativeTrajectory();
         TestTrue(TEXT("The accumulated facing path retains turns beyond a half rotation"),FMath::IsNearlyEqual(Anim->PlayerFutureFacingDelta,Side*225.,.001));
+        TestTrue(TEXT("Final sample matches the end of the accumulated turn"),
+            Anim->PlayerTrajectoryFutureFacing.Equals(FRotator(0.,Side*225.,0.),.001));
+        TestTrue(TEXT("Blueprint facing queries retain turns across the seam"),
+            FMath::IsNearlyEqual(Anim->EvaluateTotalFacingDelta({0.f,.25f,.75f,1.5f}),Side*225.,.001));
+        TestEqual(TEXT("An empty facing query contributes no turn"),Anim->EvaluateTotalFacingDelta({}),0.);
         TestEqual(TEXT("A facing discontinuity cannot fabricate a movement direction"),Anim->PlayerMovementDirection,Value);
         TestEqual(TEXT("Recent direction remains owned by the state history, on either side of the seam"),Anim->PlayerMovementDirectionRecent,Value);
     }

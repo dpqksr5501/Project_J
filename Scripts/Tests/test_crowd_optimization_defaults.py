@@ -22,6 +22,7 @@ class CrowdOptimizationDefaults(unittest.TestCase):
                             'net.Iris.UseIrisReplication': 1, 'np.ProjectJ.ReplicationBlobDelta': 2,
                             'mover.Prediction.ReuseFlyingParams': 1, 'ProjectJ.Bounds.SharedPhysicsCache': 1}),
             (server, 'server', {'a.Budget.Enabled': 0, 'net.Iris.UseIrisReplication': 1,
+                                'Net.IsPushModelEnabled': 1, 'tick.AllowBatchedTicks': 1,
                                 'net.iris.AllowParallelNetTick': 1,
                                 'net.Iris.MinimumNumberOfFramesBetweenBaselines': 2}),
         ):
@@ -29,10 +30,17 @@ class CrowdOptimizationDefaults(unittest.TestCase):
                 with self.subTest(role=role, key=key):
                     self.assertEqual(config.getint('SystemSettings', key), value)
             for key in ('ProjectJ.Net.CombatIrisPrioritizer', 'ProjectJ.Net.EngagementPriority',
-                        'ProjectJ.Net.EnableIrisCrowdDensityFilter'):
+                        'ProjectJ.Net.EnableIrisCrowdDensityFilter', 'ProjectJ.Animation.ServerMeleeWindow',
+                        'ProjectJ.AnimationBudget.Enabled', 'ProjectJ.AnimationBudget.DenseEvaluationPriority',
+                        'ProjectJ.AnimationBudget.CompleteAirPose', 'ProjectJ.PlayerTrajectory.DeferGroundPrediction',
+                        'ProjectJ.Mover.PreparedGroundPrediction', 'ProjectJ.Locomotion.ReuseSamples',
+                        'ProjectJ.Locomotion.SkipSettledOTMAimSpring', 'ProjectJ.Mover.CacheStrafeRotationCurve'):
                 for section in ('SystemSettings', 'ConsoleVariables'):
                     with self.subTest(role=role, section=section, key=key):
                         self.assertEqual(config.getint(section, key, fallback=1), 1)
+            for section in ('SystemSettings', 'ConsoleVariables'):
+                with self.subTest(role=role, section=section, key='Project_J.Anim.EarlyRenderedLeaders'):
+                    self.assertEqual(config.getint(section, 'Project_J.Anim.EarlyRenderedLeaders', fallback=0), 0)
         driver = server['/Script/Project_J.Project_JIpNetDriver']
         for key, expected in (('NetServerMaxTickRate', 30), ('MaxInternetClientRate', 100000),
                               ('MaxClientRate', 100000), ('MaxBattlePlayers', 127)):
@@ -52,6 +60,7 @@ class CrowdOptimizationDefaults(unittest.TestCase):
             'ProjectJ.ClothBudget.MaxFullRemoteParts': (0, 0, 0, 0, 4),
             'ProjectJ.ClothBudget.PauseOptInRemote': (1, 0, 0, 0, 0),
             'ProjectJ.ClothBudget.ParkRemoteVariants': (1, 1, 1, 1, 0),
+            'ProjectJ.Combat.Presentation.OtherPlayerOptionalEffects': (0, 0, 1, 1, 1),
         }.items():
             # A higher-priority global assignment would mask quality changes.
             for section in ('SystemSettings', 'ConsoleVariables'):

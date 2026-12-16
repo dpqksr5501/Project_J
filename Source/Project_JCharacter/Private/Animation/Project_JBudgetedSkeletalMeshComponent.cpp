@@ -2,6 +2,7 @@
 #include "Mass/Project_JAmbientCrowdSubsystem.h"
 #include "Mass/Project_JPlayerGPUOutfitSubsystem.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "System/Project_JCrowdWork.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/Project_JCombatHitValidationComponent.h"
 #include "Animation/AnimInstance.h"
@@ -376,7 +377,7 @@ int32 UProject_JBudgetedSkeletalMeshComponent::GetRemoteCompactMode()
 bool UProject_JBudgetedSkeletalMeshComponent::CanPrepareRemoteFall() const
 {
 	check(IsInGameThread());
-	if (!Service.IsValid() || !(Service->GetCrowdWork() & 16) || bEnding || !bAllowProjectBudget ||
+	if (!Service.IsValid() || !(Service->GetCrowdWork() & ProjectJ::CrowdWork::DeferFallPrediction) || bEnding || !bAllowProjectBudget ||
 		!IsRegistered() || HasGameplayPoseDemand() || LeaderPoseComponent.IsValid() ||
 		IsSimulatingPhysics() || ComponentTags.Contains(TEXT("NoVisualBudget"))) return false;
 	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
@@ -426,7 +427,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 		VisibilityBasedAnimTickOption != EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones) return false;
 
 	const uint64 Age = GFrameCounter - LastRemoteEvaluation;
-	const bool bExtended = Service.IsValid() && (Service->GetCrowdWork() & 512) &&
+	const bool bExtended = Service.IsValid() && (Service->GetCrowdWork() & ProjectJ::CrowdWork::ExtendMontageClock) &&
 		ObservedDistanceTier.Get(0.f) >= 1.f && GetCurrentBoneTransformFrame() == uint32(LastRemoteEvaluation);
 	if (!Project_J::Anim::CanStagger(Age, RemoteClockFrame == GFrameCounter - 1,
 		RemoteClockDelta, DeltaSeconds, GFrameCounter + GetTypeHash(FObjectKey(this)), bExtended))
@@ -452,7 +453,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::CanAdvanceRemoteClock(float DeltaS
 	for (const FAnimNotifyEvent& Event : Anim->ActiveAnimNotifyState)
 	{
 		if (Event.GetLinkedMontage() == Montage) continue;
-		if (Event.GetLinkedMontage() || !Service.IsValid() || !(Service->GetCrowdWork() & 32) ||
+		if (Event.GetLinkedMontage() || !Service.IsValid() || !(Service->GetCrowdWork() & ProjectJ::CrowdWork::IndexOnlyPoseAnnotations) ||
 			!Project_J::Anim::IsSearchAnnotation(Event)) return false;
 		bHasAnnotations = true;
 	}
@@ -594,7 +595,7 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 bool UProject_JBudgetedSkeletalMeshComponent::CanReuseAirPose()
 {
 	if (!bUpdateOverride || bManaged || IsCombatCritical() || UpdateRequirements.Num() != 1 ||
-		!Service.IsValid() || !(Service->GetCrowdWork() & 128) || !bAllowProjectBudget || bEnding ||
+		!Service.IsValid() || !(Service->GetCrowdWork() & ProjectJ::CrowdWork::BudgetAirAndVisiblePoses) || !bAllowProjectBudget || bEnding ||
 		RemotePrimaryTick != GFrameCounter || RequiredRootMotionFrame == GFrameCounter ||
 		!PoseTickedThisFrame() || !ShouldTickAnimation() || bPauseAnims || bNoSkeletonUpdate ||
 		IsUsingExternalTickRateControl() || bEnableUpdateRateOptimizations || !IsRegistered() ||
@@ -867,7 +868,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 		// stable cohort at the authored group while the others use the late
 		// camera test. Use a different hash bit from the alternating hold.
 		const bool bSplit = bModularSource && RemoteEvaluationGrant == GFrameCounter &&
-			Service.IsValid() && (Service->GetCrowdWork() & 8) && (GetTypeHash(FObjectKey(this)) & 2u) &&
+			Service.IsValid() && (Service->GetCrowdWork() & ProjectJ::CrowdWork::OverlapRemoteCombat) && (GetTypeHash(FObjectKey(this)) & 2u) &&
 			!bManaged && bAllowProjectBudget && HasRemoteVisualPoseDemand() && UpdateRequirements.Num() == 1 &&
 			UpdateRequirements.Contains(this) && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
 			!ComponentTags.Contains(TEXT("NoVisualBudget")) && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
@@ -896,7 +897,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 			!HasGameplayPoseDemand() && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
 			Coordinator->IsVisualBudgetEnabled() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 			!ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer) && !ComponentTags.Contains(TEXT("NoVisualBudget")) &&
-			Service.IsValid() && (Service->GetCrowdWork() & 8) &&
+			Service.IsValid() && (Service->GetCrowdWork() & ProjectJ::CrowdWork::OverlapRemoteCombat) &&
 			((GetTypeHash(FObjectKey(this)) & 2u) != 0);
 		if (bBudgetVisibleSource && bModularSource && !bSplit && !bEarlyVisibleCombatCohort &&
 			!bCombatCritical && !HasGameplayPoseDemand() &&
