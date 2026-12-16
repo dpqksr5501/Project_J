@@ -77,3 +77,29 @@ UE 5.9의 SkeletalMeshComponent.cpp 2904~2931행에서 캐시 무효·외부 갱
 - 7회 모두 매 틱 47행 × 16바이트 = 752바이트였다. 30Hz 환산 22,560 B/s는 헤더·델타·이벤트·기타 복제를 제외한 모의 본문이다. 499명을 매 틱 온전히 갱신하면 같은 산식으로 239,520 B/s다. 이는 실제 대역폭 예측에 쓸 수 없다.
 - 공격 단계에서 현재 좌표 양자화의 실행별 최대는 0.47~0.52cm였으나, 직전 행을 유지한 위치 오차 최대는 78.43~81.95cm였다. 4단계 공중 상태와 5단계 액션 ID 또는 공격 상태가 어긋난 인원은 7회 모두 각각 한 시점에 최대 152명이었다. 패킷 손실이 없어도 전환 직후 시차가 생긴다. 화면상 보간 오차를 측정한 값은 아니다.
 - [이전 NP 델타 실험](ProjectJ_MMO_Delivery_2026-12-14.md)의 직렬화당 357→233비트와 고정 128비트 행은 담는 정보가 다르다. 60~90비트로 전송하는 구현은 채택하지 않았다. 전환 즉시 전달, 누락 복구, 세대·셀 변경과 위치 재구성을 보장하는 실전송 검증이 선행돼야 한다. 이번 변경은 시험용 행의 슬롯 검사까지이며 기존 Network Prediction 전송 형식과 서버 권위를 보존했다.
+
+## 7. 서버 타격 판정 창과 틱 지연
+
+[서버 프레임과 GT 대기 통계](Data/ProjectJ_ScaleMelee_2026-12-16.csv). 44단계의 연속 마커가 있는 CSV FrameTime 전체를 사용했다. GT 대기는 해당 프레임의 배타적 EventWait 계열 합이다. 서버 마커 간격과 프레임 시간은 측정 지점이 다르다.
+
+| 실행 | 판정 창 최적화 | 틱 수 | 서버 평균 | P95 | P99 | 최대 | GT 대기 P95 | GT 대기 최대 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 352 | 켬 | 247 | 33.45 | 34.06 | 34.25 | 34.88 | 1.42 | 7.70 |
+| 353 | 끔 | 244 | 33.71 | 34.10 | 43.47 | 59.61 | 4.85 | 35.44 |
+| 354 | 끔 | 240 | 33.65 | 34.16 | 42.86 | 57.45 | 8.17 | 33.59 |
+| 355 | 켬 | 247 | 33.35 | 34.01 | 34.51 | 34.96 | 0.49 | 3.74 |
+
+- 기존 `CanAdvanceWithoutMeleeBones`는 전용 서버에서 모든 게임플레이 포즈 요청자가 허용할 때만 소켓이 필요 없는 구간의 몽타주 시간만 진행한다. 끈 두 실행은 관찰 구간 두 번째 프레임에서 GT 대기가 가장 길었고 EndPhysics 대기 최대가 34.14 / 33.29였다. 그다음 프레임이 FrameTime 최대였다. 구간 이름만으로 물리 계산이 원인이라고 단정하지 않는다. 기존 정책은 두 비교 모두 P99와 최대를 줄였다. 30Hz 목표 33.33ms 이내를 매번 보장하지는 않는다.
+- [기존 승인 결과](ProjectJ_Direct_Body_Optimization_2026-12-15.md)의 Spellblade 26종·28창을 대상으로 `Bake-SpellbladeMeleeTrajectories.py`의 verify를 별도 UE 프로세스에서 실행했다. 스탬프 대조와 Data Validation은 26/26 VALID다. `DA_Attack_Greatsword_LMB1`의 실소켓 회귀 계약은 유지했다. 같은 스킬에 베이크를 켜고 끈 성능 비교로 해석하지 않는다. `DedicatedLiveSocketWindows`, `DedicatedMeleeMontageTiming`, 궤적·소켓·몽타주 회귀가 통과했다.
+
+## 재현과 마감
+
+공통 기준 명령은 다음과 같다. 재실행 시 새 실행명과 사용 가능한 포트를 지정한다. 1~7절의 조건은 해당 실행의 옵션으로 바꾼다. 의상 등록 해제는 임시 코드였으므로 현재 커밋의 병합 옵션만으로 재현할 수 없다.
+
+```powershell
+pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName PerfDec323 -Port 18823 -Animation -NoTrace -RenderedCrowd -ClientCount 2 -RenderedEndpoints -RenderedGroundCombat -RenderedFullRoster -ServerPerformanceThreads -IrisCSV -RenderedEffectsQuality 3 -RenderedClientCSV -NPBlobObservation -RenderedScreenBudget 0 -RenderedMixedCombat -RenderedNoScreenshots -RenderedDeliveryTiming -RenderedHeight 1080 -RenderedTranslateLimit Baseline -RenderedAirInput Original -RenderedEvaluationPriority Dense -RenderedSyncTrial Observe
+```
+
+- 공식 UE 5.9.0 Win64 Development Editor 직접 UBT 빌드 성공. 최종 D3D12 자동화 `Scale20B` 29건 성공, 경고·실패·미실행 0건. Python `Scripts.Tests.test_mover_crowd_evidence` 41건 통과. 같은 장면에서 실제 작업량과 지연을 검증했다. 스크린샷 비교, 새 직업 전수, NVIDIA, UE 5.9.1, 패키지·다른 OS, 별도 호스트 WAN은 미검증이다.
+- 323~355차는 진단·무효 실행을 포함한 33회다. 클라이언트 후보는 전체 프레임 개선이 반복되지 않거나 품질 조건에 미달했다. 새 성능 기본값을 적용하지 않았다. GPU 장기 대기의 최초 원인과 33.33ms 초과는 남아 있다. 200명 전체에 특정 거리 표현이나 갱신 주기를 강제하지 않는다.
+- [중앙 복원 절차](../../Maintenance/Local_Archive_Policy.md)에 따라 종료된 측정·검증 파일 819건(1,737,175,565바이트)을 중앙 파일 723개(382,096,609바이트)에 연결했다. gzip 339건, 동일 보존본 재사용 99건, 하드링크 380건, 추적 이동 1건이다. `Saved/StorageCleanup_20261104/LocalSpace_20261216_Scale20.jsonl`과 ArchiveStore/INDEX.csv에 경로·크기·SHA-256을 기록했다. 전체 보존본과 압축 해제 스트림을 재검사하고 PerfDec328/mixed.rgp를 공유 도구로 복원해 해시를 확인한 뒤 복원 시험 사본만 제거했다. 이 작업 전후 여유 공간은 1,353,555,968바이트 증가했다. 정리는 디스크 사용량 관리에 해당한다.
