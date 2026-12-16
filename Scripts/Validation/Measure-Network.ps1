@@ -45,6 +45,7 @@
     [switch]$RenderedGpuTrace,
     [ValidateSet('Inherit','Baseline','64','1024')][string]$RenderedTranslateLimit = 'Inherit',
     [ValidateSet('Inherit','HZB')][string]$RenderedOcclusionMethod = 'Inherit',
+    [ValidateSet('Inherit','Observe','Graphics','Buffered')][string]$RenderedSyncTrial = 'Inherit',
     [switch]$RenderedPublicMotionProbe,
     [switch]$RenderedDeliveryTiming,
     [switch]$RenderedNoScreenshots,
@@ -141,6 +142,9 @@ function Get-ProjectJCanonicalSSRObservation {
  return [ordered]@{duplicate=$duplicate;geometry=$geometry;acceptedSubmission=$acceptedSubmission;tracePending=(($null -ne $acceptedSubmission) -or !($duplicate -or $null -ne $geometry))}
 }
 $ErrorActionPreference = 'Stop'
+if ($RenderedSyncTrial -ne 'Inherit' -and ($RenderedTranslateLimit -ne 'Baseline' -or $RenderedOcclusionMethod -ne 'Inherit')) {
+    throw 'Sync trials require the baseline translator and unchanged occlusion method.'
+}
 if ($ServerBaseline -and !$NoTrace) { throw 'ServerBaseline requires NoTrace so only the bounded server frame/region trace is captured.' }
 if ($ServerPerformanceThreads -and $Executable) { throw 'ServerPerformanceThreads requires this runner dedicated-server mode; packaged Game execution is a listen server.' }
 . "$PSScriptRoot/Source-Provenance.ps1"
@@ -301,6 +305,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     renderedGpuTrace=[bool]$RenderedGpuTrace
     renderedTranslateLimit=$RenderedTranslateLimit
     renderedOcclusionMethod=$RenderedOcclusionMethod
+    renderedSyncTrial=$RenderedSyncTrial
     poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]($RenderedGroundCombat -and $RenderedClientCSV -and $RenderedEffectsQuality -eq 3 -and $RenderedCrowdWork -ne 0); attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
@@ -584,6 +589,11 @@ $clients = @(1..$ClientCount | ForEach-Object {
         if ($RenderedGpuTrace) { $clientCommon += '-ProjectJCombatGpuTrace' }
         $policy=if($RenderedEffectsQuality -ge 0){",sg.EffectsQuality $RenderedEffectsQuality"}else{''}
         if ($RenderedTranslateLimit -ne 'Inherit') {
+            if ($RenderedSyncTrial -ne 'Inherit') {
+                if ($RenderedSyncTrial -eq 'Graphics') { $policy+=',r.RDG.AsyncCompute 0' }
+                if ($RenderedSyncTrial -eq 'Buffered') { $policy+=',r.NumBufferedOcclusionQueries 2' }
+                $policy+=',r.SkinCache.AsyncCompute,r.SkinCache.Mode,r.RDG.AsyncCompute'
+            }
             $limitName='r.RHICmd.ParallelTranslate.MaxCommandsPerTranslate'
             if ($RenderedOcclusionMethod -eq 'HZB') { $policy+=',r.HZBOcclusion 1' }
             if ($RenderedTranslateLimit -ne 'Baseline') { $policy+=",$limitName $RenderedTranslateLimit" }
@@ -1764,6 +1774,16 @@ if ($RenderedObserverFPS) {
 if ($RenderedHeight -ne 720) {
     $renderedValidation.viewportMatched = Select-String -LiteralPath "$runRoot/Client1.log" -Pattern "PROJECT_J_RENDERED_POLICY .* width=$renderedWidth height=$RenderedHeight$" -Quiet
     $passed = $passed -and $renderedValidation.viewportMatched
+}
+if ($RenderedSyncTrial -ne 'Inherit') {
+    $logPath = "$runRoot/Client1.log"
+    $renderedValidation.syncTrial = $RenderedSyncTrial
+    $expected = @{ 'r.RDG.AsyncCompute' = [int]($RenderedSyncTrial -ne 'Graphics')
+                   'r.NumBufferedOcclusionQueries' = 1 + [int]($RenderedSyncTrial -eq 'Buffered') }
+    foreach ($name in $expected.Keys) {
+        $pattern = [regex]::Escape($name) + '\s*=\s*"' + $expected[$name] + '"\s+LastSetBy:'
+        if (!(Select-String -LiteralPath $logPath -Pattern $pattern -Quiet)) { throw "Unexpected sync setting: $name" }
+    }
 }
 if ($RenderedCompact -ge 0) {
     $renderedValidation.compact = $RenderedCompact
