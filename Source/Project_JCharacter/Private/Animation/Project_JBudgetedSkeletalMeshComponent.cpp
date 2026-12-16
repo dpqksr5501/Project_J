@@ -249,6 +249,7 @@ void UProject_JBudgetedSkeletalMeshComponent::OnUnregister()
     const TStrongObjectPtr<UProject_JBudgetedSkeletalMeshComponent> Keep(IsGarbageCollecting()?nullptr:this);
     RetireSharedPhysicsBounds();TGuardValue<bool> Changing(bChangingSharedBoundsSource,true);
     Super::OnUnregister();RetireSharedPhysicsBounds();
+	FlushPendingRemotePolicies();
 }
 void UProject_JBudgetedSkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* NewMesh,bool bReinitPose)
 {
@@ -580,6 +581,10 @@ void UProject_JBudgetedSkeletalMeshComponent::CompleteParallelAnimationEvaluatio
 	const bool bTrackExternalAnim = !bManaged && bUseVisibleLeaderBudget && Service.IsValid() && IsInGameThread();
 	const double ExternalStart = bTrackExternalAnim ? FPlatformTime::Seconds() : 0.0;
 	Super::CompleteParallelAnimationEvaluation(bDoPostAnimEvaluation);
+	if (IsInGameThread())
+	{
+		FlushPendingRemotePolicies();
+	}
 	if (bTrackExternalAnim && Service.IsValid())
 	{
 		Service->RecordExternalVisibleAnimationTimeMs(float((FPlatformTime::Seconds() - ExternalStart) * 1000.0));
@@ -770,6 +775,7 @@ bool UProject_JBudgetedSkeletalMeshComponent::IsHiddenMontageOnlySafe(bool bAfte
 void UProject_JBudgetedSkeletalMeshComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	FActorComponentTickFunction* ThisTickFunction)
 {
+	FlushPendingRemotePolicies();
 	if (bVisibleCadence && ThisTickFunction == &PrimaryComponentTick && TickType == LEVELTICK_All)
 	{
 		const double Now = GetWorld()->GetTimeSeconds();
@@ -977,6 +983,16 @@ void UProject_JBudgetedSkeletalMeshComponent::ApplyVisibleCadenceDecision(bool b
 }
 void UProject_JBudgetedSkeletalMeshComponent::ApplyRemoteCompletionPolicy(bool bRemoteProxy)
 {
+	check(IsInGameThread());
+	if (IsRunningParallelEvaluation())
+	{
+		// Mutating bitfields shared with worker-read flags while parallel anim evaluation is
+		// active is a GT/worker race; defer until evaluation finishes.
+		bPendingRemoteCompletionPolicy = true;
+		bDesiredRemoteCompletionPolicy = bRemoteProxy;
+		return;
+	}
+	bPendingRemoteCompletionPolicy = false;
 	const bool bWant = bRemoteProxy && Project_J::Anim::CVarRemoteCompletionOptimizations.GetValueOnGameThread() != 0 &&
 		!IsSimulatingPhysics();
 	if (bWant == bRemoteCompletionOptimized) { return; }
@@ -1003,6 +1019,16 @@ void UProject_JBudgetedSkeletalMeshComponent::ApplyRemoteCompletionPolicy(bool b
 }
 void UProject_JBudgetedSkeletalMeshComponent::ApplyRemotePostProcessPolicy(bool bDisable)
 {
+	check(IsInGameThread());
+	if (IsRunningParallelEvaluation())
+	{
+		// SetDisablePostProcessBlueprint(false) initializes PostProcessAnimInstance immediately
+		// on GT without fencing parallel anim tasks; defer until parallel evaluation completes.
+		bPendingRemotePostProcessPolicy = true;
+		bDesiredRemotePostProcessPolicy = bDisable;
+		return;
+	}
+	bPendingRemotePostProcessPolicy = false;
 	const bool bWant = bDisable && Project_J::Anim::CVarRemoteMidPostProcess.GetValueOnGameThread() == 0 &&
 		!bCombatCritical && !HasGameplayPoseDemand() && !IsSimulatingPhysics() &&
 		ProjectJ::Animation::CanSkipRemoteBodyPostProcess(*this);
@@ -1023,6 +1049,22 @@ void UProject_JBudgetedSkeletalMeshComponent::ApplyRemotePostProcessPolicy(bool 
 			SetDisablePostProcessBlueprint(false);
 		}
 		bRemotePostProcessDisabled = false;
+	}
+}
+void UProject_JBudgetedSkeletalMeshComponent::FlushPendingRemotePolicies()
+{
+	if (!IsInGameThread() || IsRunningParallelEvaluation()) { return; }
+	if (bPendingRemoteCompletionPolicy)
+	{
+		const bool bDesired = bDesiredRemoteCompletionPolicy;
+		bPendingRemoteCompletionPolicy = false;
+		ApplyRemoteCompletionPolicy(bDesired);
+	}
+	if (bPendingRemotePostProcessPolicy)
+	{
+		const bool bDesired = bDesiredRemotePostProcessPolicy;
+		bPendingRemotePostProcessPolicy = false;
+		ApplyRemotePostProcessPolicy(bDesired);
 	}
 }
 void UProject_JBudgetedSkeletalMeshComponent::LeaveBudget()
@@ -1050,7 +1092,15 @@ void UProject_JBudgetedSkeletalMeshComponent::SetCombatCritical(bool bCritical)
 	bCombatCritical = bCritical;
 	if (bCritical && (bAmbientRepresentationActive || bInstancedMontageRendering) && GetWorld())
 		if (auto* Crowd = GetWorld()->GetSubsystem<UProject_JAmbientCrowdSubsystem>()) Crowd->InterruptInstance(*this);
-	if (bCritical) { bCombatOverlap = false; LeaveBudget(); }
+	if (bCritical)
+	{
+		bCombatOverlap = false;
+		LeaveBudget();
+		if (bRemotePostProcessDisabled || bPendingRemotePostProcessPolicy)
+		{
+			ApplyRemotePostProcessPolicy(false);
+		}
+	}
 	// Rejoin only in the next policy pass, after all end/montage callbacks complete.
 }
 
@@ -1140,6 +1190,10 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshAnimationUpdateRequirements
 	bRemoteVisualOverride = bNeedsRemoteVisual;
 	bMontageTimingOverride = bNeedsMontageTiming;
 	bUpdateOverride = bNeedsUpdate;
+	if (bNeedsGameplayPose && (bRemotePostProcessDisabled || bPendingRemotePostProcessPolicy))
+	{
+		ApplyRemotePostProcessPolicy(false);
+	}
 }
 
 void UProject_JBudgetedSkeletalMeshComponent::SetComponentTickEnabled(bool bEnabled)
@@ -1194,6 +1248,8 @@ void UProject_JBudgetedSkeletalMeshComponent::DetachService()
 	bMontageOffscreen = false;
 	SetLateMontageTick(false);
 	RefreshAnimationUpdateRequirements();
+	ApplyRemoteCompletionPolicy(false);
+	ApplyRemotePostProcessPolicy(false);
 	if (Service.IsValid()) { Service->UnregisterMesh(this); }
 	Service.Reset();
 	OnAnimInitialized.RemoveDynamic(this, &ThisClass::BindAnimationEvents);

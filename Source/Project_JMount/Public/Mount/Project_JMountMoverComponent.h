@@ -118,8 +118,10 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+	virtual void PossessedBy(AController* NewController) override;
 	virtual void PawnClientRestart() override;
 	virtual void OnRep_Controller() override;
+	virtual void OnRep_PlayerState() override;
 	virtual void UnPossessed() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
@@ -256,7 +258,12 @@ protected:
 	void HandleLandTriggered(const FInputActionValue& Value);
 	void HandleDismountTriggered(const FInputActionValue& Value);
 	void ApplyMountMappingContext(bool bAdd);
+	void BindMountInputActions(UInputComponent* PlayerInputComponent);
+	void ClearMountInputBindings();
+	void NotifyRiderRuntimeOwnerPrerequisitesChanged(APawn* AffectedRider);
 	void GrantRiderIntegrityWhitelist(APawn* TargetRider) const;
+	UFUNCTION()
+	void OnRep_Rider(APawn* PreviousRider);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mount")
 	TObjectPtr<UCapsuleComponent> Capsule;
@@ -282,7 +289,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mount|Camera")
 	TObjectPtr<UCameraComponent> FollowCamera;
 
-	UPROPERTY(Replicated, Transient)
+	UPROPERTY(ReplicatedUsing = OnRep_Rider, Transient)
 	TObjectPtr<APawn> Rider = nullptr;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Mount|Health")
@@ -294,6 +301,8 @@ private:
 	TWeakObjectPtr<AController> SessionController;
 	TWeakObjectPtr<UProject_JAbilitySystemComponent> MountedTagAbilitySystem;
 	TWeakObjectPtr<class ULocalPlayer> BoundInputLocalPlayer;
+	TWeakObjectPtr<class UEnhancedInputComponent> BoundInputComponent;
+	TArray<uint32> BoundInputHandles;
 	ECollisionEnabled::Type SavedRiderCollision = ECollisionEnabled::QueryAndPhysics;
 	EMovementMode SavedRiderMode = MOVE_Walking;
 	uint8 SavedRiderCustomMode = 0;

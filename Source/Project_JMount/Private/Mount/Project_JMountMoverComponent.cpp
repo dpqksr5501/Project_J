@@ -404,6 +404,7 @@ AProject_JMountMoverPawn::AProject_JMountMoverPawn()
 	MountMover = CreateDefaultSubobject<UProject_JMountMoverComponent>(TEXT("MountMover"));
 	MountAbilitySystemComponent = CreateDefaultSubobject<UProject_JAbilitySystemComponent>(TEXT("MountAbilitySystemComponent"));
 	MountAbilitySystemComponent->SetIsReplicated(true);
+	MountAbilitySystemComponent->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
 	MountAttributeSet = CreateDefaultSubobject<UProject_JMountAttributeSet>(TEXT("MountAttributeSet"));
 	InteractionTargetComponent = CreateDefaultSubobject<UProject_JInteractionTargetComponent>(TEXT("InteractionTargetComponent"));
 	InteractionTargetComponent->InteractionRange = MountInteractionDistance;
@@ -437,6 +438,7 @@ void AProject_JMountMoverPawn::BeginPlay()
 
 void AProject_JMountMoverPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearMountInputBindings();
 	ApplyMountMappingContext(false);
 	SetActorTickEnabled(false);
 	if (HasAuthority() && Rider && GetWorld() && !GetWorld()->bIsTearingDown)
@@ -632,20 +634,11 @@ bool AProject_JMountMoverPawn::DismountRiderInternal(bool bForce, bool bRestoreP
 			}
 		}
 	}
-	TGuardValue<bool> DismountGuard(bDismountInProgress, true);
-	const bool bMovedToExit = DismountLocation.IsSet() && PreviousRider->TeleportTo(
-		DismountLocation.GetValue(), FRotator(0.0, GetActorRotation().Yaw, 0.0), false, true);
-	if (!bForce && !bMovedToExit) return false;
-	if (bForce && !bMovedToExit)
+	if (!bForce && !DismountLocation.IsSet())
 	{
-		// Forced dismount fallback: place rider safely above the mount capsule instead of re-enabling
-		// collision while embedded inside the mount.
-		const double MountHalfHeight = GetSimpleCollisionHalfHeight();
-		const double RiderHalfHeight = IsValid(RiderCapsule) ? RiderCapsule->GetScaledCapsuleHalfHeight() : 88.0;
-		const FVector FallbackExit = GetActorLocation() + FVector(0.0, 0.0, MountHalfHeight + RiderHalfHeight + 20.0);
-		PreviousRider->TeleportTo(FallbackExit, FRotator(0.0, GetActorRotation().Yaw, 0.0), false, true);
+		return false;
 	}
-
+	TGuardValue<bool> DismountGuard(bDismountInProgress, true);
 	const TStrongObjectPtr<AController> Ctrl(GetController() ? GetController() : SessionController.Get());
 	const TStrongObjectPtr<UProject_JAbilitySystemComponent> TaggedASC(MountedTagAbilitySystem.Get());
 	const auto Collision = bHasSavedRiderState ? SavedRiderCollision : ECollisionEnabled::QueryAndPhysics;
@@ -657,6 +650,18 @@ bool AProject_JMountMoverPawn::DismountRiderInternal(bool bForce, bool bRestoreP
 	bHasSavedRiderState = false;
 
 	PreviousRider->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	const FRotator ExitRot(0.0, GetActorRotation().Yaw, 0.0);
+	const bool bMovedToExit = DismountLocation.IsSet() && PreviousRider->TeleportTo(
+		DismountLocation.GetValue(), ExitRot, false, true);
+	if (!bMovedToExit)
+	{
+		// Fallback: place rider safely above the mount capsule instead of re-enabling
+		// collision while embedded inside the mount.
+		const double MountHalfHeight = GetSimpleCollisionHalfHeight();
+		const double RiderHalfHeight = IsValid(RiderCapsule) ? RiderCapsule->GetScaledCapsuleHalfHeight() : 88.0;
+		const FVector FallbackExit = GetActorLocation() + FVector(0.0, 0.0, MountHalfHeight + RiderHalfHeight + 20.0);
+		PreviousRider->TeleportTo(FallbackExit, ExitRot, false, true);
+	}
 	if (IsValid(RiderCapsule)) RiderCapsule->SetCollisionEnabled(Collision);
 	if (bRestorePossession && IsValid(Ctrl.Get()) && IsValid(PreviousRider.Get()) && !PreviousRider->IsActorBeingDestroyed())
 	{
@@ -676,6 +681,7 @@ bool AProject_JMountMoverPawn::DismountRiderInternal(bool bForce, bool bRestoreP
 	{
 		TaggedASC->RemoveProjectJLooseGameplayTag(FProject_JGameplayTags::Get().State_Mounted, true);
 	}
+	NotifyRiderRuntimeOwnerPrerequisitesChanged(PreviousRider.Get());
 	ForceNetUpdate();
 	return true;
 }
@@ -691,11 +697,29 @@ bool AProject_JMountMoverPawn::GetRiderHandIKTargets(FVector& OutLeftTarget, FVe
 	return true;
 }
 
+void AProject_JMountMoverPawn::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	if (MountAbilitySystemComponent && MountAttributeSet)
+	{
+		MountAbilitySystemComponent->InitAbilityActorInfo(this, this);
+	}
+	NotifyRiderRuntimeOwnerPrerequisitesChanged(Rider);
+}
+
 void AProject_JMountMoverPawn::PawnClientRestart()
 {
 	Super::PawnClientRestart();
 	const bool bLocal = IsLocallyControlled();
 	SetActorTickEnabled(bLocal);
+	if (bLocal && InputComponent)
+	{
+		BindMountInputActions(InputComponent);
+	}
+	else if (!bLocal)
+	{
+		ClearMountInputBindings();
+	}
 	ApplyMountMappingContext(bLocal);
 }
 
@@ -707,15 +731,84 @@ void AProject_JMountMoverPawn::OnRep_Controller()
 	ApplyMountMappingContext(bLocal);
 	if (!bLocal)
 	{
+		ClearMountInputBindings();
 		CachedThrottleTurn = FVector2D::ZeroVector;
 		CachedPitchInput = 0.0f;
 		bCachedBoostHeld = false;
 		bCachedGlideHeld = false;
 	}
+	else if (InputComponent)
+	{
+		BindMountInputActions(InputComponent);
+	}
+	NotifyRiderRuntimeOwnerPrerequisitesChanged(Rider);
+}
+
+void AProject_JMountMoverPawn::OnRep_PlayerState()
+{
+	Super::OnRep_PlayerState();
+	NotifyRiderRuntimeOwnerPrerequisitesChanged(Rider);
+}
+
+void AProject_JMountMoverPawn::OnRep_Rider(APawn* PreviousRider)
+{
+	if (IsValid(PreviousRider) && PreviousRider != Rider.Get())
+	{
+		const ECollisionEnabled::Type Collision = bHasSavedRiderState ? SavedRiderCollision : ECollisionEnabled::QueryAndPhysics;
+		const EMovementMode Mode = bHasSavedRiderState ? SavedRiderMode : MOVE_Walking;
+		const uint8 CustomMode = Mode == MOVE_Custom ? SavedRiderCustomMode : 0;
+		bHasSavedRiderState = false;
+		PreviousRider->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		if (UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(PreviousRider))
+		{
+			RiderCapsule->SetCollisionEnabled(Collision);
+		}
+		if (Project_J::Movement::ReadPhysicalFrame(PreviousRider).bValid)
+		{
+			Project_J::Movement::SetMovementMode(PreviousRider, Mode, CustomMode);
+		}
+		NotifyRiderRuntimeOwnerPrerequisitesChanged(PreviousRider);
+	}
+	if (APawn* CurrentRider = Rider.Get(); IsValid(CurrentRider))
+	{
+		if (!bHasSavedRiderState)
+		{
+			const auto ObservedFrame = Project_J::Movement::ReadPhysicalFrame(CurrentRider);
+			const UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(CurrentRider);
+			const ECollisionEnabled::Type ObsCol = RiderCapsule ? RiderCapsule->GetCollisionEnabled() : ECollisionEnabled::QueryAndPhysics;
+			SavedRiderCollision = (ObsCol == ECollisionEnabled::NoCollision) ? ECollisionEnabled::QueryAndPhysics : ObsCol;
+			SavedRiderMode = (ObservedFrame.Mode == MOVE_None) ? MOVE_Walking : ObservedFrame.Mode;
+			SavedRiderCustomMode = (ObservedFrame.Mode == MOVE_None) ? 0 : ObservedFrame.CustomMode;
+			bHasSavedRiderState = true;
+		}
+		USceneComponent* AttachTarget = MountMesh ? static_cast<USceneComponent*>(MountMesh) : GetRootComponent();
+		const FName Socket = (MountMesh && MountMesh->DoesSocketExist(RiderSocketName)) ? RiderSocketName : NAME_None;
+		CurrentRider->AttachToComponent(AttachTarget, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket);
+		if (UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(CurrentRider))
+		{
+			RiderCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+		Project_J::Movement::SetMovementMode(CurrentRider, MOVE_None);
+		NotifyRiderRuntimeOwnerPrerequisitesChanged(CurrentRider);
+	}
+}
+
+void AProject_JMountMoverPawn::NotifyRiderRuntimeOwnerPrerequisitesChanged(APawn* AffectedRider)
+{
+	if (!IsValid(this) || IsActorBeingDestroyed() || !IsValid(AffectedRider) ||
+		AffectedRider->IsActorBeingDestroyed() || AffectedRider->GetWorld() != GetWorld())
+	{
+		return;
+	}
+	if (UProject_JMountComponent* Component = AffectedRider->FindComponentByClass<UProject_JMountComponent>())
+	{
+		Component->NotifyRuntimeOwnerPrerequisitesChanged();
+	}
 }
 
 void AProject_JMountMoverPawn::UnPossessed()
 {
+	ClearMountInputBindings();
 	ApplyMountMappingContext(false);
 	SetActorTickEnabled(false);
 	CachedThrottleTurn = FVector2D::ZeroVector;
@@ -762,44 +855,66 @@ void AProject_JMountMoverPawn::Tick(float DeltaSeconds)
 void AProject_JMountMoverPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
-	if (UEnhancedInputComponent* Enhanced = Cast<UEnhancedInputComponent>(PlayerInputComponent))
+	BindMountInputActions(PlayerInputComponent);
+}
+
+void AProject_JMountMoverPawn::ClearMountInputBindings()
+{
+	if (UEnhancedInputComponent* Input = BoundInputComponent.Get())
 	{
-		if (MoveAction)
+		for (const uint32 Handle : BoundInputHandles)
 		{
-			Enhanced->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::HandleMoveInput);
-			Enhanced->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::HandleMoveCompleted);
+			Input->RemoveBindingByHandle(Handle);
 		}
-		if (LookAction)
-		{
-			Enhanced->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::HandleLookInput);
-		}
-		if (PitchOrAscendAction)
-		{
-			Enhanced->BindAction(PitchOrAscendAction, ETriggerEvent::Triggered, this, &ThisClass::HandlePitchInput);
-			Enhanced->BindAction(PitchOrAscendAction, ETriggerEvent::Completed, this, &ThisClass::HandlePitchCompleted);
-		}
-		if (BoostAction)
-		{
-			Enhanced->BindAction(BoostAction, ETriggerEvent::Started, this, &ThisClass::HandleBoostStarted);
-			Enhanced->BindAction(BoostAction, ETriggerEvent::Completed, this, &ThisClass::HandleBoostCompleted);
-		}
-		if (GlideAction)
-		{
-			Enhanced->BindAction(GlideAction, ETriggerEvent::Started, this, &ThisClass::HandleGlideStarted);
-			Enhanced->BindAction(GlideAction, ETriggerEvent::Completed, this, &ThisClass::HandleGlideCompleted);
-		}
-		if (TakeOffAction)
-		{
-			Enhanced->BindAction(TakeOffAction, ETriggerEvent::Started, this, &ThisClass::HandleTakeOffTriggered);
-		}
-		if (LandAction)
-		{
-			Enhanced->BindAction(LandAction, ETriggerEvent::Started, this, &ThisClass::HandleLandTriggered);
-		}
-		if (DismountAction)
-		{
-			Enhanced->BindAction(DismountAction, ETriggerEvent::Started, this, &ThisClass::HandleDismountTriggered);
-		}
+	}
+	BoundInputHandles.Reset();
+	BoundInputComponent.Reset();
+}
+
+void AProject_JMountMoverPawn::BindMountInputActions(UInputComponent* PlayerInputComponent)
+{
+	ClearMountInputBindings();
+	UEnhancedInputComponent* Enhanced = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!Enhanced)
+	{
+		return;
+	}
+	BoundInputComponent = Enhanced;
+	if (MoveAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::HandleMoveInput).GetHandle());
+		BoundInputHandles.Add(Enhanced->BindAction(MoveAction, ETriggerEvent::Completed, this, &ThisClass::HandleMoveCompleted).GetHandle());
+	}
+	if (LookAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::HandleLookInput).GetHandle());
+	}
+	if (PitchOrAscendAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(PitchOrAscendAction, ETriggerEvent::Triggered, this, &ThisClass::HandlePitchInput).GetHandle());
+		BoundInputHandles.Add(Enhanced->BindAction(PitchOrAscendAction, ETriggerEvent::Completed, this, &ThisClass::HandlePitchCompleted).GetHandle());
+	}
+	if (BoostAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(BoostAction, ETriggerEvent::Started, this, &ThisClass::HandleBoostStarted).GetHandle());
+		BoundInputHandles.Add(Enhanced->BindAction(BoostAction, ETriggerEvent::Completed, this, &ThisClass::HandleBoostCompleted).GetHandle());
+	}
+	if (GlideAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(GlideAction, ETriggerEvent::Started, this, &ThisClass::HandleGlideStarted).GetHandle());
+		BoundInputHandles.Add(Enhanced->BindAction(GlideAction, ETriggerEvent::Completed, this, &ThisClass::HandleGlideCompleted).GetHandle());
+	}
+	if (TakeOffAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(TakeOffAction, ETriggerEvent::Started, this, &ThisClass::HandleTakeOffTriggered).GetHandle());
+	}
+	if (LandAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(LandAction, ETriggerEvent::Started, this, &ThisClass::HandleLandTriggered).GetHandle());
+	}
+	if (DismountAction)
+	{
+		BoundInputHandles.Add(Enhanced->BindAction(DismountAction, ETriggerEvent::Started, this, &ThisClass::HandleDismountTriggered).GetHandle());
 	}
 }
 
@@ -975,7 +1090,9 @@ void AProject_JMountMoverPawn::GrantRiderIntegrityWhitelist(APawn* TargetRider) 
 	{
 		return;
 	}
-	if (const IProject_JSocialStateInterface* Identity = Cast<IProject_JSocialStateInterface>(TargetRider->GetPlayerState()))
+	// After Possess(this), PlayerState moves from TargetRider to the mount pawn; check both.
+	const APlayerState* IdentitySource = TargetRider->GetPlayerState() ? TargetRider->GetPlayerState() : GetPlayerState();
+	if (const IProject_JSocialStateInterface* Identity = Cast<IProject_JSocialStateInterface>(IdentitySource))
 	{
 		const FGuid CharId = Identity->GetAuthoritativeCharacterGuid();
 		if (CharId.IsValid())
@@ -984,7 +1101,8 @@ void AProject_JMountMoverPawn::GrantRiderIntegrityWhitelist(APawn* TargetRider) 
 			{
 				if (auto* Integrity = GI->GetSubsystem<UProject_JServerIntegritySubsystem>())
 				{
-					Integrity->GrantMovementWhitelist(CharId, 2.5, GetWorld()->GetTimeSeconds());
+					// Match AProject_JPlayerCharacter::SampleServerMovementIntegrity's monotonic clock domain.
+					Integrity->GrantMovementWhitelist(CharId, 2.5, FPlatformTime::Seconds());
 				}
 			}
 		}

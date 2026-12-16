@@ -603,7 +603,8 @@ bool AProject_JMountCharacter::AttachRider(APawn* NewRider)
 	if (!bHasRiderRestoreState)
 	{
 		const auto ObservedFrame = Project_J::Movement::ReadPhysicalFrame(NewRider);
-		const ECollisionEnabled::Type ObservedCollision = Project_J::Movement::FindCapsule(NewRider)->GetCollisionEnabled();
+		const UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(NewRider);
+		const ECollisionEnabled::Type ObservedCollision = RiderCapsule ? RiderCapsule->GetCollisionEnabled() : ECollisionEnabled::QueryAndPhysics;
 		// Late-relevancy clients may first observe the rider already attached (NoCollision/MOVE_None).
 		// Fall back to safe playable defaults so a subsequent dismount never leaves the rider frozen.
 		RiderCollisionBeforeMount = ObservedCollision == ECollisionEnabled::NoCollision ? ECollisionEnabled::QueryAndPhysics : ObservedCollision;
@@ -616,7 +617,10 @@ bool AProject_JMountCharacter::AttachRider(APawn* NewRider)
 	const FName SocketName = GetMesh() && GetMesh()->DoesSocketExist(RiderSocketName) ? RiderSocketName : NAME_None;
 	NewRider->AttachToComponent(AttachTarget, FAttachmentTransformRules::SnapToTargetNotIncludingScale, SocketName);
 	if (!IsCurrentAttachment()) { return false; }
-	Project_J::Movement::FindCapsule(NewRider)->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(NewRider))
+	{
+		RiderCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
 	if (!IsCurrentAttachment()) { return false; }
 	Project_J::Movement::SetMovementMode(NewRider, MOVE_None);
 	return IsCurrentAttachment();

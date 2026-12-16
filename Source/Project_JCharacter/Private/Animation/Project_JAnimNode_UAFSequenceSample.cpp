@@ -1608,12 +1608,14 @@ bool TryEvaluateUAFBlendStack(FPoseLink& Link, FPoseContext& Output, TSharedPtr<
 		}
 	}
 	PublishPose(Poses[0], CompactIndices, Output.Pose);
+#if !UE_BUILD_SHIPPING
 	static const bool bTraceCrowdActors = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedCrowdFixture"));
 	if (bTraceCrowdActors && !Cache->bTracedActor)
 	{
 		UE_LOG(LogProjectJUAFSequence, Display, TEXT("ProjectJ_UAF_Actor %p"), Component);
 		Cache->bTracedActor = true;
 	}
+#endif
 	return true;
 }
 }

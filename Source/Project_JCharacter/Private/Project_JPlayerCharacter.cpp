@@ -1975,8 +1975,9 @@ void AProject_JPlayerCharacter::HandleSimulatedPhysicalJump(uint32 /*Sequence*/,
 	}
 	if (AnimationUpdateCoordinator)
 	{
-		const float Duration = LocomotionProfile
-			? LocomotionProfile->AirPolicy.RemoteJumpUrgentAnimationUpdateDuration
+		const UProject_JLocomotionProfile* Profile = GetLocomotionProfile();
+		const float Duration = Profile
+			? Profile->AirPolicy.RemoteJumpUrgentAnimationUpdateDuration
 			: 0.10f;
 		AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(
 			Duration, UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose::Takeoff);
@@ -1991,8 +1992,9 @@ void AProject_JPlayerCharacter::HandleSimulatedPhysicalLanding(uint32 /*Sequence
 	}
 	if (AnimationUpdateCoordinator)
 	{
-		const float Duration = LocomotionProfile
-			? LocomotionProfile->RemoteVisualPolicy.UrgentOneShotAnimationUpdateDuration
+		const UProject_JLocomotionProfile* Profile = GetLocomotionProfile();
+		const float Duration = Profile
+			? Profile->RemoteVisualPolicy.UrgentOneShotAnimationUpdateDuration
 			: 0.10f;
 		AnimationUpdateCoordinator->RequestUrgentRemoteAnimationUpdate(
 			Duration, UProject_JAnimationUpdateCoordinatorComponent::EUrgentPose::Landing);

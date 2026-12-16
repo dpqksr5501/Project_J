@@ -186,12 +186,17 @@ private:
 	void ApplyVisibleCadenceDecision(bool bShouldTick, double Now);
 	void ApplyRemoteCompletionPolicy(bool bRemoteProxy);
 	void ApplyRemotePostProcessPolicy(bool bDisable);
+	void FlushPendingRemotePolicies();
 	bool bRemoteCompletionOptimized = false;
+	bool bPendingRemoteCompletionPolicy = false;
+	bool bDesiredRemoteCompletionPolicy = false;
 	bool bSavedUpdateOverlapsOnAnimFinalize = true;
 	bool bSavedDeferKinematicBoneUpdate = false;
 	bool bSavedSkipKinematicWhenInterpolating = false;
 	bool bSavedSkipBoundsWhenInterpolating = false;
 	bool bRemotePostProcessDisabled = false;
+	bool bPendingRemotePostProcessPolicy = false;
+	bool bDesiredRemotePostProcessPolicy = false;
 	bool bSavedDisablePostProcessBlueprint = false;
 	bool bManaged = false, bCombatCritical = false, bEnding = false;
 	bool bSavedURO = false, bRequestedTick = true;

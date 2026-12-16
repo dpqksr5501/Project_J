@@ -261,6 +261,8 @@ void UProject_JMoverComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
  // Do not call CancelFeaturesWithTag during EndPlay: BackendLiaisonComp::EndPlay
  // may already have uninitialized Simulation->ModeFSM in non-deterministic TSet order.
+ bExternalMovementSession = false;
+ PendingRestoreMode = NAME_None;
  ReleaseGameplayMontageTracking();
  Super::EndPlay(Reason);
 }

@@ -15,6 +15,7 @@
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "MoveLibrary/RollbackBlackboard.h"
+#include <atomic>
 
 namespace
 {
@@ -23,25 +24,40 @@ TAutoConsoleVariable<int32> PreparedFallingPrediction(
     TEXT("ProjectJ.Mover.PreparedFallingPrediction"), 0,
     TEXT("Use the native fixed-input visual forecast for unbased simulated proxies. 0 uses GenerateMove per sample."));
 #if !UE_BUILD_SHIPPING
-int32 PreparedFallCount = 0;
-FAutoConsoleVariableRef CVarPreparedFallCount(TEXT("ProjectJ.Mover.PreparedFallCount"), PreparedFallCount,
-    TEXT("Completed native visual falling queries."), ECVF_ReadOnly);
+std::atomic<int32> PreparedFallCount{0};
+std::atomic<int32> PreparedGroundQueries{0};
+std::atomic<int32> PreparedGroundCaptures{0};
+struct FDelegatedMoverCounterDeleter
+{
+    void operator()(IConsoleVariable* Variable) const
+    {
+        if (Variable) { IConsoleManager::Get().UnregisterConsoleObject(Variable, false); }
+    }
+};
+// Delegated readonly counters avoid CVar Set/sink/history work in the per-character hot path.
+TUniquePtr<IConsoleVariable, FDelegatedMoverCounterDeleter> CVarPreparedFallCount(
+    IConsoleManager::Get().RegisterDelegatedConsoleVariable(TEXT("ProjectJ.Mover.PreparedFallCount"), int32(0),
+        [] { return PreparedFallCount.load(std::memory_order_relaxed); }, [](const int32&) {},
+        TEXT("Completed native visual falling queries."), ECVF_ReadOnly));
+TUniquePtr<IConsoleVariable, FDelegatedMoverCounterDeleter> CVarPreparedGroundQueries(
+    IConsoleManager::Get().RegisterDelegatedConsoleVariable(TEXT("ProjectJ.Mover.PreparedGroundQueries"), int32(0),
+        [] { return PreparedGroundQueries.load(std::memory_order_relaxed); }, [](const int32&) {},
+        TEXT("Read-only saturated number of queries that consumed the native ground value path."), ECVF_ReadOnly));
+TUniquePtr<IConsoleVariable, FDelegatedMoverCounterDeleter> CVarPreparedGroundCaptures(
+    IConsoleManager::Get().RegisterDelegatedConsoleVariable(TEXT("ProjectJ.Mover.PreparedGroundCaptures"), int32(0),
+        [] { return PreparedGroundCaptures.load(std::memory_order_relaxed); }, [](const int32&) {},
+        TEXT("Read-only saturated GT admissions of owned ground packets. A captured packet may retire without worker consumption."), ECVF_ReadOnly));
+FORCEINLINE void IncrementSaturatedCounter(std::atomic<int32>& Counter)
+{
+    const int32 Current = Counter.load(std::memory_order_relaxed);
+    if (Current < MAX_int32) { Counter.store(Current + 1, std::memory_order_relaxed); }
+}
 #endif
 int32 PreparedGroundPrediction = 1;
 FAutoConsoleVariableRef CVarPreparedGroundPrediction(
     TEXT("ProjectJ.Mover.PreparedGroundPrediction"), PreparedGroundPrediction,
     TEXT("Native ground forecast. 0 ordinary mode/BP, 1 owned value path, 2 additionally borrow read-only GT state while capturing a packet."),
     ECVF_Default);
-#if !UE_BUILD_SHIPPING
-int32 PreparedGroundQueries = 0;
-FAutoConsoleVariableRef CVarPreparedGroundQueries(
-    TEXT("ProjectJ.Mover.PreparedGroundQueries"), PreparedGroundQueries,
-    TEXT("Read-only saturated number of queries that consumed the native ground value path."), ECVF_ReadOnly);
-int32 PreparedGroundCaptures = 0;
-FAutoConsoleVariableRef CVarPreparedGroundCaptures(
-    TEXT("ProjectJ.Mover.PreparedGroundCaptures"), PreparedGroundCaptures,
-    TEXT("Read-only saturated GT admissions of owned ground packets. A captured packet may retire without worker consumption."), ECVF_ReadOnly);
-#endif
 
 // Only for visual-root forecasts of simulated proxies. The ordinary first
 // move resolves planar input, wall filtering, air control and tuning in the
@@ -505,11 +521,7 @@ bool UProject_JMoverComponent::TryPrepareGroundTrajectory(const FMoverPredictTra
     if (!bCaptured) return false;
     OutPrediction = MoveTemp(Captured);
 #if !UE_BUILD_SHIPPING
-    if (PreparedGroundCaptures < MAX_int32)
-    {
-        CVarPreparedGroundCaptures->Set(PreparedGroundCaptures + 1,
-            EConsoleVariableFlags(ECVF_SetByCode | ECVF_Set_SetOnly_Unsafe));
-    }
+    IncrementSaturatedCounter(PreparedGroundCaptures);
 #endif
     return true;
 }
@@ -526,8 +538,7 @@ bool UProject_JMoverComponent::TryGetPreparedPrediction(const UBaseMovementMode&
             CaptureRemoteFall(*this, static_cast<const UProject_JFallingMode&>(Mode),
                 SimContext, StartState, FirstStep, PredictionParams, Captured) && Captured.Compute(OutSamples);
 #if !UE_BUILD_SHIPPING
-        if (bPrepared && PreparedFallCount < MAX_int32)
-            CVarPreparedFallCount->Set(PreparedFallCount + 1, EConsoleVariableFlags(ECVF_SetByCode | ECVF_Set_SetOnly_Unsafe));
+        if (bPrepared) { IncrementSaturatedCounter(PreparedFallCount); }
 #endif
         return bPrepared;
     }
@@ -537,11 +548,7 @@ bool UProject_JMoverComponent::TryGetPreparedPrediction(const UBaseMovementMode&
         const bool bPrepared = const_cast<UProject_JGroundWalkingMode*>(Ground)->TryPredictTrajectory(
             *this, SimContext, StartState, FirstStep, PredictionParams, OutSamples);
 #if !UE_BUILD_SHIPPING
-        if (bPrepared && PreparedGroundQueries < MAX_int32)
-        {
-            CVarPreparedGroundQueries->Set(PreparedGroundQueries + 1,
-                EConsoleVariableFlags(ECVF_SetByCode | ECVF_Set_SetOnly_Unsafe));
-        }
+        if (bPrepared) { IncrementSaturatedCounter(PreparedGroundQueries); }
 #endif
         return bPrepared;
     }

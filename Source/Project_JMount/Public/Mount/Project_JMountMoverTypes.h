@@ -50,13 +50,21 @@ struct PROJECT_JMOUNT_API FProject_JMountMoverInputs : public FMoverDataStructBa
 		Ar << Flags << FlightActionSeq << FlightStreamingSpeedScale;
 		if (Ar.IsLoading())
 		{
+			if (Ar.IsError())
+			{
+				bOutSuccess = false;
+				return false;
+			}
+			ThrottleTurn.X = FMath::IsFinite(ThrottleTurn.X) ? FMath::Clamp(ThrottleTurn.X, -1.0, 1.0) : 0.0;
+			ThrottleTurn.Y = FMath::IsFinite(ThrottleTurn.Y) ? FMath::Clamp(ThrottleTurn.Y, -1.0, 1.0) : 0.0;
+			PitchInput = FMath::IsFinite(PitchInput) ? FMath::Clamp(PitchInput, -1.0f, 1.0f) : 0.0f;
 			bBoostHeld = (Flags & 1) != 0;
 			bGlideHeld = (Flags & 2) != 0;
 			bTakeOffPressed = (Flags & 4) != 0;
 			bLandPressed = (Flags & 8) != 0;
 		}
-		bOutSuccess = true;
-		return true;
+		bOutSuccess = !Ar.IsError();
+		return bOutSuccess;
 	}
 	virtual void ToString(FAnsiStringBuilderBase& Out) const override
 	{
@@ -122,10 +130,21 @@ struct PROJECT_JMOUNT_API FProject_JMountMoverSyncState : public FMoverDataStruc
 		Ar << StateByte << bIsGliding << AirSpeed << PitchDeg << BankDeg << Stamina;
 		if (Ar.IsLoading())
 		{
-			FlightState = static_cast<EProject_JMountFlightState>(StateByte);
+			if (Ar.IsError())
+			{
+				bOutSuccess = false;
+				return false;
+			}
+			FlightState = StateByte <= static_cast<uint8>(EProject_JMountFlightState::Landing)
+				? static_cast<EProject_JMountFlightState>(StateByte)
+				: EProject_JMountFlightState::Grounded;
+			if (!FMath::IsFinite(AirSpeed)) { AirSpeed = 0.0f; }
+			if (!FMath::IsFinite(PitchDeg)) { PitchDeg = 0.0f; }
+			if (!FMath::IsFinite(BankDeg)) { BankDeg = 0.0f; }
+			if (!FMath::IsFinite(Stamina)) { Stamina = 0.0f; }
 		}
-		bOutSuccess = true;
-		return true;
+		bOutSuccess = !Ar.IsError();
+		return bOutSuccess;
 	}
 	virtual bool ShouldReconcile(const FMoverDataStructBase& AuthorityState) const override
 	{

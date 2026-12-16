@@ -9,10 +9,28 @@
 #include "Combat/Project_JGameplayAbility_Melee.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Project_JGameplayTags.h"
+#include "UObject/UObjectGlobals.h"
 
 UProject_JAnimNotifyState_ComboWindow::UProject_JAnimNotifyState_ComboWindow()
 {
 	ComboWindowTag = FProject_JGameplayTags::Get().Event_Combat_ComboWindow;
+}
+
+void UProject_JAnimNotifyState_ComboWindow::BeginDestroy()
+{
+	FCoreUObjectDelegates::GetPostGarbageCollect().Remove(PostGCHandle);
+	PostGCHandle.Reset();
+	Windows.Reset();
+	Super::BeginDestroy();
+}
+
+void UProject_JAnimNotifyState_ComboWindow::PruneCollectedMeshes()
+{
+	check(IsInGameThread());
+	for (auto It = Windows.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().ResolveObjectPtr()) { It.RemoveCurrent(); }
+	}
 }
 
 void UProject_JAnimNotifyState_ComboWindow::BranchingPointNotifyBegin(FBranchingPointNotifyPayload& Payload)
@@ -44,8 +62,12 @@ void UProject_JAnimNotifyState_ComboWindow::NotifyBegin(USkeletalMeshComponent* 
 	auto* ASC = Owner ? UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Owner) : nullptr;
 	auto* Ability = ASC ? Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility()) : nullptr;
 	if (!Ability || !Ability->MatchesAttackMontageSource(MeshComp, EventReference)) { return; }
-	for (auto It = Windows.CreateIterator(); It; ++It) { if (!It.Key().IsValid()) { It.RemoveCurrent(); } }
-	auto& MeshWindows = Windows.FindOrAdd(MeshComp);
+	if (!PostGCHandle.IsValid())
+	{
+		PostGCHandle = FCoreUObjectDelegates::GetPostGarbageCollect().AddUObject(this, &ThisClass::PruneCollectedMeshes);
+	}
+	const TObjectKey<USkeletalMeshComponent> MeshKey(MeshComp);
+	auto& MeshWindows = Windows.FindOrAdd(MeshKey);
 	for (auto It = MeshWindows.CreateIterator(); It; ++It)
 	{
 		if (!It.Value().Ability.IsValid() || !It.Value().Ability->IsComboWindowCurrent(It.Value().Token)) { It.RemoveCurrent(); }
@@ -66,11 +88,12 @@ void UProject_JAnimNotifyState_ComboWindow::NotifyBegin(USkeletalMeshComponent* 
 
 void UProject_JAnimNotifyState_ComboWindow::NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference)
 {
-	if (auto* MeshWindows = Windows.Find(MeshComp))
+	const TObjectKey<USkeletalMeshComponent> MeshKey(MeshComp);
+	if (auto* MeshWindows = Windows.Find(MeshKey))
 	{
 		FWindowLease Lease;
 		const bool bFound = MeshWindows->RemoveAndCopyValue(EventReference.GetNotifyInstanceID(), Lease);
-		if (MeshWindows->IsEmpty()) { Windows.Remove(MeshComp); }
+		if (MeshWindows->IsEmpty()) { Windows.Remove(MeshKey); }
 		if (bFound && Lease.Ability.IsValid() && Lease.Ability->EndComboWindow(Lease.Token))
 		{
 			if (AActor* Owner = MeshComp ? MeshComp->GetOwner() : nullptr)

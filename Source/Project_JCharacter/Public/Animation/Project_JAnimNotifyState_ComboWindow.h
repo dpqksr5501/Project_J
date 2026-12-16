@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "GameplayTagContainer.h"
+#include "UObject/ObjectKey.h"
 #include "Project_JAnimNotifyState_ComboWindow.generated.h"
 
 UCLASS(Blueprintable, meta = (DisplayName = "Combo Window"))
@@ -12,6 +13,7 @@ class PROJECT_JCHARACTER_API UProject_JAnimNotifyState_ComboWindow : public UAni
 
 public:
 	UProject_JAnimNotifyState_ComboWindow();
+	virtual void BeginDestroy() override;
 
 	virtual void NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float TotalDuration, const FAnimNotifyEventReference& EventReference) override;
 	virtual void NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
@@ -28,5 +30,7 @@ protected:
 		TWeakObjectPtr<class UProject_JGameplayAbility_Melee> Ability;
 		uint64 Token = 0;
 	};
-	TMap<TWeakObjectPtr<USkeletalMeshComponent>, TMap<int32, FWindowLease>> Windows;
+	TMap<TObjectKey<USkeletalMeshComponent>, TMap<int32, FWindowLease>> Windows;
+	void PruneCollectedMeshes();
+	FDelegateHandle PostGCHandle;
 };
