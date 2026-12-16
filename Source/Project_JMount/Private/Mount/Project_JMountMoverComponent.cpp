@@ -441,7 +441,12 @@ void AProject_JMountMoverPawn::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	ClearMountInputBindings();
 	ApplyMountMappingContext(false);
 	SetActorTickEnabled(false);
-	if (HasAuthority() && Rider && GetWorld() && !GetWorld()->bIsTearingDown)
+	++RiderRevision;
+	if (AppliedRider.IsValid() && GetWorld() && !GetWorld()->bIsTearingDown)
+	{
+		ReleaseReplicatedRider();
+	}
+	else if (HasAuthority() && Rider && GetWorld() && !GetWorld()->bIsTearingDown)
 	{
 		DismountRider(true);
 	}
@@ -750,47 +755,82 @@ void AProject_JMountMoverPawn::OnRep_PlayerState()
 	NotifyRiderRuntimeOwnerPrerequisitesChanged(Rider);
 }
 
-void AProject_JMountMoverPawn::OnRep_Rider(APawn* PreviousRider)
+void AProject_JMountMoverPawn::ReleaseReplicatedRider()
 {
-	if (IsValid(PreviousRider) && PreviousRider != Rider.Get())
+	// The replicated property may have changed or become unresolved before
+	// this callback. Only undo the attachment this proxy actually applied.
+	const TStrongObjectPtr<APawn> Previous(AppliedRider.Get());
+	const auto Collision = SavedRiderCollision;
+	const auto Mode = SavedRiderMode;
+	const uint8 CustomMode = SavedRiderCustomMode;
+	const uint32 Revision = RiderRevision;
+	AppliedRider.Reset();
+	bHasSavedRiderState = false;
+	auto CanRestore = [&]()
 	{
-		const ECollisionEnabled::Type Collision = bHasSavedRiderState ? SavedRiderCollision : ECollisionEnabled::QueryAndPhysics;
-		const EMovementMode Mode = bHasSavedRiderState ? SavedRiderMode : MOVE_Walking;
-		const uint8 CustomMode = Mode == MOVE_Custom ? SavedRiderCustomMode : 0;
-		bHasSavedRiderState = false;
-		PreviousRider->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-		if (UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(PreviousRider))
-		{
-			RiderCapsule->SetCollisionEnabled(Collision);
-		}
-		if (Project_J::Movement::ReadPhysicalFrame(PreviousRider).bValid)
-		{
-			Project_J::Movement::SetMovementMode(PreviousRider, Mode, CustomMode);
-		}
-		NotifyRiderRuntimeOwnerPrerequisitesChanged(PreviousRider);
-	}
-	if (APawn* CurrentRider = Rider.Get(); IsValid(CurrentRider))
+		return Revision == RiderRevision && IsValid(Previous.Get()) && !Previous->IsActorBeingDestroyed()
+			&& Previous->GetWorld() == GetWorld() && !Previous->GetAttachParentActor();
+	};
+	if (!IsValid(Previous.Get()) || Previous->IsActorBeingDestroyed()) return;
+	if (Previous->GetAttachParentActor() == this)
+		Previous->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	if (!CanRestore()) return;
+	if (auto* Body = Project_J::Movement::FindCapsule(Previous.Get()))
+		Body->SetCollisionEnabled(Collision);
+	if (!CanRestore()) return;
+	if (Project_J::Movement::ReadPhysicalFrame(Previous.Get()).bValid)
+		Project_J::Movement::SetMovementMode(Previous.Get(), Mode, Mode == MOVE_Custom ? CustomMode : 0);
+	if (CanRestore()) NotifyRiderRuntimeOwnerPrerequisitesChanged(Previous.Get());
+}
+
+void AProject_JMountMoverPawn::OnRep_Rider(APawn* /*PreviousRider*/)
+{
+	const uint32 Revision = ++RiderRevision;
+	const TStrongObjectPtr<APawn> Current(Rider.Get());
+	if (!AppliedRider.IsValid() || AppliedRider.Get() != Current.Get()) ReleaseReplicatedRider();
+	auto StillCurrent = [&]()
 	{
-		if (!bHasSavedRiderState)
+		return Revision == RiderRevision && IsValid(this) && !IsActorBeingDestroyed()
+			&& IsValid(Current.Get()) && Rider == Current.Get() && !Current->IsActorBeingDestroyed()
+			&& Current->GetWorld() == GetWorld();
+	};
+	if (!StillCurrent()) return;
+	const TWeakObjectPtr<AProject_JMountMoverPawn> Prior(Cast<AProject_JMountMoverPawn>(Current->GetAttachParentActor()));
+	if (AppliedRider.Get() != Current.Get())
+	{
+		if (Prior.IsValid() && Prior.Get() != this && Prior->AppliedRider.Get() == Current.Get())
 		{
-			const auto ObservedFrame = Project_J::Movement::ReadPhysicalFrame(CurrentRider);
-			const UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(CurrentRider);
-			const ECollisionEnabled::Type ObsCol = RiderCapsule ? RiderCapsule->GetCollisionEnabled() : ECollisionEnabled::QueryAndPhysics;
-			SavedRiderCollision = (ObsCol == ECollisionEnabled::NoCollision) ? ECollisionEnabled::QueryAndPhysics : ObsCol;
-			SavedRiderMode = (ObservedFrame.Mode == MOVE_None) ? MOVE_Walking : ObservedFrame.Mode;
-			SavedRiderCustomMode = (ObservedFrame.Mode == MOVE_None) ? 0 : ObservedFrame.CustomMode;
-			bHasSavedRiderState = true;
+			// Cross-actor replication may deliver B's attach before A's release.
+			SavedRiderCollision = Prior->SavedRiderCollision;
+			SavedRiderMode = Prior->SavedRiderMode;
+			SavedRiderCustomMode = Prior->SavedRiderCustomMode;
 		}
-		USceneComponent* AttachTarget = MountMesh ? static_cast<USceneComponent*>(MountMesh) : GetRootComponent();
-		const FName Socket = (MountMesh && MountMesh->DoesSocketExist(RiderSocketName)) ? RiderSocketName : NAME_None;
-		CurrentRider->AttachToComponent(AttachTarget, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket);
-		if (UCapsuleComponent* RiderCapsule = Project_J::Movement::FindCapsule(CurrentRider))
+		else
 		{
-			RiderCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			const auto Frame = Project_J::Movement::ReadPhysicalFrame(Current.Get());
+			const auto* Body = Project_J::Movement::FindCapsule(Current.Get());
+			SavedRiderCollision = Body && Body->GetCollisionEnabled() != ECollisionEnabled::NoCollision
+				? Body->GetCollisionEnabled() : ECollisionEnabled::QueryAndPhysics;
+			SavedRiderMode = Frame.Mode == MOVE_None ? MOVE_Walking : Frame.Mode;
+			SavedRiderCustomMode = Frame.CustomMode;
 		}
-		Project_J::Movement::SetMovementMode(CurrentRider, MOVE_None);
-		NotifyRiderRuntimeOwnerPrerequisitesChanged(CurrentRider);
 	}
+	USceneComponent* Target = MountMesh ? static_cast<USceneComponent*>(MountMesh) : GetRootComponent();
+	const FName Socket = MountMesh && MountMesh->DoesSocketExist(RiderSocketName) ? RiderSocketName : NAME_None;
+	if (!Target || !Current->AttachToComponent(Target, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Socket)
+		|| !StillCurrent() || Current->GetAttachParentActor() != this) return;
+	if (Prior.IsValid() && Prior.Get() != this && Prior->AppliedRider.Get() == Current.Get())
+	{
+		++Prior->RiderRevision;
+		Prior->AppliedRider.Reset();
+	}
+	AppliedRider = Current.Get();
+	if (auto* Body = Project_J::Movement::FindCapsule(Current.Get()))
+		Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (!StillCurrent() || Current->GetAttachParentActor() != this) return;
+	Project_J::Movement::SetMovementMode(Current.Get(), MOVE_None);
+	if (StillCurrent() && Current->GetAttachParentActor() == this)
+		NotifyRiderRuntimeOwnerPrerequisitesChanged(Current.Get());
 }
 
 void AProject_JMountMoverPawn::NotifyRiderRuntimeOwnerPrerequisitesChanged(APawn* AffectedRider)

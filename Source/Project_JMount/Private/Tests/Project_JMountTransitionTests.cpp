@@ -6,6 +6,8 @@
 #include "GameFramework/PlayerController.h"
 #include "Components/CapsuleComponent.h"
 #include "Mount/Project_JMountComponent.h"
+#include "Mount/Project_JMountMoverComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Tests/Project_JMountLifecycleFixture.h"
 #include "Project_JMountRefinementFixtures.h"
 #include "Project_JAbilitySystemComponent.h"
@@ -36,6 +38,41 @@ struct FWorld
 		return World->SpawnActor<T>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	}
 };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJReplicatedMoverRiderTest, "ProjectJ.Continuation.MoverRiderOwnership",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJReplicatedMoverRiderTest::RunTest(const FString&)
+{
+	ProjectJMountTransitionTests::FWorld Scope;
+	auto* First = Scope.Spawn<AProject_JMountMoverPawn>();
+	auto* Second = Scope.Spawn<AProject_JMountMoverPawn>();
+	auto* Pawn = Scope.Spawn<AProject_JMountCallbackRiderFixture>();
+	if (!First || !Second || !Pawn) { AddError(TEXT("Fixture spawn failed")); return false; }
+	auto* Body = Pawn->GetCapsuleComponent();
+	auto* Movement = Pawn->GetCharacterMovement();
+	Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Movement->SetMovementMode(MOVE_Flying);
+	First->Rider = Pawn;
+	First->OnRep_Rider(nullptr);
+	TestTrue(TEXT("First attach disables collision"), Body->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	Second->Rider = Pawn;
+	Second->OnRep_Rider(nullptr);
+	First->Rider = nullptr;
+	First->OnRep_Rider(Pawn);
+	TestTrue(TEXT("Late release cannot detach the new session"), Pawn->GetAttachParentActor() == Second);
+	TestTrue(TEXT("Late release cannot resume movement"), Movement->MovementMode == MOVE_None);
+	Second->Destroy();
+	TestTrue(TEXT("Mount removal without a null notification releases the rider"), !Pawn->GetAttachParentActor());
+	TestTrue(TEXT("Original collision survives handoff"), Body->GetCollisionEnabled() == ECollisionEnabled::QueryOnly);
+	TestTrue(TEXT("Original mode survives handoff"), Movement->MovementMode == MOVE_Flying);
+	First->Rider = Pawn;
+	First->OnRep_Rider(nullptr);
+	Pawn->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	First->Rider = nullptr;
+	First->OnRep_Rider(nullptr);
+	TestTrue(TEXT("An already detached rider also recovers"), Movement->MovementMode == MOVE_Flying);
+	return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMountAttachRetiredTest, "ProjectJ.Continuation.MountAttachRetired",

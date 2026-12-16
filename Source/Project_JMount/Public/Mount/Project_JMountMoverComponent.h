@@ -296,6 +296,10 @@ protected:
 	float Health = 1000.0f;
 
 private:
+	friend class FProjectJReplicatedMoverRiderTest;
+	void ReleaseReplicatedRider();
+	TWeakObjectPtr<APawn> AppliedRider;
+	uint32 RiderRevision = 0;
 	bool DismountRiderInternal(bool bForce, bool bRestorePossession);
 	FDelegateHandle HealthChangedHandle;
 	TWeakObjectPtr<AController> SessionController;
