@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Tests/Project_JScopedTestCVar.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
@@ -287,9 +288,9 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
         auto* GroundSwitch125=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Mover.PreparedGroundPrediction"));
         if(!TestNotNull(TEXT("Native worker integration source"),WorkerMover125) || !TestNotNull(TEXT("Deferred player switch"),DeferredSwitch125) ||
             !TestNotNull(TEXT("Owned ground admission switch"),GroundSwitch125)) return false;
-        const int32 SavedDeferred125=DeferredSwitch125->GetInt(),SavedGround125=GroundSwitch125->GetInt();
-        ON_SCOPE_EXIT {DeferredSwitch125->Set(SavedDeferred125,ECVF_SetByCode);GroundSwitch125->Set(SavedGround125,ECVF_SetByCode);};
-        GroundSwitch125->Set(1,ECVF_SetByCode);
+        const ProjectJ::Tests::FScopedIntCVar DeferredMode(*this, *DeferredSwitch125, TEXT("ProjectJ.ProxyDeferredPredictionTest"));
+        const ProjectJ::Tests::FScopedIntCVar GroundMode(*this, *GroundSwitch125, TEXT("ProjectJ.ProxyGroundPredictionTest"));
+        GroundMode.Set(1);
         TStrongObjectPtr<UProject_JPlayerAnimInstance> LegacyPlayerAnim125(NewObject<UProject_JPlayerAnimInstance>(WorkerPlayer125->GetMesh()));
         TStrongObjectPtr<UProject_JPlayerAnimInstance> DeferredPlayerAnim125(NewObject<UProject_JPlayerAnimInstance>(WorkerPlayer125->GetMesh()));
         LegacyPlayerAnim125->NativeInitializeAnimation();DeferredPlayerAnim125->NativeInitializeAnimation();
@@ -321,13 +322,13 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
             FFloorCheckResult WorkerFloor125;WorkerFloor125.bBlockingHit=WorkerFloor125.bWalkableFloor=true;
             WorkerFloor125.HitResult.Normal=WorkerFloor125.HitResult.ImpactNormal=FVector::UpVector;
             WorkerMover125->GetSimBlackboard_Mutable()->Set(CommonBlackboard::LastFloorResult,WorkerFloor125);
-            DeferredSwitch125->Set(0,ECVF_SetByCode);
+            DeferredMode.Set(0);
             LegacyProxy125.PreUpdate(LegacyPlayerAnim125.Get(),1.f/60.f);
             LegacyPlayerAnim125->NativeUpdateAnimation(1.f/60.f);
             TestFalse(TEXT("CVar0 retains the complete GT forecast without a worker packet"),LegacyProxy125.PendingPreparedTrajectory.IsSet());
             LegacyPlayerAnim125->NativeThreadSafeUpdateAnimation(1.f/60.f);LegacyProxy125.PostUpdate(LegacyPlayerAnim125.Get());
             const auto LegacyFrame125=LegacyPlayerAnim125->GetFoundationTrajectory();
-            DeferredSwitch125->Set(1,ECVF_SetByCode);
+            DeferredMode.Set(1);
             DeferredProxy125.PreUpdate(DeferredPlayerAnim125.Get(),1.f/60.f);
             DeferredPlayerAnim125->NativeUpdateAnimation(1.f/60.f);
             if(!TestTrue(TEXT("Actual native GT producer admits a same-frame owning packet"),DeferredProxy125.PendingPreparedTrajectory.IsSet())) return false;
@@ -362,7 +363,7 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
             auto* FlightMover135=FlightPlayer135 ? Cast<UProject_JMoverComponent>(FlightPlayer135->GetMover()):nullptr;
             auto* FlightPolicy135=IConsoleManager::Get().FindConsoleVariable(TEXT("mover.Prediction.ReuseFlyingParams"));
             if(!TestNotNull(TEXT("Flying animation source"),FlightMover135) || !TestNotNull(TEXT("Flying reuse policy"),FlightPolicy135)) return false;
-            const int32 SavedPolicy135=FlightPolicy135->GetInt();ON_SCOPE_EXIT {FlightPolicy135->Set(SavedPolicy135,ECVF_SetByCode);};
+            const ProjectJ::Tests::FScopedIntCVar FlightMode(*this, *FlightPolicy135, TEXT("ProjectJ.ProxyFlyingPredictionTest"));
             TStrongObjectPtr<UProject_JPlayerAnimInstance> LegacyFlight135(NewObject<UProject_JPlayerAnimInstance>(FlightPlayer135->GetMesh()));
             TStrongObjectPtr<UProject_JPlayerAnimInstance> DeferredFlight135(NewObject<UProject_JPlayerAnimInstance>(FlightPlayer135->GetMesh()));
             LegacyFlight135->NativeInitializeAnimation();DeferredFlight135->NativeInitializeAnimation();
@@ -380,12 +381,12 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
                 const auto* Physical135=FlightMover135->GetSyncState().SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
                 if(!TestNotNull(TEXT("Flying physical state is published"),Physical135)) return false;
                 const FVector PhysicalLocation135=Physical135->GetLocation_WorldSpace(),PhysicalVelocity135=Physical135->GetVelocity_WorldSpace();const FRotator PhysicalFacing135=Physical135->GetOrientation_WorldSpace();
-                DeferredSwitch125->Set(0,ECVF_SetByCode);FlightPolicy135->Set(0,ECVF_SetByCode);
+                DeferredMode.Set(0);FlightMode.Set(0);
                 LegacyFlightProxy135.PreUpdate(LegacyFlight135.Get(),1.f/60.f);LegacyFlight135->NativeUpdateAnimation(1.f/60.f);
                 TestFalse(TEXT("Policy0 Flying retains canonical GT GenerateMove without a packet"),LegacyFlightProxy135.PendingPreparedTrajectory.IsSet());
                 LegacyFlight135->NativeThreadSafeUpdateAnimation(1.f/60.f);LegacyFlightProxy135.PostUpdate(LegacyFlight135.Get());
                 const auto Reference135=LegacyFlight135->GetFoundationTrajectory();
-                DeferredSwitch125->Set(2,ECVF_SetByCode);FlightPolicy135->Set(1,ECVF_SetByCode);
+                DeferredMode.Set(2);FlightMode.Set(1);
                 DeferredFlightProxy135.PreUpdate(DeferredFlight135.Get(),1.f/60.f);DeferredFlight135->NativeUpdateAnimation(1.f/60.f);
                 if(!TestTrue(TEXT("Explicit-facing Flying publishes a real prepared packet"),DeferredFlightProxy135.PendingPreparedTrajectory.IsSet())) return false;
                 const auto Packet135=DeferredFlightProxy135.PendingPreparedTrajectory.GetValue();
@@ -408,12 +409,12 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
                 const auto* After135=FlightMover135->GetSyncState().SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
                 TestTrue(TEXT("Flying forecast/history/worker publication does not mutate physical transforms or velocity"),After135 && After135->GetLocation_WorldSpace()==PhysicalLocation135 && After135->GetOrientation_WorldSpace()==PhysicalFacing135 && After135->GetVelocity_WorldSpace()==PhysicalVelocity135);
             }
-            DeferredSwitch125->Set(1,ECVF_SetByCode);
+            DeferredMode.Set(1);
             DeferredFlightProxy135.PreUpdate(DeferredFlight135.Get(),1.f/60.f);DeferredFlight135->NativeUpdateAnimation(1.f/60.f);
             TestFalse(TEXT("Default level1 preserves synchronous Flying until end-to-end performance is qualified"),DeferredFlightProxy135.PendingPreparedTrajectory.IsSet());
             DeferredFlight135->NativeThreadSafeUpdateAnimation(1.f/60.f);DeferredFlightProxy135.PostUpdate(DeferredFlight135.Get());
             TestEqual(TEXT("Default Flying still publishes the complete native trajectory"),DeferredFlight135->GetFoundationTrajectory().Samples.Num(),31);
-            DeferredSwitch125->Set(2,ECVF_SetByCode);
+            DeferredMode.Set(2);
             DeferredFlightProxy135.PreUpdate(DeferredFlight135.Get(),1.f/60.f);DeferredFlight135->NativeUpdateAnimation(1.f/60.f);
             if(!TestTrue(TEXT("Flying retirement owns a genuinely pending packet"),DeferredFlightProxy135.PendingPreparedTrajectory.IsSet())) return false;
             const auto RetiredMirror135=DeferredFlight135->ThreadSafeData.Movement.Trajectory;DeferredFlight135->NativeUninitializeAnimation();

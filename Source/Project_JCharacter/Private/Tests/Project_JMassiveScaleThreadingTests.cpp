@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Tests/Project_JScopedTestCVar.h"
 #include "Combat/Project_JCombatSpatialHistorySubsystem.h"
 #include "Combat/Project_JMultiPartHitComponent.h"
 #include "Combat/Project_JProjectileManagerSubsystem.h"
@@ -343,14 +344,13 @@ bool FProjectJProjectileAsyncSweepTest::RunTest(const FString&)
 	auto* Async = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Projectile.UseAsyncSweep"));
 	auto* Threshold = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Projectile.AsyncSweepThreshold"));
 	if (!Async || !Threshold) return false;
-	const int32 PreviousAsync = Async->GetInt();
-	const int32 PreviousThreshold = Threshold->GetInt();
-	ON_SCOPE_EXIT { Async->Set(PreviousAsync, ECVF_SetByCode); Threshold->Set(PreviousThreshold, ECVF_SetByCode); };
-	Threshold->Set(1, ECVF_SetByCode);
+	const ProjectJ::Tests::FScopedIntCVar SweepMode(*this, *Async, TEXT("ProjectJ.AsyncSweepModeTest"));
+	const ProjectJ::Tests::FScopedIntCVar SweepThreshold(*this, *Threshold, TEXT("ProjectJ.AsyncSweepThresholdTest"));
+	SweepThreshold.Set(1);
 
 	for (const int32 Mode : {0, 1})
 	{
-		Async->Set(Mode, ECVF_SetByCode);
+		SweepMode.Set(Mode);
 		FMassiveScaleTestWorld Scope;
 		Scope.BeginPlay();
 		auto* Projectiles = Scope.World->GetSubsystem<UProject_JProjectileManagerSubsystem>();
@@ -479,6 +479,22 @@ bool FProjectJMassZeroAllocCrowdTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJCrowdDefaultsTest, "ProjectJ.Crowd.OptimizationDefaults", MassiveScaleTestFlags)
+bool FProjectJCrowdDefaultsTest::RunTest(const FString&)
+{
+	// Constructor defaults only. A running editor may be comparing an override.
+	for (const TCHAR* Name : {
+		TEXT("ProjectJ.Net.CombatIrisPrioritizer"), TEXT("ProjectJ.Net.EngagementPriority"),
+		TEXT("ProjectJ.Net.EnableIrisCrowdDensityFilter"), TEXT("ProjectJ.AnimationBudget.Enabled"),
+		TEXT("ProjectJ.AnimationBudget.DenseEvaluationPriority"), TEXT("ProjectJ.AnimationBudget.CompleteAirPose"),
+		TEXT("ProjectJ.PlayerTrajectory.DeferGroundPrediction"), TEXT("ProjectJ.Mover.PreparedGroundPrediction")})
+	{
+		auto* Variable = IConsoleManager::Get().FindConsoleVariable(Name);
+		if (TestNotNull(Name, Variable)) TestEqual(Name, Variable->GetDefaultValue(), FString(TEXT("1")));
+	}
+	return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJIrisCombatPrioritizerPolicyTest, "ProjectJ.Net.IrisCombatPrioritizerPolicy", MassiveScaleTestFlags)
 bool FProjectJIrisCombatPrioritizerPolicyTest::RunTest(const FString&)
 {
@@ -560,13 +576,14 @@ bool FProjectJIrisCombatPrioritizerRuntimeTest::RunTest(const FString&)
 	auto& Console = IConsoleManager::Get();
 	auto* Enabled = Console.FindConsoleVariable(TEXT("ProjectJ.Net.CombatIrisPrioritizer"));
 	if (!TestNotNull(TEXT("Combat Iris CVar exists"), Enabled)) return false;
-	const int32 Before = Enabled->GetInt();
+	// Run the sink after the temporary override has been removed, even on early returns.
+	ON_SCOPE_EXIT { Console.CallAllConsoleVariableSinks(); };
+	const ProjectJ::Tests::FScopedIntCVar CombatPriority(*this, *Enabled, TEXT("ProjectJ.IrisCombatPriorityTest"));
 	const auto SetEnabled = [&](int32 Value)
 	{
-		Enabled->Set(Value, ECVF_SetByConsole);
+		CombatPriority.Set(Value);
 		Console.CallAllConsoleVariableSinks();
 	};
-	ON_SCOPE_EXIT { SetEnabled(Before); };
 	SetEnabled(1);
 	FMassiveScaleTestWorld Scope;
 	Scope.BeginPlay();

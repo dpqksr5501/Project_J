@@ -1,6 +1,21 @@
 # Project J 프로젝트 맥락
 
-**2026-12-16 · [대규모 전투 7단계 검증과 확장 범위](../Performance/Reports/ProjectJ_Scale_2026-12-16.md)**
+## 2026-12-16 · 대규모 전투 최적화 기준
+
+[클라이언트 비용과 표시 품질](../Performance/Reports/ProjectJ_Scale_2026-12-16.md)과 [교전 반응성 및 원거리 수신 비용](../Performance/Reports/ProjectJ_Engagement_2026-12-16.md)은 별도로 비교한다. 현행 최적화는 평소 실행에 적용된다. 전체 명단과 근접 배치는 시험용 옵션이다.
+
+| 구분 | 적용 기준 | 변경 시 확인할 내용 |
+|---|---|---|
+| 교전 우선순위 | 서버의 `ProjectJ.Net.EngagementPriority=1` | `0`은 연결별 추가 점수만 끈다. 근거리 첫 공격 모션과 원거리 200ms 초과 비율을 함께 본다. |
+| 애니메이션·의상 | [품질별 설정](../../Config/DefaultScalability.ini)의 EffectsQuality | `CrowdWork`는 여러 기능을 조합한 값이다. 낮음부터 시네마틱까지 208, 1023, 471, 471, 0이다. 공통 설정으로 덮어쓰지 않는다. |
+| 공유 바운드·비행 예측 | [엔진 기본 설정](../../Config/DefaultEngine.ini)의 `ProjectJ.Bounds.SharedPhysicsCache=1`, `mover.Prediction.ReuseFlyingParams=1` | 캐시를 쓸 수 없는 메시, 의상 교체, 특수 이동에서도 기존 계산 결과를 유지하는지 본다. |
+| 서버 전송량 | [전용 서버 설정](../../Config/DedicatedServerEngine.ini)의 30Hz, 연결당 100,000 B/s | 표시 인원, 실제 접속 수, 전송량은 서로 다른 조건이다. |
+
+기본값을 바꿀 때는 [설정 회귀 검사](../../Scripts/Tests/test_crowd_optimization_defaults.py)와 UE의 `ProjectJ.Crowd.OptimizationDefaults`를 확인하고 동일 조건의 측정 결과를 남긴다. 임시 전환은 검사가 끝나면 원래 값과 설정 우선순위를 함께 복구한다.
+
+기존 경로를 정리할 때는 정상 동작에 필요한 예외 처리와 비교 실험용 분기를 구분한다. 실험용 분기를 제거할 때는 설정 파일·실행 스크립트·테스트의 사용처를 함께 갱신한다. 기존 명령의 0과 1을 뒤집으면 저장해 둔 실행 명령이 반대 동작을 선택할 수 있다.
+
+### 검증 범위
 
 - 200명은 클라이언트 2개와 AI 198명의 전투 재현 조건이다. 실제 채널은 Iris 슬롯과 서버 정원에 따라 제한되며 현 구성은 최대 127명이다. 500명 경계 시험과 실접속 성능을 구분한다.
 - GPU·애니메이션·의상 비교에서 품질과 반복 성능을 함께 충족한 신규 기본값은 없었다. 기존 Iris 전투 우선순위와 서버 타격 판정 창 최적화의 효과는 재확인했다. AMD 도구는 외부 측정에만 사용했다.

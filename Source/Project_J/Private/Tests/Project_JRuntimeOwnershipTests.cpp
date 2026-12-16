@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 #include "Misc/AutomationTest.h"
+#include "Tests/Project_JScopedTestCVar.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -884,7 +885,9 @@ bool FProjectJMoverPresentationQualityTest::RunTest(const FString&)
  auto* Camera=World->SpawnActor<ACameraActor>();Camera->SetActorLocation(FVector(50000,0,100));Viewer->SetViewTarget(Camera);
  Viewer->PlayerCameraManager->UpdateCamera(0.f);
  auto* Rate=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.PlayerTrajectory.RemotePredictionHz"));
- const int32 Previous=Rate->GetInt();Rate->Set(30,ECVF_SetByCode);ON_SCOPE_EXIT { Rate->Set(Previous,ECVF_SetByCode); };
+ if (!TestNotNull(TEXT("Remote trajectory rate"),Rate)) return false;
+ const ProjectJ::Tests::FScopedIntCVar TestRate(*this, *Rate, TEXT("ProjectJ.RemotePredictionRateTest"));
+ TestRate.Set(30);
  auto Tick=[&](int32 Count)
  {
   for(int32 N=0;N<Count;++N)
@@ -900,10 +903,10 @@ bool FProjectJMoverPresentationQualityTest::RunTest(const FString&)
  TestFalse(TEXT("A settled visual-root trajectory cannot be a capsule-offset sharp turn"),Anim->NeedsFullRateVisualUpdate());
  TestEqual(TEXT("Actual AI source publishes Far rather than default Local"),Anim->GetCurrentOptimizationPolicy().Tier,EProject_JAnimBudgetTier::Far);
  TestEqual(TEXT("Settled remote uses measured prediction density"),Anim->GetTrajectoryPredictionRate(),30);
- Rate->Set(60,ECVF_SetByCode);
+ TestRate.Set(60);
  Anim->NativeUpdateAnimation(1.f/60.f);
  TestEqual(TEXT("Full rate restores the existing predictor without a tier transition"),Anim->GetTrajectoryPredictionRate(),60);
- Rate->Set(30,ECVF_SetByCode);
+ TestRate.Set(30);
  Anim->NativeUpdateAnimation(1.f/60.f);
  TestEqual(TEXT("A settled remote may re-enter the reduced policy"),Anim->GetTrajectoryPredictionRate(),30);
  Player->GetLocomotionAnimStateComponent()->SetMoveInput(FVector2D(0,1));Tick(2);Anim->NativeUpdateAnimation(1.f/60.f);
@@ -1056,7 +1059,7 @@ bool FProjectJNativeFlyingTrajectoryParamsTest::RunTest(const FString&)
   !TestNotNull(TEXT("Cached mode settings"),PredictionSettings) || !TestNotNull(TEXT("Registered Flying mode"),FlyingMode)) return false;
  if(!TestTrue(TEXT("Exact native Flying is the test precondition"),FlyingMode->GetClass()==UFlyingMode::StaticClass()) ||
   !TestFalse(TEXT("Existing fixture uses synchronous backend"),Mover->IsBackendAsync())) return false;
- const int32 PreviousEnabled=Enabled->GetInt();ON_SCOPE_EXIT {Enabled->Set(PreviousEnabled,ECVF_SetByCode);};
+ const ProjectJ::Tests::FScopedIntCVar PredictionMode(*this, *Enabled, TEXT("ProjectJ.NativeFlyingPredictionTest"));
  auto* PredictionBase=NewObject<UBoxComponent>(Avatar);Avatar->AddInstanceComponent(PredictionBase);
  PredictionBase->SetCollisionEnabled(ECollisionEnabled::NoCollision);PredictionBase->RegisterComponent();
  auto* SpringType=LoadObject<UScriptStruct>(nullptr,TEXT("/Script/Mover.SmoothWalkingState"));
@@ -1164,12 +1167,12 @@ bool FProjectJNativeFlyingTrajectoryParamsTest::RunTest(const FString&)
   if(CaseQuery.OptionalStartAuxState.IsSet()) CopyValues(CallerOptionalAux.AuxStateCollection,CaseQuery.OptionalStartAuxState.GetValue().AuxStateCollection);
   const int32 CounterBefore=QueryCounter->GetInt();
   if(!TestTrue(TEXT("Counter has headroom; saturation cannot hide branch assertions"),CounterBefore<MAX_int32-4)) return false;
-  Enabled->Set(0,ECVF_SetByCode);const auto Reference=Mover->GetPredictedTrajectory(CaseQuery);
+  PredictionMode.Set(0);const auto Reference=Mover->GetPredictedTrajectory(CaseQuery);
   TestEqual(FString::Printf(TEXT("%s: disabled query stays on ordinary path"),CaseName),QueryCounter->GetInt(),CounterBefore);
   FMoverNativeFlyingTrajectory Disabled135;Disabled135.NumPredictionSamples=777;
   TestFalse(TEXT("CVar0 rejects owning Flying preparation"),Mover->TryPrepareNativeFlyingTrajectory(CaseQuery,Disabled135));
   TestEqual(TEXT("Disabled owning capture leaves caller output unchanged"),Disabled135.NumPredictionSamples,777);
-  Enabled->Set(CandidateLevel,ECVF_SetByCode);const auto Candidate=Mover->GetPredictedTrajectory(CaseQuery);
+  PredictionMode.Set(CandidateLevel);const auto Candidate=Mover->GetPredictedTrajectory(CaseQuery);
   bool Same=Reference.Num()==CaseQuery.NumPredictionSamples && Candidate.Num()==CaseQuery.NumPredictionSamples;
   for(int32 I=0;Same && I<CaseQuery.NumPredictionSamples;++I)
   {
@@ -1448,7 +1451,7 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
   const UFunction* Function=Ground->FindFunction(Name);
   if(!TestTrue(TEXT("Authored mode resolves both native generation events"),Function && Function->GetOwnerClass()->HasAnyClassFlags(CLASS_Native))) return false;
  }
- const int32 OldEnabled=Enabled->GetInt();ON_SCOPE_EXIT {Enabled->Set(OldEnabled,ECVF_SetByCode);};
+ const ProjectJ::Tests::FScopedIntCVar PredictionMode(*this, *Enabled, TEXT("ProjectJ.PreparedGroundPredictionTest"));
  const FName FieldNames[]={TEXT("MaxSpeedOverride"),TEXT("Acceleration"),TEXT("Deceleration"),TEXT("TurningStrength"),TEXT("FacingSmoothingTime")};
  FFloatProperty* Fields[5]={};
  for(int32 I=0;I<5;++I)
@@ -1623,14 +1626,14 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
   FMoverSyncState Before;Before=Mover->GetSyncState();CopyValues(Before.SyncStateCollection,Mover->GetSyncState().SyncStateCollection);
   FMoverInputCmdContext BeforeInput;CopyValues(BeforeInput.InputCollection,Mover->GetLastInputCmd().InputCollection);
   const int32 Count=Counter->GetInt();if(!TestTrue(TEXT("Counter headroom cannot mask admission"),Count<MAX_int32-4)) return false;
-  Enabled->Set(0,ECVF_SetByCode);const auto Reference=Mover->GetPredictedTrajectory(Query);const FModeValues ReferenceFinal=ReadMode();
+  PredictionMode.Set(0);const auto Reference=Mover->GetPredictedTrajectory(Query);const FModeValues ReferenceFinal=ReadMode();
   TestEqual(FString::Printf(TEXT("%s: CVar0 never consumes prepared branch"),Name),Counter->GetInt(),Count);Unchanged(Before,BeforeInput);
   Publish();
   FMoverSyncState CandidateStart;CandidateStart=Mover->GetSyncState();CopyValues(CandidateStart.SyncStateCollection,Mover->GetSyncState().SyncStateCollection);
   TestTrue(FString::Printf(TEXT("%s: paired publications start at identical owned sync values"),Name),SameValues(Before.SyncStateCollection,CandidateStart.SyncStateCollection));
   TestTrue(FString::Printf(TEXT("%s: paired publications start with identical input"),Name),SameValues(BeforeInput.InputCollection,Mover->GetLastInputCmd().InputCollection));
   const FModeValues Restored=ReadMode();for(int32 I=0;I<5;++I) TestEqual(TEXT("Each paired query starts from the original five mode writers"),Restored.Values[I],QueryStart.Values[I]);
-  Enabled->Set(1,ECVF_SetByCode);const auto Candidate=Mover->GetPredictedTrajectory(Query);const FModeValues CandidateFinal=ReadMode();
+  PredictionMode.Set(1);const auto Candidate=Mover->GetPredictedTrajectory(Query);const FModeValues CandidateFinal=ReadMode();
   TestEqual(FString::Printf(TEXT("%s: actual successful prepared query count"),Name),Counter->GetInt(),Count+(ExpectedPrepared?1:0));
   TestEqual(FString::Printf(TEXT("%s: legacy sample cardinality"),Name),Reference.Num(),Query.NumPredictionSamples);
   TestEqual(FString::Printf(TEXT("%s: prepared/fallback sample cardinality"),Name),Candidate.Num(),Query.NumPredictionSamples);
@@ -1681,9 +1684,9 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
    TestTrue(TEXT("Owned packet calculation actually executes on ThreadPool"),Worker125.bWorker);
    TestTrue(TEXT("Every owned worker transform/velocity/acceleration/angular/time matches synchronous query"),SameOwnedSamples125(Synchronous125,Worker125.Samples));
    FProject_JGroundTrajectoryPrediction BorrowedCapture;
-   Enabled->Set(2,ECVF_SetByCode);
+   PredictionMode.Set(2);
    const bool bBorrowed=Mover->TryPrepareGroundTrajectory(PacketQuery125,BorrowedCapture);
-   Enabled->Set(1,ECVF_SetByCode);
+   PredictionMode.Set(1);
    if(!TestTrue(TEXT("Read-only GT snapshot admits the same packet"),bBorrowed)) return false;
    const auto Detached=ComputeOwned125(BorrowedCapture).Get();
    TestTrue(TEXT("Worker values after the read-only GT scope match all copied samples"),
@@ -1754,7 +1757,7 @@ bool FProjectJPreparedGroundPredictionTest::RunTest(const FString&)
    };
    for(int32 Arm=0;Arm<3;++Arm)
    {
-    Settings->MaxSpeed=1000.f;Publish();Enabled->Set(1,ECVF_SetByCode);
+    Settings->MaxSpeed=1000.f;Publish();PredictionMode.Set(1);
     const int32 BeforeCount=Counter->GetInt();
     for(int32 Invocation=0;Invocation<QueryCounts[Arm];++Invocation)
     {
