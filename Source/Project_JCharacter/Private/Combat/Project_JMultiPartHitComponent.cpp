@@ -5,6 +5,8 @@
 #include "Combat/Project_JCombatQueryTypes.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "Movement/Project_JMovementQueries.h"
 #include "Project_JBaseCharacter.h"
 
 UProject_JMultiPartHitComponent::UProject_JMultiPartHitComponent()
@@ -52,6 +54,7 @@ void UProject_JMultiPartHitComponent::BeginPlay()
 
 void UProject_JMultiPartHitComponent::DisablePartCollision()
 {
+	bPartsCollisionDisabled = true;
 	for (USphereComponent* Part : QueryShapes)
 	{
 		if (IsValid(Part)) { Part->SetCollisionEnabled(ECollisionEnabled::NoCollision); }
@@ -61,10 +64,25 @@ void UProject_JMultiPartHitComponent::DisablePartCollision()
 
 bool UProject_JMultiPartHitComponent::GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name) const
 {
+	float UnusedMultiplier = 1.0f;
+	return GetPhysicalContact(Shape, Name, UnusedMultiplier);
+}
+
+bool UProject_JMultiPartHitComponent::GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name, float& OutDamageMultiplier) const
+{
 	for (const USphereComponent* Part : QueryShapes)
 		if (Part == Shape && IsValid(Part) && Part->IsQueryCollisionEnabled() && !Part->ComponentTags.IsEmpty())
 		{
 			Name = Part->ComponentTags[0];
+			OutDamageMultiplier = 1.0f;
+			for (const auto& Spec : HitParts)
+			{
+				if (Spec.PartName == Name)
+				{
+					OutDamageMultiplier = FMath::IsFinite(Spec.DamageMultiplier) ? FMath::Max(0.1f, Spec.DamageMultiplier) : 1.0f;
+					break;
+				}
+			}
 			return true;
 		}
 	return false;
@@ -160,10 +178,30 @@ void UProject_JMultiPartHitComponent::StopHistoryCapture()
 	ResetHistory();
 }
 
+void UProject_JMultiPartHitComponent::DestroyQueryShapes()
+{
+	for (USphereComponent* Shape : QueryShapes)
+	{
+		if (IsValid(Shape) && !Shape->IsBeingDestroyed())
+		{
+			Shape->DestroyComponent();
+		}
+	}
+	QueryShapes.Reset();
+}
+
 void UProject_JMultiPartHitComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopHistoryCapture();
+	DestroyQueryShapes();
 	Super::EndPlay(EndPlayReason);
+}
+
+void UProject_JMultiPartHitComponent::OnComponentDestroyed(bool bDestroyingHierarchy)
+{
+	StopHistoryCapture();
+	DestroyQueryShapes();
+	Super::OnComponentDestroyed(bDestroyingHierarchy);
 }
 
 USkeletalMeshComponent* UProject_JMultiPartHitComponent::ResolveOwnerMesh() const
@@ -175,9 +213,14 @@ USkeletalMeshComponent* UProject_JMultiPartHitComponent::ResolveOwnerMesh() cons
 	if (!bMeshLookupAttempted)
 	{
 		bMeshLookupAttempted = true;
-		if (const AActor* Owner = GetOwner())
+		if (AActor* Owner = GetOwner())
 		{
-			CachedMesh = Owner->FindComponentByClass<USkeletalMeshComponent>();
+			USkeletalMeshComponent* Mesh = Project_J::Movement::FindPoseSource(Cast<APawn>(Owner));
+			if (!Mesh)
+			{
+				Mesh = Owner->FindComponentByClass<USkeletalMeshComponent>();
+			}
+			CachedMesh = Mesh;
 			return CachedMesh.Get();
 		}
 	}
@@ -248,7 +291,7 @@ bool UProject_JMultiPartHitComponent::VerifyRewoundSegmentHit(
 	FVector& OutHitCenter) const
 {
 	const int32 PartCount = FMath::Min(HitParts.Num(), MaxParts);
-	if (PartCount <= 0 || !FMath::IsFinite(QueryTimeSeconds) || !FMath::IsFinite(AttackRadius)
+	if (bPartsCollisionDisabled || PartCount <= 0 || !FMath::IsFinite(QueryTimeSeconds) || !FMath::IsFinite(AttackRadius)
 		|| SegmentStart.ContainsNaN() || SegmentEnd.ContainsNaN() || AttackRadius < 0.0f)
 	{
 		return false;
@@ -268,10 +311,18 @@ bool UProject_JMultiPartHitComponent::VerifyRewoundSegmentHit(
 	else if (HistoryCount == 1 || QueryTimeSeconds <= GetHistoryAt(0).ServerTime)
 	{
 		const FProject_JBossPartSample& First = GetHistoryAt(0);
-		// Reject queries arbitrarily older than retained history rather than silently clamping.
+		// Reject queries arbitrarily older or further in the future than retained history.
 		if (QueryTimeSeconds < First.ServerTime - 0.15)
 		{
 			return false;
+		}
+		if (HistoryCount == 1)
+		{
+			const double Now = GetWorld() ? FMath::Max(GetWorld()->GetTimeSeconds(), First.ServerTime) : First.ServerTime;
+			if (QueryTimeSeconds > Now + 0.10)
+			{
+				return false;
+			}
 		}
 		for (int32 i = 0; i < PartCount; ++i)
 		{

@@ -1089,8 +1089,10 @@ void UProject_JCombatPresentationComponent::WatchTrailMotion()
 	TrailMotionHandle = Source->TransformUpdated.AddWeakLambda(this,
 		[this](USceneComponent* Updated, EUpdateTransformFlags, ETeleportType)
 		{
+			UWorld* World = GetWorld();
+			if (!IsValid(Updated) || !World || World->bIsTearingDown) { return; }
 			const FTransform Current = Updated->GetComponentTransform();
-			const double Now = GetWorld()->GetTimeSeconds();
+			const double Now = World->GetTimeSeconds();
 			const double Angle = FMath::RadiansToDegrees(Current.GetRotation().AngularDistance(LastTrailFrame.GetRotation()));
 			const bool bJump = FVector::DistSquared(Current.GetLocation(), LastTrailFrame.GetLocation()) > 10000.;
 			RapidTurnDegrees = FMath::Max(0., RapidTurnDegrees - 720. * FMath::Max(0., Now - LastTrailUpdate)) + Angle;
@@ -1566,6 +1568,8 @@ void UProject_JCombatPresentationComponent::ApplyReplicatedState()
 		TArray<FGameplayTag> Existing;
 		ActiveLoopingCues.GetKeys(Existing);
 		for (const auto& Pending : PendingLoopingCues) { Existing.AddUnique(Pending.Key); }
+		for (const auto& Audio : ActiveLoopingAudio) { Existing.AddUnique(Audio.Key); }
+		for (const auto& PendingAudio : PendingLoopingAudio) { Existing.AddUnique(PendingAudio.Key); }
 		for (const auto& Tag : Existing)
 		{
 			if (!ReplicatedPresentationState.ActiveLoopingCueTags.HasTagExact(Tag)) { StopCueLocal(Tag); }

@@ -114,7 +114,7 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 	TSubclassOf<UGameplayEffect> EffectClass = DamageEffect;
 	const uint64 Id = SpawnProjectile(
 		Instigator, Origin, Velocity, CollisionRadius, MaxLifeSeconds, MaxPierces, GravityScale,
-		FProjectJOnProjectileHit::CreateLambda([WeakInstigator, EffectClass, DamageSetByCallerTag, DamageMagnitude, ImpactCueTag](uint64, AActor* HitActor, const FHitResult& Hit)
+		FProjectJOnProjectileHit::CreateLambda([WeakInstigator, EffectClass, DamageSetByCallerTag, DamageMagnitude, ImpactCueTag, CollisionRadius](uint64, AActor* HitActor, const FHitResult& Hit)
 		{
 			AActor* Source = WeakInstigator.Get();
 			if (!IsValid(Source) || !Source->HasAuthority() || !IsValid(HitActor) || !EffectClass)
@@ -127,27 +127,28 @@ int64 UProject_JProjectileManagerSubsystem::SpawnCombatProjectile(
 			{
 				return;
 			}
-			float PartLevel = 1.0f;
+			float PartMultiplier = 1.0f;
 			if (const auto* MultiPart = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>())
 			{
 				FName PartName;
 				float Mult = 1.0f;
 				FVector Center;
 				const double Now = HitActor->GetWorld() ? HitActor->GetWorld()->GetTimeSeconds() : 0.0;
-				if (MultiPart->VerifyRewoundSegmentHit(Now, Hit.TraceStart, Hit.ImpactPoint, 25.0f, PartName, Mult, Center))
+				if (MultiPart->GetPhysicalContact(Hit.GetComponent(), PartName, Mult) ||
+					MultiPart->VerifyRewoundSegmentHit(Now, Hit.TraceStart, Hit.ImpactPoint, CollisionRadius, PartName, Mult, Center))
 				{
-					PartLevel = FMath::Max(0.1f, Mult);
+					PartMultiplier = FMath::IsFinite(Mult) ? FMath::Max(0.1f, Mult) : 1.0f;
 				}
 			}
 			FGameplayEffectContextHandle Ctx = SourceASC->MakeEffectContext();
 			Ctx.AddHitResult(Hit);
 			Ctx.AddInstigator(Source, Source);
-			const FGameplayEffectSpecHandle Spec = SourceASC->MakeOutgoingSpec(EffectClass, PartLevel, Ctx);
+			const FGameplayEffectSpecHandle Spec = SourceASC->MakeOutgoingSpec(EffectClass, 1.0f, Ctx);
 			if (Spec.IsValid())
 			{
 				if (DamageSetByCallerTag.IsValid() && FMath::IsFinite(DamageMagnitude))
 				{
-					Spec.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude);
+					Spec.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude * PartMultiplier);
 				}
 				SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
 				if (ImpactCueTag.IsValid() && IsValid(SourceASC) && IsValid(HitActor))
@@ -371,7 +372,8 @@ bool UProject_JProjectileManagerSubsystem::ResolveSweep(
 	{
 		const auto* Parts = Hit.GetActor()->FindComponentByClass<UProject_JMultiPartHitComponent>();
 		const bool bMovementShape = Parts && Parts->bRequirePartContact && !Parts->GetPhysicalContact(Hit.GetComponent(), Hit.BoneName);
-		if (!bMovementShape && Project_J::Combat::CanAffectCombatTarget(Proj.Instigator.Get(), Hit.GetActor(), nullptr)) break;
+		UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Hit.GetActor());
+		if (!bMovementShape && Project_J::Combat::CanAffectCombatTarget(Proj.Instigator.Get(), Hit.GetActor(), TargetASC)) break;
 		if (Passes == MaxFriendlyPassesPerStep)
 		{
 			Proj.Location = Hit.Location;

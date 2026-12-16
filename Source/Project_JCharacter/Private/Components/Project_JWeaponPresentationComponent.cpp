@@ -390,7 +390,7 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 	{
 		ReleaseWeaponClassLease();
 		CancelBudgetedPresentation();
-		UE_LOG(LogTemp, Warning, TEXT("[ProjectJ][WeaponPresentation] Refresh failed: Owner=%s Profile=%s ActorClass=%s Mesh=%s World=%s"),
+		UE_LOG(LogProjectJWeaponPresentation, Warning, TEXT("[ProjectJ][WeaponPresentation] Refresh failed: Owner=%s Profile=%s ActorClass=%s Mesh=%s World=%s"),
 			*GetNameSafe(OwnerCharacter),
 			*GetNameSafe(PresentationProfile),
 			*PresentationProfile->WeaponActorClass.ToString(),
@@ -442,7 +442,7 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 		{
 			SetActiveAttackPresentation(CombatPresentation->GetActiveAttackTag());
 		}
-		UE_LOG(LogTemp, Log, TEXT("[ProjectJ][WeaponPresentation] Spawn success: Weapon=%s SocketState=%d"),
+		UE_LOG(LogProjectJWeaponPresentation, Verbose, TEXT("[ProjectJ][WeaponPresentation] Spawn success: Weapon=%s SocketState=%d"),
 			*GetNameSafe(SpawnedWeapon), static_cast<int32>(CurrentPresentationSocket));
 
 		if (Project_J::WeaponPresentation::IsDebugEnabled())
@@ -455,7 +455,7 @@ void UProject_JWeaponPresentationComponent::RefreshPresentation()
 	else
 	{
 		ReleaseWeaponClassLease(); CancelBudgetedPresentation();
-		UE_LOG(LogTemp, Warning, TEXT("[ProjectJ][WeaponPresentation] Draw failed: SpawnActor returned null for class %s."),
+		UE_LOG(LogProjectJWeaponPresentation, Warning, TEXT("[ProjectJ][WeaponPresentation] Draw failed: SpawnActor returned null for class %s."),
 			*GetNameSafe(SelectedActorClass));
 	}
 }
@@ -711,9 +711,11 @@ bool UProject_JWeaponPresentationComponent::BeginIndependentMotion(const TArray<
 	{
 		if (bAutoAttackMotionActive && !bNotifyOwnsMotion)
 		{
+			USceneComponent* WeaponRoot = SpawnedWeapon ? SpawnedWeapon->GetRootComponent() : nullptr;
+			if (!WeaponRoot) { return false; }
 			// The montage state overrides the attack default without attaching the
 			// weapon back to a hand between two source-driven segments.
-			ActiveMotionEntryWorld = SpawnedWeapon->GetRootComponent()->GetComponentTransform();
+			ActiveMotionEntryWorld = WeaponRoot->GetComponentTransform();
 			ActiveMotionKeys = MotionKeys;
 			ActiveMotionNormalizedTime = 0.0f;
 			ActiveMotionDurationSeconds = FMath::Max(MotionDurationSeconds, 0.0f);
@@ -809,9 +811,15 @@ void UProject_JWeaponPresentationComponent::EndNotifyIndependentMotion()
 	float SecondaryAlpha = 0.0f;
 	if (GetAutoAttackMotionSettings(PrimaryAlpha, SecondaryAlpha))
 	{
+		USceneComponent* WeaponRoot = SpawnedWeapon ? SpawnedWeapon->GetRootComponent() : nullptr;
+		if (!WeaponRoot)
+		{
+			EndIndependentMotion();
+			return;
+		}
 		const UProject_JWeaponPresentationProfile* Profile = GetCurrentPresentationProfile();
 		const float EntrySeconds = Profile ? FMath::Max(0.0f, Profile->MotionPresentation.AttackEntryBlendSeconds) : 0.0f;
-		ActiveMotionEntryWorld = SpawnedWeapon->GetRootComponent()->GetComponentTransform();
+		ActiveMotionEntryWorld = WeaponRoot->GetComponentTransform();
 		ActiveMotionKeys.Reset();
 		ActiveMotionNormalizedTime = 0.0f;
 		ActiveMotionDurationSeconds = EntrySeconds;
@@ -1612,7 +1620,7 @@ void UProject_JWeaponPresentationComponent::UpdateTickState()
 			}
 		}
 	}
-	SetComponentTickEnabled(CanCreatePresentation() && (bIndependentMotionActive || bContactRecoveryActive ||
+	SetComponentTickEnabled(CanCreatePresentation() && (bRetryBudget || bIndependentMotionActive || bContactRecoveryActive ||
 		bNeedsAttackPoll ||
 		(SpawnedWeapon && Project_J::WeaponPresentation::IsGripTraceEnabled()) ||
 		(SpawnedWeapon && Project_J::WeaponPresentation::IsDebugEnabled())));

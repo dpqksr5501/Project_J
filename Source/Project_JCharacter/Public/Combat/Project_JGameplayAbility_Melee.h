@@ -119,9 +119,12 @@ private:
 	bool bCommittingNode = false;
 	FGameplayTag CurrentComboNodeTag;
 	FGameplayTag QueuedInputTag;
+	UPROPERTY(Transient)
 	TObjectPtr<UProject_JComboDefinition> ActiveComboDefinition = nullptr;
+	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> ActiveComboMontage = nullptr;
 	int32 ActiveComboMontageInstanceID = INDEX_NONE;
+	UPROPERTY(Transient)
 	TObjectPtr<UProject_JAttackDefinition> ActiveAttackDefinition = nullptr;
 	TWeakObjectPtr<AActor> RootMotionMovementOwner;
 	EProject_JRootMotionEndMovementPolicy RootMotionEndMovementPolicy = EProject_JRootMotionEndMovementPolicy::Land;

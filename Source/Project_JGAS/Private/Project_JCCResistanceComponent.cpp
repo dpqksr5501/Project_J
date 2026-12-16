@@ -1,8 +1,15 @@
 #include "Project_JCCResistanceComponent.h"
+#include "GameFramework/Actor.h"
 
 UProject_JCCResistanceComponent::UProject_JCCResistanceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+}
+
+void UProject_JCCResistanceComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	CurrentStagger = MaxStagger;
 }
 
 float UProject_JCCResistanceComponent::TryApplyCC(
@@ -12,6 +19,10 @@ float UProject_JCCResistanceComponent::TryApplyCC(
 	bool bHasSuperArmor,
 	bool bIsInvulnerable)
 {
+	if (const AActor* Owner = GetOwner(); Owner && !Owner->HasAuthority())
+	{
+		return 0.0f;
+	}
 	if (!FMath::IsFinite(BaseDurationSeconds) || !FMath::IsFinite(NowSeconds) || BaseDurationSeconds <= 0.0f || bIsInvulnerable)
 	{
 		return 0.0f;
@@ -53,6 +64,10 @@ float UProject_JCCResistanceComponent::TryApplyCC(
 
 bool UProject_JCCResistanceComponent::ApplyStaggerDamage(float StaggerDamage, double NowSeconds)
 {
+	if (const AActor* Owner = GetOwner(); Owner && !Owner->HasAuthority())
+	{
+		return false;
+	}
 	if (!bIsBossCCImmune || !FMath::IsFinite(StaggerDamage) || !FMath::IsFinite(NowSeconds)
 		|| MaxStagger <= 0.0f || StaggerDamage <= 0.0f || IsGroggy(NowSeconds))
 	{

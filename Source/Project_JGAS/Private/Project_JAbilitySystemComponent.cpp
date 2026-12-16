@@ -87,6 +87,7 @@ void UProject_JAbilitySystemComponent::CancelAbilitySpec(FGameplayAbilitySpec& S
 	// Actor/ability cleanup can precede ASC destruction but follow Iris channel
 	// removal. Keep cancellation and local End/Tag/Task cleanup without an RPC
 	// into a closing world. Ordinary gameplay cancellation stays engine-owned.
+	if (!Spec.Ability) { return; }
 	const auto Policy=Spec.Ability->GetInstancingPolicy();
 	if (Policy==EGameplayAbilityInstancingPolicy::InstancedPerActor || Policy==EGameplayAbilityInstancingPolicy::InstancedPerExecution)
 	{

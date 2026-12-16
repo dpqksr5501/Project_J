@@ -61,6 +61,7 @@ public:
 	/** Make named bone volumes the exclusive physical combat target. Movement collision remains independent. */
 	UPROPERTY(EditDefaultsOnly, Category="Boss|HitParts") bool bRequirePartContact = false;
 	bool GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name) const;
+	bool GetPhysicalContact(const UPrimitiveComponent* Shape, FName& Name, float& OutDamageMultiplier) const;
 	bool MatchArea(const FProject_JHitQuerySpec& Spec, FVector& Point,
 		TFunctionRef<bool(const FVector&)> AcceptContact = [](const FVector&) { return true; }) const;
 	float GetPartExtent() const;
@@ -71,6 +72,7 @@ public:
 	virtual void OnUnregister() override;
 	virtual void SetComponentTickEnabled(bool bEnabled) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	/** Records current world-space part centers into the ring buffer (also callable directly by tests). */
@@ -93,8 +95,10 @@ private:
 	friend class UProject_JCombatSpatialHistorySubsystem;
 	void StartHistoryCapture();
 	void StopHistoryCapture();
+	void DestroyQueryShapes();
 	bool bUsingBatchCapture = false;
 	bool bCaptureRequested = true;
+	bool bPartsCollisionDisabled = false;
 	USkeletalMeshComponent* ResolveOwnerMesh() const;
 	FVector ComputeLivePartCenter(const FProject_JBossHitPartSpec& Part, const USkeletalMeshComponent* Mesh) const;
 	const FProject_JBossPartSample& GetHistoryAt(int32 ChronologicalIndex) const;

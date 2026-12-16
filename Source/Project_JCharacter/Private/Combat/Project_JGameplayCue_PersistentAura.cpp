@@ -6,9 +6,10 @@
 #include "Components/AudioComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
-#include "GameFramework/Character.h"
+#include "GameFramework/Pawn.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/App.h"
+#include "Movement/Project_JMovementQueries.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -21,11 +22,9 @@ namespace
 {
 	bool IsAuraPoolingEnabled()
 	{
-		if (const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool")))
-		{
-			return Var->GetInt() != 0;
-		}
-		return true;
+		static const IConsoleVariable* Var = nullptr;
+		if (!Var) { Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool")); }
+		return Var ? (Var->GetInt() != 0) : true;
 	}
 
 	float GetRemoteAuraOpacityScale(const AActor* Target)
@@ -35,11 +34,9 @@ namespace
 		{
 			return 1.0f;
 		}
-		if (const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.OtherPlayerOpacityScale")))
-		{
-			return FMath::Clamp(Var->GetFloat(), 0.0f, 1.0f);
-		}
-		return 1.0f;
+		static const IConsoleVariable* Var = nullptr;
+		if (!Var) { Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.OtherPlayerOpacityScale")); }
+		return Var ? FMath::Clamp(Var->GetFloat(), 0.0f, 1.0f) : 1.0f;
 	}
 }
 
@@ -65,13 +62,11 @@ USceneComponent* AProject_JGameplayCue_PersistentAura::ResolveAttachComponent(AA
 	if (!IsValid(Target)) { return nullptr; }
 	if (!AttachSocketName.IsNone())
 	{
-		if (const auto* Character = Cast<ACharacter>(Target))
+		if (USkeletalMeshComponent* Mesh = Project_J::Movement::FindPoseSource(Cast<APawn>(Target));
+			IsValid(Mesh) && Mesh->DoesSocketExist(AttachSocketName))
 		{
-			if (USkeletalMeshComponent* Mesh = Character->GetMesh(); IsValid(Mesh) && Mesh->DoesSocketExist(AttachSocketName))
-			{
-				OutSocket = AttachSocketName;
-				return Mesh;
-			}
+			OutSocket = AttachSocketName;
+			return Mesh;
 		}
 		if (USceneComponent* Root = Target->GetRootComponent(); IsValid(Root) && Root->DoesSocketExist(AttachSocketName))
 		{

@@ -73,20 +73,16 @@ namespace
 
 	ENCPoolMethod ResolveImpactPoolMethod()
 	{
-		if (const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool")))
-		{
-			return Var->GetInt() != 0 ? ENCPoolMethod::AutoRelease : ENCPoolMethod::None;
-		}
-		return ENCPoolMethod::AutoRelease;
+		static const IConsoleVariable* Var = nullptr;
+		if (!Var) { Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool")); }
+		return (!Var || Var->GetInt() != 0) ? ENCPoolMethod::AutoRelease : ENCPoolMethod::None;
 	}
 
 	float ResolveRemoteImpactOpacityScale()
 	{
-		if (const IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.OtherPlayerOpacityScale")))
-		{
-			return FMath::Clamp(Var->GetFloat(), 0.0f, 1.0f);
-		}
-		return 1.0f;
+		static const IConsoleVariable* Var = nullptr;
+		if (!Var) { Var = IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.OtherPlayerOpacityScale")); }
+		return Var ? FMath::Clamp(Var->GetFloat(), 0.0f, 1.0f) : 1.0f;
 	}
 }
 

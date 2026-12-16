@@ -175,7 +175,7 @@ protected:
 private:
 	bool ApplyHitEffect(AActor* Target, TSubclassOf<class UGameplayEffect> DamageEffect, TFunctionRef<bool()> IsCurrent,
 		const FHitResult* PhysicalHit, FGameplayTag DamageSetByCallerTag = FGameplayTag(), float DamageMagnitude = 0.0f,
-		FGameplayTag ImpactCueTag = FGameplayTag());
+		FGameplayTag ImpactCueTag = FGameplayTag(), float DamageMultiplier = 1.0f);
 	struct FReleasedGroundStrike;
 	void AdvanceGroundStrike(TSharedRef<FReleasedGroundStrike> Strike);
 	void CancelActiveGroundStrikes();
@@ -265,7 +265,7 @@ private:
 		const FProject_JCombatHitRequest& Request, double& OutTimestamp) const;
 	bool bRequiresWeapon = false;
 	UAbilitySystemComponent* ResolveOwnerAbilitySystemComponent() const;
-	bool ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit);
+	bool ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit, float DamageMultiplier = 1.0f);
 	EProject_JCombatHitValidationFailure ValidateActiveAttack(const FProject_JCombatHitRequest& Request, bool bCheckLiveTraceLOS = true);
 	bool IsTargetObstructed(const AActor* HitActor) const;
 

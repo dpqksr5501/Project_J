@@ -30,7 +30,6 @@
 #include "Combat/Project_JMeleeSweep.h"
 #include "Combat/Project_JAreaContacts.h"
 #include "GameplayEffect.h"
-#include "Project_JAbilitySystemComponent.h"
 #include "Project_JGameplayTags.h"
 #include "Project_JSocialStateInterface.h"
 #include "GenericTeamAgentInterface.h"
@@ -926,17 +925,19 @@ bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActo
 		return false;
 	}
 	// Only eligible opponents occupy an authority swing's limited hit slots.
-	if (Project_J::Combat::AreFriendlyCombatParticipants(GetOwner(), HitActor))
+	UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(HitActor);
+	if (!Project_J::Combat::CanAffectCombatTarget(GetOwner(), HitActor, TargetASC))
 	{
-		UE_LOG(LogProjectJCombatHitValidation, VeryVerbose, TEXT("Authority hit rejected as friendly: source=%s target=%s"),
+		UE_LOG(LogProjectJCombatHitValidation, VeryVerbose, TEXT("Authority hit rejected as ineligible target: source=%s target=%s"),
 			*GetNameSafe(GetOwner()), *GetNameSafe(HitActor));
 		return false;
 	}
+	float PartDamageMultiplier = 1.0f;
 	const auto* Parts = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>();
 	if (Parts && Parts->bRequirePartContact)
 	{
 		FName PartName;
-		if (!PhysicalHit || PhysicalHit->GetActor() != HitActor || !Parts->GetPhysicalContact(PhysicalHit->GetComponent(), PartName)
+		if (!PhysicalHit || PhysicalHit->GetActor() != HitActor || !Parts->GetPhysicalContact(PhysicalHit->GetComponent(), PartName, PartDamageMultiplier)
 			|| IsTargetObstructedFromLocation(HitActor, PhysicalHit->TraceStart, PhysicalHit->ImpactPoint)) return false;
 	}
 	else if (IsTargetObstructed(HitActor))
@@ -945,7 +946,7 @@ bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActo
 	}
 
 	ServerHitActors.Add(HitActor);
-	return ApplyConfirmedHit(HitActor, [] { return true; }, PhysicalHit);
+	return ApplyConfirmedHit(HitActor, [] { return true; }, PhysicalHit, PartDamageMultiplier);
 }
 
 void UProject_JCombatHitValidationComponent::ServerRequestSSRHit_Implementation(AActor* HitActor, double ClientTimestamp, FVector TraceStart, FVector TraceEnd, FGameplayTag AttackNodeTag, int32 RequestSequence, int32 PredictionKey)
@@ -1125,6 +1126,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 	if (!IsCurrent()) return;
 	const UProject_JMultiPartHitComponent* MultiPart = HitActor->FindComponentByClass<UProject_JMultiPartHitComponent>();
 	FHitResult PartHit;
+	float ConfirmedPartMultiplier = 1.0f;
 	if (MultiPart)
 	{
 		for (const auto& Segment : Packet.Segments)
@@ -1136,6 +1138,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 				!IsTargetObstructedFromLocation(HitActor, Segment.TraceStart, PartCenter))
 			{
 				bHitConfirmed = true;
+				ConfirmedPartMultiplier = FMath::IsFinite(PartMult) ? FMath::Max(0.1f, PartMult) : 1.0f;
 				PartHit = FHitResult(HitActor, nullptr, FMath::ClosestPointOnSegment(PartCenter, Segment.TraceStart, Segment.TraceEnd), FVector::ZeroVector);
 				PartHit.BoneName = HitPartName;
 				break;
@@ -1185,7 +1188,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 
 	ServerHitActors.Add(HitActor);
 	if (!IsCurrent()) return;
-	const bool bSpecSubmitted = ApplyConfirmedHit(HitActor, IsCurrent, PartHit.BoneName.IsNone() ? nullptr : &PartHit);
+	const bool bSpecSubmitted = ApplyConfirmedHit(HitActor, IsCurrent, PartHit.BoneName.IsNone() ? nullptr : &PartHit, ConfirmedPartMultiplier);
 	// Application delegates may retire/collect actors. Log only call-local values.
 	UE_LOG(LogProjectJCombatHitValidation, Verbose, TEXT("SSR decision=%s Reason=%s Sequence=%d PredictionKey=%d Query=%.17g SourceQuery=%.17g Selected=%.17g ActiveStart=%.17g ClientStart=%.17g NodeVisit=%d"),
 		bSpecSubmitted ? TEXT("Accepted") : TEXT("Rejected"), bSpecSubmitted ? TEXT("SpecSubmitted") : TEXT("SpecUnavailable"), RequestSequence, PredictionKey,
@@ -1314,17 +1317,18 @@ bool UProject_JCombatHitValidationComponent::IsTargetObstructedFromLocation(cons
 	return true;
 }
 
-bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit)
+bool UProject_JCombatHitValidationComponent::ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit, float DamageMultiplier)
 {
 	return ApplyHitEffect(HitActor, ActiveAttackDefinition ? ActiveAttackDefinition->DamageEffect : nullptr, IsCurrent, PhysicalHit,
 		ActiveAttackDefinition ? ActiveAttackDefinition->DamageSetByCallerTag : FGameplayTag(),
 		ActiveAttackDefinition ? ActiveAttackDefinition->DamageMagnitude : 0.0f,
-		ActiveAttackDefinition ? ActiveAttackDefinition->ImpactCueTag : FGameplayTag());
+		ActiveAttackDefinition ? ActiveAttackDefinition->ImpactCueTag : FGameplayTag(),
+		DamageMultiplier);
 }
 
 bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TSubclassOf<UGameplayEffect> DamageEffect,
 	TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit, FGameplayTag DamageSetByCallerTag, float DamageMagnitude,
-	FGameplayTag ImpactCueTag)
+	FGameplayTag ImpactCueTag, float DamageMultiplier)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ApplyEffect);
 	if (!IsCurrent()) return false;
@@ -1352,7 +1356,8 @@ bool UProject_JCombatHitValidationComponent::ApplyHitEffect(AActor* HitActor, TS
 	{
 		if (DamageSetByCallerTag.IsValid() && FMath::IsFinite(DamageMagnitude))
 		{
-			SpecHandle.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude);
+			const float SafeMult = FMath::IsFinite(DamageMultiplier) ? FMath::Max(0.1f, DamageMultiplier) : 1.0f;
+			SpecHandle.Data->SetSetByCallerMagnitude(DamageSetByCallerTag, DamageMagnitude * SafeMult);
 		}
 		TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Combat_ApplySpec);
 		OwnerASC->ApplyGameplayEffectSpecToTarget(*SpecHandle.Data.Get(), TargetASC.Get());

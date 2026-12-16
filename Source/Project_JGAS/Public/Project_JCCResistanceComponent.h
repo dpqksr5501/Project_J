@@ -28,6 +28,7 @@ class PROJECT_JGAS_API UProject_JCCResistanceComponent : public UActorComponent
 
 public:
 	UProject_JCCResistanceComponent();
+	virtual void BeginPlay() override;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|CC", meta = (ClampMin = "1.0"))
 	float DRWindowSeconds = 15.0f;

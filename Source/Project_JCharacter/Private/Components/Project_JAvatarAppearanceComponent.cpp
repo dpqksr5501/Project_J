@@ -10,6 +10,7 @@
 #include "Movement/Project_JMovementQueries.h"
 #include "GameFramework/Pawn.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Net/Core/PushModel/PushModel.h"
 #include "Net/UnrealNetwork.h"
 #include "Misc/App.h"
 
@@ -24,7 +25,9 @@ UProject_JAvatarAppearanceComponent::UProject_JAvatarAppearanceComponent()
 void UProject_JAvatarAppearanceComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-	DOREPLIFETIME(UProject_JAvatarAppearanceComponent, Requested);
+	FDoRepLifetimeParams RequestedParams;
+	RequestedParams.bIsPushBased = true;
+	DOREPLIFETIME_WITH_PARAMS_FAST(UProject_JAvatarAppearanceComponent, Requested, RequestedParams);
 }
 
 bool UProject_JAvatarAppearanceComponent::Validate(const FProject_JAppearanceSnapshot& Snapshot) const
@@ -98,6 +101,7 @@ bool UProject_JAvatarAppearanceComponent::SetAppearance(const FProject_JAppearan
 	Next.Shapes.Sort(Ordered);
 	GetOwner()->FlushNetDormancy();
 	Requested = MoveTemp(Next);
+	MARK_PROPERTY_DIRTY_FROM_NAME(UProject_JAvatarAppearanceComponent, Requested, this);
 	RefreshAppearance();
 	return true;
 }
@@ -338,8 +342,9 @@ void UProject_JAvatarAppearanceComponent::RestoreDetails()
 void UProject_JAvatarAppearanceComponent::RefreshEquipment()
 {
 	if (!bActive || bUpdating || !IsValid(GetOwner()) || GetOwner()->IsActorBeingDestroyed()) return;
-	TGuardValue<bool> Mutating(bUpdating, true);
-	// An equipment refresh changes coverage and morph recipients. Keep the
+	{
+		TGuardValue<bool> Mutating(bUpdating, true);
+		// An equipment refresh changes coverage and morph recipients. Keep the
 	// character's own tint instances when their mesh and slot are still current.
 	TArray<FProject_JAppearanceMaterialOverride> Retained;
 	for (const auto& Entry : Materials)
@@ -435,5 +440,11 @@ void UProject_JAvatarAppearanceComponent::RefreshEquipment()
 				Part->SetMorphTarget(Binding->Morph, Value);
 			}
 		}
+	}
+	}
+	if (bRefreshPending)
+	{
+		bRefreshPending = false;
+		RefreshAppearance();
 	}
 }

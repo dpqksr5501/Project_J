@@ -284,7 +284,8 @@ void UProject_JGameplayAbility_GroundAttack::Resolve()
 		Cue.Location = HitOrigin;
 		Cue.Normal = Warning->GetActorUpVector();
 		Cue.Instigator = Source;
-		ASC->ExecuteGameplayCue(ImpactCue, Cue);
+		Cue.EffectCauser = Source;
+		UProject_JAbilitySystemComponent::ExecuteImpactCue(*ASC, Source, ImpactCue, Cue);
 	}
 	if (IsActive() && Serial == ExecutionSerial) EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, false);
 }

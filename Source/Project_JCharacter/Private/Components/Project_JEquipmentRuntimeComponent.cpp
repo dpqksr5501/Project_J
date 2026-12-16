@@ -53,6 +53,7 @@ void UProject_JEquipmentRuntimeComponent::BeginPlay()
 void UProject_JEquipmentRuntimeComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	bIsEndingPlay = true;
+	if (GetWorld()) { GetWorld()->GetTimerManager().ClearTimer(VisualRetryTimer); }
 	PublicEquipment.OwnerRuntime = nullptr;
 	BindToEquipmentManager(nullptr);
 
@@ -63,6 +64,7 @@ void UProject_JEquipmentRuntimeComponent::OnComponentDestroyed(bool bDestroyingH
 {
 	// A component may be destroyed before BeginPlay (and therefore without EndPlay).
 	bIsEndingPlay = true;
+	if (GetWorld()) { GetWorld()->GetTimerManager().ClearTimer(VisualRetryTimer); }
 	PublicEquipment.OwnerRuntime = nullptr;
 	BindToEquipmentManager(nullptr);
 	Super::OnComponentDestroyed(bDestroyingHierarchy);

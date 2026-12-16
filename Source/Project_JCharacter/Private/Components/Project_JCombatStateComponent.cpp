@@ -163,6 +163,6 @@ void UProject_JCombatStateComponent::UnregisterStateTagEvents()
 void UProject_JCombatStateComponent::HandleStateTagChanged(const FGameplayTag CallbackTag, int32 NewCount)
 {
 	if (!GetCurrentAvatarAbilitySystem()) { return; }
-	UE_LOG(LogProjectJCombatState, Log, TEXT("State tag changed. Owner=%s Tag=%s Count=%d"), *GetNameSafe(GetOwner()), *CallbackTag.ToString(), NewCount);
+	UE_LOG(LogProjectJCombatState, Verbose, TEXT("State tag changed. Owner=%s Tag=%s Count=%d"), *GetNameSafe(GetOwner()), *CallbackTag.ToString(), NewCount);
 	OnCombatStateTagChanged.Broadcast(CallbackTag, NewCount);
 }
