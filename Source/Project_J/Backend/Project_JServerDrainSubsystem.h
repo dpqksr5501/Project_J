@@ -12,7 +12,8 @@ enum class EProject_JServerDrainState : uint8
 	InService = 0,
 	Draining = 1,
 	Flushing = 2,
-	ReadyToExit = 3
+	ReadyToExit = 3,
+	Notifying = 4
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FProjectJServerDrainStateChanged, EProject_JServerDrainState /*NewState*/, const FString& /*Reason*/);
@@ -21,6 +22,7 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FProjectJServerDrainStateChanged, EProject_
  * Coordinates zero-downtime Graceful Server Drain (AAA live-ops shutdown & evacuation):
  *   InService -> Draining (blocks new logins, advertises draining=true on heartbeat, migrates connected clients)
  *             -> Flushing (waits for players == 0 and SQLite Outbox to settle)
+ *             -> Notifying (bounded Agones acknowledgement, when configured)
  *             -> ReadyToExit (signals clean process exit on dedicated servers).
  * Also monitors UProject_JOnlineWorldSubsystem::HasOutboxStoreFailed() to auto-drain on storage faults.
  */
@@ -72,7 +74,12 @@ private:
 	bool bRequestExitWhenReady = false;
 	bool bEvacuationDispatched = false;
 	bool bForcedDisconnect = false;
-	bool bAgonesShutdownSent = false;
+	friend class FProjectJDrainNotificationTest;
+	void CancelAgonesRequest();
+	void TickShutdown(double NowSeconds);
+	void FinishDrain();
+	double ShutdownDeadlineAt = 0.;
+	bool bShutdownAcknowledged = false;
 	int32 EvacuatedPlayersTotal = 0;
 	FTSTicker::FDelegateHandle DrainTicker;
 #if PLATFORM_LINUX

@@ -656,6 +656,108 @@ bool FProjectJPrometheusMetricsAndDrainTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
+namespace
+{
+class FDrainLoopback final : public IAutomationLatentCommand
+{
+public:
+	FDrainLoopback(FAutomationTestBase* InTest, UGameInstance* Owner, UProject_JServerDrainSubsystem* InDrain, FSocket* InListener)
+		: Test(InTest), GI(Owner), Drain(InDrain), Listener(InListener) {}
+	~FDrainLoopback() override
+	{
+		Close(Client);
+		Close(Listener);
+	}
+	bool Update() override
+	{
+		const double Now = FPlatformTime::Seconds();
+		Drain->TickDrain(Now);
+		if (Drain->GetDrainState() == EProject_JServerDrainState::ReadyToExit || Now >= Deadline)
+		{
+			Test->TestEqual(TEXT("One retry follows HTTP 503"), Replies, 2);
+			Test->TestTrue(TEXT("Acknowledged drain becomes ready"), Drain->GetDrainState() == EProject_JServerDrainState::ReadyToExit);
+			return true;
+		}
+		if (!Client)
+		{
+			bool Pending = false;
+			if (!Listener->HasPendingConnection(Pending) || !Pending) return false;
+			Client = Listener->Accept(TEXT("Drain test peer"));
+			if (!Client) return false;
+			Client->SetNonBlocking(true);
+		}
+		uint8 Buffer[1024];
+		int32 Count = 0;
+		if (!Client->Recv(Buffer, sizeof(Buffer), Count) || Count <= 0) return false;
+		const FUTF8ToTCHAR Chunk(reinterpret_cast<const ANSICHAR*>(Buffer), Count);
+		Message.AppendChars(Chunk.Get(), Chunk.Length());
+		if (!Message.Contains(TEXT("\r\n\r\n{}"))) return false;
+		Test->TestTrue(TEXT("Only shutdown is sent while notifying"), Message.StartsWith(TEXT("POST /shutdown ")));
+		const FTCHARToUTF8 Reply(Replies++ == 0 ?
+			TEXT("HTTP/1.1 503 Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}") :
+			TEXT("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"));
+		int32 Sent = 0;
+		Test->TestTrue(TEXT("Loopback reply sent"), Client->Send(reinterpret_cast<const uint8*>(Reply.Get()), Reply.Length(), Sent) && Sent == Reply.Length());
+		Close(Client);
+		Message.Reset();
+		return false;
+	}
+private:
+	static void Close(FSocket*& Socket)
+	{
+		if (!Socket) return;
+		Socket->Close();
+		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket);
+		Socket = nullptr;
+	}
+	FAutomationTestBase* Test;
+	TStrongObjectPtr<UGameInstance> GI;
+	TStrongObjectPtr<UProject_JServerDrainSubsystem> Drain;
+	FSocket* Listener;
+	FSocket* Client = nullptr;
+	FString Message;
+	int32 Replies = 0;
+	double Deadline = FPlatformTime::Seconds() + 6.;
+};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJDrainNotificationTest, "ProjectJ.Server.DrainNotification", AAAServerTestFlags)
+bool FProjectJDrainNotificationTest::RunTest(const FString&)
+{
+	auto* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	auto* Listener = Sockets->CreateSocket(NAME_Stream, TEXT("Drain test"), false);
+	if (!Listener) { AddError(TEXT("Cannot create drain listener")); return false; }
+	auto Address = Sockets->CreateInternetAddr();
+	bool Valid = false;
+	Address->SetIp(TEXT("127.0.0.1"), Valid);
+	Address->SetPort(0);
+	if (!Valid || !Listener->Bind(*Address) || !Listener->Listen(2) || !Listener->SetNonBlocking(true))
+	{
+		Sockets->DestroySocket(Listener);
+		AddError(TEXT("Cannot bind drain listener"));
+		return false;
+	}
+	Listener->GetAddress(*Address);
+	auto* GI = NewObject<UGameInstance>(GEngine);
+	auto* TimedOut = NewObject<UProject_JServerDrainSubsystem>(GI);
+	TimedOut->State = EProject_JServerDrainState::Notifying;
+	TimedOut->ShutdownDeadlineAt = 45.;
+	TimedOut->NextAgonesReportAt = 45.;
+	TimedOut->TickDrain(44.);
+	TestEqual(TEXT("Wait for shutdown acknowledgement"), TimedOut->GetDrainState(), EProject_JServerDrainState::Notifying);
+	AddExpectedMessage(TEXT("Agones shutdown acknowledgement timed out"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	TimedOut->TickDrain(45.);
+	TestEqual(TEXT("Unreachable sidecar cannot block exit"), TimedOut->GetDrainState(), EProject_JServerDrainState::ReadyToExit);
+
+	auto* Drain = NewObject<UProject_JServerDrainSubsystem>(GI);
+	Drain->AgonesSdkPort = Address->GetPort();
+	AddExpectedMessage(TEXT("Graceful Server Drain started"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+	TestTrue(TEXT("Start drain"), Drain->BeginGracefulDrain(TEXT("Loopback"), 0.f));
+	TestTrue(TEXT("Request dispatch is not completion"), Drain->GetDrainState() == EProject_JServerDrainState::Notifying);
+	ADD_LATENT_AUTOMATION_COMMAND(FDrainLoopback(this, GI, Drain, Listener));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJHttpHandoverHmacAndIntegrityTest, "ProjectJ.Server.HttpHandoverHmacAndIntegrityAudit", AAAServerTestFlags)
 bool FProjectJHttpHandoverHmacAndIntegrityTest::RunTest(const FString&)
 {

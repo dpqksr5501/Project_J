@@ -56,6 +56,11 @@ class PROJECT_J_API UProject_JLocalProfileSubsystem : public UGameInstanceSubsys
 	bool IsOpening(const AProject_JPlayerState *Player) const;
 	bool IsReady(const AProject_JPlayerState *Player) const;
 	bool IsCheckpointPending(const AProject_JPlayerState *Player) const;
+	bool HasOutstandingDrainWork() const
+	{
+		check(IsInGameThread());
+		return Jobs.ContainsByPredicate([](const auto& Job) { return !Job.IsReady(); });
+	}
 	int64 GetCommittedRevision(const AProject_JPlayerState *Player) const;
 	/** HUD projection only; never a second gameplay state owner. */
 	FText GetStatusText(const AProject_JPlayerState *Player) const;

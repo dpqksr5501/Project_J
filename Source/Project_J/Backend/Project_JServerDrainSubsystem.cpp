@@ -1,6 +1,7 @@
 #include "Backend/Project_JServerDrainSubsystem.h"
 
 #include "Backend/Project_JOnlineWorldSubsystem.h"
+#include "Backend/Project_JLocalProfileSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Engine/NetConnection.h"
@@ -114,14 +115,19 @@ void UProject_JServerDrainSubsystem::Deinitialize()
 		GProjectJTerminationPending = 0;
 	}
 #endif
+	CancelAgonesRequest();
+	OnDrainStateChanged.Clear();
+	Super::Deinitialize();
+}
+
+void UProject_JServerDrainSubsystem::CancelAgonesRequest()
+{
 	if (AgonesRequest)
 	{
 		AgonesRequest->OnProcessRequestComplete().Unbind();
 		AgonesRequest->CancelRequest();
 		AgonesRequest.Reset();
 	}
-	OnDrainStateChanged.Clear();
-	Super::Deinitialize();
 }
 
 bool UProject_JServerDrainSubsystem::IsReadyForAdmission() const
@@ -140,7 +146,8 @@ bool UProject_JServerDrainSubsystem::IsReadyForAdmission() const
 
 void UProject_JServerDrainSubsystem::TickAgones(double NowSeconds)
 {
-	if (!AgonesSdkPort || AgonesRequest || NowSeconds < NextAgonesReportAt || State == EProject_JServerDrainState::ReadyToExit) return;
+	if (!AgonesSdkPort || AgonesRequest || NowSeconds < NextAgonesReportAt ||
+		State == EProject_JServerDrainState::ReadyToExit || State == EProject_JServerDrainState::Notifying) return;
 	const bool bReportReady = !bAgonesReady && IsReadyForAdmission();
 	NextAgonesReportAt = NowSeconds + (bReportReady ? 1. : 2.);
 	AgonesRequest = FHttpModule::Get().CreateRequest();
@@ -177,7 +184,7 @@ bool UProject_JServerDrainSubsystem::BeginGracefulDrain(
 	bRequestExitWhenReady = bRequestProcessExitOnComplete;
 	bEvacuationDispatched = false;
 	bForcedDisconnect = false;
-	bAgonesShutdownSent = false;
+	bShutdownAcknowledged = false;
 	const double Now = FPlatformTime::Seconds();
 	const float Grace = FMath::IsFinite(GraceSeconds) ? FMath::Clamp(GraceSeconds, 0.f, 90.f) : 15.f;
 	DrainDeadlineAt = Now + Grace;
@@ -234,10 +241,15 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 		return;
 	}
 
+	if (State == EProject_JServerDrainState::Notifying)
+	{
+		TickShutdown(NowSeconds);
+		return;
+	}
 	if (State == EProject_JServerDrainState::Draining)
 	{
 		const int32 RemainingPlayers = CountConnectedPlayers();
-		if (RemainingPlayers > 0 && NowSeconds >= NextForceDisconnectAt && NowSeconds < HardFlushDeadlineAt)
+		if (RemainingPlayers > 0 && NowSeconds >= NextForceDisconnectAt && (!bForcedDisconnect || NowSeconds < HardFlushDeadlineAt))
 		{
 			bForcedDisconnect = true;
 			NextForceDisconnectAt = NowSeconds + 1.0;
@@ -261,6 +273,20 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 
 	if (State == EProject_JServerDrainState::Flushing)
 	{
+		// A late Logout can still enqueue both local writes and region checkpoints.
+		// Continue evacuation within the final budget and sample again next tick.
+		const int32 Remaining = CountConnectedPlayers();
+		if (Remaining > 0 && NowSeconds < FlushDeadlineAt)
+		{
+			if (NowSeconds >= NextForceDisconnectAt)
+			{
+				NextForceDisconnectAt = NowSeconds + 1.;
+				EvacuateConnectedPlayers(true);
+			}
+			return;
+		}
+		const auto* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UProject_JLocalProfileSubsystem>() : nullptr;
+		const bool bProfilesSettled = !Profiles || !Profiles->HasOutstandingDrainWork();
 		bool bOutboxSettled = true;
 		if (const auto* Online = GetGameInstance() ? GetGameInstance()->GetSubsystem<UProject_JOnlineWorldSubsystem>() : nullptr)
 		{
@@ -269,32 +295,63 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 		const UWorld* World = GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr;
 		const auto* Mode = World ? World->GetAuthGameMode<AProject_JGameMode>() : nullptr;
 		const bool bCheckpointsSettled = !Mode || !Mode->HasPendingRegionCheckpoints();
-		if ((bOutboxSettled && bCheckpointsSettled) || NowSeconds >= FlushDeadlineAt)
+		const bool bSettled = !Remaining && bProfilesSettled && bOutboxSettled && bCheckpointsSettled;
+		if (!bSettled && NowSeconds < FlushDeadlineAt) return;
+		if (!bSettled)
 		{
-			if (!bCheckpointsSettled)
-				UE_LOG(LogProjectJServerDrain, Warning, TEXT("Drain timeout with %d unconfirmed region checkpoints"),
-					Mode->GetRegionCheckpointStats().Pending);
-			SetDrainState(EProject_JServerDrainState::ReadyToExit);
-			UE_LOG(LogProjectJServerDrain, Display,
-				TEXT("Graceful Server Drain completed (evacuated=%d outboxSettled=%d). Ready to exit."),
-				EvacuatedPlayersTotal, bOutboxSettled ? 1 : 0);
-			if (AgonesSdkPort && !bAgonesShutdownSent)
-			{
-				bAgonesShutdownSent = true;
-				auto ShutdownReq = FHttpModule::Get().CreateRequest();
-				ShutdownReq->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/shutdown"), AgonesSdkPort));
-				ShutdownReq->SetVerb(TEXT("POST"));
-				ShutdownReq->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
-				ShutdownReq->SetContentAsString(TEXT("{}"));
-				ShutdownReq->SetTimeout(1.5f);
-				ShutdownReq->ProcessRequest();
-			}
-			if (bRequestExitWhenReady && IsRunningDedicatedServer())
-			{
-				FPlatformMisc::RequestExit(false);
-			}
+			UE_LOG(LogProjectJServerDrain, Warning,
+				TEXT("Drain timeout: players=%d localPending=%d outboxPending=%d regionPending=%d"),
+				Remaining, !bProfilesSettled, !bOutboxSettled, !bCheckpointsSettled);
 		}
+		if (!AgonesSdkPort)
+		{
+			FinishDrain();
+			return;
+		}
+		CancelAgonesRequest();
+		ShutdownDeadlineAt = NowSeconds + 4.;
+		NextAgonesReportAt = NowSeconds;
+		SetDrainState(EProject_JServerDrainState::Notifying);
+		TickShutdown(NowSeconds);
 	}
+}
+
+void UProject_JServerDrainSubsystem::TickShutdown(double NowSeconds)
+{
+	if (State != EProject_JServerDrainState::Notifying) return;
+	if (bShutdownAcknowledged || NowSeconds >= ShutdownDeadlineAt)
+	{
+		if (!bShutdownAcknowledged)
+			UE_LOG(LogProjectJServerDrain, Warning, TEXT("Agones shutdown acknowledgement timed out"));
+		CancelAgonesRequest();
+		FinishDrain();
+		return;
+	}
+	if (AgonesRequest || NowSeconds < NextAgonesReportAt) return;
+	NextAgonesReportAt = NowSeconds + .5;
+	auto Request = FHttpModule::Get().CreateRequest();
+	AgonesRequest = Request;
+	Request->SetDelegateThreadPolicy(EHttpRequestDelegateThreadPolicy::CompleteOnGameThread);
+	Request->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/shutdown"), AgonesSdkPort));
+	Request->SetVerb(TEXT("POST"));
+	Request->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+	Request->SetContentAsString(TEXT("{}"));
+	Request->SetTimeout(1.5f);
+	Request->OnProcessRequestComplete().BindWeakLambda(this,
+		[this](FHttpRequestPtr Completed, FHttpResponsePtr Reply, bool bConnected)
+		{
+			if (AgonesRequest != Completed || State != EProject_JServerDrainState::Notifying) return;
+			AgonesRequest.Reset();
+			bShutdownAcknowledged = bConnected && Reply && EHttpResponseCodes::IsOk(Reply->GetResponseCode());
+		});
+	if (!Request->ProcessRequest() && AgonesRequest == Request) AgonesRequest.Reset();
+}
+
+void UProject_JServerDrainSubsystem::FinishDrain()
+{
+	SetDrainState(EProject_JServerDrainState::ReadyToExit);
+	UE_LOG(LogProjectJServerDrain, Display, TEXT("Server drain finished (evacuated=%d)."), EvacuatedPlayersTotal);
+	if (bRequestExitWhenReady && IsRunningDedicatedServer()) FPlatformMisc::RequestExit(false);
 }
 
 void UProject_JServerDrainSubsystem::SetDrainState(EProject_JServerDrainState NewState)
