@@ -335,6 +335,12 @@ bool UProject_JEconomySubsystem::ConfirmDirectTrade(const FGuid& TradeId, const 
 		Transfers.Add({Id, Session->CharB, EItemOwnerScope::CharInv, Rec.Revision, Session->CharA, EItemOwnerScope::CharInv});
 	}
 
+	if ((Session->GoldA > 0 && Ledger.GetBalance(Session->CharA, TEXT("GOLD")) < Session->GoldA) ||
+		(Session->GoldB > 0 && Ledger.GetBalance(Session->CharB, TEXT("GOLD")) < Session->GoldB))
+	{
+		RollbackConfirmFlags();
+		return false;
+	}
 	const int64 NetGoldAToB = Session->GoldA - Session->GoldB;
 	TArray<FLedgerEntryInput> Entries;
 	if (NetGoldAToB != 0)

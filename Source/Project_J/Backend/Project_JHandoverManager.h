@@ -170,6 +170,8 @@ private:
 	friend class FProjectJAudit3HandoverAgeTest;
 	friend class FProjectJHandoverConfigurationTest;
 	bool HasValidTimingConfiguration() const;
+	void EnsureTickerRunning();
+	void StopTickerIfIdle();
 	bool Tick(float DeltaSeconds);
 	void DispatchTransfer(const FGuid& TransferId);
 	void HandleTransportResponse(const FProject_JHandoverTransportResponse& Response);

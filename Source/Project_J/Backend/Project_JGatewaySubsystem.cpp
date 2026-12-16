@@ -208,7 +208,8 @@ void UProject_JGatewaySubsystem::DispatchTrackedRequest(const FString& Endpoint,
 		const FString Key = FPlatformMisc::GetEnvironmentVariable(TEXT("PROJECT_J_NAKAMA_HTTP_KEY"));
 		const UWorld* World = GetWorld();
 		const FString LoopbackPrefix(TEXT("http://127.0.0.1:"));
-		const FString LocalPort = GatewayUrl.StartsWith(LoopbackPrefix) ? GatewayUrl.Mid(LoopbackPrefix.Len()) : FString();
+		FString LocalPort = GatewayUrl.StartsWith(LoopbackPrefix) ? GatewayUrl.Mid(LoopbackPrefix.Len()) : FString();
+		if (LocalPort.EndsWith(TEXT("/"))) { LocalPort.LeftChopInline(1, EAllowShrinking::No); }
 		int32 Port = 0;
 		const bool bLoopback = !LocalPort.IsEmpty() && LocalPort.IsNumeric()
 			&& LexTryParseString(Port, *LocalPort) && Port > 0 && Port <= 65535;

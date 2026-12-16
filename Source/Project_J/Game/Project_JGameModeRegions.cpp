@@ -195,6 +195,11 @@ bool AProject_JGameMode::PrepareCutDepartures(const FOnlineRegion& Current, cons
 {
 	TArray<FCutDeparture> Plan;
 	if (!BuildCutDeparturePlan(Current, Proposed, Candidates, Limit, Plan)) return false;
+	const auto AbortPartial = [this]() -> bool
+	{
+		if (!CutDepartures.IsEmpty()) { CompleteCutDepartures(nullptr); }
+		return false;
+	};
 	for (const FCutDeparture& Item : Plan)
 	{
 		auto* PC = Item.Controller.Get();
@@ -202,13 +207,13 @@ bool AProject_JGameMode::PrepareCutDepartures(const FOnlineRegion& Current, cons
 		auto* Pawn = Item.Pawn.Get();
 		if (!PC || !State || !Pawn || PC->GetPawn() != Pawn || PC->GetPlayerState<AProject_JPlayerState>() != State
 			|| GetOnlineEpoch(State) != Item.Epoch || !ProjectJ::RegionTravel::CanCross(*this, Pawn, Item.Character)
-			|| !Pawn->GetActorTransform().Equals(Item.Position) || !RegionPlayers.Contains(PC)) return false;
+			|| !Pawn->GetActorTransform().Equals(Item.Position) || !RegionPlayers.Contains(PC)) return AbortPartial();
 		const auto Lease = State->CaptureServerSession();
-		if (!IsTrustedSessionCurrent(State, Lease)) return false;
+		if (!IsTrustedSessionCurrent(State, Lease)) return AbortPartial();
 		RegionPlayers.Remove(PC); // RetireSession must not queue a logout checkpoint.
 		CutDepartures.Add(Item);
 		if (!RevokeTrustedSession(State, Lease) || !Item.Controller.IsValid() || !Item.State.IsValid()
-			|| PC->GetPawn() || State->CanAcceptSessionCommand()) return false;
+			|| PC->GetPawn() || State->CanAcceptSessionCommand()) return AbortPartial();
 		if (Item.Pawn.IsValid() && !Pawn->GetController())
 		{
 			ReleaseDepartingPawn(PC);

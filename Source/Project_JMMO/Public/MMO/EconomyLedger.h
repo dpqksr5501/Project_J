@@ -112,7 +112,7 @@ public:
 	/** Verifies the global ledger invariant: SUM(DeltaAmount) == 0 across all journal entries per currency. */
 	bool VerifyGlobalZeroSumInvariant() const;
 
-	int32 GetJournalCount() const { return Journal.Num(); }
+	int32 GetJournalCount() const { FScopeLock Lock(&Mutex); return Journal.Num(); }
 
 private:
 	static bool IsSystemAccount(const FGuid& AccountId);

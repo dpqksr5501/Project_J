@@ -11,18 +11,22 @@ DEFINE_LOG_CATEGORY_STATIC(LogProjectJServerIntegrity, Log, All);
 
 namespace
 {
+#if !UE_BUILD_SHIPPING
 TAutoConsoleVariable<int32> CVarEnforceServerIntegrity(
 	TEXT("ProjectJ.Security.EnforceServerIntegrity"),
 	1,
 	TEXT("Enables live server-authoritative movement/combat integrity checks (1 = enabled, 0 = disabled)."),
 	ECVF_Default);
-
-
+#endif
 }
 
 bool UProject_JServerIntegritySubsystem::IsServerIntegrityEnabled()
 {
+#if UE_BUILD_SHIPPING
+	return true;
+#else
 	return CVarEnforceServerIntegrity.GetValueOnAnyThread() != 0;
+#endif
 }
 
 FGuid UProject_JServerIntegritySubsystem::ResolveActorCharacterGuid(const AActor* Actor)

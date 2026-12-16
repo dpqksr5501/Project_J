@@ -1232,12 +1232,14 @@ void UProject_JPlayerGPUOutfitSubsystem::Update(UWorld* World, ELevelTick Tick, 
 }
 
 #if PROJECT_J_WITH_AMBIENT_MASS
+#if !UE_BUILD_SHIPPING
 static FAutoConsoleCommandWithWorld GProjectJPlayerGPUOutfitDump(TEXT("ProjectJ.Player.GPUOutfit.Dump"),
 	TEXT("Report actual local outfit handoffs and GPU sequence tracks."),
 	FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
 	{
 		if (auto* GPU = World ? World->GetSubsystem<UProject_JPlayerGPUOutfitSubsystem>() : nullptr) GPU->Dump();
 	}));
+#endif
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPlayerGPUOutfitTest, "ProjectJ.Crowd.PlayerGPUOutfit",

@@ -319,8 +319,15 @@ void UProject_JServerMetricsSubsystem::PollMetricsEndpoint()
 			{
 				uint8 Buffer[1024];
 				int32 Read = 0;
-				Client.Socket->Recv(Buffer, sizeof(Buffer), Read);
+				const bool bRecvOk = Client.Socket->Recv(Buffer, sizeof(Buffer), Read);
 				if (Read > 0) Client.Request.Append(Buffer, Read);
+				if (!bRecvOk)
+				{
+					Client.Socket->Close();
+					Sockets->DestroySocket(Client.Socket);
+					Clients.RemoveAtSwap(Index, EAllowShrinking::No);
+					continue;
+				}
 				if (Client.Request.IsEmpty()) continue;
 				const FUTF8ToTCHAR Text(reinterpret_cast<const ANSICHAR*>(Client.Request.GetData()), Client.Request.Num());
 				const FString Request(Text.Length(), Text.Get());

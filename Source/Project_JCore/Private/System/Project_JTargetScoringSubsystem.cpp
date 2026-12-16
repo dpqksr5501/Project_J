@@ -218,11 +218,12 @@ TStatId UProject_JTargetScoringSubsystem::GetStatId() const { RETURN_QUICK_DECLA
 void UProject_JTargetScoringSubsystem::Tick(float DeltaTime)
 {
 	check(IsInGameThread());
-	if (!IsInitialized() || !bAcceptingQueries || bDispatching) { return; }
+	if (!IsInitialized() || bDispatching) { return; }
+	TrackedTasks.RemoveAll([](const FTrackedTask& Entry) { return Entry.Task.IsCompleted(); });
+	if (!bAcceptingQueries) { return; }
 	TStrongObjectPtr<ThisClass> PinnedThis(this);
 	TGuardValue<bool> DispatchGuard(bDispatching, true);
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_TargetScoring_DispatchAndApply);
-	TrackedTasks.RemoveAll([](const FTrackedTask& Entry) { return Entry.Task.IsCompleted(); });
 	struct FReady { TSharedPtr<FProjectJTargetScoringJob> Job; FProjectJTargetScoringBatchCompletion Completion; };
 	TArray<FReady, TInlineAllocator<MaxCompletionsPerTick>> Ready;
 	for (int32 Index = 0; Index < Jobs.Num();)

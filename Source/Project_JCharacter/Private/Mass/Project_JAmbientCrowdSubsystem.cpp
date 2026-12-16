@@ -119,7 +119,7 @@ struct FAmbientProviderLoad
 				FrameData = Cast<UAnimSequenceTransformProviderData>(Path.ResolveObject());
 			else if (Handle->HasLoadCompleted() && !Handle->WasCanceled())
 				FrameData = Handle->GetLoadedAsset<UAnimSequenceTransformProviderData>();
-			if (bWorldLease && !FrameData.IsValid() && (Handle->WasCanceled() || Handle->HasLoadCompleted()))
+			if (bWorldLease && !FrameData.IsValid() && (!Handle || Handle->WasCanceled() || Handle->HasLoadCompleted()))
 			{
 				// Give real demand one attempt after a failed preload.
 				bWorldLease = bRequested = false;

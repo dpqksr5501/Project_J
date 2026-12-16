@@ -27,8 +27,24 @@ void UProject_JHandoverManager::Initialize(FSubsystemCollectionBase& Collection)
 	++LifetimeRevision;
 	Super::Initialize(Collection);
 	bShuttingDown = false;
-	TickHandle = FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateUObject(this, &UProject_JHandoverManager::Tick));
+}
+
+void UProject_JHandoverManager::EnsureTickerRunning()
+{
+	if (!bShuttingDown && !TickHandle.IsValid())
+	{
+		TickHandle = FTSTicker::GetCoreTicker().AddTicker(
+			FTickerDelegate::CreateUObject(this, &UProject_JHandoverManager::Tick));
+	}
+}
+
+void UProject_JHandoverManager::StopTickerIfIdle()
+{
+	if (TickHandle.IsValid() && HandoverStates.IsEmpty() && AppliedTransferIds.IsEmpty() && ApplyingTransferIds.IsEmpty())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(TickHandle);
+		TickHandle.Reset();
+	}
 }
 
 void UProject_JHandoverManager::Deinitialize()
@@ -123,6 +139,7 @@ EProject_JHandoverAdmission UProject_JHandoverManager::StartEnvelopeTransferChec
 	const bool bValid = ValidateEnvelope(Envelope) == EProject_JHandoverValidationFailure::None;
 
 	FProject_JHandoverRecord& Record = HandoverStates.Add(Envelope.TransferId);
+	EnsureTickerRunning();
 	Record.Actor = SourceActor;
 	Record.bHasTrackedActor = (SourceActor != nullptr);
 	// Invalid input remains diagnosable without retaining an arbitrary payload.
@@ -354,6 +371,7 @@ EProject_JHandoverApplyResult UProject_JHandoverManager::ApplyEnvelopeChecked(
 		return EProject_JHandoverApplyResult::Rejected;
 	}
 	AppliedTransferIds.Add(TransferId, { FDateTime::UtcNow(), Digest, DestinationActor, SourceNodeId });
+	EnsureTickerRunning();
 	return EProject_JHandoverApplyResult::Applied;
 }
 
@@ -470,6 +488,11 @@ void UProject_JHandoverManager::TickHandover(float DeltaSeconds)
 bool UProject_JHandoverManager::Tick(float DeltaSeconds)
 {
 	TickHandover(DeltaSeconds);
+	if (HandoverStates.IsEmpty() && AppliedTransferIds.IsEmpty() && ApplyingTransferIds.IsEmpty())
+	{
+		TickHandle.Reset();
+		return false;
+	}
 	return true;
 }
 

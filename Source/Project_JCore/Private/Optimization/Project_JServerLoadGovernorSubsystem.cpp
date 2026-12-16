@@ -32,6 +32,7 @@ FAutoConsoleCommandWithWorld GProjectJGovernorStatusCmd(
 			Snap.TierTransitionsTotal, Gov->GetEffectiveCrowdCap(60), Gov->GetNpcDecisionCadenceScale());
 	}));
 
+#if !UE_BUILD_SHIPPING
 FAutoConsoleCommandWithWorldAndArgs GProjectJGovernorForceTierCmd(
 	TEXT("ProjectJ.Server.ForceLoadTier"),
 	TEXT("Overrides server load governor tier for testing/drills. Usage: ProjectJ.Server.ForceLoadTier <-1|0|1|2>"),
@@ -48,6 +49,7 @@ FAutoConsoleCommandWithWorldAndArgs GProjectJGovernorForceTierCmd(
 		Gov->SetForcedTierOverride(Value);
 		UE_LOG(LogProjectJServerGovernor, Display, TEXT("ServerGovernor forced tier override set to %d"), Value);
 	}));
+#endif
 }
 
 void UProject_JServerLoadGovernorSubsystem::Initialize(FSubsystemCollectionBase& Collection)

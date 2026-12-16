@@ -430,12 +430,28 @@ void AProject_JBlackveinMine::TryFinishReset(double Now, TConstArrayView<AProjec
 			if (UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Player))
 			{
 				if (bEvacuateAfterReset && IsValid(BossCheckpoint) && IsInArena(Player->GetActorLocation()))
-					bPending |= !Player->TeleportTo(GetCheckpointSlot(*BossCheckpoint, true, PlayerSlot), BossCheckpoint->GetActorRotation());
+				{
+					if (Player->TeleportTo(GetCheckpointSlot(*BossCheckpoint, true, PlayerSlot), BossCheckpoint->GetActorRotation()))
+					{
+						Player->GrantServerMovementIntegrityAllowance(2.5);
+					}
+					else
+					{
+						bPending = true;
+					}
+				}
 				continue;
 			}
 			FVector Location;
-			bPending |= !Revive->ExecuteRevive(Player, EProject_JRevivePath::Graveyard, Now, Location,
-				CheckpointId(State.bWorkshopCleared, PlayerSlot));
+			if (Revive->ExecuteRevive(Player, EProject_JRevivePath::Graveyard, Now, Location,
+				CheckpointId(State.bWorkshopCleared, PlayerSlot)))
+			{
+				Player->GrantServerMovementIntegrityAllowance(2.5);
+			}
+			else
+			{
+				bPending = true;
+			}
 		}
 		if (bPending) { NextActionTime = Now + 0.5; return; }
 	}

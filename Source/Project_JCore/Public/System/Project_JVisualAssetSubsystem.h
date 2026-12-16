@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "UObject/ObjectKey.h"
 #include "Project_JVisualAssetSubsystem.generated.h"
 
 struct FProjectJVisualAssetGroup;
@@ -74,6 +75,7 @@ private:
 		uint64 Token = 0;
 		uint64 PreviousToken = 0, NextToken = 0;
 		TWeakObjectPtr<UObject> Owner;
+		TObjectKey<UObject> OwnerKey;
 		TSharedPtr<FProjectJVisualAssetGroup> Group;
 		TFunction<void(UObject*)> Apply;
 		bool bDelivered = false;
@@ -84,7 +86,7 @@ private:
 	// of the other characters' resident and pending leases.
 	TMap<uint64, int32> LeaseSlots;
 	// Admission must not scan every other player's leases during an arrival burst.
-	TMap<TWeakObjectPtr<UObject>, int32> OwnerLeaseCounts;
+	TMap<TObjectKey<UObject>, int32> OwnerLeaseCounts;
 	TMap<FSoftObjectPath, double> FailedUntil;
 	FDelegateHandle TearDownHandle;
 	FProjectJVisualAssetStats Stats;

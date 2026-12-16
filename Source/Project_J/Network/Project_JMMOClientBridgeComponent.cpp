@@ -11,7 +11,10 @@
 #include "Game/Project_JGameMode.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Mount/Project_JMountCharacter.h"
+#include "Mount/Project_JMountMoverComponent.h"
 #include "Project_JBaseCharacter.h"
+#include "Project_JPlayerCharacter.h"
 #include "Inventory/Project_JItemDefinition.h"
 #include "Security/Project_JServerIntegritySubsystem.h"
 #include "Social/Project_JSocialSubsystem.h"
@@ -148,12 +151,22 @@ bool UProject_JMMOClientBridgeComponent::AdmitAuthoritativePlayer(bool bRequireA
 	}
 	if (bRequireAlive)
 	{
-		if (const auto* Char = Cast<AProject_JBaseCharacter>(PC->GetPawn()))
+		APawn* Pawn = PC->GetPawn();
+		const auto* Char = Cast<AProject_JBaseCharacter>(Pawn);
+		if (!Char)
 		{
-			if (!UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Char))
+			if (const auto* Mount = Cast<AProject_JMountCharacter>(Pawn))
 			{
-				return false;
+				Char = Cast<AProject_JBaseCharacter>(Mount->GetRider());
 			}
+			else if (const auto* MoverMount = Cast<AProject_JMountMoverPawn>(Pawn))
+			{
+				Char = Cast<AProject_JBaseCharacter>(MoverMount->GetRider());
+			}
+		}
+		if (!Char || !UProject_JDeathReviveSubsystem::CanCharacterPerformAliveAction(Char))
+		{
+			return false;
 		}
 	}
 	return true;
@@ -584,9 +597,13 @@ void UProject_JMMOClientBridgeComponent::ServerRequestRevive_Implementation(EPro
 	const bool bOk = Revive && Char && Revive->ExecuteRevive(Char, Path, GetWorld()->GetTimeSeconds(), ReviveLoc);
 	if (bOk)
 	{
-		if (auto* Integrity = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UProject_JServerIntegritySubsystem>() : nullptr)
+		if (auto* PlayerChar = Cast<AProject_JPlayerCharacter>(Char))
 		{
-			Integrity->GrantMovementWhitelist(CharId, 2.0, GetWorld()->GetTimeSeconds());
+			PlayerChar->GrantServerMovementIntegrityAllowance(2.0);
+		}
+		else if (auto* Integrity = GetWorld()->GetGameInstance() ? GetWorld()->GetGameInstance()->GetSubsystem<UProject_JServerIntegritySubsystem>() : nullptr)
+		{
+			Integrity->GrantMovementWhitelist(CharId, 2.0, FPlatformTime::Seconds());
 		}
 	}
 	ClientNotifyMMOActionResult(TEXT("Revive"), bOk, bOk ? TEXT("Revived") : TEXT("ReviveRejected"));

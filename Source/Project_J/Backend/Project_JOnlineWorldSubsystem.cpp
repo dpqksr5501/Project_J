@@ -94,9 +94,10 @@ bool IsLoopbackHttp(const FString& Url)
 {
 	const FString Prefix(TEXT("http://127.0.0.1:"));
 	if (!Url.StartsWith(Prefix)) return false;
-	const FString Suffix = Url.Mid(Prefix.Len());
+	FString Suffix = Url.Mid(Prefix.Len());
+	if (Suffix.EndsWith(TEXT("/"))) Suffix.LeftChopInline(1, EAllowShrinking::No);
 	int32 Port = 0;
-	return Suffix.IsNumeric() && LexTryParseString(Port, *Suffix) && Port > 0 && Port <= 65535;
+	return !Suffix.IsEmpty() && Suffix.IsNumeric() && LexTryParseString(Port, *Suffix) && Port > 0 && Port <= 65535;
 }
 
 FString DefaultDedicatedOutboxPath()
@@ -1155,7 +1156,7 @@ void UProject_JOnlineWorldSubsystem::HandleOutboxReply(uint64 ExpectedGeneration
 	}
 
 	PumpOutbox(FPlatformTime::Seconds());
-	if (PendingOutbox.IsEmpty() && QueuedStoreOps.IsEmpty())
+	if (PendingOutbox.IsEmpty() && QueuedStoreOps.IsEmpty() && QueuedBossSettlements.IsEmpty())
 	{
 		StopOutboxTicker();
 	}

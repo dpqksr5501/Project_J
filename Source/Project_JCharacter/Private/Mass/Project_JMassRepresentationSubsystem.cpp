@@ -149,7 +149,7 @@ bool UProject_JMassRepresentationSubsystem::CanDemote(const FProjectJMassReprese
 	const auto* Anim = NPC->GetMesh()->GetAnimInstance();
 	if (NPC->GetMesh()->IsSimulatingPhysics() || (BudgetMesh && BudgetMesh->IsCombatCritical())
 		|| (Anim && (Anim->Montage_IsPlaying(nullptr) || Anim->RootMotionMode == ERootMotionMode::RootMotionFromEverything))) { return false; }
-	if (!ASC || NPC->GetAttributeSet()->GetHealth() <= 0 || ASC->GetActiveGameplayEffects().GetNumGameplayEffects() > 0) { return false; }
+	if (!ASC || !NPC->GetAttributeSet() || NPC->GetAttributeSet()->GetHealth() <= 0 || ASC->GetActiveGameplayEffects().GetNumGameplayEffects() > 0) { return false; }
 	if (!E.bMass && FVector::DistSquared(NPC->GetNavAgentLocation(), E.Path->GetPathPoints()[0].Location) > FMath::Square(100.0)) { return false; }
 	if (E.bMass && Movement->IsComponentTickEnabled()) { return false; }
 	for (const auto& Spec : ASC->GetActivatableAbilities()) { if (Spec.IsActive()) { return false; } }

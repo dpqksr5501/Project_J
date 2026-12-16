@@ -162,11 +162,16 @@ void AProject_JGameMode::BeginPlay()
 		UE_LOG(LogGameMode, Error, TEXT("Dungeon service requires a dedicated ticket signing key. Admission remains closed."));
 		return;
 	}
+	if (!Dungeon)
+	{
+		UE_LOG(LogGameMode, Error, TEXT("Dungeon instance subsystem unavailable during online BeginPlay."));
+		return;
+	}
 	const bool bCatalogWorker = Dungeon->IsCatalogDungeon(OnlineDungeonId);
 	const bool bCatalogMap = Dungeon->FindCatalogDungeonForWorld() != nullptr;
 	if ((bCatalogMap && !bCatalogWorker) || (bCatalogWorker
-		&& Dungeon->FindDungeonDefinition(OnlineDungeonId)->DungeonMap.GetLongPackageName()
-			!= UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName())))
+		&& (!Dungeon->FindDungeonDefinition(OnlineDungeonId) || Dungeon->FindDungeonDefinition(OnlineDungeonId)->DungeonMap.GetLongPackageName()
+			!= UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()))))
 	{
 		UE_LOG(LogGameMode, Error, TEXT("Dungeon worker map does not match OnlineDungeonId '%s'"), *OnlineDungeonId.ToString());
 		return;
@@ -252,8 +257,15 @@ void AProject_JGameMode::PublishOnlineHeartbeat()
 			// The database grants 30 s from execution. Starting at dispatch is conservative on delayed replies.
 			Mode->OnlineChannelLeaseDeadline = FMath::Max(Mode->OnlineChannelLeaseDeadline, SentAt + 30.);
 			if (Mode->HasOnlineChannelLease() && !Mode->OnlineDungeonId.IsNone())
-				Mode->GetGameInstance()->GetSubsystem<UProject_JDungeonInstanceSubsystem>()->PollOnlineWorker(
-					Mode->GetWorld(), Mode->OnlineIncarnation, Mode->OnlineAdvertisedEndpoint, Mode->OnlineDungeonId);
+			{
+				UWorld* ModeWorld = Mode->GetWorld();
+				UGameInstance* GI = ModeWorld && !ModeWorld->bIsTearingDown ? Mode->GetGameInstance() : nullptr;
+				if (auto* DungeonSub = GI ? GI->GetSubsystem<UProject_JDungeonInstanceSubsystem>() : nullptr)
+				{
+					DungeonSub->PollOnlineWorker(
+						ModeWorld, Mode->OnlineIncarnation, Mode->OnlineAdvertisedEndpoint, Mode->OnlineDungeonId);
+				}
+			}
 		});
 }
 
@@ -1040,6 +1052,16 @@ void AProject_JGameMode::RetireSession(const FBoundSession& Binding)
 void AProject_JGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (OnlineHeartbeat.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(OnlineHeartbeat);
+	if (UProject_JOnlineWorldSubsystem::UsesOnlineBackend(GetWorld()))
+	{
+		if (UGameInstance* GI = GetGameInstance())
+		{
+			if (auto* Integrity = GI->GetSubsystem<UProject_JServerIntegritySubsystem>())
+			{
+				Integrity->SetAntiCheatBridge(nullptr);
+			}
+		}
+	}
 	if (HasPendingRegionCheckpoints())
 		UE_LOG(LogGameMode, Warning, TEXT("World ended with %d unconfirmed region checkpoints"), GetRegionCheckpointStats().Pending);
 	RegionWrites.Reset();

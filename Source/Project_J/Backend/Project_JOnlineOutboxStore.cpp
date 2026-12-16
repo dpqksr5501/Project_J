@@ -67,7 +67,8 @@ FString HashBossManifest(TConstArrayView<FProject_JOutboxStoreOp> Ops, int64 Coo
 		for (FName Name : {Entry.Service, Entry.Operation})
 		{
 			const FString Label = Name.ToString();
-			Digest.Update(reinterpret_cast<const uint8*>(*Label), (Label.Len() + 1) * sizeof(TCHAR));
+			const FTCHARToUTF8 Utf8Label(*Label);
+			Digest.Update(reinterpret_cast<const uint8*>(Utf8Label.Get()), Utf8Label.Length() + 1);
 		}
 		Digest.Update(reinterpret_cast<const uint8*>(&Entry.IdempotencyKey), sizeof(FGuid));
 		Digest.Update(reinterpret_cast<const uint8*>(&PayloadSize), sizeof(PayloadSize));

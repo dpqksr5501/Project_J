@@ -176,9 +176,13 @@ bool UProject_JServerDrainSubsystem::BeginGracefulDrain(
 	AlternateEndpoint = AlternateChannelEndpoint;
 	bRequestExitWhenReady = bRequestProcessExitOnComplete;
 	bEvacuationDispatched = false;
+	bForcedDisconnect = false;
+	bAgonesShutdownSent = false;
 	const double Now = FPlatformTime::Seconds();
 	const float Grace = FMath::IsFinite(GraceSeconds) ? FMath::Clamp(GraceSeconds, 0.f, 90.f) : 15.f;
 	DrainDeadlineAt = Now + Grace;
+	NextForceDisconnectAt = DrainDeadlineAt;
+	HardFlushDeadlineAt = DrainDeadlineAt + 5.0;
 
 	SetDrainState(EProject_JServerDrainState::Draining);
 	UE_LOG(LogProjectJServerDrain, Warning,
@@ -232,16 +236,24 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 
 	if (State == EProject_JServerDrainState::Draining)
 	{
-		if (NowSeconds >= DrainDeadlineAt && !bForcedDisconnect && CountConnectedPlayers() > 0)
+		const int32 RemainingPlayers = CountConnectedPlayers();
+		if (RemainingPlayers > 0 && NowSeconds >= NextForceDisconnectAt && NowSeconds < HardFlushDeadlineAt)
 		{
 			bForcedDisconnect = true;
+			NextForceDisconnectAt = NowSeconds + 1.0;
 			EvacuateConnectedPlayers(true);
 			// Logout can enqueue the last checkpoint. Revisit on the next tick
 			// after player removal has run, before checking the outbox.
 			return;
 		}
-		if (CountConnectedPlayers() == 0)
+		if (RemainingPlayers == 0 || NowSeconds >= HardFlushDeadlineAt)
 		{
+			if (RemainingPlayers > 0)
+			{
+				UE_LOG(LogProjectJServerDrain, Warning,
+					TEXT("Graceful drain hard deadline reached with %d lingering player controller(s); advancing to Flushing."),
+					RemainingPlayers);
+			}
 			FlushDeadlineAt = NowSeconds + 10.;
 			SetDrainState(EProject_JServerDrainState::Flushing);
 		}
@@ -266,6 +278,17 @@ void UProject_JServerDrainSubsystem::TickDrain(double NowSeconds)
 			UE_LOG(LogProjectJServerDrain, Display,
 				TEXT("Graceful Server Drain completed (evacuated=%d outboxSettled=%d). Ready to exit."),
 				EvacuatedPlayersTotal, bOutboxSettled ? 1 : 0);
+			if (AgonesSdkPort && !bAgonesShutdownSent)
+			{
+				bAgonesShutdownSent = true;
+				auto ShutdownReq = FHttpModule::Get().CreateRequest();
+				ShutdownReq->SetURL(FString::Printf(TEXT("http://127.0.0.1:%d/shutdown"), AgonesSdkPort));
+				ShutdownReq->SetVerb(TEXT("POST"));
+				ShutdownReq->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
+				ShutdownReq->SetContentAsString(TEXT("{}"));
+				ShutdownReq->SetTimeout(1.5f);
+				ShutdownReq->ProcessRequest();
+			}
 			if (bRequestExitWhenReady && IsRunningDedicatedServer())
 			{
 				FPlatformMisc::RequestExit(false);

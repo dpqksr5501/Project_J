@@ -998,6 +998,13 @@ bool FProject_JPreparedArrivalEffect::ApplyMovementEffect(FApplyMovementEffectPa
     if (bPlacementValid && HasLiveAvatar())
     {
         bApplied = Super::ApplyMovementEffect(Params, Output);
+        if (bApplied)
+        {
+            if (auto* Player = Cast<AProject_JPlayerCharacter>(KeepPawn.Get()); Player && Player->HasAuthority())
+            {
+                Player->GrantServerMovementIntegrityAllowance(2.5);
+            }
+        }
     }
     else
     {

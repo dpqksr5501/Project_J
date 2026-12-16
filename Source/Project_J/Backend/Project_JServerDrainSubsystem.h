@@ -67,9 +67,12 @@ private:
 	FString AlternateEndpoint;
 	double FlushDeadlineAt = 0.0;
 	double DrainDeadlineAt = 0.0;
+	double NextForceDisconnectAt = 0.0;
+	double HardFlushDeadlineAt = 0.0;
 	bool bRequestExitWhenReady = false;
 	bool bEvacuationDispatched = false;
 	bool bForcedDisconnect = false;
+	bool bAgonesShutdownSent = false;
 	int32 EvacuatedPlayersTotal = 0;
 	FTSTicker::FDelegateHandle DrainTicker;
 #if PLATFORM_LINUX

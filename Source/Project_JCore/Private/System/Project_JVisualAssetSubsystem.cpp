@@ -69,7 +69,8 @@ uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath P
 		if (*Until > Now) { ++Stats.Rejected; ++Stats.BackoffRejected; return 0; }
 		FailedUntil.Remove(Path);
 	}
-	const int32 OwnerLeases = OwnerLeaseCounts.FindRef(Owner);
+	const TObjectKey<UObject> OwnerKey(Owner);
+	const int32 OwnerLeases = OwnerLeaseCounts.FindRef(OwnerKey);
 	if (OwnerLeases >= MaxLeasesPerOwner) { ++Stats.Rejected; return 0; }
 	TSharedPtr<FProjectJVisualAssetGroup> Group = GroupsByPath.FindRef(Path);
 	if (Leases.Num() >= MaxLeases || (!Group && GroupsByPath.Num() >= MaxGroups))
@@ -91,7 +92,7 @@ uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath P
 	// Zero means rejected. A counter wrap must not alias a still-live lease.
 	do { ++NextToken; } while (!NextToken || LeaseSlots.Contains(NextToken));
 	Lease.Token = NextToken;
-	Lease.Owner = Owner; Lease.Group = Group; Lease.Apply = MoveTemp(Apply); ++Group->Consumers;
+	Lease.Owner = Owner; Lease.OwnerKey = OwnerKey; Lease.Group = Group; Lease.Apply = MoveTemp(Apply); ++Group->Consumers;
 	Lease.Deadline = Now + RequestLifetimeSeconds;
 	if (!LeaseCursorToken)
 	{
@@ -108,7 +109,7 @@ uint64 UProject_JVisualAssetSubsystem::Request(UObject* Owner, FSoftObjectPath P
 		Tail.NextToken = Lease.Token; Next.PreviousToken = Lease.Token;
 	}
 	LeaseSlots.Add(Lease.Token, Leases.Num() - 1);
-	++OwnerLeaseCounts.FindOrAdd(Lease.Owner); ++Stats.Accepted;
+	++OwnerLeaseCounts.FindOrAdd(Lease.OwnerKey); ++Stats.Accepted;
 	++PendingLeases;
 	return Lease.Token;
 }
@@ -151,9 +152,9 @@ void UProject_JVisualAssetSubsystem::Release(uint64 Token)
 		if (LeaseCursorToken == Token) LeaseCursorToken = Lease.NextToken;
 	}
 	if (!Lease.bDelivered) { --PendingLeases; }
-	if (int32* Count = OwnerLeaseCounts.Find(Lease.Owner))
+	if (int32* Count = OwnerLeaseCounts.Find(Lease.OwnerKey))
 	{
-		if (--*Count == 0) { OwnerLeaseCounts.Remove(Lease.Owner); }
+		if (--*Count == 0) { OwnerLeaseCounts.Remove(Lease.OwnerKey); }
 	}
 	LeaseSlots.Remove(Token);
 	Leases.RemoveAtSwap(Index, 1, EAllowShrinking::No);

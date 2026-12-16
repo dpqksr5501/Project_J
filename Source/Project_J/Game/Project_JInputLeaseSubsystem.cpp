@@ -29,21 +29,23 @@ bool UProject_JInputLeaseSubsystem::Acquire(UObject* Owner, UInputMappingContext
 	if (!bAccepting || !CanOwnMapping(Owner)) { return false; }
 	TStrongObjectPtr<UEnhancedInputLocalPlayerSubsystem> Input(GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>());
 	if (!Input.IsValid()) { return false; }
-	auto* Lease = Leases.Find(Context);
+	const TObjectKey<UInputMappingContext> ContextKey(Context);
+	const TObjectKey<UObject> OwnerKey(Owner);
+	auto* Lease = Leases.Find(ContextKey);
 	if (!Lease)
 	{
 		FLease NewLease;
 		NewLease.bAddedMapping = !Input->HasMappingContext(Context);
-		NewLease.Owners.Add(Owner);
+		NewLease.Owners.Add(OwnerKey);
 		const bool bAdd = NewLease.bAddedMapping;
-		Leases.Add(Context, MoveTemp(NewLease));
+		Leases.Add(ContextKey, MoveTemp(NewLease));
 		if (bAdd) { Input->AddMappingContext(Context, Priority); }
 	}
-	else { Lease->Owners.Add(Owner); }
+	else { Lease->Owners.Add(OwnerKey); }
 	PruneOwners();
 	// Re-query after callbacks; they may have released, deinitialized or rehashed.
-	const auto* Current = Leases.Find(Context);
-	return bAccepting && CanOwnMapping(Owner) && Current && Current->Owners.Contains(Owner) && Input->HasMappingContext(Context);
+	const auto* Current = Leases.Find(ContextKey);
+	return bAccepting && CanOwnMapping(Owner) && Current && Current->Owners.Contains(OwnerKey) && Input->HasMappingContext(Context);
 }
 
 void UProject_JInputLeaseSubsystem::PruneOwners()
@@ -51,17 +53,21 @@ void UProject_JInputLeaseSubsystem::PruneOwners()
 	check(IsInGameThread());
 	TStrongObjectPtr<UProject_JInputLeaseSubsystem> ThisOperation(this);
 	TStrongObjectPtr<UEnhancedInputLocalPlayerSubsystem> Input(GetLocalPlayer()->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>());
-	TArray<TWeakObjectPtr<UInputMappingContext>> Contexts;
+	TArray<TObjectKey<UInputMappingContext>> Contexts;
 	Leases.GenerateKeyArray(Contexts);
-	for (const auto& Context : Contexts)
+	for (const auto& ContextKey : Contexts)
 	{
-		auto* Lease = Leases.Find(Context); if (!Lease) { continue; }
-		for (auto Owner = Lease->Owners.CreateIterator(); Owner; ++Owner) { if (!CanOwnMapping(Owner->Get())) { Owner.RemoveCurrent(); } }
-		if (Lease->Owners.IsEmpty() || !Context.IsValid())
+		auto* Lease = Leases.Find(ContextKey); if (!Lease) { continue; }
+		for (auto OwnerIt = Lease->Owners.CreateIterator(); OwnerIt; ++OwnerIt)
+		{
+			if (!CanOwnMapping(OwnerIt->ResolveObjectPtr())) { OwnerIt.RemoveCurrent(); }
+		}
+		UInputMappingContext* ResolvedContext = ContextKey.ResolveObjectPtr();
+		if (Lease->Owners.IsEmpty() || !IsValid(ResolvedContext))
 		{
 			const bool bRemove = Lease->bAddedMapping;
-			Leases.Remove(Context);
-			TStrongObjectPtr<UInputMappingContext> ContextOperation(Context.Get());
+			Leases.Remove(ContextKey);
+			TStrongObjectPtr<UInputMappingContext> ContextOperation(ResolvedContext);
 			if (Input.IsValid() && bRemove && ContextOperation.IsValid()) { Input->RemoveMappingContext(ContextOperation.Get()); }
 		}
 	}
@@ -70,7 +76,8 @@ void UProject_JInputLeaseSubsystem::PruneOwners()
 void UProject_JInputLeaseSubsystem::Release(UObject* Owner)
 {
 	check(IsInGameThread());
-	for (auto& Pair : Leases) { Pair.Value.Owners.Remove(Owner); }
+	const TObjectKey<UObject> OwnerKey(Owner);
+	for (auto& Pair : Leases) { Pair.Value.Owners.Remove(OwnerKey); }
 	PruneOwners();
 }
 
@@ -78,9 +85,9 @@ void UProject_JInputLeaseSubsystem::Release(UObject* Owner, UInputMappingContext
 {
 	check(IsInGameThread());
 	if (!Context) { return; }
-	if (auto* Lease = Leases.Find(Context))
+	if (auto* Lease = Leases.Find(TObjectKey<UInputMappingContext>(Context)))
 	{
-		Lease->Owners.Remove(Owner);
+		Lease->Owners.Remove(TObjectKey<UObject>(Owner));
 	}
 	PruneOwners();
 }
