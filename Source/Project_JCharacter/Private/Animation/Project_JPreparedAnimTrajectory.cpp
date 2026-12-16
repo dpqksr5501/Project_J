@@ -125,9 +125,11 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
 {
     // Admission fixes these dimensions before the packet is published. A retired
     // or malformed packet must never be labelled a completed trajectory.
-    const int32 SampleCount = Kind == EKind::RemoteFall ?
-        (FallPrediction.IsSet() ? FallPrediction->NumPredictionSamples : 0) :
-        (Kind == EKind::NativeFlying ? FlyingPrediction.NumPredictionSamples : Prediction.NumPredictionSamples);
+    const auto* Ground = Input.TryGet<FProject_JGroundTrajectoryPrediction>();
+    const auto* Flying = Input.TryGet<FMoverNativeFlyingTrajectory>();
+    const auto* Fall = Input.TryGet<FProject_JFallTrajectoryPrediction>();
+    const int32 SampleCount = Ground ? Ground->NumPredictionSamples :
+        Flying ? Flying->NumPredictionSamples : Fall ? Fall->NumPredictionSamples : 0;
     if (!ensureMsgf(SourceGeneration != 0 && SampleCount >= 2 &&
         Data.Movement.Trajectory.Samples.Num() == HistorySamples + 1 + PredictionSamples,
         TEXT("An admitted animation forecast lost its source or sample dimensions")))
@@ -138,9 +140,9 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
         Data.Movement.FutureTrajectoryTurnAngle = 0.f;
         return false;
     }
-    if (Kind == EKind::NativeFlying)
+    if (Flying)
     {
-        if (!ensureMsgf(UE::MoverUtils::ComputeNativeFlyingTrajectory(FlyingPrediction, Scratch),
+        if (!ensureMsgf(UE::MoverUtils::ComputeNativeFlyingTrajectory(*Flying, Scratch),
             TEXT("An admitted native Flying forecast could not be computed")))
         {
             Data.Movement.Trajectory.Samples.Reset();
@@ -150,9 +152,9 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
             return false;
         }
     }
-    else if (Kind == EKind::RemoteFall)
+    else if (Fall)
     {
-        if (!ensureMsgf(FallPrediction->Compute(Scratch), TEXT("Remote falling forecast lost valid inputs")))
+        if (!ensureMsgf(Fall->Compute(Scratch), TEXT("Remote falling forecast lost valid inputs")))
         {
             Data.Movement.Trajectory.Samples.Reset();
             Data.Movement.bHasTrajectory = false;
@@ -165,12 +167,13 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
         else { CSV_CUSTOM_STAT_GLOBAL(ProjectJFallWorker, 1, ECsvCustomStatOp::Accumulate); }
 #endif
     }
-    else if (GroundGraphMode & 1)
+    else
     {
-        Project_J::Movement::ComputeGroundPoseBrackets(Prediction,
+        // Only Mover's transform/time resampler consumes this buffer. Keep all
+        // simulation steps and both original endpoints of each interpolation.
+        Project_J::Movement::ComputeGroundPoseBrackets(*Ground,
             Data.Movement.Trajectory.Samples[HistorySamples].TimeInSeconds, PredictionInterval, PredictionSamples, Scratch);
     }
-    else Project_J::Movement::ComputePreparedGroundTrajectory(Prediction, Scratch);
     if (!ensureMsgf(UMoverTrajectoryPredictor::ResamplePredictionSamples(Scratch,
         Data.Movement.Trajectory, PredictionSamples, PredictionInterval, HistorySamples),
         TEXT("An admitted animation forecast could not be resampled")))
@@ -182,11 +185,11 @@ bool FProject_JPreparedAnimTrajectory::Compute(FProject_JAnimThreadSafeData& Dat
         return false;
     }
 #if !UE_BUILD_SHIPPING
-    if ((GroundGraphMode & 5) == 5 && Kind == EKind::Ground)
+    if (Ground && (GroundGraphMode & 5) == 5)
     {
         auto Reference = Data.Movement.Trajectory;
         TArray<FTrajectorySampleInfo> Full;
-        Project_J::Movement::ComputePreparedGroundTrajectory(Prediction, Full);
+        Project_J::Movement::ComputePreparedGroundTrajectory(*Ground, Full);
         bool bMatched = UMoverTrajectoryPredictor::ResamplePredictionSamples(Full,
             Reference, PredictionSamples, PredictionInterval, HistorySamples);
         for (int32 Index = HistorySamples + 1; Index < Reference.Samples.Num(); ++Index)
@@ -290,22 +293,27 @@ bool UProject_JPlayerAnimInstance::TryPrepareNativeTrajectory(float DeltaSeconds
     Query.SecondsPerSample = SamplingInterval;
     Query.bUseVisualComponentRoot = true;
     Query.bDisableGravity = Predictor->IsPredictionGravityDisabled();
-    FProject_JPreparedAnimTrajectory Prepared;
+    // Out belongs to this NativeUpdate until QueueGameThreadData. Fill its
+    // selected input in place; only a successful source fence can publish it.
     if (bPrepareNativeFlying)
     {
-        if (!Mover->TryPrepareNativeFlyingTrajectory(Query, Prepared.FlyingPrediction)) return false;
-        Prepared.Kind = FProject_JPreparedAnimTrajectory::EKind::NativeFlying;
+        Out.Input.Emplace<FMoverNativeFlyingTrajectory>();
+        if (!Mover->TryPrepareNativeFlyingTrajectory(Query, Out.Input.Get<FMoverNativeFlyingTrajectory>())) return false;
     }
     else if (Mode && Mode->GetClass() == UProject_JFallingMode::StaticClass())
     {
         const auto* Mesh = Cast<UProject_JBudgetedSkeletalMeshComponent>(GetSkelMeshComponent());
         if (!Mesh || !Mesh->CanPrepareRemoteFall() || !Data.Air.bIsInAir ||
             Data.Movement.bHasGameplayRootMotion || Data.Movement.bMovementDashTravel ||
-            IsAnyMontagePlaying() || !Mover->TryPrepareFallTrajectory(Query, Prepared.FallPrediction.Emplace()))
-            return false;
-        Prepared.Kind = FProject_JPreparedAnimTrajectory::EKind::RemoteFall;
+            IsAnyMontagePlaying()) return false;
+        Out.Input.Emplace<FProject_JFallTrajectoryPrediction>();
+        if (!Mover->TryPrepareFallTrajectory(Query, Out.Input.Get<FProject_JFallTrajectoryPrediction>())) return false;
     }
-    else if (!Mover->TryPrepareGroundTrajectory(Query, Prepared.Prediction)) return false;
+    else
+    {
+        Out.Input.Emplace<FProject_JGroundTrajectoryPrediction>();
+        if (!Mover->TryPrepareGroundTrajectory(Query, Out.Input.Get<FProject_JGroundTrajectoryPrediction>())) return false;
+    }
     // No history/output changes precede successful native admission. Keep this
     // source fence next to the subsequent history publication as well.
     if (LocomotionSourceGeneration != Generation || LocomotionSource.Get() != Mover ||
@@ -315,12 +323,11 @@ bool UProject_JPlayerAnimInstance::TryPrepareNativeTrajectory(float DeltaSeconds
     AdvanceHistory(MoverTrajectory, DeltaSeconds, Position, Facing, Velocity, AngularVelocity);
     Data.Movement.Trajectory = MoverTrajectory;
 
-    Prepared.SourceGeneration = Generation;
+    Out.SourceGeneration = Generation;
     static const IConsoleVariable* SourcePolicy = nullptr;
     if (!SourcePolicy) SourcePolicy = IConsoleManager::Get().FindConsoleVariable(
         TEXT("ProjectJ.AnimationQuality.SourcePolicy.Enabled"));
     if (SourcePolicy && SourcePolicy->GetInt() == 0)
-        Prepared.ReferenceYawOverride = Pawn->GetActorRotation().Yaw;
-    Out = MoveTemp(Prepared);
+        Out.ReferenceYawOverride = Pawn->GetActorRotation().Yaw;
     return true;
 }

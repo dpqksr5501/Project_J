@@ -331,10 +331,19 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
             DeferredProxy125.PreUpdate(DeferredPlayerAnim125.Get(),1.f/60.f);
             DeferredPlayerAnim125->NativeUpdateAnimation(1.f/60.f);
             if(!TestTrue(TEXT("Actual native GT producer admits a same-frame owning packet"),DeferredProxy125.PendingPreparedTrajectory.IsSet())) return false;
+            const auto& Packet = DeferredProxy125.PendingPreparedTrajectory.GetValue();
+            if (!TestTrue(TEXT("Ground publication owns only its ground solver input"),
+                Packet.Input.IsType<FProject_JGroundTrajectoryPrediction>())) return false;
+            AddInfo(FString::Printf(TEXT("Forecast bytes: packet %d, ground %d, flying %d, fall %d"),
+                int32(sizeof(Packet)), int32(sizeof(FProject_JGroundTrajectoryPrediction)),
+                int32(sizeof(FMoverNativeFlyingTrajectory)), int32(sizeof(FProject_JFallTrajectoryPrediction))));
             const uint64 Published125=DeferredProxy125.PublishedSnapshotRevision;
             TestTrue(TEXT("Publication waits for this frame's native thread-safe consumer"),Published125!=DeferredProxy125.ConsumedSnapshotRevision);
             DeferredPlayerAnim125->NativeThreadSafeUpdateAnimation(1.f/60.f);
             const auto DeferredFrame125=DeferredPlayerAnim125->GetFoundationTrajectory();
+            const int32 EndpointCount = DeferredProxy125.PreparedTrajectoryScratch.Num();
+            TestTrue(TEXT("The pose resampler retains at most the origin and two endpoints per target"),
+                EndpointCount >= 2 && EndpointCount <= 31);
             TestEqual(TEXT("Current native trajectory has complete history/current/future dimensions"),DeferredFrame125.Samples.Num(),31);
             TestTrue(TEXT("Both native paths produce the same current-frame trajectory over two history updates"),SameTrajectory125(LegacyFrame125,DeferredFrame125));
             TestTrue(TEXT("Prediction completes this exact publication before graph/state readers"),DeferredProxy125.CompletedPreparedRevision==Published125 && DeferredProxy125.ConsumedSnapshotRevision==Published125 && !DeferredProxy125.PreparedTrajectory.IsSet());
@@ -380,7 +389,7 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
                 DeferredFlightProxy135.PreUpdate(DeferredFlight135.Get(),1.f/60.f);DeferredFlight135->NativeUpdateAnimation(1.f/60.f);
                 if(!TestTrue(TEXT("Explicit-facing Flying publishes a real prepared packet"),DeferredFlightProxy135.PendingPreparedTrajectory.IsSet())) return false;
                 const auto Packet135=DeferredFlightProxy135.PendingPreparedTrajectory.GetValue();
-                TestTrue(TEXT("Prepared animation packet is NativeFlying rather than ground fallback"),Packet135.Kind==FProject_JPreparedAnimTrajectory::EKind::NativeFlying);
+                TestTrue(TEXT("Prepared animation packet is NativeFlying rather than ground fallback"),Packet135.Input.IsType<FMoverNativeFlyingTrajectory>());
                 FProject_JAnimMovementThreadSafeData Movement135=DeferredFlightProxy135.PendingGameThreadData.Movement;
                 struct FFlightWorker135 { FProject_JAnimMovementThreadSafeData Movement; bool bWorker=false,bSuccess=false; };
                 auto Work135=Async(EAsyncExecution::ThreadPool,[Packet135,Movement135=MoveTemp(Movement135)]() mutable

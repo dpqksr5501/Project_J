@@ -33,8 +33,8 @@ void FProject_JCharacterAnimInstanceProxy::RetirePreparedTrajectory()
 bool FProject_JCharacterAnimInstanceProxy::CompletePreparedTrajectory()
 {
  if(!PreparedTrajectory.IsSet()) return true;
- const bool bFlying=PreparedTrajectory->Kind==FProject_JPreparedAnimTrajectory::EKind::NativeFlying;
- const bool bFall=PreparedTrajectory->Kind==FProject_JPreparedAnimTrajectory::EKind::RemoteFall;
+ const bool bFlying=PreparedTrajectory->Input.IsType<FMoverNativeFlyingTrajectory>();
+ const bool bFall=PreparedTrajectory->Input.IsType<FProject_JFallTrajectoryPrediction>();
  TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFall?TEXT("ProjectJ_Anim_PreparedFallPrediction"):
   bFlying?TEXT("ProjectJ_Anim_PreparedFlyingPrediction"):TEXT("ProjectJ_Anim_PreparedGroundPrediction"));
  TRACE_CPUPROFILER_EVENT_SCOPE_TEXT(bFall?

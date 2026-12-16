@@ -644,7 +644,7 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_Anim_MoverTrajectoryGenerate);
 			const bool bCovered = PrepareRemotePose(DeltaSeconds, Data, Proxy);
 			bPreparedTrajectory = !bCovered && TryPrepareNativeTrajectory(DeltaSeconds,PredictionHz,Data,Prepared);
-			if (bPreparedTrajectory && Prepared.Kind == FProject_JPreparedAnimTrajectory::EKind::Ground &&
+			if (bPreparedTrajectory && Prepared.Input.IsType<FProject_JGroundTrajectoryPrediction>() &&
 				!Data.Movement.bHasGameplayRootMotion && !Data.Movement.bMovementDashTravel &&
 				!Data.Air.bIsInAir && !GetActiveMontageInstance())
 			{
