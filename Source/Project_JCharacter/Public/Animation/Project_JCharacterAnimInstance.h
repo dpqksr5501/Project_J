@@ -92,7 +92,25 @@ public:
  EProject_JStateControllerFoot StateControllerNoPhaseFootFallback=EProject_JStateControllerFoot::Left;
 protected:
  virtual bool ShouldManageGenericControlRigLOD() const { return true; }
- FProject_JAnimThreadSafeData ThreadSafeData;
+ // Only the proxy owns the full graph snapshot. GT reads these values for
+ // update cadence, diagnostics and the last completed prediction.
+ struct FVisualUpdateState
+ {
+  FVector Velocity = FVector::ZeroVector;
+  FVector Acceleration = FVector::ZeroVector;
+  FVector FutureTrajectoryVelocity = FVector::ZeroVector;
+  float FutureTrajectoryTurnAngle = 0.f;
+  float GroundSpeed = 0.f;
+  float FullBodyMontageWeight = 0.f;
+  bool bHasMoveInput = false;
+  bool bIsInAir = false;
+  bool bCombatActive = false;
+  bool bHasTrajectory = false;
+
+  void Capture(const FProject_JAnimThreadSafeData& Data);
+  void UpdateForecast(const FProject_JAnimMovementThreadSafeData& Movement);
+ };
+ FVisualUpdateState VisualUpdate;
  void FillMontageThreadSafeData(FProject_JAnimThreadSafeData& Data) const;
  const UProject_JLocomotionProfile* GetLocomotionProfile() const;
  FProject_JAnimationBudgetSettings GetEffectiveAnimationBudgetSettings() const;

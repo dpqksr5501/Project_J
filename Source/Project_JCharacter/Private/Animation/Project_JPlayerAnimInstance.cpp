@@ -673,9 +673,9 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			// GT policy uses the previous completed forecast until this update completes.
 			// The worker fills this frame's prediction before any trajectory graph consumer.
-			Data.Movement.FutureTrajectoryVelocity=ThreadSafeData.Movement.FutureTrajectoryVelocity;
-			Data.Movement.FutureTrajectoryTurnAngle=ThreadSafeData.Movement.FutureTrajectoryTurnAngle;
-			Data.Movement.bHasTrajectory=ThreadSafeData.Movement.bHasTrajectory;
+			Data.Movement.FutureTrajectoryVelocity=VisualUpdate.FutureTrajectoryVelocity;
+			Data.Movement.FutureTrajectoryTurnAngle=VisualUpdate.FutureTrajectoryTurnAngle;
+			Data.Movement.bHasTrajectory=VisualUpdate.bHasTrajectory;
 		}
 		else
 		{
@@ -686,7 +686,7 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		}
 	}
 	BuildProjectAirFrame(Data);
-	ThreadSafeData = Data;
+	VisualUpdate.Capture(Data);
 	if (Settings) PublishPlayerLocomotionSourceFrame(Data, Move, AimRotation, InputDirection);
  if(bPreparedTrajectory) Proxy.QueueGameThreadData(MoveTemp(Data),MoveTemp(Prepared));
  else Proxy.QueueGameThreadData(MoveTemp(Data));
@@ -697,13 +697,10 @@ void UProject_JPlayerAnimInstance::CommitPreparedTrajectorySnapshot(const FProje
  check(IsInGameThread());
  const auto* Source=LocomotionSource.Get();
  if(SourceGeneration!=LocomotionSourceGeneration || !IsValid(Source) || Source->IsBeingDestroyed() || !PlayerHasLocomotionSource) return;
- // Keep the completed proxy output owned there. These GT copies preserve the
- // next history update and quality policy's completed-forecast mirror.
- MoverTrajectory=Data.Movement.Trajectory;
- ThreadSafeData.Movement.Trajectory=Data.Movement.Trajectory;
- ThreadSafeData.Movement.FutureTrajectoryVelocity=Data.Movement.FutureTrajectoryVelocity;
- ThreadSafeData.Movement.FutureTrajectoryTurnAngle=Data.Movement.FutureTrajectoryTurnAngle;
- ThreadSafeData.Movement.bHasTrajectory=Data.Movement.bHasTrajectory;
+ // Keep one GT history. The proxy's completed samples must remain valid for
+ // linked graphs until the next consumption, so they cannot be moved here.
+ MoverTrajectory = Data.Movement.Trajectory;
+ VisualUpdate.UpdateForecast(Data.Movement);
 }
 
 FString UProject_JPlayerAnimInstance::InspectFoundationPlayback() const
