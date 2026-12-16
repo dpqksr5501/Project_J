@@ -1,5 +1,13 @@
 # Project J 프로젝트 맥락
 
+**2026-12-16 · 푸시 후 회귀 검토 및 공식 엔진 호환 범위**
+
+- Windows 클라이언트와 에디터는 Linux SDK나 외부 SQLite 설치가 필요 없다. `Project_J.Target.cs`의 Linux 전용 SQLiteCore 재빌드는 소스 엔진에서만 요청한다. 설치형 엔진에서는 UBT의 공유 빌드 설정을 유지한다. Linux 로컬 저장에 필요한 파일 잠금과 서버 배포 조건은 [운영 가이드](../../Infra/deploy/agones/k3s-local-setup.md)를 따른다.
+- 탈것 프록시는 실제로 부착한 탑승자의 상태를 소유한다. 새 탈것이 먼저 부착되면 원래 이동 모드와 충돌 상태를 인계하고, 이전 탈것의 늦은 해제 통지나 종료가 새 부착을 되돌리지 않도록 한다.
+- 종료 시 플레이어와 로컬 저장·온라인 Outbox·지역 체크포인트를 먼저 확인하고 Agones 응답을 기다린다. 던전 티켓은 기본 HMAC-SHA256을 유지하며 구형 서버 전환 기간만 명시적으로 지정할 수 있다.
+- Epic 설치형 UE 5.9.0(CL 61469031)에서 Win64 Development Editor 빌드 성공. UBT QueryTargets가 Game·Editor·Server를 인식했다. 최종 코드의 D3D12 오프스크린과 NullRHI에서 각 27건 통과, 경고·실패·미실행 0건. 탑승 인계와 종료, 서명 변조·만료·재사용, 로컬 저장, 루프백 HTTP 503 후 200 및 응답 기한 만료를 포함한다.
+- 이 환경은 Linux 타깃 구성 요소가 없어 Linux 빌드 계획 단계에서 중단됐다. Linux 패키징·실제 Pod 교체·다중 프로세스 복제와 UE 5.9.1은 미검증이다. 엔진 패치 교체 시 타깃 조회와 빌드, 위 회귀 및 대상 플랫폼 패키징을 다시 확인한다.
+
 **2026-12-16 · 전체 아키텍처·코드 종합 점검 및 마감 수정** · 8개 소스 모듈과 커스텀 플러그인(`Mover`, `NetworkPrediction`), 설정·빌드 타깃을 전수 점검해 실제 결함·경쟁 조건·메모리/수명 누수·보안/권위 구멍을 수정했다.
 - **애니메이션·이동·탑승:** `UProject_JBudgetedSkeletalMeshComponent`의 병렬 애니메이션 평가 중 `ApplyRemotePostProcessPolicy`/`ApplyRemoteCompletionPolicy` GT-워커 데이터 경쟁을 지연 적용(`FlushPendingRemotePolicies`)으로 차단하고 `SetCombatCritical`/`GameplayPose`/`DetachService` 시 즉시(또는 완료 직후) 복원한다. `UProject_JAnimNotifyState_ComboWindow`를 `TObjectKey` + `PostGarbageCollect` 정리로 전환했다. `AProject_JPlayerCharacter::HandleSimulatedPhysicalJump/Landing`이 `GetLocomotionProfile()`을 읽도록 수정하고, `Project_JMoverComponent.Prediction.cpp`의 핫패스 CVar `Set()`을 `RegisterDelegatedConsoleVariable` + relaxed atomic 카운터로 교체했다. `AProject_JMountMoverPawn`에 `OnRep_Rider`/`OnRep_PlayerState`/분리 후 텔레포트/EnhancedInput 핸들 정리/`PossessedBy` ASC 초기화와 `FProject_JMountMoverInputs`·`SyncState` `NetSerialize` NaN·범위 검증을 적용했다.
 - **전투·GAS·표현·장비:** `AProject_JGameplayCue_PersistentAura::ResolveAttachComponent`의 `ACharacter` 캐스트 실패를 `FindPoseSource()`로 수정하고, `UProject_JGameplayAbility_Melee`의 비-`UPROPERTY` `TObjectPtr` 3개에 `UPROPERTY(Transient)`를 추가했다. `UProject_JCombatPresentationComponent::ApplyReplicatedState`의 루프 오디오 누락 정리와 `WatchTrailMotion` 널 가드를 추가했다. `UProject_JMultiPartHitComponent` 약점 `DamageMultiplier`를 근접/SSR/투사체 피해 계산에 실제로 연결하고 사망·무적 대상의 `TargetLimit`·투사체 관통 소모를 차단했다. `UProject_JAvatarAppearanceComponent::Requested`를 PushModel로 전환하고 `RefreshEquipment()`의 `bRefreshPending` 누락을 보완했다.

@@ -58,6 +58,18 @@ kubectl apply -f Infra/deploy/agones/fleet-zone-server.yaml
 
 Linux 이미지, Pod 준비 상태, SIGTERM 종료는 Kubernetes에서 별도로 실측합니다.
 
+### 설치형 엔진과 서버 배포 구분
+
+Windows 에디터와 일반 Windows 게임에는 위 Linux 배포 절차가 필요 없습니다. Linux 게임에서 로컬 프로필을 사용할 때는 SQLiteCore에 표준 `unix` VFS가 있어야 합니다. Epic 설치형 엔진은 독립 빌드 환경을 허용하지 않아 기존 SQLiteCore를 그대로 사용합니다. VFS가 없으면 오류를 기록하고 DB 열기를 거부합니다. 이 경우 Epic 소스 엔진으로 Linux 게임 타깃을 빌드해 프로젝트의 `bCompileCustomSQLitePlatform=false` 설정을 적용합니다. 엔진 파일 변경이나 시스템 SQLite 교체는 필요 없습니다. [Epic 전용 서버 빌드 안내](https://dev.epicgames.com/documentation/unreal-engine/setting-up-dedicated-servers-in-unreal-engine?lang=en-US)
+
+종료 시 퇴장과 저장을 확인합니다. 저장 대기 한도 10초가 지나면 미완료 항목을 경고로 남기고 진행합니다. Agones SDK 포트가 있으면 `Notifying` 상태에서 `POST /shutdown`을 보내 2xx 응답을 확인합니다. 실패 시 재시도하고 4초 안에 확인되지 않으면 경고 후 종료합니다. 포트가 없으면 이 단계를 건너뜁니다. 시간 초과한 저장이나 종료 통지는 성공으로 간주할 수 없습니다.
+
+### 구형 던전 서버에서 서명 전환
+
+현재 SHA256 서버끼리 배포할 때는 `PROJECT_J_DUNGEON_SHA256_CUTOVER_UTC`를 설정하지 않습니다. 기존 SHA256 전용 수신자는 SHA1 티켓을 받을 수 없습니다.
+
+SHA1 전용 클러스터에서 순차 교체할 때만 공통 서명 키와 동기화된 시계를 확인하고, 새 서버 전체에 시작 시점에서 24시간 이내인 동일한 전환 시각 T(UTC Unix 초 정수)를 설정합니다. T 전에는 구형 티켓을 발급하므로 T 전에 구형 서버 교체를 끝냅니다. T부터 SHA256만 발급하고 기존 SHA1 티켓은 개별 만료 시각과 T+60초 중 이른 시점까지만 허용합니다. 서명 검증과 일회성 nonce 검사는 유지됩니다. 전환이 끝나면 설정을 제거합니다.
+
 ## 던전 지원 역할 선택
 
 일반 영역만 구동하면 던전 키를 주입하지 않는다. 던전을 제공할 때는 진입을 발급하는 영역 서버와 도착지 던전 워커에만 같은 `PROJECT_J_DUNGEON_TICKET_KEY`를 주입한다. 32~256자이며 `PROJECT_J_HANDOVER_SHARED_KEY`와 다른 전용 비밀값을 배포 시스템에서 공급한다. 키를 이미지, 실행 인수, 클라이언트, 저장소 또는 검사 로그에 남기지 않는다.
