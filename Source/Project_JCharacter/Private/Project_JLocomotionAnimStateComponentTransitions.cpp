@@ -172,7 +172,7 @@ void UProject_JLocomotionAnimStateComponent::HandleLanded(const FHitResult&)
 		return;
 	}
 
-	const float ImpactFallSpeed = FMath::Max(0.f, -float(PlayerOwner->GetLastLandingVelocity().Z));
+	const float ImpactFallSpeed = DownwardImpactSpeed(PlayerOwner->GetLastLandingVelocity());
 	if (ImpactFallSpeed < RemoteLandingMinFallSpeed && bIsJumping && ShouldIgnoreJumpStartLanding(*PlayerOwner))
 	{
 		RecordIgnoredJumpStartLanding(*PlayerOwner);
@@ -431,7 +431,7 @@ void UProject_JLocomotionAnimStateComponent::BeginLandingState(const AProject_JP
 	bLandWasSprinting = bLandWasMoving && IsSprintRequestedForAnimation();
 	bLandingIgnoresRemoteGroundSpeed = bUseRemoteStandLandingOverride;
 	bRemoteMoveReleasedWhileAirborne = false;
-	bUseHeavyLand = LandStartFallSpeed >= HeavyLandSpeedThreshold;
+	bUseHeavyLand = IsHeavyLanding(LandStartFallSpeed, HeavyLandSpeedThreshold);
 	bLandingCancelEventDispatched = false;
 
 

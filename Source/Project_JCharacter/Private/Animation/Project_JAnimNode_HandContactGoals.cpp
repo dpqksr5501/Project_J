@@ -128,9 +128,11 @@ bool FProject_JAnimNode_HandContactGoals::IsValidToEvaluate(const USkeleton*,con
 void FProject_JAnimNode_HandContactGoals::EvaluateComponentPose_AnyThread(FComponentSpacePoseContext& Output)
 {
 	FAnimNode_SkeletalControlBase::EvaluateComponentPose_AnyThread(Output);
-	PendingDeltaTime = 0.f;
+	// UE evaluates the input pose before the skeletal control. Leave the
+	// accumulated update time for that solve unless it is being skipped.
 	if (!FAnimWeight::IsRelevant(ActualAlpha) || !IsLODEnabled(Output.AnimInstanceProxy) || !bBonesValid)
 	{
+		PendingDeltaTime = 0.f;
 		OffHandReachState.Reset();
 	}
 }
@@ -154,12 +156,15 @@ void FProject_JAnimNode_HandContactGoals::EvaluateSkeletalControl_AnyThread(FCom
 		Published[Side]=Input;
 		float GoalAlpha = Targets[Side].Alpha;
 		float ClavicleProtraction = 0.f;
+		bool bRecoveringPassiveGrip = false;
 		if (Side == 1 && bScalePassiveGripFromInputPose)
 		{
 			using namespace Project_J::Animation::BioRecovery;
 			const UE::Anim::FAttributeId Id(RecoveryUpperPhaseAttribute, FCompactPoseBoneIndex(0));
 			if (const auto* Phase = Output.CustomAttributes.Find<FNonBlendableFloatAnimationAttribute>(Id))
 			{
+				bRecoveringPassiveGrip = true;
+				if (!OffHandReachState.bInitialized) BeginPassiveRegrip(OffHandReachState);
 				GoalAlpha *= EvaluatePassiveGripScale(OffHandReachSettings.RecoveryPassiveGripSuppressEndPhase, Phase->Value);
 			}
 		}
@@ -178,7 +183,13 @@ void FProject_JAnimNode_HandContactGoals::EvaluateSkeletalControl_AnyThread(FCom
 				}
 				Target = FTransform(Input.GetRotation(), PalmTarget - Input.TransformVector(SecondaryPalmInHand), Input.GetScale3D());
 			}
-			if (Side == 1 && SecondaryUpperIndex != INDEX_NONE && SecondaryForearmIndex != INDEX_NONE)
+			if (Side == 1 && bScalePassiveGripFromInputPose && bLimitSecondaryCarryReach && GoalAlpha <= UE_SMALL_NUMBER)
+			{
+				// A distant carry gesture has no grip. Dropping the carry flag
+				// must not restore full contact on the very next frame.
+				Project_J::Animation::BioRecovery::BeginPassiveRegrip(OffHandReachState);
+			}
+			else if (Side == 1 && SecondaryUpperIndex != INDEX_NONE && SecondaryForearmIndex != INDEX_NONE)
 			{
 				const FVector SecondaryShoulder = Output.Pose.GetComponentSpaceTransform(SecondaryUpperIndex).GetLocation();
 				const FVector SecondaryElbow = Output.Pose.GetComponentSpaceTransform(SecondaryForearmIndex).GetLocation();
@@ -207,8 +218,10 @@ void FProject_JAnimNode_HandContactGoals::EvaluateSkeletalControl_AnyThread(FCom
 		}
 		else if (Side == 1)
 		{
-			// Reset reachability hysteresis cleanly when off-hand contact is inactive
-			OffHandReachState.Reset();
+			if (bRecoveringPassiveGrip)
+				Project_J::Animation::BioRecovery::BeginPassiveRegrip(OffHandReachState);
+			else
+				OffHandReachState.Reset();
 		}
 		if (Side == 1)
 		{

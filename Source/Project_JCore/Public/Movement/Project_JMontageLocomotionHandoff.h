@@ -5,6 +5,17 @@
 
 class UAnimMontage;
 
+/** Parts of a grounded attack whose authored return must be preserved. Presentation only. */
+UENUM()
+enum class EProject_JAuthoredReturn : uint8
+{
+	Auto,
+	None UMETA(DisplayName="Procedural recovery"),
+	UpperBody,
+	LowerBody,
+	FullBody
+};
+
 /** Authored points where a montage can share its pose with locomotion. Times are montage positions. */
 UCLASS()
 class PROJECT_JCORE_API UProject_JMontageLocomotionHandoff : public UAnimMetaData
@@ -15,6 +26,10 @@ public:
 	/** End of gameplay root motion and start of the lower-body handoff on a full-body montage. */
 	UPROPERTY(EditAnywhere, Category="Locomotion Handoff", meta=(ClampMin="-1.0", Units="s"))
 	float RecoveryStart = -1.f;
+
+	/** Applies to grounded attack poses only. Never changes root motion or input unlock timing. */
+	UPROPERTY(EditAnywhere, Category="Locomotion Handoff")
+	EProject_JAuthoredReturn AuthoredReturn = EProject_JAuthoredReturn::Auto;
 
 	/** Keep authored planar return travel until the player steers during the recovery segment. */
 	UPROPERTY(EditAnywhere, Category="Locomotion Handoff")

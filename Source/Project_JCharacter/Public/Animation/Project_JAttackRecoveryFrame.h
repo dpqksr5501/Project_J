@@ -41,6 +41,9 @@ struct FProject_JAttackRecoveryFrame
 	/** True when the montage already played a slow authored upper-body return (e.g. Greatsword shoulder-hoist). */
 	bool bAuthoredUpperReturn = false;
 
+	/** Explicit upper-body ownership skips even the procedural spine and FK pass. */
+	bool bPreserveUpperPose = false;
+
 	/** Current world Actor yaw (degrees) for turn-angle-responsive upper-body acceleration during sharp pivots. */
 	float ActorYawDeg = 0.f;
 
@@ -93,7 +96,7 @@ struct FProject_JAttackRecoveryOwnership
 	bool Matches(const FProject_JAttackRecoveryFrame& Frame) const
 	{
 		return IsCurrent(Frame) && !bFinished
-			&& Frame.Mode != 0 && Frame.bSettle && !Frame.bInterrupted && !Frame.bIsMoving && !Frame.bWeaponOwnsGrip;
+			&& Frame.Mode != 0 && Frame.bSettle && !Frame.bInterrupted && !Frame.bWeaponOwnsGrip;
 	}
 };
 

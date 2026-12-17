@@ -181,6 +181,21 @@ bool FProjectJSecondaryHandContactTest::RunTest(const FString&)
 	TestTrue(TEXT("Locomotion without a montage can still recover its authored grip"),
 		Corrections.Num() == 2 && !Corrections[1].Transform.Equals(InputSupport, .001));
 
+	// The same overlap on a passive grip must earn contact again. A zero-time
+	// re-evaluation cannot close the entire gap when the carry flag clears.
+	Instance->bScalePassiveGripFromInputPoseSnapshot = true;
+	Instance->bCarryOverlapsActionSnapshot = true;
+	Instance->NativeThreadSafeUpdateAnimation(Update.GetDeltaTime());
+	Goals.UpdateInternal(Update);
+	Corrections.Reset(); Goals.EvaluateSkeletalControl_AnyThread(Output, Corrections);
+	Instance->bCarryOverlapsActionSnapshot = false;
+	Instance->NativeThreadSafeUpdateAnimation(Update.GetDeltaTime());
+	Goals.UpdateInternal(Update);
+	Corrections.Reset(); Goals.EvaluateSkeletalControl_AnyThread(Output, Corrections);
+	TestTrue(TEXT("A passive carry cannot snap to a distant grip when the overlap ends"),
+		Corrections.Num() == 2 && Corrections[1].Transform.Equals(InputSupport, .001));
+	Instance->bScalePassiveGripFromInputPoseSnapshot = false;
+
 	Instance->bHasValidLeftSnapshot = true;
 	Instance->bAuthoredCarryRotationSnapshot = true;
 	Instance->LeftCarryAlphaSnapshot = 1.f;

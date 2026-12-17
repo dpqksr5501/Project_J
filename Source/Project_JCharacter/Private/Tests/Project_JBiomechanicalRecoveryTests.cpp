@@ -160,6 +160,11 @@ bool FProjectJRecoveryReachTest::RunTest(const FString&)
 		const FVector Ready = Shoulder + FVector(0, 38, 0);
 		const FVector Cross = Shoulder + FVector(-Sign * 57, -4, 0);
 		TestEqual(TEXT("Reachable front contact starts attached"), Step(Ready, .03f).GateAlpha, 1.f);
+		BeginPassiveRegrip(State);
+		TestTrue(TEXT("Recovery cannot attach on a single reachable frame"), Step(Ready, .01f).bDetached);
+		TestEqual(TEXT("Back swing cancels passive rejoin"), Step(Cross, .03f).GateAlpha, 0.f);
+		for (int32 Tick = 0; Tick < 20; ++Tick) { Step(Ready, .03f); }
+		TestEqual(TEXT("Guarded passive catch finishes"), Step(Ready, .03f).GateAlpha, 1.f);
 		const auto Detach = Step(Cross, .02f);
 		TestTrue(TEXT("Mirrored cross-chest target detaches smoothly"), Detach.bDetached && Detach.GateAlpha < 1.f);
 		TestEqual(TEXT("Zero delta does not teleport the blend"), Step(Cross, 0.f).GateAlpha, Detach.GateAlpha);
@@ -251,8 +256,26 @@ bool FProjectJAttackRecoveryTransitionsTest::RunTest(const FString&)
 	Node.Frame.bIsMoving = true;
 	Node.Frame.bGroundedStance = false;
 	Evaluate(.03f);
-	TestTrue(TEXT("Air or move release drops the late grip and latches the legs"),
-		Node.bLowerBodyReleased && !Node.PoseOwnership.Matches(Node.Frame));
+	TestTrue(TEXT("Movement releases the legs while the passive grip follows the evaluated upper phase"),
+		Node.bLowerBodyReleased && Node.PoseOwnership.Matches(Node.Frame)
+		&& FMath::IsNearlyEqual(Node.PoseOwnership.UpperPhase, PhaseBeforeRebind));
+	// Exercise evaluated poses with a large wrist discontinuity. A guard whose
+	// history is reset by the stationary path would accept the entire turn.
+	const FQuat BeforeTurn = Node.PreviousWristCS;
+	const auto WristIndex = Node.Arms[1][2];
+	const FQuat Original = Output.Pose[WristIndex].GetRotation();
+	const FQuat Jump = (Original * FQuat(FVector::UpVector, 2.0)).GetNormalized();
+	for (int32 FrameIndex = 0; FrameIndex < 2; ++FrameIndex)
+	{
+		Output.Pose[WristIndex].SetRotation(Jump);
+		FCSPose<FCompactPose> CS;
+		CS.InitPose(Output.Pose);
+		Node.Delta = 1.f / 60.f;
+		Node.ApplyArmContinuity(Output.Pose, CS);
+		TestTrue(TEXT("Moving wrist retains bounded progress"),
+			FMath::IsNearlyEqual(FMath::RadiansToDegrees(BeforeTurn.AngularDistance(Node.PreviousWristCS)),
+				7.0 * (FrameIndex + 1), .01) && Node.bArmsNeedCatchup);
+	}
 	Node.Frame.bIsMoving = false;
 	Node.Frame.bGroundedStance = true;
 	Evaluate(.03f);
@@ -267,11 +290,25 @@ bool FProjectJAttackRecoveryTransitionsTest::RunTest(const FString&)
 	Node.Frame.bInterrupted = true;
 	Evaluate(0.f);
 	TestTrue(TEXT("Interrupted recovery clears anchor and filter validity even at zero delta"),
-		Node.CapturedVisit == INDEX_NONE && !Node.bArmDepartCaptured && !Node.PoseOwnership.Matches(Node.Frame));
+		Node.CapturedVisit == INDEX_NONE && !Node.bArmDepartCaptured && !Node.bArmsNeedCatchup && !Node.PoseOwnership.Matches(Node.Frame));
 	Node.Frame.bInterrupted = false;
 	Node.Frame.StyleCacheKey = 2;
 	Evaluate(.03f);
 	TestTrue(TEXT("Equipment change drops old idle and seeds a fresh anchor"), !Node.bHasCachedIdle && Node.CapturedVisit == 11);
+	// An explicitly authored upper return is preserved even when the legs
+	// still need a procedural step. Inject a non-idle hip to avoid auto bypass.
+	Node.Frame.Visit = 12;
+	Node.Frame.bPreserveUpperPose = Node.Frame.bAuthoredUpperReturn = true;
+	Evaluate(.03f);
+	Node.AnchorHipPos.Z -= 30.;
+	const FQuat Authored = (Original * FQuat(FVector::ForwardVector, .7)).GetNormalized();
+	Output.ResetToRefPose();
+	Output.Pose[WristIndex].SetRotation(Authored);
+	Node.Delta = .03f;
+	Node.EvaluateRecovery(Output);
+	TestTrue(TEXT("Authored upper leaves the arms untouched while the legs recover"),
+		Output.Pose[WristIndex].GetRotation().Equals(Authored) && Node.UpperProgress == 1.f &&
+		Node.LowerProgress > 0.f && Node.LowerProgress < 1.f && !Node.bArmsNeedCatchup);
 	Node.Frame.Mode = 0;
 	Evaluate(0.f);
 	TestTrue(TEXT("Disabling presentation clears both clocks and all cached pose state"),

@@ -1,4 +1,5 @@
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Project_JLocomotionAnimStateComponent.h"
 #include "Animation/Project_JAnimationQualityPolicy.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
@@ -243,12 +244,14 @@ bool UProject_JPlayerAnimInstance::EvaluateSpinTransition()
 bool UProject_JPlayerAnimInstance::EvaluateLightLanding()
 {
 	return (PlayerMovementMode == EProject_JPlayerMovementMode::OnGround) && (PlayerMovementModeLastFrame == EProject_JPlayerMovementMode::InAir)
-		&& PlayerVelocityLastFrame.Z>PlayerHeavyLandSpeedThreshold;
+		&& !EvaluateHeavyLanding();
 }
 bool UProject_JPlayerAnimInstance::EvaluateHeavyLanding()
 {
 	return (PlayerMovementMode == EProject_JPlayerMovementMode::OnGround) && (PlayerMovementModeLastFrame == EProject_JPlayerMovementMode::InAir)
-		&& PlayerVelocityLastFrame.Z<=PlayerHeavyLandSpeedThreshold;
+		&& UProject_JLocomotionAnimStateComponent::IsHeavyLanding(
+			UProject_JLocomotionAnimStateComponent::DownwardImpactSpeed(PlayerCharacterProperties.LandVelocity),
+			PlayerHeavyLandSpeedThreshold);
 }
 bool UProject_JPlayerAnimInstance::EvaluateTeleport()
 {

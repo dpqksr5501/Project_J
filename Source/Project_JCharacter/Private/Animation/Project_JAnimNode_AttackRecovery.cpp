@@ -90,8 +90,7 @@ void FProject_JAnimNode_AttackRecovery::ResetRecoveryState()
 	bHasAnchorTorsoForward = false;
 	bHasAnchorHeadCS = false;
 	bArmDepartCaptured = false;
-	bHasStationaryWrist = bWristNeedsCatchup = false;
-	bHasMovingWristRelTorso = false;
+	bArmsNeedCatchup = false;
 	bTwoHandedGuard = false;
 	bHasFilteredLiveTargets = false;
 	bRecoveryBypassedAlreadyIdle = false;
@@ -314,11 +313,12 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 		const FVector GuardR = bHasCachedIdle ? CachedIdleHandsCS[1].GetLocation() : GoalHandR.GetLocation();
 		bTwoHandedGuard = Frame.bHasSecondaryGrip && FVector::DistSquared(GuardL, GuardR) < FMath::Square(24.0);
 	}
-	const bool bUseTwoHandedDelayedFK = bTwoHandedGuard
-		&& !bMovingRecovery
+	// Moving releases the stationary FK gesture, not the passive grip gate.
+	const bool bGatePassiveGrip = bTwoHandedGuard
 		&& ReadyStyle != EProject_JOffHandReadyStyle::CounterBalanceSide
 		&& ReadyStyle != EProject_JOffHandReadyStyle::KeepOwnIdle
 		&& !bSkipOuterIK;
+	const bool bUseTwoHandedDelayedFK = bGatePassiveGrip && !bMovingRecovery;
 
 	const float RejoinStart = FMath::Clamp(Frame.OffHandReachability.RecoveryOffHandRejoinStartPhase, 0.10f, 0.90f);
 	const float RejoinStartTime = FMath::Max(HoldDuration + 0.06f, TotalDuration * RejoinStart);
@@ -372,10 +372,6 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 			const FQuat BlendedFK = FQuat::Slerp(TargetQ, EnsureSameHemisphere(DeadQ, TargetQ), UpperAlpha).GetNormalized();
 			const FQuat FinalQ = EnsureSameHemisphere(BlendedFK, PrevSolvedLocalRot[J]);
 			OutPose[Joints[J]].SetRotation(FinalQ);
-			if (Side == OffSide)
-			{
-				PrevSolvedLocalRot[J] = FinalQ;
-			}
 		}
 	}
 
@@ -427,7 +423,6 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 				// swings the entire upperarm -> lowerarm -> hand chain rigidly around the shoulder!
 				const FQuat NewLocal = EnsureSameHemisphere((OldLocal * ShRotCS.Inverse() * DeltaCS * ShRotCS).GetNormalized(), OldLocal);
 				OutPose[Arms[OffSide][0]].SetRotation(NewLocal);
-				PrevSolvedLocalRot[UpperArmStartIdx + OffSide] = NewLocal;
 			}
 		}
 	}
@@ -472,45 +467,9 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	const float JointExitFade = 1.f - SmootherStep(FMath::Lerp(0.76f, 0.56f, PivotTurnWeight), FMath::Lerp(1.0f, 0.88f, PivotTurnWeight), UpperPhase);
 	const float PrimaryIKEnv = bSkipOuterIK ? 0.f : (EntryRamp * TargetExitFade * UpperAlpha);
 	const float IKApplyWeight = bSkipOuterIK ? 0.f : (JointExitFade * UpperAlpha);
-	const auto ApplyMovingWristGuard = [&]()
-	{
-		// Torso-relative wrist angular-rate guard during moving/pivot recovery: lets the weapon rotate 1:1 with the
-		// turning chest (zero lag!) while preventing single-frame wrist flips or sudden blade dips relative to the torso.
-		if (!bMovingRecovery || !Torso.bValid || bSkipOuterIK) { return; }
-		const FTransform EvalUpper = OutPose[Arms[PrimarySide][0]] * PrimaryParent;
-		const FQuat EvalForearmCS = (OutPose[Arms[PrimarySide][1]] * EvalUpper).GetRotation().GetNormalized();
-		const FQuat EvalHandCS = (EvalForearmCS * OutPose[Arms[PrimarySide][2]].GetRotation()).GetNormalized();
-		const FQuat DesiredRel = ToTorsoRot(EvalHandCS);
-		if (!bHasMovingWristRelTorso)
-		{
-			PreviousMovingWristRelTorso = DesiredRel;
-			bHasMovingWristRelTorso = true;
-			return;
-		}
-		const FQuat SafeRel = EnsureSameHemisphere(DesiredRel, PreviousMovingWristRelTorso);
-		const double Angle = PreviousMovingWristRelTorso.AngularDistance(SafeRel);
-		const double MaxStep = FMath::DegreesToRadians(FMath::Min(14.0, 420.0 * static_cast<double>(Delta)));
-		if (Angle > FMath::Max(MaxStep, UE_DOUBLE_SMALL_NUMBER))
-		{
-			PreviousMovingWristRelTorso = FQuat::Slerp(PreviousMovingWristRelTorso, SafeRel, MaxStep / Angle).GetNormalized();
-			const FQuat ClampedCS = FromTorsoRot(PreviousMovingWristRelTorso);
-			const FQuat ClampedLocal = EnsureSameHemisphere((EvalForearmCS.Inverse() * ClampedCS).GetNormalized(), PrevSolvedLocalRot[HandStartIdx + PrimarySide]);
-			OutPose[Arms[PrimarySide][2]].SetRotation(ClampedLocal);
-			PrevSolvedLocalRot[HandStartIdx + PrimarySide] = ClampedLocal;
-		}
-		else
-		{
-			PreviousMovingWristRelTorso = SafeRel;
-		}
-	};
-
 	if (IKApplyWeight <= UE_SMALL_NUMBER)
 	{
-		PrevSolvedLocalRot[UpperArmStartIdx + PrimarySide] = OutPose[Arms[PrimarySide][0]].GetRotation().GetNormalized();
-		PrevSolvedLocalRot[LowerArmStartIdx + PrimarySide] = OutPose[Arms[PrimarySide][1]].GetRotation().GetNormalized();
-		PrevSolvedLocalRot[HandStartIdx + PrimarySide]     = OutPose[Arms[PrimarySide][2]].GetRotation().GetNormalized();
-		ApplyMovingWristGuard();
-		return bUseTwoHandedDelayedFK;
+		return bGatePassiveGrip;
 	}
 
 	const FGuidedArmBendSettings BendSettings;
@@ -522,14 +481,16 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 
 	const FVector DepartPosCS = FromTorsoPos(PrimaryArmDepartRelTorso);
 
-	// On stationary recovery, guide wrist orientation smoothly toward the combat idle target.
-	// On moving/pivot recovery, preserve the FK-interpolated anatomical wrist rotation (InHand) instead of
-	// double-slerping across a 150..180 deg component-space arc (whose shortest geodesic can dip downward!).
-	FQuat RawHandRot = bMovingRecovery
-		? InHand.GetRotation().GetNormalized()
-		: FQuat::Slerp(InHand.GetRotation(),
-			EnsureSameHemisphere(GoalPrimaryHand.GetRotation(), InHand.GetRotation()),
-			SmootherStep(0.06f, 0.72f, ArmPhase) * EntryRamp).GetNormalized();
+	// During a planted return, plan blade orientation between two fixed poses.
+	// Recomputing the shortest path from the advancing FK chain can reverse it.
+	// Live FK still owns locomotion, the uncached case and the exit fade.
+	FQuat RawHandRot = InHand.GetRotation().GetNormalized();
+	if (bUseOuterArc && bHasCachedIdle)
+	{
+		const FQuat Depart = AnchorHandsCS[PrimarySide].GetRotation();
+		const FQuat Guard = CachedIdleHandsCS[PrimarySide].GetRotation();
+		RawHandRot = FQuat::Slerp(Depart, Guard, ArmPhase).GetNormalized();
+	}
 
 	const FVector* BladeAxisPtr = Frame.bHasWeaponBladeAxis ? &Frame.WeaponBladeAxisInHandLocal : nullptr;
 	const float BladeLenCm = Frame.bHasWeaponBladeAxis ? Frame.WeaponBladeLengthCm : 0.f;
@@ -596,54 +557,67 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 				: IKQ;
 			const FQuat FinalQ = EnsureSameHemisphere(Combined, PrevSolvedLocalRot[J].GetNormalized());
 			OutPose[Joints[J]].SetRotation(FinalQ);
-			PrevSolvedLocalRot[J] = FinalQ;
 		}
 	}
-	else
-	{
-		PrevSolvedLocalRot[UpperArmStartIdx + PrimarySide] = BaseFKPrimary[0];
-		PrevSolvedLocalRot[LowerArmStartIdx + PrimarySide] = BaseFKPrimary[1];
-		PrevSolvedLocalRot[HandStartIdx + PrimarySide]     = BaseFKPrimary[2];
-	}
-
-	ApplyMovingWristGuard();
-	return bUseTwoHandedDelayedFK;
+	return bGatePassiveGrip;
 }
 
-void FProject_JAnimNode_AttackRecovery::LimitStationaryWrist(FCompactPose& Pose, FCSPose<FCompactPose>& ComponentPose)
+void FProject_JAnimNode_AttackRecovery::ApplyArmContinuity(FCompactPose& Pose, FCSPose<FCompactPose>& ComponentPose)
 {
-	if (!bHaveArms || bMovingRecovery || Frame.bIsMoving || Frame.bAuthoredUpperReturn)
+	bArmsNeedCatchup = false;
+	if (!bHaveArms || Frame.bAuthoredUpperReturn) return;
+
+	// Commit the final pose once, after both FK and IK. Capture seeds the same
+	// history for the first evaluation and for independent weapon handoffs.
+	const double Dt = FMath::Clamp(double(Delta), 0.0, 1.0 / 30.0);
+	const auto Advance = [this](const FQuat& Previous, const FQuat& Target, double Step, double MinDot)
 	{
-		bHasStationaryWrist = bWristNeedsCatchup = false;
-	bHasMovingWristRelTorso = false;
-		return;
+		const FQuat Aligned = EnsureSameHemisphere(Target, Previous);
+		if ((Previous | Aligned) >= MinDot) return Aligned;
+		const double Angle = Previous.AngularDistance(Aligned);
+		if (Angle <= UE_DOUBLE_SMALL_NUMBER) return Aligned;
+		bArmsNeedCatchup = true;
+		return FQuat::Slerp(Previous, Aligned, Step / Angle).GetNormalized();
+	};
+
+	const int32 Primary = Frame.bPrimaryHandIsLeft ? 0 : 1;
+	const double JointStep = FMath::DegreesToRadians(540. * Dt);
+	const double JointDot = FMath::Cos(JointStep * .5);
+	// A fast slot fade can rotate the clavicle and upper arm in the same
+	// direction. These proximal rotations have the longest lever at the grip.
+	const double ShoulderStep = FMath::DegreesToRadians(240. * Dt);
+	const double ShoulderDot = FMath::Cos(ShoulderStep * .5);
+	for (int32 J = ClavicleStartIdx; J < UpperJointCount; ++J)
+	{
+		if (J == HandStartIdx + Primary || Joints[J] == INDEX_NONE) continue;
+		FQuat& Previous = PrevSolvedLocalRot[J];
+		const bool bShoulder = J < LowerArmStartIdx;
+		Previous = Advance(Previous, Pose[Joints[J]].GetRotation(),
+			bShoulder ? ShoulderStep : JointStep, bShoulder ? ShoulderDot : JointDot);
+		Pose[Joints[J]].SetRotation(Previous);
 	}
 
-	const int32 Side = Frame.bPrimaryHandIsLeft ? 0 : 1;
-	const auto& Arm = Arms[Side];
-	const FTransform Upper = Pose[Arm[0]] * GetParentComponent(ComponentPose, Arm[0]);
-	const FQuat Parent = (Pose[Arm[1]] * Upper).GetRotation().GetNormalized();
+	// Transport the previous output with the chest on movement. Releasing
+	// movement input cannot reset the wrist or reacquire a planted stance.
+	const auto& Arm = Arms[Primary];
+	const FQuat Chest = TopSpineBone != INDEX_NONE
+		? ComponentPose.GetComponentSpaceTransform(TopSpineBone).GetRotation() : FQuat::Identity;
+	const FQuat Start = bMovingRecovery
+		? (Chest * PreviousChestCS.Inverse() * PreviousWristCS).GetNormalized() : PreviousWristCS;
+	// ComponentPose was sampled before the clavicle correction.
+	const auto Clav = Joints[ClavicleStartIdx + Primary];
+	const FQuat ShoulderParent = Clav != INDEX_NONE && Pose.GetParentBoneIndex(Arm[0]) == Clav
+		? GetParentComponent(ComponentPose, Clav).GetRotation() * Pose[Clav].GetRotation()
+		: GetParentComponent(ComponentPose, Arm[0]).GetRotation();
+	const FQuat Parent = (ShoulderParent
+		* Pose[Arm[0]].GetRotation() * Pose[Arm[1]].GetRotation()).GetNormalized();
 	const FQuat Desired = (Parent * Pose[Arm[2]].GetRotation()).GetNormalized();
-	if (!bHasStationaryWrist)
-	{
-		PreviousStationaryWristCS = AnchorHandsCS[Side].GetRotation().GetNormalized();
-		bHasStationaryWrist = true;
-	}
-	const FQuat SafeDesired = EnsureSameHemisphere(Desired, PreviousStationaryWristCS);
-	const double Angle = PreviousStationaryWristCS.AngularDistance(SafeDesired);
-	// Limit the evaluated wrist after the shoulder, elbow and IK have contributed.
-	// The hand-local target filter alone cannot bound the attached weapon's rotation.
-	const double MaxStep = FMath::DegreesToRadians(FMath::Min(9.95, 298.5 * static_cast<double>(Delta)));
-	bWristNeedsCatchup = Angle > FMath::Max(MaxStep, UE_DOUBLE_SMALL_NUMBER);
-	if (bWristNeedsCatchup)
-	{
-		PreviousStationaryWristCS = FQuat::Slerp(PreviousStationaryWristCS, SafeDesired, MaxStep / Angle).GetNormalized();
-		Pose[Arm[2]].SetRotation((Parent.Inverse() * PreviousStationaryWristCS).GetNormalized());
-	}
-	else
-	{
-		PreviousStationaryWristCS = SafeDesired;
-	}
+	const double WristStep = FMath::DegreesToRadians((bMovingRecovery ? 420. : 298.5) * Dt);
+	PreviousWristCS = Advance(Start, Desired, WristStep, FMath::Cos(WristStep * .5));
+	PreviousChestCS = Chest;
+	FQuat& Local = PrevSolvedLocalRot[HandStartIdx + Primary];
+	Local = EnsureSameHemisphere((Parent.Inverse() * PreviousWristCS).GetNormalized(), Local);
+	Pose[Arm[2]].SetRotation(Local);
 }
 
 void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
@@ -689,6 +663,10 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			const double CostR = SpanR + (AnchorFeetCS[1].GetLocation().Z - IdealFootR.Z) * 1.5
 				+ 0.25 * FVector::Dist2D(AnchorFeetCS[1].GetLocation(), UprightHipRef);
 			SwingFootIndex = (CostL >= CostR) ? 0 : 1;
+			// A moving target must not switch the support foot between the early
+			// landing and late adjustment schedules partway through a step.
+			bRaisedAtDeparture[0] = AnchorFeetCS[0].GetLocation().Z - IdealFootL.Z >= 12.;
+			bRaisedAtDeparture[1] = AnchorFeetCS[1].GetLocation().Z - IdealFootR.Z >= 12.;
 			Effort = FMath::Max(Effort, FMath::GetMappedRangeValueClamped(FVector2f(4.f, 28.f), FVector2f(0.f, 1.f), HipDrop));
 			Effort = FMath::Max(Effort, FMath::GetMappedRangeValueClamped(FVector2f(8.f, 38.f), FVector2f(0.f, 1.f), MaxFootSpan));
 		}
@@ -728,6 +706,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			Duration = FMath::Lerp(Frame.MinRecoveryDuration, Frame.MaxRecoveryDuration, Effort);
 			UpperDuration = Duration;
 		}
+		if (Frame.bPreserveUpperPose) UpperProgress = 1.f;
 		MovingUpperDuration = FMath::Lerp(Frame.MovingUpperDurationMin, Frame.MovingUpperDurationMax, Effort);
 		LowerBodyWeight = (bHaveFeet && bValidHipSpan && Frame.bGroundedStance && !Frame.bIsMoving) ? 1.f : 0.f;
 		bLowerBodyReleased = (LowerBodyWeight <= 0.f);
@@ -976,7 +955,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 				Solved = FQuat::Slerp(Solved, EnsureSameHemisphere(TargetRot, Solved), FMath::Clamp(TurnSpineBoost * 0.65f, 0.f, 0.85f)).GetNormalized();
 			}
 			Output.Pose[Joints[ClavIdx]].SetRotation(EnsureSameHemisphere(Solved, PrevSolvedLocalRot[ClavIdx]));
-			PrevSolvedLocalRot[ClavIdx] = Solved;
+			if (!bHaveArms) PrevSolvedLocalRot[ClavIdx] = Solved;
 		}
 	}
 
@@ -993,7 +972,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			const FVector StartFoot = AnchorFeetCS[Side].GetLocation();
 			const FVector EndFoot = TargetFeetCS[Side].GetLocation();
 			const float Span = static_cast<float>(FVector::Dist2D(StartFoot, EndFoot));
-			const bool bRaised = (StartFoot.Z - EndFoot.Z) >= 12.f;
+			const bool bRaised = bRaisedAtDeparture[Side];
 			const bool bLandSupport = !bIsSwing && bRaised;
 
 			// Catch an elevated support foot before the swing transfers weight. Holding
@@ -1056,14 +1035,14 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 
 		const float LowerEndFade = 1.f - SmootherStep(0.84f, 1.0f, PhaseLower);
 		const float EffectiveLegWeight = LowerBodyWeight * LowerEndFade;
-		Output.Pose[Hip].SetLocation(FMath::Lerp(RawTargetHip, DesiredHip, EffectiveLegWeight));
+		Output.Pose[Hip].SetLocation(FMath::Lerp(LiveHipPos, DesiredHip, EffectiveLegWeight));
 
 		const float HipRotHold = Duration * (0.03f * DeepCrouchFactor);
 		const float HipRotEnd  = Duration * FMath::Lerp(0.82f, 0.90f, DeepCrouchFactor);
 		const double HipRotExtrap = FMath::Lerp(4.5, 2.0, static_cast<double>(DeepCrouchFactor));
 		const FQuat DesiredHipRot = DeadBlendRotationStaged(AnchorHipRot, AnchorHipAngVel, TargetHipRot, LowerAge, HipRotHold, HipRotEnd, DefaultDeadBlendHalfLife, HipRotExtrap);
 		const FQuat FinalHipRot = EnsureSameHemisphere(
-			FQuat::Slerp(RawTargetHipRot, EnsureSameHemisphere(DesiredHipRot, RawTargetHipRot), EffectiveLegWeight).GetNormalized(),
+			FQuat::Slerp(LiveHipRot, EnsureSameHemisphere(DesiredHipRot, LiveHipRot), EffectiveLegWeight).GetNormalized(),
 			PrevSolvedHipRot);
 		Output.Pose[Hip].SetRotation(FinalHipRot);
 		PrevSolvedHipRot = FinalHipRot;
@@ -1077,7 +1056,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 	}
 
 	// 3. Head/Neck Vestibulo-Ocular Gaze Stabilization + Arms
-	if (bHaveArms && PhaseUpper < 1.f)
+	if (bHaveArms && (PhaseUpper < 1.f || bArmsNeedCatchup))
 	{
 		const float ArmPhase = SmoothStep(HoldArm, UpperDuration * 0.98f, EffectiveUpperAge);
 		FCSPose<FCompactPose> ArmCS;
@@ -1129,14 +1108,14 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			}
 		}
 
-		const bool bDelayedCatch = ApplyBiomechanicalArms(ArmCS, Output.Pose,
+		const bool bGatePassiveGrip = ApplyBiomechanicalArms(ArmCS, Output.Pose,
 			TargetHandsCS[0], TargetHandsCS[1],
 			EffectiveUpperAge, HoldArm, UpperDuration * 0.98f,
 			PhaseUpper, ArmPhase, UpperAlpha,
 			CleanLiveWeight, PivotTurnWeight,
 			!bAuthoredUpper && !bMovingRecovery, bAuthoredUpper);
-		LimitStationaryWrist(Output.Pose, ArmCS);
-		if (bDelayedCatch)
+		ApplyArmContinuity(Output.Pose, ArmCS);
+		if (bGatePassiveGrip)
 		{
 			PoseOwnership = {Frame.Visit, Frame.StyleCacheKey, PhaseUpper};
 		}
@@ -1309,6 +1288,8 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 		{
 			AnchorHandsCS[Side] = Comp.GetComponentSpaceTransform(Arms[Side][2]);
 		}
+		PreviousWristCS = AnchorHandsCS[Frame.bPrimaryHandIsLeft ? 0 : 1].GetRotation();
+		PreviousChestCS = TopSpineBone != INDEX_NONE ? Comp.GetComponentSpaceTransform(TopSpineBone).GetRotation() : FQuat::Identity;
 		const FVector PelvisP = Hip != INDEX_NONE ? Comp.GetComponentSpaceTransform(Hip).GetLocation() : FVector::ZeroVector;
 		const FVector SpineTopP = TopSpineBone != INDEX_NONE ? Comp.GetComponentSpaceTransform(TopSpineBone).GetLocation() : (PelvisP + RefUpAxis * 52.0);
 		const FTorsoFrame CapTorso = BuildTorsoFrame(PelvisP, SpineTopP,
@@ -1439,13 +1420,13 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 	{
 		EvaluateRecovery(Output);
 	}
-	else if (bWristNeedsCatchup)
+	else if (bArmsNeedCatchup)
 	{
 		FCSPose<FCompactPose> ComponentPose;
 		ComponentPose.InitPose(Output.Pose);
-		LimitStationaryWrist(Output.Pose, ComponentPose);
+		ApplyArmContinuity(Output.Pose, ComponentPose);
 	}
-	if ((bAlreadyFinished && !bWristNeedsCatchup) || bRecoveryBypassedAlreadyIdle)
+	if ((bAlreadyFinished && !bArmsNeedCatchup) || bRecoveryBypassedAlreadyIdle)
 	{
 		PoseOwnership = {Frame.Visit, Frame.StyleCacheKey, 1.f, true};
 	}

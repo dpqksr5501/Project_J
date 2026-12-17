@@ -1,5 +1,11 @@
 # 플레이어 로코모션 아키텍처
 
+## 2026-12-18 이동 반응과 착지 기준
+
+`BP_Player_Master`의 `CharacterMover → MovementModes → Walking`에서 `AccelerationSmoothingCompensation`을 0.35에서 **0.40**으로 조정했다. `DecelerationSmoothingCompensation`은 **0.20**을 유지한다. 입력 직후의 가속 반응만 조정하기 위해 보행·달리기 가속도, 모션 매칭 검색 가중치, 피벗과 재생 속도는 그대로 뒀다. 이 수치는 스무딩 보정 계수이며 시간 단위가 없다.
+
+새 에디터 프로세스에서 마스터와 `BP_Spellblade`, `BP_Greatsword`의 Walking 기본값이 모두 0.40과 0.20임을 확인했다. 두 자식 BP에 별도 값을 저장하지 않았다. 가속 보정 변경 후 착지·회복·손 접촉·원격 포즈·군중 기본값 관련 UE 자동화 16건과 군중 설정 단위 검사 2건이 통과했다. 입력 반응의 체감 비교는 별도다. [공격 후 회복 실측](Post_Attack_Biomechanical_Recovery.md)은 변경 전 가속 보정 0.35에서 기록했다.
+
 Project J의 이동 애니메이션은 **Mover 이동 시뮬레이션, C++ 상태·선택 계산, 데이터 기반 포즈 재생, 몸체별 표현**으로 구성한다. 스펠블레이드와 대검 등 플레이어는 공통 `ABP_Player_Master`를 사용한다. 직업마다 이동 그래프를 복사하지 않고 전투 레이어와 제작 프로필을 확장한다. 시작 맵 비전투 주민은 [별도 NPC ABP와 원거리 MassCharacters](Ambient_NPC_Crowd_UE59.md)를 사용한다.
 
 캐릭터 제작 부모는 `BP_Player_Master`이며 기존 `BP_GreatSword`가 이를 상속한다. 기존 테스트 BP의 로컬 상태·능력 기본값과 중복 프로필 지정을 제거하고, 대검 의상 8개의 연결은 native modular component 등록 수명으로 옮겼다. 직업/몸체 프로필·입력·공통 ABP의 포즈 순서는 유지한다. [캐릭터/ABP 마스터 계약](../../Architecture/Runtime/Player_Character_Master.md)의 상속·제작·저장 기준을 따른다.
@@ -108,6 +114,10 @@ Strafe에서 카메라와 이동 방향이 함께 바뀌어도 최근 이동 방
 `ConfigureBackwardFacingTransitions`는 기존 후진 Reface 좌우 90/180도 행에서 별도의 회전 후보 4개를 제작한다. 최근 방향 Backward와 native `EvaluateIsPivoting` 조건을 함께 요구하고, 기존 미래 시선각 필터·Pose Match·embedded PSD·시퀀스 검색 제외 구간을 재사용한다. 블렌드 시간·프로필·태그는 기존 이동 중 Pivot 행의 출력 설정을 제작 시 복사하며 저속 출발 행의 짧은 블렌드를 그대로 가져오지 않는다. 진입 시각은 Pose Match가 출력하며, `Pivot` 태그가 기존 전환 중단 규칙을 사용한다. 저속 출발·다른 방향 진입·W/OTM 선택 경로는 유지한다. 키 입력이나 클립 이름에 따른 런타임 예외, 강제 회전·IK 해제는 추가하지 않는다. 제작 함수는 PIE 중 실행을 거부하고 재실행으로 행을 중복 생성하지 않는다. 행 개수가 바뀌면 Pose Match 열의 엔진 `Initialize` 경로로 전체 column→database 매핑을 갱신하고, 변경한 embedded PSD에도 Modify/PostEditChange를 전달해 인덱스를 재구성한다. 필터 통과만으로 인덱스 연결이나 실제 재생 성공을 판단하지 않는다.
 
 ## 접지 이후의 착지 검색 구간
+
+2026-12-17에 강한 착지의 기본 경계를 650에서 700 cm/s로 올렸다. 캐릭터 착지 이벤트와 애니메이션 선택은 동일한 하강 속도 계산과 경계 비교를 사용한다. `Scripts/Validation/Validate-PlayerLocomotionAirLanding.py`는 평지 점프 후 착지 클립이 관측되면 Heavy 선택 여부와 접지 전 구간 재생 여부를 검사한다. 방향 전환으로 피벗만 선택된 경우는 별도로 취급한다.
+
+착지 강도는 Mover가 접지 처리 직전에 저장한 `LandingVelocity`의 하강 성분으로 정한다. 현재 `AirSequence`와 `LandingSequence`가 일치하는 접지에서만 해당 충돌 속도를 사용한다. Ground Chooser의 `EvaluateHeavyLanding`은 공중에서 지상으로 바뀌는 평가에서 이동 상태 컴포넌트의 `HeavyLandSpeedThreshold` 이상이면 Heavy를 선택한다. 기본값은 700 cm/s이며 일반 평지 점프의 발사 속도는 약 612 cm/s다. 애니메이션은 게임 스레드에서 받은 값을 사용한다. 체공 시간, 수평 속도, 직전 애니메이션 프레임의 속도는 강도 판정에 쓰지 않는다.
 
 물리적으로 접지한 뒤 진입하는 landing 행은 전체 클립의 낙하 준비 구간을 다시 선택하면 안 된다. 2026-10-22 Shift 유지 Sprint 점프에서 실제 접지 직후 Neutral Sprint 착지가 0초부터 재생되는 것을 확인했다. 별도 Fall Loop가 선택된 기록과는 구분한다. 원본 착지 시퀀스에는 약 0.5초/1초의 공중 접근 구간도 있으며, 일부 Run Light에만 검색 제외 노티파이가 있어 전체 클립 검색의 비용만으로 안전한 시작점을 보장하지 못했다.
 

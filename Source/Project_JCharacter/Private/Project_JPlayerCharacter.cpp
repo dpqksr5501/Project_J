@@ -1927,7 +1927,7 @@ void AProject_JPlayerCharacter::Landed(const FHitResult& Hit)
 {
 	const FVector PreLandingVelocity = GetLastLandingVelocity();
 	const FVector PreLandingAcceleration = Project_J::Movement::ReadPhysicalFrame(this).Acceleration;
-	const float ImpactFallSpeed = FMath::Abs(PreLandingVelocity.Z);
+	const float ImpactFallSpeed = UProject_JLocomotionAnimStateComponent::DownwardImpactSpeed(PreLandingVelocity);
 	const float HorizontalSpeedSquared = FVector(PreLandingVelocity.X, PreLandingVelocity.Y, 0.0f).SizeSquared();
 	const float LandingMovingSpeedThreshold = LocomotionAnimStateComponent
 		? LocomotionAnimStateComponent->IdleSpeedThreshold
@@ -1940,7 +1940,7 @@ void AProject_JPlayerCharacter::Landed(const FHitResult& Hit)
 		(LocomotionAnimStateComponent &&
 			(LocomotionAnimStateComponent->bUseSprintLocomotion || LocomotionAnimStateComponent->bWantsSprint));
 	const bool bWasHeavyLanding = LocomotionAnimStateComponent
-		? ImpactFallSpeed >= LocomotionAnimStateComponent->HeavyLandSpeedThreshold
+		? UProject_JLocomotionAnimStateComponent::IsHeavyLanding(ImpactFallSpeed, LocomotionAnimStateComponent->HeavyLandSpeedThreshold)
 		: false;
 
 	Super::Landed(Hit);

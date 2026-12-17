@@ -34,6 +34,8 @@ bool FProjectJReferenceLocomotionQueries::RunTest(const FString&)
   const auto Row = Value->AsObject();
   const FString Label = Row->GetStringField(TEXT("case"));
   TStrongObjectPtr<UProject_JPlayerAnimInstance> Anim(NewObject<UProject_JPlayerAnimInstance>(Mesh.Get()));
+  // Replay the reference's signed velocity and threshold as an impact fixture.
+  Anim->PlayerHeavyLandSpeedThreshold = -Reference->GetObjectField(TEXT("defaults"))->GetNumberField(TEXT("HeavyLandSpeedThreshold"));
   const auto Inputs = Row->GetObjectField(TEXT("inputs"));
   auto Vector = [](const TSharedPtr<FJsonValue>& Input)
   {
@@ -48,7 +50,7 @@ bool FProjectJReferenceLocomotionQueries::RunTest(const FString&)
    else if (Key == TEXT("FutureFacingDelta")) Anim->PlayerFutureFacingDelta = Data->AsNumber();
    else if (Key == TEXT("MovementMode")) Anim->PlayerMovementMode = static_cast<EProject_JPlayerMovementMode>(int32(Data->AsNumber()));
    else if (Key == TEXT("MovementMode_LastFrame")) Anim->PlayerMovementModeLastFrame = static_cast<EProject_JPlayerMovementMode>(int32(Data->AsNumber()));
-   else if (Key == TEXT("Velocity_LastFrame")) Anim->PlayerVelocityLastFrame = Vector(Data);
+   else if (Key == TEXT("Velocity_LastFrame")) Anim->PlayerCharacterProperties.LandVelocity = Vector(Data);
    else if (Key == TEXT("OffsetRootBoneEnabled")) Anim->PlayerOffsetRootBoneEnabled = Data->AsBool();
    else if (Key == TEXT("CharacterTransform")) Anim->PlayerCharacterTransform = FTransform(Vector(Data));
    else if (Key == TEXT("CharacterTransform_LastFrame")) Anim->PlayerCharacterTransformLastFrame = FTransform(Vector(Data));

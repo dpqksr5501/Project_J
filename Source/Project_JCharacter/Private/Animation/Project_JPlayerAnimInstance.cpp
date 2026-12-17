@@ -120,7 +120,8 @@ void UProject_JPlayerAnimInstance::BindLocomotionSource(UMoverComponent* Source)
  CommittedAirQuery={};AirEntryStartTime=0.f;LastAirReselection=-1.;LastAirBlendTime=.15f;
  AirReselectionCount=AirTransitionEntryCount=AirLoopEntryCount=0;
  LastAirReselectionFromTime=LastAirReselectionToTime=0.f;
- bWasPhysicallyInAir=false;LastLandVelocity=FVector::ZeroVector;
+ PlayerCharacterProperties.LandVelocity = FVector::ZeroVector;
+ PlayerHeavyLandSpeedThreshold = GetDefault<UProject_JLocomotionAnimStateComponent>()->HeavyLandSpeedThreshold;
  if (Source) Source->OnBasedMovementApplied.AddUniqueDynamic(this,&ThisClass::AccumulateBasedMovement);
 }
 
@@ -314,7 +315,8 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 		AttackRecoveryFrame.bHasTimeForPlantedStep = false;
 		PreviousRecoveryPosition = 0.f;
 		RecoveryPhaseAge = 0.f;
-		bObservedAuthoredUpperReturn = false;
+		AttackRecoveryFrame.bAuthoredUpperReturn = false;
+		AttackRecoveryFrame.bPreserveUpperPose = false;
 		const auto* Catalog = Style ? Style->GetRuntimeAttackSet() : nullptr;
 		const auto* Montage = Instance->Montage.Get();
 		if (Montage && Montage->CompositeSections.Num() == 1 && Instance->GetNextSection().IsNone() && Catalog)
@@ -374,16 +376,15 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 					const auto* Handoff = Montage->FindMetaDataByClass<UProject_JMontageLocomotionHandoff>();
 					const float AuthoredReturnLen = (Handoff && Handoff->RecoveryStart >= 0.f)
 						? (FadeStart - Handoff->RecoveryStart) : 0.f;
-					// Data-driven split:
-					// - Authored upper return (e.g. Greatsword shoulder-hoist >= 0.55s at normal speed, or keep-return-travel):
-					//   let the authored return play cleanly while stationary, then capture right before DefaultSlot fades
-					//   into Motion Matching Idle so our lower body steps in and stands up smoothly over ~1.15s!
-					// - Fast/sped-up tail or no return clip (e.g. Spellblade BasicCut/RightAttack/ChargeRelease/Flurry_1..3/Greatsword LMB1):
-					//   capture directly at Handoff->RecoveryStart / SpedUpTailStart BEFORE the 1.6x..2.23x rushed tail
-					//   or DefaultSlot blend-out pulls the pose! (Never pushed late by cosmetic foley notifies in the tail!)
-					bObservedAuthoredUpperReturn = (!bHasSpedUpTail && AuthoredReturnLen >= 0.55f)
-						|| (Handoff && Handoff->bKeepReturnTravelUntilMoveInput);
-					if (bObservedAuthoredUpperReturn)
+					const auto Authored = Handoff ? Handoff->AuthoredReturn : EProject_JAuthoredReturn::Auto;
+					// Visit stays invalid for a fully authored attack. Re-evaluation of the
+					// same montage cannot start a second recovery during its blend-out.
+					if (Authored == EProject_JAuthoredReturn::FullBody) return;
+					AttackRecoveryFrame.bPreserveUpperPose = Authored == EProject_JAuthoredReturn::UpperBody;
+					AttackRecoveryFrame.bAuthoredUpperReturn = AttackRecoveryFrame.bPreserveUpperPose ||
+						(Authored == EProject_JAuthoredReturn::Auto &&
+							((!bHasSpedUpTail && AuthoredReturnLen >= 0.55f) || (Handoff && Handoff->bKeepReturnTravelUntilMoveInput)));
+					if (AttackRecoveryFrame.bAuthoredUpperReturn && !AttackRecoveryFrame.bPreserveUpperPose)
 					{
 						RecoveryPoseStart = FMath::Max(LastMontageNotifyTime, FadeStart - 0.04f);
 					}
@@ -403,11 +404,10 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 					}
 					RecoveryPoseStart = FMath::Clamp(RecoveryPoseStart, 0.05f, FMath::Max(0.05f, End - 0.03f));
 					const auto& Attack = **Entry;
-					bRecoveryCanMoveFeet = !Attack.bUseFlyingMovementModeForRootMotion
+					AttackRecoveryFrame.bHasTimeForPlantedStep = Authored != EProject_JAuthoredReturn::LowerBody
+						&& !Attack.bUseFlyingMovementModeForRootMotion
 						&& !Attack.bLockLocomotionDuringAction
 						&& Attack.MovementPolicy != EProject_JAttackMovementPolicy::RootMotionWarped;
-					AttackRecoveryFrame.bHasTimeForPlantedStep = bRecoveryCanMoveFeet;
-					AttackRecoveryFrame.bAuthoredUpperReturn = bObservedAuthoredUpperReturn;
 					AttackRecoveryFrame.Visit = ObservedRecoveryMontage;
 				}
 			}
@@ -465,13 +465,12 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 		}
 	}
 
-	AttackRecoveryFrame.bGroundedStance = bRecoveryCanMoveFeet && !bIsRecoveryMoving;
-	AttackRecoveryFrame.bAuthoredUpperReturn = bObservedAuthoredUpperReturn;
+	AttackRecoveryFrame.bGroundedStance = AttackRecoveryFrame.bHasTimeForPlantedStep && !bIsRecoveryMoving;
 	if (!Instance)
 	{
 		// Retire from the last completed solve. Keep a bounded lifetime for a source that no longer evaluates.
 		const bool bFinished = CompletedRecoveryOwnership.bFinished && CompletedRecoveryOwnership.IsCurrent(AttackRecoveryFrame);
-		const float MaxDuration = bObservedAuthoredUpperReturn
+		const float MaxDuration = AttackRecoveryFrame.bAuthoredUpperReturn
 			? FMath::Max(AttackRecoveryFrame.AuthoredReturnMaxLowerDuration, 1.05f)
 			: AttackRecoveryFrame.MaxRecoveryDuration;
 		const float MaxRunway = FMath::Max(1.85f, MaxDuration + 0.65f);
@@ -600,6 +599,7 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		{
 			Data.Air.bIsJumping = State->bIsJumping;
 			Data.Air.bIsFallOffStart = State->bIsFallOffStart;
+			PlayerHeavyLandSpeedThreshold = State->HeavyLandSpeedThreshold;
 
 		}
 	}
@@ -689,7 +689,17 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	BuildProjectAirFrame(Data);
 	ThreadSafeData = Data;
-	if (Settings) PublishPlayerLocomotionSourceFrame(Data, Move, AimRotation, InputDirection);
+	if (Settings)
+	{
+		// Read the same simulation snapshot as movement mode. Never reuse an earlier fall's impact.
+		if (!Data.Air.bIsInAir)
+		{
+			PlayerCharacterProperties.LandVelocity = PhysicalLife && PhysicalLife->AirSequence != 0 &&
+				PhysicalLife->LandingSequence == PhysicalLife->AirSequence
+				? FVector(PhysicalLife->LandingVelocity) : FVector::ZeroVector;
+		}
+		PublishPlayerLocomotionSourceFrame(Data, Move, AimRotation, InputDirection);
+	}
  if(bPreparedTrajectory) Proxy.QueueGameThreadData(MoveTemp(Data),MoveTemp(Prepared));
  else Proxy.QueueGameThreadData(MoveTemp(Data));
 }
@@ -754,7 +764,6 @@ void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FPro
 	auto* Pawn = TryGetPawnOwner();
 	const auto* Mover = LocomotionSource.Get();
 	if (!Pawn || Pawn != OwningPawn || !Mover || Mover->GetOwner() != Pawn) return;
-	if (bWasPhysicallyInAir && !Data.Air.bIsInAir) LastLandVelocity = CastChecked<AProject_JMoverPawn>(Pawn)->GetLastLandingVelocity();
  PlayerCharacterProperties.ActorTransform = Pawn->GetActorTransform();
  PlayerCharacterProperties.Velocity = Data.Movement.Velocity;
  PlayerCharacterProperties.InputAcceleration=Move;
@@ -762,7 +771,6 @@ void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FPro
  PlayerCharacterProperties.CurrentMaxAcceleration=0.;
  PlayerCharacterProperties.OrientationIntent=FRotator(0.f,Data.LocomotionContext.DesiredFacingYaw,0.f);
  PlayerCharacterProperties.AimingRotation=AimRotation;
- PlayerCharacterProperties.LandVelocity=LastLandVelocity;
  FHitResult Floor;Mover->TryGetFloorCheckHitResult(Floor);
  PlayerCharacterProperties.GroundNormal=Floor.bBlockingHit?Floor.ImpactNormal:FVector::UpVector;
  PlayerCharacterProperties.BasedMovementDelta=PendingBasedMovementDelta;
@@ -777,7 +785,6 @@ void UProject_JPlayerAnimInstance::PublishPlayerLocomotionSourceFrame(const FPro
  PlayerCharacterProperties.InputState.WantsToSprint=Data.Ground.bWantsSprint;
  PlayerCharacterProperties.InputState.WantsToStrafe=bStrafe;
  PlayerHasLocomotionSource=PlayerHasOwningActor=PlayerUseThreadSafeUpdateAnimation=true;
-	bWasPhysicallyInAir = Data.Air.bIsInAir;
 }
 
 

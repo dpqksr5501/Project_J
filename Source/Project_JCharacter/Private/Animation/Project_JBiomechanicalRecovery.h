@@ -70,6 +70,15 @@ namespace Project_J::Animation::BioRecovery
 		return T * T * T * (T * (T * 6.f - 15.f) + 10.f);
 	}
 
+	// A suppressed passive hand must earn contact again through the profile's
+	// forward, reach, occlusion and confirmation checks, even on the first sample.
+	inline void BeginPassiveRegrip(FOffHandReachabilityState& State)
+	{
+		State.Reset();
+		State.bInitialized = State.bDetached = true;
+		State.SmoothedGateAlpha = 0.f;
+	}
+
 	inline float EvaluatePassiveGripScale(float StartPhase, float UpperPhase)
 	{
 		return SmootherStep(FMath::Clamp(StartPhase, 0.f, 0.98f), 0.99f, UpperPhase);

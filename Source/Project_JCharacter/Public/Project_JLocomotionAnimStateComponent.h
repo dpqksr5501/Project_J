@@ -170,7 +170,17 @@ public:
 	float LandingMinHoldTime = 0.25f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Landing", meta = (ClampMin = "0.0", UIMin = "0.0"))
-	float HeavyLandSpeedThreshold = 650.0f;
+	float HeavyLandSpeedThreshold = 700.0f;
+
+	static float DownwardImpactSpeed(const FVector& Velocity)
+	{
+		return FMath::Max(0.f, -float(Velocity.Z));
+	}
+
+	static bool IsHeavyLanding(float FallSpeed, float Threshold)
+	{
+		return FallSpeed >= Threshold;
+	}
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Landing", meta = (ClampMin = "0.0", UIMin = "0.0"))
 	float RealLandingEventSpeedThreshold = 300.0f;

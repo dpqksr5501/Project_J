@@ -188,6 +188,7 @@ bool FProjectJPlayerLocomotionSnapshotBoundaryTest::RunTest(const FString&)
     Anim->PlayerCharacterProperties.MovementMode=EProject_JPlayerMovementMode::InAir;
     Anim->PlayerCharacterProperties.Velocity=FVector(0,0,-900);Anim->UpdateNativeLocomotionLogic();
     Anim->PlayerCharacterProperties.MovementMode=EProject_JPlayerMovementMode::OnGround;
+    Anim->PlayerCharacterProperties.LandVelocity=FVector(0,0,-900);
     Anim->PlayerCharacterProperties.Velocity=FVector::ZeroVector;Anim->UpdateNativeLocomotionLogic();
     TestTrue(TEXT("A real landing in the new lifetime is retained"),Anim->EvaluateHeavyLanding());
     Anim->ThreadSafeData={};Anim->ThreadSafeData.Input.bHasMoveInput=true;

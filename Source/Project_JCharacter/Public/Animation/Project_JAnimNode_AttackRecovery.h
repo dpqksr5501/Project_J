@@ -46,7 +46,7 @@ private:
 	void CaptureAnchor(const FPoseContext& Output);
 	void EvaluateRecovery(FPoseContext& Output);
 	void EvaluateCastStanceBrace(FPoseContext& Output);
-	void LimitStationaryWrist(FCompactPose& Pose, FCSPose<FCompactPose>& ComponentPose);
+	void ApplyArmContinuity(FCompactPose& Pose, FCSPose<FCompactPose>& ComponentPose);
 	bool ApplyBiomechanicalArms(FCSPose<FCompactPose>& ComponentPose, FCompactPose& OutPose,
 		const FTransform& GoalHandL, const FTransform& GoalHandR,
 		float EffectiveUpperAge, float HoldDuration, float TotalDuration,
@@ -126,17 +126,16 @@ private:
 	float LowerBodyWeight = 0.f;
 	float DeepCrouchFactor = 0.f;
 	int32 SwingFootIndex = 0;
+	bool bRaisedAtDeparture[2] = {};
 
 	bool bArmDepartCaptured = false;
 	bool bTwoHandedGuard = false;
 	FVector PrimaryArmDepartRelTorso = FVector::ZeroVector;
 	FVector SmoothedHandRelTorso = FVector::ZeroVector;
 	FQuat SmoothedHandRotRelTorso = FQuat::Identity;
-	FQuat PreviousStationaryWristCS = FQuat::Identity;
-	bool bHasStationaryWrist = false;
-	bool bWristNeedsCatchup = false;
-	FQuat PreviousMovingWristRelTorso = FQuat::Identity;
-	bool bHasMovingWristRelTorso = false;
+	FQuat PreviousWristCS = FQuat::Identity;
+	FQuat PreviousChestCS = FQuat::Identity;
+	bool bArmsNeedCatchup = false;
 
 	bool bHasFilteredLiveTargets = false;
 	FVector FilteredTargetHipPos = FVector::ZeroVector;

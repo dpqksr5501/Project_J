@@ -118,8 +118,6 @@ private:
  float RecoveryPoseStart = 0.f;
  float PreviousRecoveryPosition = 0.f;
  float RecoveryPhaseAge = 0.f;
- bool bRecoveryCanMoveFeet = false;
- bool bObservedAuthoredUpperReturn = false;
  int32 HandoffMontageInstanceId = INDEX_NONE;
  bool bRecoveryHasHandedOffLegs = false;
  bool bCastHasHandedOffLegs = false;
@@ -268,8 +266,8 @@ public:
  FPoseSearchTrajectory_WorldCollisionResults PlayerTrajectoryCollision = {};
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Player Locomotion|Aim Offset", meta=(AllowPrivateAccess="true"))
  FRotator PlayerSmoothedAimTarget = FRotator::ZeroRotator;
- UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Player Locomotion|Essential Values", meta=(AllowPrivateAccess="true"))
- double PlayerHeavyLandSpeedThreshold = -500.000000;
+ // Game-thread snapshot of the movement component's positive speed threshold (cm/s).
+ float PlayerHeavyLandSpeedThreshold = 0.f;
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Player Locomotion|Essential Values", meta=(AllowPrivateAccess="true"))
  FTransform PlayerInteractionTransform = FTransform::Identity;
  UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Player Locomotion|Trajectory", meta=(AllowPrivateAccess="true"))
@@ -409,8 +407,6 @@ private:
  UPROPERTY(VisibleAnywhere, Transient, Category="Project J|Player Locomotion") int32 AirLoopEntryCount=0;
  UPROPERTY(VisibleAnywhere, Transient, Category="Project J|Player Locomotion") float LastAirReselectionFromTime=0.f;
  UPROPERTY(VisibleAnywhere, Transient, Category="Project J|Player Locomotion") float LastAirReselectionToTime=0.f;
-	bool bWasPhysicallyInAir = false;
-	FVector LastLandVelocity;
 	UPROPERTY(Transient) TObjectPtr<class UMoverTrajectoryPredictor> MoverPredictor;
 	FTransformTrajectory MoverTrajectory;
 	float PredictorYaw = 0.f;

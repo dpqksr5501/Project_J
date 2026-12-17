@@ -89,6 +89,7 @@ def finish(error=None):
                 after=[s for s in rows if land['u']<=s['u']<land['u']+.15]
                 assert all(s['PlayerStateName']not in ['In Air Transition','In Air Loop']for s in after),'Air state re-entered after physical landing'
                 observed=[s for s in after if s['impact_time'] is not None]
+                assert all('_Heavy' not in s['asset'] for s in observed), 'Flat-floor jump selected a heavy landing: '+str(case)
                 # A large turn can legitimately choose a grounded pivot instead.
                 # A landing player must start near impact, never in its fall-in prefix.
                 assert all(s['asset_time']>=s['impact_time']-.1 for s in observed),'Grounded landing replayed its airborne approach'
