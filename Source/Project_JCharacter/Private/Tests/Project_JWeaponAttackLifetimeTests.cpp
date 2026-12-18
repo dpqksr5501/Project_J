@@ -75,6 +75,9 @@ bool FProjectJWeaponAttackLifetimeTest::RunTest(const FString&)
   FHitResult Obstruction;
   if (!TestTrue(TEXT("Actual visibility blocker is present before admission ordering checks"),
    World->LineTraceSingleByChannel(Obstruction, Start, End, ECC_Visibility) && Obstruction.GetActor() == Wall && Hit->IsTargetObstructed(Target))) return;
+  const FVector BladeBeyondWall = FMath::Lerp(Start,End,.86);
+  TestFalse(TEXT("Blade alone can see through from the far side"), Hit->IsTargetObstructedFrom(Target,BladeBeyondWall));
+  TestTrue(TEXT("Attacker remains separated from a blade beyond cover"), Hit->IsWeaponObstructed(Target,Start,BladeBeyondWall,End));
   const int32 BeforeDuplicateCount = Hit->RequestsInRateWindow, BeforeDuplicateSequence = Hit->LastServerRequestSequence;
   Request.RequestSequence = BeforeDuplicateSequence + 1;
   TestEqual(TEXT("An already confirmed target rejects before the actual world obstruction"), Hit->ValidateActiveAttack(Request), EProject_JCombatHitValidationFailure::DuplicateTarget);

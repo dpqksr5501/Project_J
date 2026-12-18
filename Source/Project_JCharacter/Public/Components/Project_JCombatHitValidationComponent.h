@@ -32,6 +32,9 @@ struct FProject_JAuthoritativeSweepRecord
 	UPROPERTY()
 	double ServerTimestamp = 0.0;
 
+	/** Server pawn position at publication. The weapon may have crossed cover. */
+	UPROPERTY() FVector SourceOrigin = FVector::ZeroVector;
+
 	UPROPERTY()
 	FVector TraceStart = FVector::ZeroVector;
 
@@ -149,7 +152,7 @@ public:
 	FProject_JCombatHitValidationResult ValidateServerHitRequest(const FProject_JCombatHitRequest& Request) const;
 
 	/** Legacy single-segment interpolation only. Atomic paths return false with cleared outputs; use packet lookup. */
-	bool FindAuthoritativeTraceAtTime(double TargetTimestamp, int32 ExpectedPredictionKey, const FGameplayTag& ExpectedAttackNodeTag, FVector& OutStart, FVector& OutEnd, bool& OutHitWindowOpen) const;
+	bool FindAuthoritativeTraceAtTime(double TargetTimestamp, int32 ExpectedPredictionKey, const FGameplayTag& ExpectedAttackNodeTag, FVector& OutStart, FVector& OutEnd, bool& OutHitWindowOpen, FVector* OutSourceOrigin = nullptr) const;
 
 	/** Convenience overload matching active state. */
 	bool FindAuthoritativeTraceAtTime(double TargetTimestamp, FVector& OutStart, FVector& OutEnd) const;
@@ -194,6 +197,20 @@ private:
 	bool bGroundReleased = false;
 	uint8 ConsumedPulseMask = 0;
 	uint8 ConsumedEffectContacts = 0;
+	struct FCombatSeam
+	{
+		FVector From, To;
+		double Expires;
+		TWeakObjectPtr<UAbilitySystemComponent> Ability;
+		TWeakObjectPtr<class UProject_JEquipmentRuntimeComponent> Equipment;
+		uint64 AbilityRevision, WeaponRevision;
+	};
+	TOptional<FCombatSeam> LastSeam;
+	FVector SeamOrigin = FVector::ZeroVector;
+	FVector PreviousPassage = FVector::ZeroVector;
+	void ResolveSeam(TFunctionRef<bool()> IsCurrent);
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastSeam(FVector_NetQuantize10 From, FVector_NetQuantize10 To, bool bDetonate);
 	TOptional<FTransform> EffectReleaseFrame;
 	FVector ActivePulseOrigin = FVector::ZeroVector;
 	void ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent, TSubclassOf<UGameplayEffect> Damage,
@@ -274,6 +291,7 @@ private:
 	bool ApplyConfirmedHit(AActor* HitActor, TFunctionRef<bool()> IsCurrent, const FHitResult* PhysicalHit, float DamageMultiplier = 1.0f);
 	EProject_JCombatHitValidationFailure ValidateActiveAttack(const FProject_JCombatHitRequest& Request, bool bCheckLiveTraceLOS = true);
 	bool IsTargetObstructed(const AActor* HitActor) const;
+	bool IsWeaponObstructed(const AActor* Target, const FVector& SourceOrigin, const FVector& Blade, const FVector& Contact) const;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat|SSR", meta = (AllowPrivateAccess = "true"))
 	FProject_JCombatHitValidationPolicy HitValidationPolicy;

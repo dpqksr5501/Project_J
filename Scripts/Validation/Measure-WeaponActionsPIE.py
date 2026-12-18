@@ -66,7 +66,7 @@ def run(w,p):
         montage=None
         shot=False
         last_fx=-1.
-        payload="SM_ArcQuickSkill" if name=="Q" else None
+        payload="SM_Eclipse_QuickSkill_0_edge" if name=="Q" else None
         while now()-t0<3.2 or inst.get_current_active_montage():
             t=now()-t0
             if name.startswith("moving"): press("Move",True)
@@ -79,7 +79,7 @@ def run(w,p):
             if payload and pos>=0 and t-last_fx>.06:
                 last_fx=t
                 arcs=[fx.static_mesh.get_name() for fx in p.get_components_by_class(u.StaticMeshComponent)
-                      if fx.is_visible() and fx.static_mesh and fx.static_mesh.get_name().startswith("SM_Arc")]
+                      if fx.is_visible() and fx.static_mesh and fx.static_mesh.get_name().startswith(("SM_Arc","SM_Eclipse_"))]
                 if name!="Q":
                     assert not arcs, (name,arcs)
                 if name not in report.setdefault("payloads",{}):

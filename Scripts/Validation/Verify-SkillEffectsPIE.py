@@ -26,9 +26,9 @@ settings = u.load_object(None, "/Script/UnrealEd.Default__LevelEditorPlaySetting
 options = dict(PlayNetMode="PIE_Standalone", PlayNumberOfClients=1, RunUnderOneProcess=True)
 original = u.ToolsetLibrary.get_object_properties(settings, list(options))
 assert u.ToolsetLibrary.set_object_properties(settings, json.dumps(options))
-cases = [("Light01","SM_ArcDawn"), ("Light02","SM_ArcMoon"), ("Light03","SM_ArcSun"),
-         ("RightAttack","SM_ArcEmber"), ("Bash4","SM_ArcBash4"),
-         ("Flurry_1","SM_ArcFlurry_1"), ("Flurry_2","SM_ArcFlurry_2"),
+cases = [("Light01","SM_Eclipse_Light01_0_edge"), ("Light02","SM_Eclipse_Light02_0_cross"), ("Light03","SM_Eclipse_Light03_0_orbit"),
+         ("RightAttack","SM_Eclipse_RightAttack_0_rift"), ("Bash4","SM_Eclipse_Bash4_0_rift"),
+         ("Flurry_1","SM_Eclipse_Flurry_1_0_edge"), ("Flurry_2","SM_Eclipse_Flurry_2_0_edge"),
          ("ChordLunge","Attack_Line"), ("Kick","Hit1"), ("ShortDash","Attack2"),
          ("GroundGush","Area1"), ("GroundPulse","Area2")]
 report = {"passed":False,"observed":{}}
@@ -44,7 +44,7 @@ attack_input = u.load_asset("/Game/Input/Actions/IA_Attack_LMB")
 move = u.load_asset("/Game/Input/Actions/IA_Move")
 initial_location = None
 frames = set()
-follow_through = {"Flurry_1":"SM_ArcFlurry_1_B","Flurry_2":"SM_ArcFlurry_2_B"}
+follow_through = {"Flurry_1":"SM_Eclipse_Flurry_1_1_edge","Flurry_2":"SM_Eclipse_Flurry_2_1_edge"}
 camera_ready = False
 
 
@@ -57,7 +57,7 @@ def finish():
 
 
 def matching(world, asset_name):
-    if asset_name.startswith("SM_Arc"):
+    if asset_name.startswith(("SM_Arc","SM_Eclipse_")):
         pawn=u.GameplayStatics.get_player_pawn(world,0)
         for comp in pawn.get_components_by_class(u.StaticMeshComponent):
             mesh=comp.get_editor_property("static_mesh")
@@ -149,7 +149,7 @@ def tick(dt):
             check_hunt_swing(world,pawn,pc,t)
             return
         name,system = cases[index]
-        arc = system.startswith("SM_Arc")
+        arc = system.startswith(("SM_Arc","SM_Eclipse_"))
         if name=="Light01" and t>=8.7:
             local_inputs(world).inject_input_vector_for_action(move,u.Vector(0,1,0),[],[])
         if not running:

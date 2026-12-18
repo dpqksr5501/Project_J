@@ -12,6 +12,16 @@ class UAnimMontage;
 class UGameplayEffect;
 struct FAnimNotifyEvent;
 
+/** Optional server action at the primary effect contact. No class or input dependencies. */
+UENUM(BlueprintType)
+enum class EProject_JCombatSeam : uint8
+{
+	None,
+	Passage,
+	Crosscut,
+	Detonate
+};
+
 /** Legacy leaves existing content untouched. MontageAttention promises a producer in the entry section. */
 UENUM(BlueprintType)
 enum class EProject_JAttackWarningPolicy : uint8
@@ -61,6 +71,9 @@ class PROJECT_JCHARACTER_API UProject_JAttackDefinition : public UPrimaryDataAss
 public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Identity")
 	FGameplayTag AttackTag;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Seam")
+	EProject_JCombatSeam SeamAction = EProject_JCombatSeam::None;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Identity", meta = (ClampMin = "1"))
 	int32 SchemaVersion = 1;

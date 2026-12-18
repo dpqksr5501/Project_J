@@ -63,9 +63,13 @@ def exercise(world,pawn,pc):
         yield from wait(.65)
         owner.begin_attack_presentation(attack.get_editor_property("attack_tag"))
         owner.play_cue(cue)
-        yield
-        found=[c for c in u.ObjectIterator(u.NiagaraComponent) if c.get_world()==world and c.get_asset()==fx
-               and c.is_active() and abs(c.get_world_location().y-y)<100.]
+        # A cold Niagara compile may finish after the cue's first update.
+        deadline=now()+1.
+        while True:
+            yield
+            found=[c for c in u.ObjectIterator(u.NiagaraComponent) if c.get_world()==world and c.get_asset()==fx
+                   and c.is_active() and abs(c.get_world_location().y-y)<100.]
+            if found or now()>=deadline: break
         assert len(found)==1,(case,found,pawn.get_actor_location())
         comp,=found
         matches=re.findall(r"GroundLine frame=(\d+) interval=([\d.]+) travel=([\d.]+) heights=([\d.,-]+)",log.read_text(encoding="utf-8",errors="replace"))

@@ -96,7 +96,7 @@ def frame(guide, along):
     return delta(row[:3],points[len(points)//2][3:]), radial, normal
 
 
-def crescent_vertices(guide, width, scale, clearance, sections=36, bands=1):
+def crescent_vertices(guide, width, scale, clearance, sections=36, bands=1, *, breadth=1.):
     """Form tapered crescents in one pose-space frame (centimeters)."""
     middle, blade, _ = frame(guide, .5)
     tangent = unit(delta(frame(guide, .65)[0], frame(guide, .35)[0]))
@@ -107,8 +107,8 @@ def crescent_vertices(guide, width, scale, clearance, sections=36, bands=1):
         normal = [-d for d in normal]
     points = guide["points"]
     span = sum(math.dist(a[:3], b[:3]) for a, b in zip(points, points[1:]))
-    chord = min(380., max(190., span * scale * .62))
-    sagitta = chord * .17
+    chord = min(380., max(190., span * scale * .62))*breadth
+    sagitta = chord * .17 / math.sqrt(breadth)
     origin = [p + clearance*d for p, d in zip(middle, blade)]
     pivot_height = points[len(points)//2][5]
     band_width = width if bands == 1 else width * .68

@@ -153,7 +153,7 @@ AProject_JPlayerCharacter::AProject_JPlayerCharacter(const FObjectInitializer& O
 	// Create a camera boom (pulls in towards the player if there is a collision)
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->TargetArmLength = 400.0f;
+	CameraBoom->TargetArmLength = ProjectJCamera::OnFootArmCm;
 	CameraBoom->bUsePawnControlRotation = true;
 
 	// Create a follow camera

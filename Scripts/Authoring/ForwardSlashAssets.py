@@ -65,11 +65,12 @@ def duration(shape):
     return round(styles[shape][1]+EXTRA_HOLD,3)
 
 
-def geometry(name, shape, guide, palette, bands=1, progressive=False):
-    width = styles[shape][0] * STROKE_SCALE
+def geometry(name, shape, guide, palette, bands=1, progressive=False, *,
+             ornament=None, material_override=None, destination=folder, breadth=1.):
+    width = styles[shape][0] * STROKE_SCALE * breadth
     indices = []
     section_count = 36
-    vertices = list(crescent_vertices(guide, width, STROKE_SCALE, 8.+FORWARD_OFFSET_CM, section_count, bands))
+    vertices = list(crescent_vertices(guide, width, STROKE_SCALE, 8.+FORWARD_OFFSET_CM, section_count, bands, breadth=breadth))
     for band in range(bands):
         start = 3 * (section_count + 1) * band
         for index in range(section_count):
@@ -85,7 +86,9 @@ def geometry(name, shape, guide, palette, bands=1, progressive=False):
     for index in range(section_count):
         left = start+2*index
         indices.extend((left + i,) for i in (0,1,2,2,1,3))
-    mesh = save_mesh(name, vertices, indices, existing("MI_Arc"+palette))
+    if ornament:
+        ornament(vertices, indices, section_count, bands, pivot_height)
+    mesh = save_mesh(name, vertices, indices, material_override or existing("MI_Arc"+palette), destination)
     assert u.Project_JAssetMigrationLibrary.bake_blade_floor_sockets(mesh), name
     assert assets.save_loaded_asset(mesh,only_if_is_dirty=True)
     return mesh
@@ -143,7 +146,7 @@ HAZE_SAMPLE = """
     float wisps = max(fine.r,max(fine.g,fine.b))*fine.a;
     float density = smoothstep(.085,.58,.68*cloud+.32*wisps);
 """
-ARC_SHADER = """
+ARC_DETAILS = """
 float age = Timing.g > 0 ? saturate((Clock-Timing.r)/max(.05,Timing.g)) : .35;
 float opacity = Timing.g > 0 ? Timing.b : 1;
 // Glint quads use U islands above 2. The tile selects the phase and treatment.
@@ -186,6 +189,8 @@ float opacity = Timing.g > 0 ? Timing.b : 1;
     float3 sparkColor = lerp(Tint.rgb, float3(.95,.65,1.12), .50) * 2.55;
     return float4(sparkColor,opacity*fade*pin*(.34+.55*mask)*(mode==2?.48:.82));
 }
+"""
+ARC_SHADER = ARC_DETAILS + """
 // The whole crescent shares one fade. No moving highlight along the stroke.
 float lifetime = 1 - smoothstep(.14, 1, age);
 float edge = smoothstep(0, .08, UV.y) * (1 - smoothstep(.94, 1, UV.y));
@@ -238,7 +243,7 @@ def connect_texture(material, shader, path, input_name, y, previous):
     return True
 
 
-def author_material(m):
+def author_material(m, shader_code=ARC_SHADER):
     put(m,"shading_model",u.MaterialShadingModel.MSM_UNLIT)
     put(m,"blend_mode",u.BlendMode.BLEND_TRANSLUCENT)
     put(m,"two_sided",True)
@@ -260,7 +265,7 @@ def author_material(m):
         put(arg,"input_name",key)
         inputs.append(arg)
     put(shader,"inputs",inputs)
-    put(shader,"code", ARC_SHADER)
+    put(shader,"code", shader_code)
     for src,key in ((uv,"UV"),(rim,"Tint"),(clock,"Clock"),(timing,"Timing")):
         assert editor.connect_material_expressions(src,"",shader,key)
     connect_texture(m, shader, SPARK_TEXTURE, "SparkTex", 510, LEGACY_SPARK)

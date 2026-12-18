@@ -38,7 +38,7 @@ def run(world,pawn,pc):
     if not pawn.is_combat_mode_active():press("ToggleCombat")
     yield from wait(3.)
     u.GameplayStatics.set_global_time_dilation(world,.65)
-    for key,asset in (("Attack_LMB","SM_ArcDawn"),("Interact","NS_Free_Magic_Hit1"),("Skill_G","NS_Free_Magic_Attack2")):
+    for key,asset in (("Attack_LMB","SM_Eclipse_Light01_0_edge"),("Interact","NS_Free_Magic_Hit1"),("Skill_G","NS_Free_Magic_Attack2")):
         row=report["attacks"][key]={}
         offset=None
         layouts=["calibrate","contact"]

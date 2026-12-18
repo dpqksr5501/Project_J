@@ -7,6 +7,7 @@ class USkeletalMeshComponent;
 class USkeleton;
 class UAnimBlueprint;
 class UAnimMontage;
+class UDataAsset;
 class UAnimSequence;
 class UBlendSpace;
 class UIKRetargeter;
@@ -23,6 +24,13 @@ class PROJECT_JCHARACTEREDITOR_API UProject_JAssetMigrationLibrary : public UBlu
 {
     GENERATED_BODY()
 public:
+    /** Rebind all segments of a single-clip montage copy and its attack-owned contacts. Never saves. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Combat")
+    static bool RebindAttackVariant(UProject_JAttackDefinition* Attack, UAnimMontage* Montage, UAnimSequence* Clip);
+
+    /** Check a freshly loaded definition using the native authoring contract. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Combat")
+    static bool ValidateCombatAsset(UDataAsset* Asset);
     /** Bake the lower edge of each third of an imported blade accent as cooked mesh sockets. */
     UFUNCTION(BlueprintCallable, Category="Project J|Combat")
     static bool BakeBladeFloorSockets(UStaticMesh* Mesh);

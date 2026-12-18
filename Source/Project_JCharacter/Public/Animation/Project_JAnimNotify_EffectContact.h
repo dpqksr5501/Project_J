@@ -27,6 +27,8 @@ public:
 	UPROPERTY(EditAnywhere, Category="Contact") bool bActorSpace = false;
 	/** Later stations of a travelling effect keep its initial world transform. */
 	UPROPERTY(EditAnywhere, Category="Contact") bool bKeepReleaseFrame = false;
+	/** Start the stroke at the previous authoritative passage sample, including the node start. */
+	UPROPERTY(EditAnywhere, Category="Contact") bool bSweepPassage = false;
 	UPROPERTY(EditAnywhere, Category="Contact", meta=(ClampMin="0", ClampMax="7")) uint8 SampleIndex = 0;
 	bool IsGeometryValid() const;
 	virtual void Notify(USkeletalMeshComponent* Mesh, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& Event) override;

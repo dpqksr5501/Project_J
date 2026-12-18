@@ -45,11 +45,11 @@ public:
 
 	/** 평상시 카메라 거리 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Zoom")
-	float NormalTargetArmLength = 400.0f;
+	float NormalTargetArmLength = ProjectJCamera::OnFootArmCm;
 
 	/** 전투 모드 시 카메라 거리 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Zoom")
-	float CombatTargetArmLength = 300.0f;
+	float CombatTargetArmLength = ProjectJCamera::CombatArmCm;
 
 	/** 줌인/아웃 보간 속도 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Camera|Zoom")

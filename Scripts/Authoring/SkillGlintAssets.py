@@ -29,6 +29,8 @@ PROFILES = {
 
 DETAIL_SHADER = """
 float tile = floor(UV.x) - 2;
+// RGB zero is the unmodified airborne/contact path, including recycled systems.
+float soil = step(.001,dot(Substrate,float3(1.,1.,1.)));
 float mode = floor(tile/8);
 float phase = fmod(tile,8);
 float localAge = Age - phase * (mode == 0 || mode == 3 || mode == 5 || mode >= 7 ? .078 : .038);
@@ -55,7 +57,8 @@ float localAge = Age - phase * (mode == 0 || mode == 3 || mode == 5 || mode >= 7
     float silhouette = 1.-smoothstep(.73,1.,abs(p.x)+abs(p.y)*.88);
     float facet = smoothstep(-.10,.10,p.x+p.y*.22);
     float life = smoothstep(.015,.075,localAge)*(1.-smoothstep(.40,.64,localAge));
-    return float4(lerp(float3(.072,.025,.105),float3(.93,.32,1.32),facet),silhouette*life);
+    float3 debris = lerp(float3(.072,.025,.105),float3(.93,.32,1.32),facet);
+    return float4(lerp(debris,Substrate*(.22+1.9*facet),soil*.9),silhouette*life);
 }
 [branch] if (mode == 9 || mode == 10)
 {
@@ -74,7 +77,8 @@ float localAge = Age - phase * (mode == 0 || mode == 3 || mode == 5 || mode >= 7
     float edge = 1.-smoothstep(.58,.94,r);
     float fade = smoothstep(.0,.12,localAge)*(1.-smoothstep(.43,.90,localAge));
     float alpha = edge*fade*(rim*(.12+.62*density)+.24*density);
-    return float4(lerp(float3(.043,.014,.065),float3(.52,.17,.67),rim*wisps), alpha*(mode==10?.49:.94));
+    float3 puff = lerp(float3(.043,.014,.065),float3(.52,.17,.67),rim*wisps);
+    return float4(lerp(puff,Substrate*(.5+wisps),soil*.8),alpha*(mode==10?.49:.94));
 }
 [branch] if (mode == 3 || mode == 4)
 {
@@ -154,6 +158,17 @@ def connect_masks(material, shader):
     spark_changed = art.connect_texture(material, shader, art.SPARK_TEXTURE, "SparkTex", 510, art.LEGACY_SPARK)
     haze_changed = art.connect_texture(material, shader, art.HAZE_TEXTURE, "HazeTex", 700, art.LEGACY_SMOKE)
     flash_changed = art.connect_texture(material, shader, FLASH_TEXTURE, "FlashTex", 890, None)
+    inputs = list(art.get(shader, "inputs"))
+    if not any(str(art.get(i,"input_name"))=="Substrate" for i in inputs):
+        tint=art.editor.create_material_expression(material,u.MaterialExpressionVectorParameter,-1100,1150)
+        art.put(tint,"parameter_name","CombatSubstrate")
+        art.put(tint,"use_custom_primitive_data",True)
+        art.put(tint,"primitive_data_index",12)
+        slot=u.CustomInput()
+        art.put(slot,"input_name","Substrate")
+        art.put(shader,"inputs",inputs+[slot])
+        assert art.editor.connect_material_expressions(tint,"",shader,"Substrate")
+        return True
     return spark_changed or haze_changed or flash_changed
 
 
@@ -281,12 +296,12 @@ def engine_enum(name, value):
     return u.FXConverterUtilitiesLibrary.create_script_input_enum(f"/Niagara/Enums/{name}.{name}", value)
 
 
-def add_detail(system, mesh, seconds):
+def add_detail(system, mesh, seconds, emitter_name=EMITTER):
     fx = u.FXConverterUtilitiesLibrary
     context = fx.create_system_conversion_context(system)
     assert context, system
     try:
-        emitter = context.add_empty_emitter(EMITTER)
+        emitter = context.add_empty_emitter(emitter_name)
         assert emitter
         emitter.set_local_space(True)
         emitter.set_sim_target(u.NiagaraSimTarget.CPU_SIM)
@@ -313,7 +328,7 @@ def add_detail(system, mesh, seconds):
         context.finalize()
     finally:
         context.cleanup()
-    assert count_emitters(system) == 1, system
+    assert count_emitters(system, emitter_name) == 1, system
     art.save(system)
 
 

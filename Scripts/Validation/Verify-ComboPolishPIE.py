@@ -153,7 +153,7 @@ def run(w, pawn, pc):
             while anim.get_current_active_montage()==m and anim.montage_get_position(m)<opening:
                 t=anim.montage_get_position(m)
                 meshes=[c for c in pawn.get_components_by_class(u.StaticMeshComponent)
-                        if c.is_visible() and c.static_mesh and c.static_mesh.get_name()=="SM_Arc"+name]
+                        if c.is_visible() and c.static_mesh and c.static_mesh.get_name().startswith("SM_Eclipse_"+name+"_0_")]
                 if meshes and not entry["arcs"]:entry["arcs"].append(round(t,3))
                 if name=="Twin2":
                     rings = active_slashes()

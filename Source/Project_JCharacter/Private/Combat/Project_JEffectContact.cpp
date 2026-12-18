@@ -41,13 +41,27 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 		Frame = EffectReleaseFrame.GetValue();
 	}
 	ConsumedEffectContacts |= 1u << Contact.SampleIndex;
+	if (Contact.SampleIndex == 0 && Attack->SeamAction != EProject_JCombatSeam::None)
+	{
+		ResolveSeam(IsCurrent);
+		if (!IsCurrent()) return;
+	}
 
+	// Notifies can bunch up in a single movement update. Bridge the actual
+	// server positions, even when several distance samples share a frame.
+	FVector PassageOffset = FVector::ZeroVector;
+	if (Contact.bSweepPassage)
+	{
+		PassageOffset = PreviousPassage - Frame.GetLocation();
+		PreviousPassage = Frame.GetLocation();
+		if (PassageOffset.SizeSquared() > FMath::Square(1600.) || FMath::Abs(PassageOffset.Z) > 110.) return;
+	}
 	TArray<FProject_JEffectStroke,TInlineAllocator<16>> Strokes;
 	FBox Bounds(ForceInit);
 	for (const auto& Local : Contact.Strokes)
 	{
 		auto& Stroke = Strokes.AddDefaulted_GetRef();
-		Stroke.Start = Frame.TransformPosition(Local.Start);
+		Stroke.Start = Frame.TransformPosition(Local.Start) + PassageOffset;
 		Stroke.End = Frame.TransformPosition(Local.End);
 		Stroke.Radius = Local.Radius * Frame.GetMaximumAxisScale();
 		FBox Piece(ForceInit);

@@ -221,6 +221,9 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 			ContactMask |= 1u << Contact->SampleIndex;
 		}
 	}
+	if (SeamAction != EProject_JCombatSeam::None && !(ContactMask & 1u))
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "SeamContact",
+			"A seam action requires a server effect contact with sample index zero."));
 	uint8 PulseMask = 0;
 	bool bInvalidPulses = !FMath::IsFinite(PulseRadiusCm) || PulseRadiusCm < 0 || PulseRadiusCm > 240.f
 		|| !FMath::IsFinite(PulseForwardOffsetCm) || PulseForwardOffsetCm < 0.f || PulseForwardOffsetCm > 240.f;

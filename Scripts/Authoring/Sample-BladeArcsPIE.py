@@ -113,7 +113,7 @@ def tick(dt):
         last_pos,last_t=pos,t
         if verify:
             visible = [c for c in pawn.get_components_by_class(u.StaticMeshComponent)
-                       if c.is_visible() and c.static_mesh and c.static_mesh.get_name().startswith("SM_Arc")]
+                       if c.is_visible() and c.static_mesh and c.static_mesh.get_name().startswith(("SM_Arc","SM_Eclipse_"))]
             assert len(visible)<=2 and len({fx.static_mesh for fx in visible})==len(visible), name
             for fx in visible:
                 assert not fx.get_attach_parent() and fx.get_collision_enabled()==u.CollisionEnabled.NO_COLLISION

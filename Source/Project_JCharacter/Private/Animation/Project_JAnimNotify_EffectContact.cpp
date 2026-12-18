@@ -8,7 +8,8 @@
 bool UProject_JAnimNotify_EffectContact::IsGeometryValid() const
 {
 	if (Strokes.IsEmpty() || Strokes.Num() > 16 || FloorProbes.Num() > 3 || SampleIndex >= 8 ||
-		(bActorSpace && !MeshSocket.IsNone())) return false;
+		(bActorSpace && !MeshSocket.IsNone()) ||
+		(bSweepPassage && (!bActorSpace || bKeepReleaseFrame || !FloorProbes.IsEmpty()))) return false;
 	for (const FVector& Point : FloorProbes)
 		if (Point.ContainsNaN() || Point.SizeSquared() > FMath::Square(800.)) return false;
 	for (const auto& Stroke : Strokes)

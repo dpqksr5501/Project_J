@@ -95,6 +95,23 @@ EDataValidationResult UProject_JAttackPresentationProfile::IsDataValid(FDataVali
 	FGameplayTagContainer Seen;
 	for (const auto& Cue : Cues)
 	{
+		const FLinearColor& Light = Cue.SurfaceRadiance;
+		if (!FMath::IsFinite(Cue.EchoSpacingCm) || Cue.EchoSpacingCm < 0.f || Cue.EchoSpacingCm > 400.f ||
+			(Cue.EchoSpacingCm > 0.f && (Cue.EchoSpacingCm < 65.f || !Cue.bLooping || Cue.NiagaraSystem.IsNull() ||
+			 Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::CharacterMesh)) ||
+			!FMath::IsFinite(Cue.EnergyRadiusCm) || Cue.EnergyRadiusCm < 0.f || Cue.EnergyRadiusCm > 400.f ||
+			(Cue.EnergyRadiusCm > 0.f && (Cue.bLooping || Cue.NiagaraSystem.IsNull() ||
+			 Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World)))
+		{
+			Context.AddError(FText::FromString(TEXT("Echoes require a character loop with 65-400 cm spacing. Energy needs a world one-shot within 400 cm.")));
+			bValid = false;
+		}
+		if (!FMath::IsFinite(Light.R) || !FMath::IsFinite(Light.G) || !FMath::IsFinite(Light.B) ||
+			!FMath::IsFinite(Light.A) || Light.A < 0.f || Light.A > 1.f || Light.R < 0.f || Light.G < 0.f || Light.B < 0.f)
+		{
+			Context.AddError(FText::FromString(TEXT("Surface radiance must be finite, non-negative and have opacity in [0,1].")));
+			bValid = false;
+		}
 		if (!FMath::IsFinite(Cue.GroundPathLengthCm) || Cue.GroundPathLengthCm < 0.f || Cue.GroundPathLengthCm > 480.f ||
 			(Cue.GroundPathLengthCm > 0.f && (Cue.GroundPlacement != EProject_JCombatGroundPlacement::Forward || Cue.GroundRangeCm > 120.f)))
 		{

@@ -79,10 +79,10 @@ def array(obj, key, values):
 
 def cue(name, system, attachment, socket="", location=(0, 0, 0), scale=1., colors=None,
         looping=False, floats=None, finish_trail=False, placement="None", ground_range=0.,
-        ground_path=0., pitch=0.):
+        ground_path=0., pitch=0., yaw=0.):
     c = u.Project_JCombatVFXCueDefinition()
     target = {"WEAPON":"Weapon","WORLD":"World","CHARACTER_MESH":"CharacterMesh"}[attachment]
-    transform = u.Transform(location=u.Vector(*location), rotation=u.Rotator(pitch=pitch), scale=u.Vector(scale,scale,scale))
+    transform = u.Transform(location=u.Vector(*location), rotation=u.Rotator(pitch=pitch,yaw=yaw), scale=u.Vector(scale,scale,scale))
     palette = ",".join(f'("{k}",{u.LinearColor(*v).export_text()})' for k,v in (colors or {}).items())
     scalars = ",".join(f'("{key}",{value})' for key,value in (floats or {}).items())
     c.import_text(f'(CueTag={tag(name).export_text()},NiagaraSystem="{load(system).get_path_name()}",'

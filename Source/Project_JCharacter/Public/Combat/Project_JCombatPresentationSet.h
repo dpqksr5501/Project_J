@@ -118,6 +118,18 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Placement", meta=(ClampMin="0", ClampMax="480"))
 	float GroundPathLengthCm = 0.f;
 
+	/** Linear reflected light and optional surface response opacity. Alpha zero opts out. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance")
+	FLinearColor SurfaceRadiance = FLinearColor(.51f,.07f,1.f,1.f);
+
+	/** Optional visual spacing on a character travel loop. Does not drive movement or contact. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0", ClampMax="400"))
+	float EchoSpacingCm = 0.f;
+
+	/** Cosmetic 3D release envelope, anchored to the resolved one-shot position. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0", ClampMax="400"))
+	float EnergyRadiusCm = 0.f;
+
 	/** Niagara user parameters applied before activation. Effects can share a system across attack families. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance")
 	TMap<FName, FLinearColor> ColorOverrides;

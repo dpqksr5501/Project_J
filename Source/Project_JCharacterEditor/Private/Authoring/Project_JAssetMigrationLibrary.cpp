@@ -31,8 +31,10 @@
 
 bool UProject_JAssetMigrationLibrary::BakeBladeFloorSockets(UStaticMesh* Mesh)
 {
-	if (!IsValid(Mesh) || !Mesh->GetPathName().StartsWith(TEXT("/Game/Effects/ProjectJ/Combat/ForwardSlash/")) ||
-		(GEditor && GEditor->PlayWorld)) return false;
+	if (!IsValid(Mesh) || (GEditor && GEditor->PlayWorld)) return false;
+	const FString Path = Mesh->GetPathName();
+	if (!Path.StartsWith(TEXT("/Game/Effects/ProjectJ/Combat/ForwardSlash/")) &&
+		!Path.StartsWith(TEXT("/Game/Effects/ProjectJ/Combat/Eclipse/SM_Eclipse_"))) return false;
 	const FMeshDescription* Description = Mesh->GetMeshDescription(0);
 	if (!Description) return false;
 	const FStaticMeshConstAttributes Attributes(*Description);

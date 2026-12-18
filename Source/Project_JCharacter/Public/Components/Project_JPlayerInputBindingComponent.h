@@ -103,7 +103,8 @@ private:
 	bool WasSkillKeyHeldAtPress(const FKey& Key, const UInputAction* InputAction) const;
 	void HandleDirectSkillActionPressed(UInputAction* InputAction);
 	void HandleDirectSkillActionReleased(UInputAction* InputAction);
-	void HandleInteract();
+	FGameplayTag ResolveDirectSkillInput(const UInputAction* InputAction) const;
+	void HandleInteract(UInputAction* InputAction);
 
 	UPROPERTY(Transient)
 	TObjectPtr<AProject_JPlayerCharacter> BoundPlayerCharacter = nullptr;

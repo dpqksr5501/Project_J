@@ -4,6 +4,12 @@
 #include "Engine/DataAsset.h"
 #include "Project_JCameraContextProfile.generated.h"
 
+namespace ProjectJCamera
+{
+    inline constexpr float OnFootArmCm = 525.f;
+    inline constexpr float CombatArmCm = 425.f;
+}
+
 /** Context-driven dynamic action camera modes (Stage A: Giant Boss, Mount, Soft-Lock). */
 UENUM(BlueprintType)
 enum class EProject_JCameraContextMode : uint8
@@ -21,7 +27,7 @@ struct PROJECT_JCHARACTER_API FProject_JCameraContextPreset
 	GENERATED_BODY()
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera", meta = (ClampMin = "100.0", ClampMax = "2500.0"))
-	float TargetArmLength = 400.0f;
+	float TargetArmLength = ProjectJCamera::OnFootArmCm;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Camera", meta = (ClampMin = "50.0", ClampMax = "130.0"))
 	float FieldOfView = 90.0f;
@@ -53,7 +59,7 @@ public:
 		switch (Mode)
 		{
 		case EProject_JCameraContextMode::CombatSoftLock:
-			Default.TargetArmLength = 340.0f; Default.FieldOfView = 86.0f; Default.SocketOffset = FVector(0.f, 55.f, 20.f); Default.InterpSpeed = 8.0f;
+			Default.TargetArmLength = ProjectJCamera::CombatArmCm + 40.f; Default.FieldOfView = 86.0f; Default.SocketOffset = FVector(0.f, 55.f, 20.f); Default.InterpSpeed = 8.0f;
 			break;
 		case EProject_JCameraContextMode::GiantBossZoomOut:
 			Default.TargetArmLength = 780.0f; Default.FieldOfView = 98.0f; Default.SocketOffset = FVector(0.f, 0.f, 95.f); Default.InterpSpeed = 3.5f;
@@ -66,7 +72,7 @@ public:
 			break;
 		case EProject_JCameraContextMode::OnFoot:
 		default:
-			Default.TargetArmLength = 400.0f; Default.FieldOfView = 90.0f; Default.SocketOffset = FVector::ZeroVector; Default.InterpSpeed = 6.0f;
+			Default.TargetArmLength = ProjectJCamera::OnFootArmCm; Default.FieldOfView = 90.0f; Default.SocketOffset = FVector::ZeroVector; Default.InterpSpeed = 6.0f;
 			break;
 		}
 		return Default;

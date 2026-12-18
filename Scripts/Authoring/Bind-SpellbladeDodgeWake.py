@@ -160,7 +160,7 @@ def edit_particle_system(system, author):
 
 def add_dodge_sprite(context, name, material, lifetime, size, *, duration, spacing=None,
                     count=None, velocity, cone=None, spread=None, probability=1.,
-                    lifetime_min=None, size_min=None, align_velocity=True):
+                    lifetime_min=None, size_min=None, align_velocity=True, max_step=None):
     fx = u.FXConverterUtilitiesLibrary
     stages = u.ScriptExecutionCategory
     emitter = context.add_empty_emitter(name)
@@ -187,7 +187,10 @@ def add_dodge_sprite(context, name, material, lifetime, size, *, duration, spaci
         assert spacing and spacing >= 28.
         spawn = module('Emitter', 'SpawnPerUnit', stages.EMITTER_UPDATE)
         put(spawn, 'Spawn Spacing', fx.create_script_input_float(spacing))
-        if spread:
+        if max_step is not None:
+            assert max_step > spacing
+            assert spawn.set_parameter('Max Movement Threshold', fx.create_script_input_float(max_step), True, True)
+        elif spread:
             # The dodge component updates this emitter only after accepting the path step.
             assert spawn.set_parameter('Max Movement Threshold', fx.create_script_input_float(0.), True, False)
         if probability < 1.:

@@ -12,6 +12,7 @@
 #include "Sound/SoundBase.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JAttackDefinition.h"
+#include "Combat/Project_JCombatSurfaceSubsystem.h"
 #include "CharacterClass/Project_JCharacterClassDefinition.h"
 #include "Components/Project_JWeaponPresentationComponent.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
@@ -825,16 +826,43 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		// Pool reuse does not reset this flag or User.OpacityScale. Set both directions before any
 		// activation; attached cues always clear force and use live attachment linkage.
 		NiagaraComponent->SetForceLocalPlayerEffect(bForceLocalPlayerEffect);
-		if (CueValues.GroundPathLengthCm > 0.f)
+		ProjectJGroundPath::ResetIfUsed(*NiagaraComponent);
+		if (bGround)
 		{
-			auto* Hit = PinnedOwner->HasAuthority() ? GetCachedHitValidation() : nullptr;
+			auto* Hit = GetCachedHitValidation();
 			const auto* Attack = Hit ? Hit->GetActiveAttackDefinition() : nullptr;
-			const auto* Path = Attack && Attack->AttackTag == SpawnAttack ? Hit->GetGroundPath() : nullptr;
-			ProjectJGroundPath::Apply(*PinnedOwner, *NiagaraComponent, SpawnParams.Location, SpawnParams.Rotation.Vector(), CueValues.GroundPathLengthCm, Path);
-		}
-		else if (CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World)
-		{
-			ProjectJGroundPath::ResetIfUsed(*NiagaraComponent);
+			const bool bCurrentAttack = Attack && Attack->AttackTag == SpawnAttack;
+			// Remote presentation may arrive without a local validation window.
+			if (!bCurrentAttack)
+			{
+				const auto* Player = Cast<AProject_JPlayerCharacter>(PinnedOwner.Get());
+				const auto* Style = Player ? Player->GetCombatStyleDefinition() : nullptr;
+				const auto* Set = Style ? Style->GetRuntimeAttackSet() : nullptr;
+				Attack = Set ? Set->FindAttack(SpawnAttack) : nullptr;
+			}
+			const auto* Spec = Attack && Attack->GroundStrike.Placement != EProject_JCombatGroundPlacement::None
+				? &Attack->GroundStrike : nullptr;
+			auto* Surface = CueValues.SurfaceRadiance.A > 0.f && !CueValues.bLooping && !ActiveWarningCues.HasTagExact(CueTag) &&
+				ProjectJCombatPresentationDebug::IsWithinLocalViewDistance(PinnedWorld.Get(), SpawnParams.Location, 1500.f)
+				? PinnedWorld->GetSubsystem<UProject_JCombatSurfaceSubsystem>() : nullptr;
+			FLinearColor Response = CueValues.SurfaceRadiance;
+			Response.A *= GetCueOpacityMultiplier(CueTag);
+			if (CueValues.GroundPathLengthCm > 0.f)
+			{
+				const FVector Heading = SpawnParams.Rotation.Vector();
+				const auto* Cached = bCurrentAttack && Spec && PinnedOwner->HasAuthority() ? Hit->GetGroundPath() : nullptr;
+				const auto Local = Cached ? ProjectJGroundPath::FSurfacePath{} :
+					ProjectJGroundPath::Sample(*PinnedOwner, SpawnParams.Location, Heading, CueValues.GroundPathLengthCm);
+				const auto& Path = Cached ? *Cached : Local;
+				ProjectJGroundPath::Apply(*NiagaraComponent, SpawnParams.Location, Heading, Path);
+				if (Surface) Surface->Wave(*PinnedOwner, *NiagaraComponent, Path, Spec ? Spec->RadiusCm : 74.f, Response);
+			}
+			else if (Surface)
+			{
+				Surface->Burst(*PinnedOwner, *NiagaraComponent, SpawnParams.Location, Contact.Normal,
+					Spec ? Spec->RadiusCm : FMath::Clamp(float(SpawnParams.Scale.X)*210.f,60.f,360.f),
+					Spec ? Spec->SpreadSeconds : .42f, Response);
+			}
 		}
 		// Some authored ribbons expose RGB as a Niagara vec3. A LinearColor of
 		// the same name creates a different parameter and leaves the source tint in use.
@@ -924,6 +952,23 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	if (NiagaraComponent && !CueValues.bLooping)
 	{
 		StartedCueTags.AddTag(CueTag);
+	}
+	// A successful loop has already moved from PendingLoopingCues to the live map.
+	// IsCurrentSpawn checks the pending lease and is only valid before that handoff.
+	if (NiagaraComponent && (CueValues.EchoSpacingCm > 0.f || CueValues.EnergyRadiusCm > 0.f) &&
+		!ActiveWarningCues.HasTagExact(CueTag) &&
+		(!CueValues.bLooping || ActiveLoopingCues.FindRef(CueTag) == NiagaraComponent))
+	{
+		if (auto* Details = PinnedWorld->GetSubsystem<UProject_JCombatSurfaceSubsystem>())
+		{
+			FLinearColor Color = CueValues.SurfaceRadiance;
+			Color.A *= GetCueOpacityMultiplier(CueTag);
+			if (CueValues.EchoSpacingCm > 0.f)
+				Details->Follow(*PinnedOwner, *NiagaraComponent, CueValues.EchoSpacingCm, Color);
+			else
+				Details->Release(*PinnedOwner, NiagaraComponent->GetComponentLocation(), CueValues.EnergyRadiusCm, Color,
+					bGround ? &Contact.Normal : nullptr);
+		}
 	}
 	const bool bAudioStillCurrent = CanAcceptPresentation() && GetOwner() == PinnedOwner.Get() && GetWorld() == PinnedWorld.Get()
 		&& VisualAssetRevision == SpawnRevision && ActiveAttackInstance == SpawnInstance && ActiveAttackTag == SpawnAttack;
@@ -1016,6 +1061,15 @@ void UProject_JCombatPresentationComponent::ShowWorldBurst(const FProject_JComba
 		WorldBurst->SetCustomPrimitiveDataVector3(0, FVector(GetWorld()->GetTimeSeconds(), Duration, Opacity));
 		WorldBurst->SetVisibility(true);
 		if (!WorldBurst->IsRegistered()) WorldBurst->RegisterComponent();
+	}
+	if (bNear && Cue.SurfaceRadiance.A > 0.f && Cue.SampledBladeLengthCm > 0.f && !ActiveWarningCues.HasTagExact(Cue.CueTag))
+	{
+		if (auto* Surface = GetWorld()->GetSubsystem<UProject_JCombatSurfaceSubsystem>())
+		{
+			FLinearColor Response = Cue.SurfaceRadiance;
+			Response.A *= Opacity;
+			Surface->Sweep(*GetOwner(), *Mesh, Released, Duration, Response);
+		}
 	}
 	GetWorld()->GetTimerManager().SetTimer(WorldBurstExpiry[Slot],
 		FTimerDelegate::CreateUObject(this, &ThisClass::HideWorldBurst, Slot), Duration, false);
@@ -1133,6 +1187,8 @@ void UProject_JCombatPresentationComponent::StopCueLocal(const FGameplayTag CueT
 		if (bTrail && AttachedTrailTags.IsEmpty()) { UnwatchTrailMotion(); }
 		ActiveLoopingCues.Remove(CueTag);
 		ImmediateDestroyCueTags.RemoveTag(CueTag);
+		if (UWorld* World = GetWorld())
+			if (auto* Details = World->GetSubsystem<UProject_JCombatSurfaceSubsystem>()) Details->EndFollow(Previous.Get());
 		ProjectJCombatPresentationDebug::StopComponent(Previous.Get(), bImmediate, bTrail);
 	}
 }
@@ -1695,6 +1751,9 @@ void UProject_JCombatPresentationComponent::StopAllCues(bool bKeepWarnings)
 	PendingLoopingCues.Reset();
 	StopAllCueAudio();
 	const auto Previous = MoveTemp(ActiveLoopingCues);
+	if (UWorld* World = GetWorld())
+		if (auto* Details = World->GetSubsystem<UProject_JCombatSurfaceSubsystem>())
+			for (const auto& Pair : Previous) Details->EndFollow(Pair.Value.Get());
 	const auto PreviousImmediate = MoveTemp(ImmediateDestroyCueTags);
 	const auto PreviousTrails = MoveTemp(AttachedTrailTags);
 	UnwatchTrailMotion();

@@ -349,7 +349,9 @@ void UProject_JAnimNotifyState_MeleeHit::TickAuthoredPath(USkeletalMeshComponent
                 ? Validation->IsTargetObstructedFromLocation(Victim, Segments[I].TraceStart, Hit.ImpactPoint)
                 : Validation->IsTargetObstructedFrom(Victim, Segments[I].TraceStart);
             if (!IsCurrent()) return;
-            if (bBlocked) continue;
+            // Do not let a tip already beyond cover hide a later reachable
+            // segment from this same dispatch, including local prediction.
+            if (bBlocked || Validation->IsTargetObstructedFromLocation(Victim,Owner->GetActorLocation(),Segments[I].TraceStart)) continue;
             SeenActors.Add(Victim); FContact& Contact=Contacts.AddDefaulted_GetRef(); Contact.Hit=Hit; Contact.Segment=I;
         }
     }

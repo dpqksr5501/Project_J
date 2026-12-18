@@ -152,7 +152,9 @@ bool UProject_JPlayerInputBindingComponent::BindInput(UInputComponent* PlayerInp
 		TSet<const UInputAction*> BoundSkillActions;
 		for (const FProject_JDirectSkillInputBinding& SkillBinding : SkillInputMappingData->DirectSkillBindings)
 		{
-			if (!SkillBinding.InputAction || !SkillBinding.InputTag.IsValid() || BoundSkillActions.Contains(SkillBinding.InputAction))
+			// Interaction shares the same mapping resolver but owns its tap and world fallback.
+			if (!SkillBinding.InputAction || SkillBinding.InputAction == ActionSet.InteractAction ||
+				!SkillBinding.InputTag.IsValid() || BoundSkillActions.Contains(SkillBinding.InputAction))
 			{
 				continue;
 			}
@@ -166,7 +168,7 @@ bool UProject_JPlayerInputBindingComponent::BindInput(UInputComponent* PlayerInp
 
 	if (ActionSet.InteractAction)
 	{
-		BindOwnedAction(ActionSet.InteractAction, ETriggerEvent::Started, this, &UProject_JPlayerInputBindingComponent::HandleInteract);
+		BindOwnedAction(ActionSet.InteractAction, ETriggerEvent::Started, this, &UProject_JPlayerInputBindingComponent::HandleInteract, ActionSet.InteractAction.Get());
 	}
 
 	return true;
@@ -251,7 +253,7 @@ void UProject_JPlayerInputBindingComponent::TickComponent(
 	}
 }
 
-void UProject_JPlayerInputBindingComponent::HandleInteract()
+void UProject_JPlayerInputBindingComponent::HandleInteract(UInputAction* InputAction)
 {
 	AProject_JPlayerCharacter* Player = BoundPlayerCharacter.Get();
 	if (!Player) { return; }
@@ -261,7 +263,9 @@ void UProject_JPlayerInputBindingComponent::HandleInteract()
 	const auto* ASC = Player->GetAbilitySystemComponent();
 	if ((!Mount || !Mount->IsMounted()) && Player->IsCombatModeActive() && Style && Style->CommandSet && ASC)
 	{
-		static const FGameplayTag InteractInput = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Interact"));
+		static const FGameplayTag DefaultInteract = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Interact"));
+		const FGameplayTag Variant = ResolveDirectSkillInput(InputAction);
+		const FGameplayTag InteractInput = Variant.IsValid() ? Variant : DefaultInteract;
 		const auto OwnerTags = Project_J::Combat::ReadInputOwnerTags(ASC, Player);
 		const TArray<FProject_JCombatCommandInputEntry> Input = {{InteractInput, 0.0}};
 		if (Style->CommandSet->FindBestMatch(Input, OwnerTags))
@@ -549,11 +553,11 @@ void UProject_JPlayerInputBindingComponent::HandleMappedSkillModifierPressed(
 	}
 }
 
-void UProject_JPlayerInputBindingComponent::HandleDirectSkillActionPressed(UInputAction* InputAction)
+FGameplayTag UProject_JPlayerInputBindingComponent::ResolveDirectSkillInput(const UInputAction* InputAction) const
 {
-	if (!InputAction || !BoundPlayerCharacter || !BoundPlayerCharacter->SkillInputRouterComponent || !ActiveSkillInputMappingData || ActiveDirectInputTags.Contains(InputAction))
+	if (!InputAction || !BoundPlayerCharacter || !BoundPlayerCharacter->SkillInputRouterComponent || !ActiveSkillInputMappingData)
 	{
-		return;
+		return {};
 	}
 
 	const FProject_JDirectSkillInputBinding* BestBinding = nullptr;
@@ -572,11 +576,18 @@ void UProject_JPlayerInputBindingComponent::HandleDirectSkillActionPressed(UInpu
 		}
 	}
 
-	if (BestBinding)
+	return BestBinding ? BestBinding->InputTag : FGameplayTag();
+}
+
+void UProject_JPlayerInputBindingComponent::HandleDirectSkillActionPressed(UInputAction* InputAction)
+{
+	if (ActiveDirectInputTags.Contains(InputAction)) { return; }
+	const FGameplayTag Input = ResolveDirectSkillInput(InputAction);
+	if (Input.IsValid())
 	{
 		if (++NextDirectInputReceipt == 0) ++NextDirectInputReceipt;
-		ActiveDirectInputTags.Add(InputAction, {BestBinding->InputTag, NextDirectInputReceipt});
-		BoundPlayerCharacter->HandleSkillInputTagPressedFromSource(BestBinding->InputTag, this, NextDirectInputReceipt);
+		ActiveDirectInputTags.Add(InputAction, {Input, NextDirectInputReceipt});
+		BoundPlayerCharacter->HandleSkillInputTagPressedFromSource(Input, this, NextDirectInputReceipt);
 	}
 }
 

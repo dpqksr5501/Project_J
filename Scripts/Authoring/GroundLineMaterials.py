@@ -8,16 +8,36 @@ import SkillGlintAssets as detail
 ROOT = detail.ROOT + "/GroundLine"
 STAMP = "ProjectJ ground profile"
 PROJECTION = """
-if (Layout.x <= 0.) return float4(0,0,0,1);
+if (Layout.x == 0.) return float4(0,0,0,1);
+// A negative pitch denotes a centred 3x3 patch, in world XY. Heights
+// are residuals relative to the tangent plane already used by Niagara.
+if (Layout.x < 0.) {
+    // Fade residual stones and stains together after the expanding impact.
+    float elapsed = View.GameTime - Frame.z - Frame.w;
+    float remaining = 1.-smoothstep(.48,1.18,elapsed);
+    if (Layout.x == -1.) return float4(0,0,0,remaining);
+    float2 uv = clamp((Absolute.xy-Frame.xy)/(-Layout.x)+1.,0.,2.);
+    int2 cell = min(int2(uv),int2(1,1));
+    int j = cell.x + 3*cell.y;
+    float grid[9] = {Layout.w,NearHeights.x,NearHeights.y,NearHeights.z,NearHeights.w,
+                     FarHeights.x,FarHeights.y,FarHeights.z,FarHeights.w};
+    float4 dz = float4(grid[j],grid[j+1],grid[j+3],grid[j+4]);
+    float4 valid = 1.-step(500.,abs(dz));
+    float2 w = uv-cell;
+    float4 weights = float4(1.-w.x,w.x,1.-w.x,w.x)*float4(1.-w.y,1.-w.y,w.y,w.y);
+    float support = dot(weights,valid);
+    return float4(0,0,dot(weights*valid,dz)/max(.001,support)-Layout.y,
+                  remaining*smoothstep(.35,.78,support));
+}
 float along = dot(Absolute.xy - Frame.xy, Frame.zw);
 float t = clamp(along,0.,Layout.y)/Layout.x;
-float heights[9] = {Layout.w, NearHeights.x,NearHeights.y,NearHeights.z,NearHeights.w,
+float heights[9] = {0., NearHeights.x,NearHeights.y,NearHeights.z,NearHeights.w,
                     FarHeights.x,FarHeights.y,FarHeights.z,FarHeights.w};
 int i = min((int)floor(t),7);
 float height = lerp(heights[i],heights[i+1],saturate(t-i));
 height += clamp(dot(Absolute.xy-Frame.xy,float2(-Frame.w,Frame.z)),-120.,120.)*Layout.z;
 float alpha = (1.-smoothstep(Layout.y-3.,Layout.y+3.,along)) * smoothstep(-48.,-24.,along);
-return float4(0,0,height,alpha);
+return float4(0,0,height-Layout.w,alpha);
 """
 editor = art.editor
 get, put = art.get, art.put
@@ -89,6 +109,8 @@ def variant(source):
     if source.get_path_name().startswith(ROOT+"/"):
         if isinstance(source,u.Material):
             fit_material(source)
+        elif isinstance(source,u.MaterialInstanceConstant):
+            variant(get(source,"parent"))
         return source
     if source.get_name()=="M_SkillDetail":
         fit_material(source)
@@ -109,7 +131,12 @@ def variant(source):
 
 
 def install():
-    system=art.assets.load_asset(detail.system_path("Attack_Line"))
+    for kind in ("Attack_Line","Area1","Area2","Attack1"):
+        fit_system(kind)
+
+
+def fit_system(kind):
+    system=art.assets.load_asset(detail.system_path(kind))
     assert system
     renderers=[r for r in u.ObjectIterator(u.NiagaraRendererProperties)
                if r.get_outermost()==system.get_outermost() and get(r,"is_enabled")]
@@ -145,6 +172,8 @@ def install():
                 assert u.ToolsetLibrary.set_object_properties(renderer,json.dumps(dict(OverrideMaterials=rows)))
     # Keep deformed shards visible when their original undeformed bounds are behind a ridge.
     bounds=dict(min=dict(x=-200,y=-320,z=-750),max=dict(x=760,y=320,z=900),isValid=True)
+    if kind != "Attack_Line":
+        bounds=dict(min=dict(x=-600,y=-600,z=-480),max=dict(x=600,y=600,z=900),isValid=True)
     assert u.ToolsetLibrary.set_object_properties(system,json.dumps(dict(bFixedBounds=True)))
     assert u.ToolsetLibrary.set_object_properties(system,json.dumps(dict(FixedBounds=bounds)))
     assert art.assets.save_loaded_asset(system,True)

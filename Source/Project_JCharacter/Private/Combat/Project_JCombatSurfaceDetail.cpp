@@ -1,0 +1,428 @@
+// Client presentation. All transforms come from the rendered actor and the
+// surface subsystem. No animation graphs, simulation actors or gameplay traces.
+#include "Combat/Project_JCombatSurfaceSubsystem.h"
+#include "Components/PoseableMeshComponent.h"
+#include "Components/DecalComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Components/Project_JWeaponPresentationComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsSettings.h"
+
+namespace
+{
+    TAutoConsoleVariable<int32> EchoQuality(TEXT("ProjectJ.Combat.PoseEcho"),1,
+        TEXT("Full pose echoes for the viewed pawn. Zero disables only the pose."), ECVF_Scalability);
+    TAutoConsoleVariable<int32> TravelQuality(TEXT("ProjectJ.Combat.TravelPhase"),1,
+        TEXT("Transform the viewed pawn at high speed during a travel cue."), ECVF_Scalability);
+    TAutoConsoleVariable<int32> EnergyQuality(TEXT("ProjectJ.Combat.EnergyDetail"),1,
+        TEXT("Short 3D releases and surface particles. Zero preserves primary actions and warnings."), ECVF_Scalability);
+
+    bool Viewed(const AActor& Actor)
+    {
+        const APawn* Pawn = Cast<APawn>(&Actor);
+        return Pawn && Pawn->IsLocallyViewed();
+    }
+
+    bool NearViewer(const AActor& Source, const FVector& Point, const FVector* End = nullptr)
+    {
+        if (Viewed(Source)) return true;
+        if (!Source.WasRecentlyRendered(.22f)) return false;
+        const auto* Controller = Source.GetWorld()->GetFirstPlayerController();
+        if (!Controller || !Controller->IsLocalController()) return false;
+        FVector Eye;
+        FRotator Aim;
+        Controller->GetPlayerViewPoint(Eye,Aim);
+        const FVector Nearest = End ? FMath::ClosestPointOnSegment(Eye,Point,*End) : Point;
+        return FVector::DistSquared(Eye,Nearest) < FMath::Square(2400.);
+    }
+
+    void Configure(UMeshComponent* Mesh, FName Label)
+    {
+        Mesh->ComponentTags.Add(Label);
+        Mesh->SetMobility(EComponentMobility::Movable);
+        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Mesh->SetGenerateOverlapEvents(false);
+        Mesh->SetCanEverAffectNavigation(false);
+        Mesh->SetCastShadow(false);
+        Mesh->SetReceivesDecals(false);
+        Mesh->SetVisibleInRayTracing(false);
+        Mesh->SetVisibility(false);
+    }
+
+    void Stamp(UMeshComponent* Mesh, float Now, float Life, FLinearColor Color, FLinearColor Tint)
+    {
+        const float Data[] = {Now,Life,Color.A,0.f,Color.R,Color.G,Color.B,1.f,Tint.R,Tint.G,Tint.B,Tint.A};
+        Mesh->SetCustomPrimitiveDataFloatArray(0,MakeArrayView(Data));
+        Mesh->SetVisibility(true);
+    }
+}
+
+void UProject_JCombatSurfaceSubsystem::Watch()
+{
+    if (!PostActors.IsValid())
+        PostActors=FWorldDelegates::OnWorldPostActorTick.AddUObject(this,&ThisClass::AfterActors);
+}
+
+void UProject_JCombatSurfaceSubsystem::ShutdownDetails()
+{
+    FWorldDelegates::OnWorldPostActorTick.Remove(PostActors);
+    PostActors.Reset();
+    for (FTravel& Entry : Trails) Entry.ClearVeil();
+    Trails.Reset();
+    Volumes.Reset();
+    for (FPose& Pose : Poses) Pose.Parts.Reset();
+    for (auto& Part : Pool) if (IsValid(Part)) Part->DestroyComponent();
+    Pool.Reset();
+}
+
+void UProject_JCombatSurfaceSubsystem::Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response)
+{
+    if (!Viewed(Source) || Response.A <= .01f || GetWorld()->bIsTearingDown) return;
+    EndFollow(&System);
+    if (Trails.Num()>=2) return;
+    Trails.Add({&System,&Source,Source.GetActorLocation(),Response,FMath::Clamp(Spacing,65.f,400.f),0.f,GetWorld()->GetTimeSeconds(),0,{},{}});
+    Watch();
+}
+
+void UProject_JCombatSurfaceSubsystem::EndFollow(const UNiagaraComponent* System)
+{
+    for (int32 I=Trails.Num()-1; I>=0; --I)
+    {
+        if (Trails[I].System.Get()!=System) continue;
+        Trails[I].ClearVeil();
+        Trails.RemoveAtSwap(I);
+    }
+}
+
+void UProject_JCombatSurfaceSubsystem::FTravel::ClearVeil()
+{
+    // Appearance, equipment and status effects retain ownership of their own materials.
+    for (const auto& Surface : Surfaces)
+    {
+        if (auto* Part=Surface.Mesh.Get())
+        {
+            if (Veil.IsValid() && Part->GetOverlayMaterial()==Veil.Get()) Part->SetOverlayMaterial(nullptr);
+            if (Surface.RestoreNanite) Part->SetForceDisableNanite(false);
+        }
+    }
+    Veil.Reset();
+    Surfaces.Reset();
+}
+
+void UProject_JCombatSurfaceSubsystem::Phase(FTravel& Entry, USkeletalMeshComponent* Body, float Speed)
+{
+    const float Weight=FMath::SmoothStep(480.f,1470.f,Speed)*Entry.Response.A;
+    if (!TravelQuality.GetValueOnGameThread() || !IsValid(Body) || Weight<=.01f)
+    {
+        if (!Entry.Surfaces.IsEmpty()) Entry.ClearVeil();
+        return;
+    }
+    auto* Material=Entry.Veil.Get();
+    if (!Material)
+    {
+        if (!TravelMaterial.IsValid() || TravelMaterial->IsCompiling()) return;
+        Material=UMaterialInstanceDynamic::Create(TravelMaterial.Get(),this);
+        if (!Material) return;
+        Entry.Veil=Material;
+        Material->SetVectorParameterValue(TEXT("TravelColor"),Entry.Response);
+        auto Apply=[&](USkeletalMeshComponent* Part)
+        {
+            if (!IsValid(Part) || !Part->IsVisible() || Part->bHiddenInGame || !Part->GetSkinnedAsset() ||
+                Part->GetOverlayMaterial() || Entry.Surfaces.Num()>=12) return;
+            // The skinned Nanite pass does not emit a translucent overlay.
+            // Switch only participating local parts for the lifetime of this layer.
+            const bool SwapSkinning=!Part->IsForceDisableNanite() && Part->HasValidNaniteData();
+            if (SwapSkinning) Part->SetForceDisableNanite(true);
+            Part->SetOverlayMaterial(Material);
+            Entry.Surfaces.Add({Part,SwapSkinning});
+        };
+        Apply(Body);
+        for (USceneComponent* Child : Body->GetAttachChildren())
+        {
+            auto* Part=Cast<USkeletalMeshComponent>(Child);
+            if (Part && Part->LeaderPoseComponent.Get()==Body) Apply(Part);
+        }
+        if (auto* Gear=Body->GetOwner()->FindComponentByClass<UProject_JWeaponPresentationComponent>())
+            if (auto* Weapon=Gear->GetSpawnedWeapon(); IsValid(Weapon) && !Weapon->IsHidden())
+                for (auto* Part : TInlineComponentArray<USkeletalMeshComponent*>(Weapon)) Apply(Part);
+    }
+    Material->SetScalarParameterValue(TEXT("TravelWeight"),Weight);
+}
+
+void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tick, float Delta)
+{
+    if (World!=GetWorld() || World->bIsTearingDown) return;
+    TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_LocalCombatDetails);
+    const double Now=World->GetTimeSeconds();
+    bool Busy=false;
+    for (FVolume& Slot : Volumes)
+    {
+        if (Slot.Until>Now) Busy=true;
+        else if (Slot.Until>0.)
+        {
+            if (auto* Mesh=Slot.Mesh.Get()) Mesh->SetVisibility(false);
+            Slot.Until=0.;
+        }
+    }
+    for (FPose& Pose : Poses)
+    {
+        if (Pose.Until>Now) Busy=true;
+        else if (Pose.Until>0.)
+        {
+            for (auto& Part : Pose.Parts) if (Part.IsValid()) Part->SetVisibility(false);
+            Pose.Until=0.;
+        }
+    }
+    for (int32 I=Trails.Num()-1; I>=0; --I)
+    {
+        FTravel& Entry=Trails[I];
+        UNiagaraComponent* System=Entry.System.Get();
+        AActor* Source=Entry.Source.Get();
+        if (!System || !Source || !System->IsActive() || !Viewed(*Source) || Now-Entry.Start>1.5 ||
+            !System->GetAttachParent() || System->GetAttachParent()->GetOwner()!=Source)
+        {
+            Entry.ClearVeil();
+            Trails.RemoveAtSwap(I);
+            continue;
+        }
+        const FVector Location=Source->GetActorLocation();
+        const FVector Step=Location-Entry.Previous;
+        Entry.Previous=Location;
+        const float Distance=Step.Size2D();
+        // Drop corrections and hitch gaps. Never catch up with a burst of stale copies.
+        if (Distance>620.f || FMath::Abs(Step.Z)>100. || Delta>.12f || Delta<=UE_SMALL_NUMBER)
+        {
+            Entry.ClearVeil();
+            Entry.Distance=0.f;
+            continue;
+        }
+        auto* Body=Cast<USkeletalMeshComponent>(System->GetAttachParent());
+        Phase(Entry,Body,Distance/Delta);
+        if (Entry.Samples>=8 || Distance<1.f || Distance<Delta*750.f) continue;
+        Entry.Distance+=Distance;
+        if (Entry.Distance<Entry.Spacing) continue;
+        Entry.Distance=FMath::Fmod(Entry.Distance,Entry.Spacing);
+        ++Entry.Samples;
+        if (EchoQuality.GetValueOnGameThread())
+            Capture(*Source,Body,Entry.Response);
+        if (!Admit(*Source,1,Entry.Response.A)) continue;
+        FHitResult Hit;
+        const FVector Foot=Location-FVector(0,0,Source->GetSimpleCollisionHalfHeight());
+        if (!Probe(*Source,Foot,36.,64.,Hit)) continue;
+        const float Span=FMath::Clamp(Entry.Spacing*.59f,64.f,155.f);
+        Project(Hit,Step,FVector(12.,54.,Span),EShape::Step,Entry.Response,.43f,0.f);
+        if (Entry.Samples%2==1) Scatter(*Source,Hit,Step,65.f,Entry.Response);
+    }
+    if (!Busy && Trails.IsEmpty())
+    {
+        FWorldDelegates::OnWorldPostActorTick.Remove(PostActors);
+        PostActors.Reset();
+    }
+}
+
+void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPoseEcho);
+    if (!EchoMaterial.IsValid() || EchoMaterial->IsCompiling() || !IsValid(Body) || !Body->GetSkinnedAsset() ||
+        !Body->IsRegistered() || Body->IsRunningParallelEvaluation() || Body->IsPostEvaluatingAnimation()) return;
+    // Sample only finalized poses. The leader is the sole body pose owner, even for modular gear.
+    FPose& Pose=Poses[0].Until<=Poses[1].Until ? Poses[0] : Poses[1];
+    const double Now=GetWorld()->GetTimeSeconds();
+    if (Pose.Until>Now) return;
+    constexpr float Life=.155f;
+    int32 Count=0;
+    auto Snapshot=[&](USkeletalMeshComponent* Part, UPoseableMeshComponent* Leader)->UPoseableMeshComponent*
+    {
+        if (!IsValid(Part) || !Part->IsRegistered() || !Part->GetSkinnedAsset() ||
+            (!Leader && (Part->IsRunningParallelEvaluation() || Part->IsPostEvaluatingAnimation()))) return nullptr;
+        if (!Pose.Parts.IsValidIndex(Count)) Pose.Parts.AddDefaulted();
+        auto* Ghost=Pose.Parts[Count].Get();
+        if (!Ghost)
+        {
+            Ghost=NewObject<UPoseableMeshComponent>(this,NAME_None,RF_Transient);
+            Configure(Ghost,TEXT("CombatPoseEcho"));
+            Ghost->SetForceDisableNanite(true);
+            Pool.Add(Ghost);
+            Pose.Parts[Count]=Ghost;
+        }
+        ++Count;
+        if (Ghost->GetSkinnedAsset()!=Part->GetSkinnedAsset())
+        {
+            Ghost->SetLeaderPoseComponent(nullptr);
+            Ghost->SetSkinnedAssetAndUpdate(Part->GetSkinnedAsset());
+            Ghost->SetForcedLOD(3);
+            for (int32 Index=0; Index<Ghost->GetNumMaterials(); ++Index) Ghost->SetMaterial(Index,EchoMaterial.Get());
+        }
+        if (Ghost->LeaderPoseComponent.Get()!=Leader) Ghost->SetLeaderPoseComponent(Leader);
+        Ghost->SetWorldTransform(Part->GetComponentTransform());
+        if (!Ghost->IsRegistered())
+        {
+            Ghost->RegisterComponentWithWorld(GetWorld());
+            Ghost->SetComponentTickEnabled(false);
+        }
+        if (!Leader)
+        {
+            Ghost->CopyPoseFromSkeletalComponent(Part);
+            Ghost->RefreshBoneTransforms();
+        }
+        Stamp(Ghost,Now,Life,Color,FLinearColor::White);
+        if (!Part->IsVisible() || Part->bHiddenInGame) Ghost->SetVisibility(false);
+        return Ghost;
+    };
+    auto* Root=Snapshot(Body,nullptr);
+    if (!Root) return;
+    for (USceneComponent* Child : Body->GetAttachChildren())
+    {
+        auto* Part=Cast<USkeletalMeshComponent>(Child);
+        if (Count>=10) break;
+        if (Part && Part->LeaderPoseComponent.Get()==Body && Part->IsVisible() && !Part->bHiddenInGame)
+            Snapshot(Part,Root);
+    }
+    if (auto* Equipment=Source.FindComponentByClass<UProject_JWeaponPresentationComponent>())
+    {
+        // The presentation actor may have a scene root, a blade and secondary ornaments.
+        // Copy only its dominant visible skinned part. Never evaluate accessory physics here.
+        if (auto* Actor=Equipment->GetSpawnedWeapon(); IsValid(Actor) && !Actor->IsHidden())
+        {
+            TInlineComponentArray<USkeletalMeshComponent*> Parts(Actor);
+            USkeletalMeshComponent* Weapon=nullptr;
+            for (auto* Part : Parts)
+                if (Part->IsVisible() && !Part->bHiddenInGame && Part->GetSkinnedAsset() &&
+                    (!Weapon || Weapon->Bounds.SphereRadius<Part->Bounds.SphereRadius)) Weapon=Part;
+            if (Weapon) Snapshot(Weapon,nullptr);
+        }
+    }
+    Pose.Until=Now+Life;
+}
+
+void UProject_JCombatSurfaceSubsystem::Volume(UStaticMesh* Asset, const FTransform& Transform, FLinearColor Color,
+    FLinearColor Tint, float Duration, bool bLocal)
+{
+    if (!Asset || Asset->IsCompiling() || Color.A<=.01f || !EnergyQuality.GetValueOnGameThread() || GetWorld()->bIsTearingDown) return;
+    if (DetailFrame!=GFrameCounter) { DetailFrame=GFrameCounter; DetailUsed=0; }
+    if (DetailUsed >= (bLocal ? 6 : 2)) return;
+    const int32 Limit=bLocal ? 16 : 9;
+    int32 Index=0;
+    while (Index<Volumes.Num() && Index<Limit && Volumes[Index].Until>0.) ++Index;
+    if (Index>=Limit) return;
+    ++DetailUsed;
+    if (Index==Volumes.Num()) Volumes.AddDefaulted();
+    auto& Slot=Volumes[Index];
+    auto* Mesh=Slot.Mesh.Get();
+    if (!Mesh)
+    {
+        Mesh=NewObject<UStaticMeshComponent>(this,NAME_None,RF_Transient);
+        Configure(Mesh,TEXT("CombatVolume"));
+        Pool.Add(Mesh);
+        Slot.Mesh=Mesh;
+    }
+    if (Mesh->GetStaticMesh()!=Asset) Mesh->SetStaticMesh(Asset);
+    Mesh->SetWorldTransform(Transform);
+    if (!Mesh->IsRegistered()) Mesh->RegisterComponentWithWorld(GetWorld());
+    const double Now=GetWorld()->GetTimeSeconds();
+    Stamp(Mesh,Now,Duration,Color,Tint);
+    Slot.Until=Now+Duration;
+    Watch();
+}
+
+void UProject_JCombatSurfaceSubsystem::Seam(const AActor& Source, FVector From, FVector To, bool bDetonate)
+{
+    // A newer mark retires every patch of its predecessor even if the new
+    // position is out of view, has no floor, or the frame budget is spent.
+    Active.RemoveAllSwap([&](const FImpression& Item)
+    {
+        if (Item.MarkOwner.Get()!=&Source) return false;
+        if (auto* Decal=Item.Decal.Get()) Decal->DestroyComponent();
+        return true;
+    });
+
+    const FVector Path=To-From;
+    const double Length=Path.Size2D();
+    if (Length<1. || !NearViewer(Source,From,&To)) return;
+    const bool Local=Viewed(Source);
+    const FLinearColor Color(.64f,.086f,1.72f,Local ? 1.f : .48f);
+    const int32 Count=FMath::Clamp(FMath::CeilToInt(Length/455.),1,Local ? 5 : 2);
+    if (!Admit(Source,Count,Color.A,true)) return;
+    const double Span=FMath::Min(331.,Length*.62/Count);
+    const bool Detail=bDetonate && EnergyQuality.GetValueOnGameThread();
+    FHitResult Nearest;
+    double Best=TNumericLimits<double>::Max();
+    for (int32 I=0; I<Count; ++I)
+    {
+        const FVector Point=From+Path*((I+.5)/Count);
+        FHitResult Hit;
+        if (!Probe(Source,Point,5.,155.,Hit)) continue;
+        // Shallow projection prevents bleeding onto lower floors. Missing
+        // stations stay empty. Never substitute the caster's current ground.
+        Project(Hit,Path,FVector(13.,bDetonate ? 162. : 118.,Span),bDetonate ? EShape::Rupture : EShape::Mark,
+            Color,bDetonate ? .54f : 3.5f,0.f,0.f,bDetonate ? nullptr : &Source);
+        const double Dist=FVector::DistSquared(Source.GetActorLocation(),Hit.ImpactPoint);
+        if (Detail && Dist<Best) { Best=Dist; Nearest=Hit; }
+    }
+    if (!Nearest.bBlockingHit) return;
+    Scatter(Source,Nearest,Path,105.f,Color);
+    // One short-lived, pooled emitter system on the viewed player's
+    // nearest supported patch. Remote cuts use the existing fragment pool.
+    if (Local && SeamBurst.IsValid())
+    {
+        const FVector Normal=Nearest.ImpactNormal;
+        UNiagaraFunctionLibrary::SpawnSystemAtLocation(GetWorld(),SeamBurst.Get(),
+            Nearest.ImpactPoint+Normal*6.,FRotationMatrix::MakeFromZX(Normal,Path).Rotator(),
+            FVector::OneVector,true,true,ENCPoolMethod::AutoRelease,true);
+    }
+}
+
+void UProject_JCombatSurfaceSubsystem::Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal)
+{
+    if (Radius<=0.f || Response.A<=.01f || !Energy.IsValid() || !EnergyQuality.GetValueOnGameThread() ||
+        !NearViewer(Source,Point)) return;
+    const bool Local=Viewed(Source);
+    if (DetailFrame==GFrameCounter && DetailUsed>=(Local ? 6 : 2)) return;
+    FVector Base=Point;
+    // Ranged strikes already resolved their surface. Never probe the caster or
+    // select a different layer of a bridge when reusing the same contact.
+    FVector Normal=GroundNormal ? *GroundNormal : FVector::UpVector;
+    const FVector Axis=Source.GetActorForwardVector();
+    FHitResult Hit;
+    const bool Contact=!GroundNormal && Probe(Source,Point,10.,136.,Hit);
+    if (Contact)
+    {
+        Base=Hit.ImpactPoint;
+        Normal=Hit.ImpactNormal;
+    }
+    const double Scale=FMath::Clamp(Radius/200.f,.25f,2.f);
+    Volume(Energy.Get(),FTransform(FRotationMatrix::MakeFromZX(Normal,Axis).ToQuat(),Base,
+        FVector(Scale,Scale,FMath::Sqrt(Scale))),Response,FLinearColor::White,.46f,Local);
+    if (Contact && Admit(Source,1,Response.A))
+    {
+        Project(Hit,Axis,FVector(18.,Radius*.78f,Radius*.78f),EShape::Burst,Response,.54f,.16f);
+        Scatter(Source,Hit,Axis,Radius*.63f,Response);
+    }
+}
+
+void UProject_JCombatSurfaceSubsystem::Scatter(const AActor& Source,const FHitResult& Hit,FVector Axis,float Size,FLinearColor Response)
+{
+    if (!NearViewer(Source,Hit.ImpactPoint) || !Fragments.IsValid()) return;
+    FLinearColor Tint=Pigment(Hit);
+    const float Scale=FMath::Clamp(Size/115.f,.42f,1.55f);
+    // Hard surfaces throw sharper, higher flakes. Loose surfaces spread a low fan.
+    const auto* Physical=Hit.PhysMaterial.Get();
+    const FName Name=Physical ? Physical->GetFName() : NAME_None;
+    const float* Value=SurfaceHardness.Find(Name);
+    if (!Value) Value=SurfaceHardness.Find(SurfaceKey(Hit));
+    const float Hardness=Value ? FMath::Clamp(*Value,0.f,1.f) : .45f;
+    Tint.A=Hardness;
+    Volume(Fragments.Get(),FTransform(FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Axis).ToQuat(),Hit.ImpactPoint,
+        FVector(Scale,Scale,Scale*(.55f+Hardness*.95f))),Response,Tint,.39f,Viewed(Source));
+}

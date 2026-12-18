@@ -69,9 +69,9 @@ def run(w, pawn, pc):
             if montage:
                 observed.add(montage.get_name())
             arcs = [mesh for mesh in pawn.get_components_by_class(u.StaticMeshComponent)
-                    if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_ArcDawn"]
+                    if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_edge"]
             if arcs:
-                assert arcs[0].get_material(0).get_name() == "MI_ArcSun" and not arcs[0].get_attach_parent()
+                assert arcs[0].get_material(0).get_name() == "MI_Eclipse_edge" and not arcs[0].get_attach_parent()
                 yield from wait(.13)
                 capture("Basic")
                 break
@@ -143,7 +143,7 @@ def run(w, pawn, pc):
             began = now()
             while now() - began < 3.:
                 arcs = [mesh for mesh in pawn.get_components_by_class(u.StaticMeshComponent)
-                        if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_ArcEmber"]
+                        if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_RightAttack_0_rift"]
                 if arcs:
                     assert len(arcs) == 1 and not arcs[0].get_attach_parent()
                     observed.append(side)
@@ -159,7 +159,7 @@ def run(w, pawn, pc):
         raw_key("LeftMouseButton", False)
         began = now()
         while now() - began < 2.:
-            if any(mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_ArcDawn"
+            if any(mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_edge"
                    for mesh in pawn.get_components_by_class(u.StaticMeshComponent)):
                 break
             yield
@@ -206,11 +206,11 @@ def run(w, pawn, pc):
         began = now()
         while now() - began < 5.:
             release = [mesh for mesh in pawn.get_components_by_class(u.StaticMeshComponent)
-                       if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_ArcChargeRelease"]
+                       if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_ChargeRelease_0_rift"]
             if release:
                 stroke, = release
                 mesh = stroke.static_mesh
-                assert mesh.get_num_triangles(0) == 512 and mesh.get_num_sections(0) == 1, mesh.get_num_triangles(0)
+                assert 512 < mesh.get_num_triangles(0) <= 1024 and mesh.get_num_sections(0) == 1, mesh.get_num_triangles(0)
                 assert not stroke.get_attach_parent() and stroke.get_collision_enabled() == u.CollisionEnabled.NO_COLLISION
                 pose = stroke.get_world_transform().export_text()
                 yield from wait(.12)
@@ -242,7 +242,7 @@ def run(w, pawn, pc):
         ("AirLight", ("Jump", "Attack_LMB"), "Attack1", 555),
         ("AirHeavy", ("Jump", "Attack_RMB"), "Area1", 555),
         ("QuickFollow", ("Skill_Q", "Attack_LMB"), "Attack_Line", 70),
-        ("Finisher", ("Skill_T",), "Area2", 505),
+        ("Finisher", ("Skill_T",), "Eclipse/NS_EclipseCataclysm", 505),
         ("Kick", ("Interact",), "Hit1", 105),
         ("Elbow", ("Skill_G",), "Attack2", 105),
     ):
@@ -261,16 +261,21 @@ def run(w, pawn, pc):
         began = now()
         seen = []
         recorded = None
+        expected = payload if "/" in payload else "SkillDetails/Systems/NS_Free_Magic_" + payload
+        system_name = expected.split("/")[-1]
+        saw_release = False
         while now() - began < 5:
             montage = anim.get_current_active_montage()
             if montage is not None and montage.get_name() not in seen:
                 seen.append(montage.get_name())
             if key == "QuickFollow" and not any("QuickFollow" in name for name in seen) and now() - began < .60:
                 press(actions[1])
-            fx = active("NS_Free_Magic_" + payload)
+            if key == "Finisher" and active("NS_EclipseSurge"):
+                saw_release = True
+            fx = active(system_name)
             if fx:
                 assert len(fx) == 1, key
-                assert fx[0].get_asset().get_path_name().startswith("/Game/Effects/ProjectJ/Combat/SkillDetails/Systems/"), key
+                assert fx[0].get_asset().get_path_name().split(".")[0]=="/Game/Effects/ProjectJ/Combat/"+expected,key
                 extra = {}
                 if key == "Kick":
                     parent = fx[0].get_attach_parent()
@@ -290,6 +295,8 @@ def run(w, pawn, pc):
                 assert horizontal < max_range + 80, (key, horizontal)
                 if key == "Finisher":
                     assert 400 < horizontal < 580, horizontal
+                    assert saw_release and not active("NS_Free_Magic_Area2")
+                    assert abs(fx[0].get_world_scale().z - 2.68) < .01
                 if key == "QuickFollow":
                     assert delta.z < -40, (key, delta.z)
                 if key == "Elbow":
@@ -303,7 +310,7 @@ def run(w, pawn, pc):
                         for side in ("l","r") if pawn.get_mesh().does_socket_exist("lowerarm_"+side)}
                 if key in ("AirLight", "Finisher"):
                     assert not active("NS_CombatTrail"), key
-                    assert not any(c.is_visible() and c.static_mesh and c.static_mesh.get_name().startswith("SM_Arc")
+                    assert not any(c.is_visible() and c.static_mesh and c.static_mesh.get_name().startswith(("SM_Arc","SM_Eclipse_"))
                                    for c in pawn.get_components_by_class(u.StaticMeshComponent)), key
                 if key.startswith("Air"):
                     camera_yaw = pc.player_camera_manager.get_camera_rotation().yaw
@@ -332,6 +339,11 @@ def run(w, pawn, pc):
             yield from wait(.35)
             capture(key)
         yield from wait(3.)
+        if key == "Finisher":
+            deadline = now() + 4.
+            while active(system_name):
+                assert now() < deadline, "Ground finisher did not retire"
+                yield
 
     if only:
         assert only in report["attacks"], only

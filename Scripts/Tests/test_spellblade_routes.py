@@ -1,0 +1,134 @@
+"""Lightweight authoring checks. Run the saved UE asset audit separately with -KitCheck."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Scripts" / "Authoring"))
+from SpellbladeRoutes import EXITS, LINKS, MOVES, stride, passage_times, discharge, leg_fold, STRIDES, SEAMS, PASS_THROUGH
+
+
+class SpellbladeRoutesTest(unittest.TestCase):
+    def test_support_and_flight(self):
+        for move in MOVES:
+            for side in ('l','r'):
+                for start,stop,_,_ in STRIDES.get(move.source,()):
+                    self.assertEqual(leg_fold(move,start,side),0.,move.name)
+                    self.assertEqual(leg_fold(move,stop,side),0.,move.name)
+                samples=[leg_fold(move,i/120.,side) for i in range(240)]
+                if move.forward**2+move.right**2<300**2 or move.source=='SprintAttack':
+                    self.assertEqual(max(samples),0.,move.name)
+                else:
+                    self.assertTrue(19.<max(samples)<=26.,move.name)
+
+    def test_release_families(self):
+        effects={m.name:discharge(m) for m in MOVES}
+        self.assertEqual(set(effects.values()),{'Break','Shear','Surge'})
+        self.assertEqual({m for m,fx in effects.items() if fx=='Break'},
+                         {'Eclipse','Afterstep','Horizon','Overtake','StarRun','SkyDivide'})
+        self.assertEqual(effects['Orbit'],'Shear')
+        for name in ('Nightfall','Pierce','Reflux'):
+            self.assertEqual(effects[name],'Surge')
+
+    def test_step_contacts(self):
+        for move in MOVES:
+            self.assertEqual(stride(move,move.start),(0.,0.,0.),move.name)
+            self.assertEqual(stride(move,move.stop),(1.,0.,0.),move.name)
+            poses=[stride(move,i/120.) for i in range(241)]
+            self.assertTrue(all(a[0]<=b[0] for a,b in zip(poses,poses[1:])),move.name)
+            self.assertTrue(all(0<=p[1]<=14.01 for p in poses))
+            if move.source=='SprintAttack':
+                self.assertGreater(stride(move,.6)[0]-stride(move,.27)[0],.95)
+                samples=list(passage_times(move))
+                for i,t in enumerate(samples):
+                    self.assertAlmostEqual(stride(move,t)[0],(i+.5)/len(samples),places=4)
+                if move.name in PASS_THROUGH:
+                    self.assertLessEqual(len(samples),7)
+                    self.assertLessEqual(move.forward/len(samples),215.)
+            elif move.source=='QuickSkill':
+                self.assertGreater(stride(move,.25)[1],10.)
+
+    def test_bindings_and_tags(self):
+        tags = re.findall(r'GameplayTagList=\(Tag="([^"]+)"',
+                          (ROOT / "Config" / "DefaultGameplayTags.ini").read_text(encoding="utf-8-sig"))
+        self.assertEqual(len({m.name for m in MOVES}), len(MOVES))
+        chords = [m.keys for m in MOVES if m.keys]
+        self.assertEqual(len(set(chords)), len(chords))
+        for m in MOVES:
+            required = ["Combo.Spellblade." + m.name, "Attack.Spellblade." + m.name]
+            if m.keys:
+                required.extend(["Command.Spellblade." + m.name, "InputTag.Skill." + m.keys])
+            for tag in required:
+                self.assertEqual(tags.count(tag), 1, tag)
+        for role in ("Travel", "Discharge"):
+            self.assertEqual(tags.count("PresentationCue.Combat." + role), 1)
+
+    def test_reachable_followups_and_motion(self):
+        active = {m.name for m in MOVES if m.keys}
+        active.update(set(LINKS)-{m.name for m in MOVES})
+        for _ in MOVES:
+            active.update({dest for source, row in LINKS.items() if source in active for dest in row.values()})
+        for m in MOVES:
+            self.assertIn(m.name, active)
+            self.assertGreater(m.rate, 0)
+            self.assertTrue(0 <= m.start < m.stop, m.name)
+            if m.window:
+                self.assertGreaterEqual(m.window, m.stop, m.name)
+            donor = ROOT / "Content/DataAssetSets/AttackDefinition/Spellblade/Longblade"
+            self.assertTrue((donor / ("DA_Attack_Spellblade_Longblade_" + m.source + ".uasset")).is_file(), m.source)
+        self.assertNotIn("Nightfall", LINKS)
+        self.assertNotIn("Afterstep", LINKS["Afterstep"].values())
+        self.assertEqual(LINKS["Eclipse"]["Eclipse"], "Afterstep")
+
+    def test_seam_actions(self):
+        unique=set()
+        for names in SEAMS.values():
+            self.assertFalse(unique & names)
+            unique.update(names)
+        self.assertTrue(PASS_THROUGH <= SEAMS['PASSAGE'])
+        for move in MOVES:
+            if move.name in SEAMS['PASSAGE']:
+                self.assertGreaterEqual(move.forward**2+move.right**2,300**2)
+                self.assertLessEqual(move.forward**2+move.right**2,3000**2)
+        self.assertNotIn('Nightfall',unique)
+        self.assertNotIn('Finisher',unique)
+        self.assertEqual(len(MOVES),45)
+        self.assertEqual(sum(bool(m.keys) for m in MOVES),24)
+
+    def test_known_nodes_and_late_exits(self):
+        # A typo on an original can silently drop its mark even when all
+        # generated variants are reachable and have valid donor clips.
+        folder = ROOT / "Content/DataAssetSets/AttackDefinition/Spellblade/Longblade"
+        prefix = "DA_Attack_Spellblade_Longblade_"
+        originals = {p.stem[len(prefix):] for p in folder.glob(prefix+"*.uasset")}
+        known = originals | {m.name for m in MOVES}
+        for names in SEAMS.values():
+            self.assertFalse(names - known)
+        self.assertFalse(set(LINKS) - known)
+        for row in LINKS.values():
+            self.assertFalse(set(row.values()) - known)
+        for name,(start,duration) in EXITS.items():
+            self.assertIn(name,originals)
+            self.assertTrue(LINKS[name] and start>0 and duration>0)
+
+    def test_mark_and_spend_choices(self):
+        for start,key,end in [('StarRun','Flurry','StarFall'),('Kick','Secondary','KickMoon'),
+                              ('Eclipse','Primary','Sweep'),('HaloR','Secondary','Corona'),
+                              ('HaloL','Secondary','Corona'),('SkyDivide','Secondary','RightAttack')]:
+            self.assertIn(start,SEAMS['PASSAGE'] | SEAMS['CROSSCUT'])
+            self.assertEqual(LINKS[start][key],end)
+            self.assertIn(end,SEAMS['DETONATE'])
+        self.assertTrue({'Horizon','SkyDivide'}.isdisjoint(PASS_THROUGH))
+
+    def test_chain_aliases(self):
+        for name, row in LINKS.items():
+            if "Primary" in row:
+                self.assertEqual(row["Primary"], row["Flash"], name)
+            if "Quick" in row:
+                for chord in ("Pursuit", "VeilL", "VeilR"):
+                    self.assertIn(chord, row, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

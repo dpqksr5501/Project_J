@@ -9,6 +9,7 @@ class UStaticMesh;
 namespace ProjectJGroundPath
 {
 	// Niagara primitive-data slots 16..31. Layout is shared with GroundLineMaterials.py.
+	constexpr int32 PigmentIndex = 12;
 	constexpr int32 DataIndex = 16;
 	constexpr int32 Intervals = 8;
 	constexpr double MaxBladeLiftCm = 72.;
@@ -21,7 +22,7 @@ namespace ProjectJGroundPath
 	FProject_JCombatCueGroundContact Resolve(const AActor& Owner, EProject_JCombatGroundPlacement Placement, float Range, float Length);
 	FSurfacePath Sample(const AActor& Owner, const FVector& Origin, const FVector& Heading, float Length);
 	bool FindStart(const AActor& Owner, const FVector& Heading, float Range, FHitResult& Floor);
-	void Apply(const AActor& Owner, UNiagaraComponent& Effect, const FVector& Origin, const FVector& Heading, float Length, const FSurfacePath* Cached = nullptr);
+	void Apply(UNiagaraComponent& Effect, const FVector& Origin, const FVector& Heading, const FSurfacePath& Path);
 	// World-space lift sampled once at release for a locally visible blade accent.
 	float BladeClearance(const AActor& Owner, const UStaticMesh& Mesh, const FTransform& WorldTransform);
 	float BladeClearance(const AActor& Owner, TConstArrayView<FVector> WorldEdges);

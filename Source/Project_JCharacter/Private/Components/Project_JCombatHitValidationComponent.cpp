@@ -216,6 +216,8 @@ void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag 
 	bGroundReleased = false;
 	ConsumedPulseMask = 0;
 	ConsumedEffectContacts = 0;
+	if (GetOwner())
+		PreviousPassage = SeamOrigin = GetOwner()->GetActorLocation();
 	EffectReleaseFrame.Reset();
 	if (AttackDefinition && AttackDefinition->PulseRadiusCm > 0.f && GetOwner())
 	{
@@ -267,6 +269,7 @@ void UProject_JCombatHitValidationComponent::ResetSpatialHistory()
 {
 	check(IsInGameThread());
 	++SpatialRevision;
+	LastSeam.Reset();
 	ConsumedPulseMask = MAX_uint8;
 	ConsumedEffectContacts = MAX_uint8;
 	EffectReleaseFrame.Reset();
@@ -435,6 +438,7 @@ void UProject_JCombatHitValidationComponent::RestoreAttackPose()
 
 void UProject_JCombatHitValidationComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+	LastSeam.Reset();
 	CancelActiveGroundStrikes();
 	ResetSweepHistory();
 	AuthoritativeSweepHistory.Reset();
@@ -486,6 +490,7 @@ void UProject_JCombatHitValidationComponent::AppendSweepHistoryRecord(const FPro
 {
 	if (NextTracePacketSerial == MAX_uint64 || (Record.bAtomicPath && Record.Segments.Num() > MaxTracePacketSegments)) return;
 	FProject_JAuthoritativeSweepRecord Pending = Record; // Own before any whole-slot retirement.
+	if (GetOwner()) Pending.SourceOrigin = GetOwner()->GetActorLocation();
 	Pending.PacketSerial = ++NextTracePacketSerial;
 	Pending.Segments.Shrink();
 	const int32 Cost = Pending.bAtomicPath ? Pending.Segments.Num() : 1;
@@ -622,7 +627,8 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 	const FGameplayTag& ExpectedAttackNodeTag,
 	FVector& OutStart,
 	FVector& OutEnd,
-	bool& OutHitWindowOpen) const
+	bool& OutHitWindowOpen,
+	FVector* OutSourceOrigin) const
 {
 	OutStart = FVector::ZeroVector;
 	OutEnd = FVector::ZeroVector;
@@ -673,6 +679,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 		{
 			OutStart = SingleRecord.TraceStart;
 			OutEnd = SingleRecord.TraceEnd;
+			if (OutSourceOrigin) *OutSourceOrigin = SingleRecord.SourceOrigin;
 			OutHitWindowOpen = SingleRecord.bHitWindowOpen;
 			return true;
 		}
@@ -688,6 +695,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 		{
 			OutStart = SingleRecord.TraceStart;
 			OutEnd = SingleRecord.TraceEnd;
+			if (OutSourceOrigin) *OutSourceOrigin = SingleRecord.SourceOrigin;
 			OutHitWindowOpen = SingleRecord.bHitWindowOpen;
 			return true;
 		}
@@ -705,6 +713,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 	if (RecordB.ServerTimestamp == TargetTimestamp && bMatchB && !RecordB.bAtomicPath)
 	{
 		OutStart = RecordB.TraceStart; OutEnd = RecordB.TraceEnd; OutHitWindowOpen = RecordB.bHitWindowOpen;
+		if (OutSourceOrigin) *OutSourceOrigin = RecordB.SourceOrigin;
 		return true;
 	}
 	if (RecordA.bAtomicPath || RecordB.bAtomicPath) return false;
@@ -714,6 +723,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 		const float Alpha = FMath::IsNearlyZero(TimeDelta) ? 0.0f : static_cast<float>(FMath::Clamp((TargetTimestamp - RecordA.ServerTimestamp) / TimeDelta, 0.0, 1.0));
 		OutStart = FMath::Lerp(RecordA.TraceStart, RecordB.TraceStart, Alpha);
 		OutEnd = FMath::Lerp(RecordA.TraceEnd, RecordB.TraceEnd, Alpha);
+		if (OutSourceOrigin) *OutSourceOrigin = FMath::Lerp(RecordA.SourceOrigin, RecordB.SourceOrigin, Alpha);
 		// Precise historical hit window interpolation based on transition boundary timestamps
 		if (RecordA.bHitWindowOpen && RecordB.bHitWindowOpen)
 		{
@@ -739,6 +749,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 	{
 		OutStart = RecordA.TraceStart;
 		OutEnd = RecordA.TraceEnd;
+		if (OutSourceOrigin) *OutSourceOrigin = RecordA.SourceOrigin;
 		OutHitWindowOpen = RecordA.bHitWindowOpen;
 		return true;
 	}
@@ -746,6 +757,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTraceAtTime(
 	{
 		OutStart = RecordB.TraceStart;
 		OutEnd = RecordB.TraceEnd;
+		if (OutSourceOrigin) *OutSourceOrigin = RecordB.SourceOrigin;
 		OutHitWindowOpen = RecordB.bHitWindowOpen;
 		return true;
 	}
@@ -775,7 +787,7 @@ bool UProject_JCombatHitValidationComponent::FindAuthoritativeTracePacketAtTime(
 		}
 	}
 	FVector Start, End; bool Open = false;
-	if (FindAuthoritativeTraceAtTime(TargetTimestamp, ExpectedPredictionKey, ExpectedAttackNodeTag, Start, End, Open))
+	if (FindAuthoritativeTraceAtTime(TargetTimestamp, ExpectedPredictionKey, ExpectedAttackNodeTag, Start, End, Open, &OutPacket.SourceOrigin))
 	{
 		OutPacket.ServerTimestamp = TargetTimestamp; OutPacket.TraceStart = Start; OutPacket.TraceEnd = End; OutPacket.bHitWindowOpen = Open;
 		OutPacket.AttackNodeTag = ExpectedAttackNodeTag.IsValid() ? ExpectedAttackNodeTag : ActiveAttackNodeTag;
@@ -938,7 +950,7 @@ bool UProject_JCombatHitValidationComponent::ProcessAuthorityHit(AActor* HitActo
 	{
 		FName PartName;
 		if (!PhysicalHit || PhysicalHit->GetActor() != HitActor || !Parts->GetPhysicalContact(PhysicalHit->GetComponent(), PartName, PartDamageMultiplier)
-			|| IsTargetObstructedFromLocation(HitActor, PhysicalHit->TraceStart, PhysicalHit->ImpactPoint)) return false;
+			|| IsWeaponObstructed(HitActor, GetOwner()->GetActorLocation(), PhysicalHit->TraceStart, PhysicalHit->ImpactPoint)) return false;
 	}
 	else if (IsTargetObstructed(HitActor))
 	{
@@ -1135,7 +1147,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 			float PartMult = 1.0f;
 			FVector PartCenter = FVector::ZeroVector;
 			if (MultiPart->VerifyRewoundSegmentHit(ClientTimestamp, Segment.TraceStart, Segment.TraceEnd, TraceRadius, HitPartName, PartMult, PartCenter) &&
-				!IsTargetObstructedFromLocation(HitActor, Segment.TraceStart, PartCenter))
+				!IsWeaponObstructed(HitActor, Packet.SourceOrigin, Segment.TraceStart, PartCenter))
 			{
 				bHitConfirmed = true;
 				ConfirmedPartMultiplier = FMath::IsFinite(PartMult) ? FMath::Max(0.1f, PartMult) : 1.0f;
@@ -1160,7 +1172,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 			{
 				FVector RewoundLocation;
 				if (SSRComp->ServerVerifyHitWithRewoundLocation(ClientTimestamp, Segment.TraceStart, Segment.TraceEnd, TraceRadius, RewoundLocation) &&
-					!IsTargetObstructedFromLocation(HitActor, Segment.TraceStart, RewoundLocation))
+					!IsWeaponObstructed(HitActor, Packet.SourceOrigin, Segment.TraceStart, RewoundLocation))
 				{ bHitConfirmed = true; break; }
 			}
 		}
@@ -1174,7 +1186,7 @@ void UProject_JCombatHitValidationComponent::ProcessServerHitRequest(const FProj
 			{
 				Project_J::Combat::SweepMeleeSphere(*World, Params, Segment.TraceStart, Segment.TraceEnd, TraceRadius, Hits);
 				if (Hits.ContainsByPredicate([HitActor](const FHitResult& Hit) { return Hit.GetActor() == HitActor; }) &&
-					!IsTargetObstructedFrom(HitActor, Segment.TraceStart))
+					!IsWeaponObstructed(HitActor, Packet.SourceOrigin, Segment.TraceStart, HitActor->GetActorLocation()))
 				{ bHitConfirmed = true; break; }
 			}
 		}
@@ -1286,7 +1298,16 @@ EProject_JCombatHitValidationFailure UProject_JCombatHitValidationComponent::Val
 
 bool UProject_JCombatHitValidationComponent::IsTargetObstructed(const AActor* HitActor) const
 {
-	return IsTargetObstructedFrom(HitActor, LastAuthoritativeTraceStart);
+	return !HitActor || !GetOwner() || IsWeaponObstructed(HitActor, GetOwner()->GetActorLocation(), LastAuthoritativeTraceStart, HitActor->GetActorLocation());
+}
+
+bool UProject_JCombatHitValidationComponent::IsWeaponObstructed(const AActor* Target, const FVector& SourceOrigin,
+	const FVector& Blade, const FVector& Contact) const
+{
+	// Follow the selected weapon path around corners. The segment reaching
+	// the blade must also be clear, in case the blade itself crossed cover.
+	return IsTargetObstructedFromLocation(Target, Blade, Contact)
+		|| (!Blade.Equals(SourceOrigin, .01) && IsTargetObstructedFromLocation(Target, SourceOrigin, Blade));
 }
 
 bool UProject_JCombatHitValidationComponent::IsTargetObstructedFrom(const AActor* HitActor, const FVector& TraceOrigin) const

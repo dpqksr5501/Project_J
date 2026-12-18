@@ -236,18 +236,17 @@ ProjectJGroundPath::FSurfacePath ProjectJGroundPath::Sample(const AActor& Owner,
 	return Path;
 }
 
-void ProjectJGroundPath::Apply(const AActor& Owner, UNiagaraComponent& Effect, const FVector& Origin, const FVector& Heading, float Length, const FSurfacePath* Cached)
+void ProjectJGroundPath::Apply(UNiagaraComponent& Effect, const FVector& Origin, const FVector& Heading, const FSurfacePath& Path)
 {
-	const FSurfacePath Local = Cached ? FSurfacePath{} : Sample(Owner, Origin, Heading, Length);
-	const FSurfacePath& Path = Cached ? *Cached : Local;
 	const float Step = Path.Spacing;
 	float Data[16] = {float(Origin.X),float(Origin.Y),float(Heading.X),float(Heading.Y),Step,
-		(Path.Points.Num()-1)*Step, Path.LateralSlope};
+		(Path.Points.Num()-1)*Step, Path.LateralSlope,4.f};
 	for (int32 Index = 1; Index < Path.Points.Num(); ++Index)
 	{
 		Data[7+Index] = float(Path.Points[Index].Z - Origin.Z);
 	}
 	Effect.SetCustomPrimitiveDataFloatArray(DataIndex, MakeArrayView(Data));
+	Data[7] = 0.f; // report relative heights without the render-only root offset
 	UE_LOG(LogProjectJGroundPath, Verbose, TEXT("GroundLine frame=%llu interval=%.2f travel=%.2f heights=%s"),
 		GFrameCounter, Step, Data[5], *FString::JoinBy(MakeArrayView(Data).Slice(7,9), TEXT(","),
 			[](float Value) { return FString::Printf(TEXT("%.2f"), Value); }));
@@ -257,7 +256,11 @@ void ProjectJGroundPath::ResetIfUsed(UNiagaraComponent& Effect)
 {
 	constexpr int32 SpacingSlot = DataIndex + 4;
 	const auto& Data = Effect.GetCustomPrimitiveData().Data;
-	if (Data.IsValidIndex(SpacingSlot) && Data[SpacingSlot] > 0.f)
+	if (Data.IsValidIndex(PigmentIndex+3) && Data[PigmentIndex+3] > 0.f)
+	{
+		Effect.SetCustomPrimitiveDataVector4(PigmentIndex,FVector4(0.,0.,0.,0.));
+	}
+	if (Data.IsValidIndex(SpacingSlot) && Data[SpacingSlot] != 0.f)
 	{
 		Effect.SetCustomPrimitiveDataFloat(SpacingSlot,0.f);
 	}
