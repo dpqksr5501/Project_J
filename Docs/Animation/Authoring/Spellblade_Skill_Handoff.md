@@ -1,5 +1,7 @@
 # Spellblade 스킬 구현·개선 인계
 
+2026-12-18 기준. 현재 장비 스타일의 입력과 검흔, 전투 연출, 시연 순서는 [스펠블레이드 전투와 연계](../../Combat/Authoring/SpellbladeArts.md)를 먼저 본다. 기존 동작 29개와 직접 입력 파생기 24개, 연계 전용 동작 21개로 총 74개 노드를 사용한다. 318개 연결에는 보조키를 유지하는 입력 별칭도 포함한다. 아래 29개 동작은 원래 구성과 복귀 포즈를 설명한다.
+
 2026-11-25 에셋 이름 정리 이후의 실행 경로다. `DA_Spellblade_Equip` → `DA_CombatStyle_Spellblade_Longblade` → 콤보·커맨드·무기 애니메이션 프로필 순서로 실제 사용 중인 에셋을 찾는다. 원본 대조와 자세 제작은 [전투 에셋 검토](Spellblade_CombatKit.md), 궤적의 생성·종료와 군중 예산은 [전투 VFX 구조](../../Combat/Architecture/CombatVFXArchitecture.md)를 따른다.
 
 2026-12-03 기준으로 손·발 포즈와 이동 복귀의 현재 경로는 아래에 정리했다. 스킬별 효과와 판정, 사냥·보스·연습 대상의 검증 범위는 [사냥과 전투 스킬 적용 현황](../../Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md)에 있다.
