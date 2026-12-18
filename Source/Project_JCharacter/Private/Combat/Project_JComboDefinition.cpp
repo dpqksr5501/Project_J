@@ -2,6 +2,8 @@
 
 #include "Combat/Project_JComboDefinition.h"
 #include "Combat/Project_JAttackDefinition.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/Project_JAnimNotifyState_ComboWindow.h"
 
 #if WITH_EDITOR
 #include "Validation/Project_JDataValidation.h"
@@ -13,6 +15,26 @@ bool MatchesComboOwnerTags(const FGameplayTagContainer& OwnerTags, const FGamepl
 {
 	return OwnerTags.HasAll(RequiredTags) && !OwnerTags.HasAny(BlockedTags);
 }
+}
+
+bool FProject_JComboNode::FindInterval(float Position, float Delay, FProject_JComboInterval& Out) const
+{
+	const UAnimMontage* Montage = AttackDefinition ? AttackDefinition->Montage.Get() : nullptr;
+	if (!Montage || !FMath::IsFinite(Delay) || Delay < 0.f) { return false; }
+	const FName Section = AttackDefinition->MontageSectionName;
+	bool bFound = false;
+	for (const auto& Event : Montage->Notifies)
+	{
+		if (!Event.NotifyStateClass || !Event.NotifyStateClass->IsA<UProject_JAnimNotifyState_ComboWindow>()
+			|| !Event.bTriggerOnDedicatedServer) { continue; }
+		const float Start = Event.GetTime();
+		const float Close = Start + Event.GetDuration();
+		if (Position >= Close || Start + Delay >= Close || (bFound && Start + Delay >= Out.Open)) { continue; }
+		if (!Section.IsNone() && Montage->GetSectionName(Montage->GetSectionIndexFromPosition(Start)) != Section) { continue; }
+		Out = {Start + Delay, Close};
+		bFound = true;
+	}
+	return bFound;
 }
 
 void UProject_JComboDefinition::PostLoad()
@@ -143,8 +165,26 @@ EDataValidationResult UProject_JComboDefinition::IsDataValid(FDataValidationCont
 		}
 
 		TSet<FGameplayTag> SeenTransitionInputs;
+		const UAnimMontage* Montage = Node.AttackDefinition ? Node.AttackDefinition->Montage.Get() : nullptr;
+		if (bUseTimedTransitions && (!FMath::IsFinite(Node.DodgeUnlock)
+			|| (Node.DodgeUnlock < 0.f && Node.DodgeUnlock != -1.f)
+			|| (Node.DodgeUnlock > 0.f && (!Montage || Node.DodgeUnlock >= Montage->GetPlayLength()))
+			|| !FMath::IsFinite(Node.BufferSeconds) || Node.BufferSeconds < 0.f
+			|| Node.BufferSeconds > 1.f || !FMath::IsFinite(Node.BufferStart) || Node.BufferStart < 0.f))
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, FText::Format(
+				NSLOCTEXT("ProjectJComboDefinition", "BadBuffer", "Invalid input timing for {0}."), FText::FromString(Node.NodeTag.ToString())));
+		}
 		for (const FProject_JComboTransition& Transition : Node.Transitions)
 		{
+			FProject_JComboInterval Interval;
+			if (bUseTimedTransitions && (!Node.FindInterval(0.f, Transition.OpenDelay, Interval)
+				|| (Node.bAllowInputBuffer && Node.BufferSeconds > 0.f && Node.BufferStart > Interval.Open)))
+			{
+				Project_J::DataValidation::AddError(Context, bHasError, FText::Format(
+					NSLOCTEXT("ProjectJComboDefinition", "MissingWindow", "No usable server combo window for {0} via {1}."),
+					FText::FromString(Node.NodeTag.ToString()), FText::FromString(Transition.InputTag.ToString())));
+			}
 			if (!Transition.InputTag.IsValid() || !Transition.TargetNodeTag.IsValid())
 			{
 				Project_J::DataValidation::AddError(Context, bHasError, FText::Format(NSLOCTEXT("ProjectJComboDefinition", "InvalidTransition", "Node '{0}' has a transition without an InputTag or TargetNodeTag."), FText::FromString(Node.NodeTag.ToString())));

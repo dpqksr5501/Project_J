@@ -67,9 +67,13 @@ def run(w,p,pc):
         release=-1
         press=6
         begin=-1
+        next_position=None
         captured=set()
         for i in range(285):
             stage=len(observed)
+            if next_position is not None and anim.montage_get_position(current)>=next_position:
+                press=i
+                next_position=None
             if stage<len(steps) and i==press:
                 key=steps[stage][0].split('.')
                 if len(key)>1 and key[0]!='L':
@@ -86,11 +90,13 @@ def run(w,p,pc):
             if stage<len(steps) and name().endswith('_'+steps[stage][1]):
                 observed.append(steps[stage][1])
                 begin=i
-                # Keep the next press inside the input buffer for late exits.
-                press=i+{'BasicCut03Ground':13,'RightAttack':14,'QuickFollow':12,'QuickSkill':11,
-                         'Kick':5,'Flurry_1':19,'Flurry_2':14,'Flurry_3':16,'ChargeRelease':22,
-                         'ChordLunge':14,'Bash1':16,'Twin1':13,'StarRun':15,'WeaveL':19,
-                         'SkyDivide':18}.get(observed[-1],9)
+                if len(observed)<len(steps):
+                    current=anim.get_current_active_montage()
+                    window,=[e for e in u.AnimationLibrary.get_animation_notify_events(current)
+                        if isinstance(e.get_editor_property('notify_state_class'),u.Project_JAnimNotifyState_ComboWindow)]
+                    # Leave two ticks to press the chord and one for input routing.
+                    next_position=u.AnimationLibrary.get_anim_notify_event_trigger_time(window)-.21
+                    press=i+60
             if observed and '-BranchShots' in u.SystemLibrary.get_command_line().split():
                 last=observed[-1]
                 if last in shots and last not in captured and i-begin==round(30*shots[last]):

@@ -11,7 +11,7 @@ import unreal as u
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 from SpellbladeRoutes import MOVES, LINKS, stride, passage_times, discharge, leg_fold
-from SpellbladeRoutes import EXITS, PASS_THROUGH, seam_action
+from SpellbladeRoutes import EXITS, PASS_THROUGH, seam_action, input_timing, transition_delay, dodge_unlock
 from BladeArcGuide import cross, delta
 fx = runpy.run_path(str(HERE/'Bind-SkillEffects.py'))
 load, g, put, tag, assets, anim = (fx[k] for k in ('load','prop','assign','tag','assets','anim'))
@@ -322,6 +322,56 @@ def original_actions(nodes):
         if name in EXITS or role!=u.Project_JCombatSeam.NONE:
             assert lib.validate_combat_asset(attack), name
 
+def timing(nodes, write):
+    # Only edit the combo graph. Preserve authored montage windows and handoff data.
+    by_tag={key(g(n,'node_tag')):name for name,n in nodes.items()}
+    report={}
+    def value(obj, field, expected):
+        if write:
+            put(obj,field,expected)
+        else:
+            assert abs(g(obj,field)-expected)<.0002,(name,field,g(obj,field),expected)
+    for name,node in nodes.items():
+        a=g(node,'attack_definition')
+        m=g(a,'montage')
+        edges=list(g(node,'transitions'))
+        windows=fx['events'](m,u.Project_JAnimNotifyState_ComboWindow)
+        assert len(windows)==int(bool(edges)),(name,windows)
+        value(node,'allow_input_buffer',bool(edges))
+        end=0.
+        for event in anim.get_animation_notify_events(m):
+            state=g(event,'notify_state_class')
+            notify=g(event,'notify')
+            if isinstance(state,u.Project_JAnimNotifyState_MeleeHit) or isinstance(notify,(
+                    u.Project_JAnimNotify_EffectContact,u.Project_JAnimNotify_GroundStrike,u.Project_JAnimNotify_StrikePulse)):
+                end=max(end,anim.get_anim_notify_event_trigger_time(event)+anim.get_anim_notify_event_duration(event))
+        dodge=dodge_unlock(name,end)
+        value(node,'dodge_unlock',dodge)
+        if not edges:
+            report[name]=dict(terminal=True,dodge=dodge)
+            continue
+        (start,duration,_),=windows
+        rate=g(a,'play_rate')*g(m,'rate_scale')
+        assert rate>0 and end>0 and start+duration<=m.get_play_length()+.002,name
+        floor,lead=input_timing(name,start,rate)
+        value(node,'buffer_start',floor)
+        value(node,'buffer_seconds',lead)
+        row=report[name]=dict(contact=end,window=start,close=start+duration,rate=rate,lead=lead,floor=floor,dodge=dodge,edges={})
+        for edge in edges:
+            target=by_tag[key(g(edge,'target_node_tag'))]
+            delay=transition_delay(target,start,duration,end)
+            value(edge,'open_delay',delay)
+            row['edges'][key(g(edge,'input_tag'))]=dict(target=target,open=start+delay,
+                earliest=max(floor,start+delay-lead*rate))
+        if write:
+            put(node,'transitions',edges)
+    if write:
+        if not g(combo,'use_timed_transitions'):
+            put(edit(combo),'use_timed_transitions',True)
+        rows(combo,'nodes',list(nodes.values()))
+    assert g(combo,'use_timed_transitions')
+    return report
+
 def wire_graph():
     original=[n for n in g(combo,'nodes') if source_key(n) not in names]
     nodes={source_key(n):n for n in original}
@@ -353,8 +403,7 @@ def wire_graph():
             put(row,'blocked_owner_tags',g(nodes[target],'blocked_owner_tags'))
             edges[k]=row
         put(node,'transitions',list(edges.values()))
-        put(node,'allow_input_buffer',True)
-    rows(combo,'nodes',list(nodes.values()))
+    timing(nodes,True)
     rows(cps,'attack_presentations',table)
     wire_inputs()
 
@@ -455,11 +504,19 @@ def verify(write=False):
         for item in last:
             if item.get_path_name() in pending:
                 assert assets.save_loaded_asset(item,False),item
-    result=dict(moves=report,nodes=len(nodes),edges=sum(len(g(n,'transitions')) for n in nodes.values()),write=write)
+    result=dict(moves=report,nodes=len(nodes),edges=sum(len(g(n,'transitions')) for n in nodes.values()),write=write,
+                timing=timing(nodes,False))
     Path(os.environ['PROJECT_J_HUNT_PACK_REPORT']).write_text(json.dumps(result,indent=2))
     u.log(f"ART_RESULT {len(nodes)} nodes, {result['edges']} transitions")
 
 if __name__=='__main__':
-    write='-KitCheck' not in u.SystemLibrary.get_command_line().split()
+    args=u.SystemLibrary.get_command_line().split()
+    only='-TimingOnly' in args and '-KitCheck' not in args
+    write=not only and '-KitCheck' not in args
+    if only:
+        timing({source_key(n):n for n in g(combo,'nodes')},True)
     if write: wire_graph()
     verify(write)
+    if only and combo.get_path_name() in pending:
+        assert assets.save_loaded_asset(combo,False)
+        u.log('ART_RESULT saved combo timing')

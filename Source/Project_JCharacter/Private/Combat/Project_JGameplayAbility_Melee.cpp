@@ -113,6 +113,15 @@ bool UProject_JGameplayAbility_Melee::CanActivateAbility(FGameplayAbilitySpecHan
 	return Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags);
 }
 
+bool UProject_JGameplayAbility_Melee::AllowsDodgeCancel() const
+{
+	if (!IsActive() || bEndingAttack || !ActiveComboDefinition || !ActiveComboDefinition->bUseTimedTransitions) { return true; }
+	const auto* Node = GetCurrentComboNode();
+	if (!Node || Node->DodgeUnlock == 0.f) { return true; }
+	const auto* Instance = GetComboInstance();
+	return Node->DodgeUnlock > 0.f && Instance && Instance->GetPosition() >= Node->DodgeUnlock;
+}
+
 bool UProject_JGameplayAbility_Melee::AllowsLocomotionJump() const
 {
 	return IsActive() && !bEndingAttack && ActiveAttackDefinition && ActiveAttackDefinition->bAllowJumpDuringAction &&
@@ -174,9 +183,7 @@ void UProject_JGameplayAbility_Melee::ActivateAbility(const FGameplayAbilitySpec
 	}
 
 	CurrentComboNodeTag = FGameplayTag();
-	QueuedInputTag = FGameplayTag();
 	ResetComboWindows();
-	bHasNextComboQueued = false;
 	HitActorsThisSwing.Reset();
 	UnbindComboInputEvents();
 	ComboEventTasks.Reset();
@@ -349,13 +356,48 @@ void UProject_JGameplayAbility_Melee::OnComboWindowOpened(FGameplayEventData Pay
 	{
 		UE_LOG(LogProjectJCombatCombo, Log, TEXT("Combo Window Opened Node=%s Queued=%s"), *CurrentComboNodeTag.ToString(), *QueuedInputTag.ToString());
 	}
-	if (bHasNextComboQueued)
+	ConsumeBufferedInput();
+}
+
+const FAnimMontageInstance* UProject_JGameplayAbility_Melee::GetComboInstance() const
+{
+	const auto* Info = GetCurrentActorInfo();
+	auto* Anim = Info ? Info->GetAnimInstance() : nullptr;
+	const auto* Instance = Anim && ActiveComboMontageInstanceID != INDEX_NONE
+		? Anim->GetMontageInstanceForID(ActiveComboMontageInstanceID) : nullptr;
+	return Instance && Instance->Montage == ActiveComboMontage ? Instance : nullptr;
+}
+
+void UProject_JGameplayAbility_Melee::ClearBufferedInput()
+{
+	QueuedInputTag = FGameplayTag();
+	bHasNextComboQueued = false;
+	QueuedOpenPosition = QueuedClosePosition = 0.f;
+	QueuedDeadline = 0.;
+}
+
+void UProject_JGameplayAbility_Melee::AdvanceBufferedInput(uint64 WindowToken)
+{
+	if (bHasNextComboQueued && IsComboWindowCurrent(WindowToken)) { ConsumeBufferedInput(); }
+}
+
+void UProject_JGameplayAbility_Melee::ConsumeBufferedInput()
+{
+	if (!bHasNextComboQueued || !bIsComboWindowOpen || !IsActive() || bEndingAttack || !ActiveComboDefinition) { return; }
+	if (ActiveComboDefinition->bUseTimedTransitions)
 	{
-		const FGameplayTag BufferedInput = QueuedInputTag;
-		bHasNextComboQueued = false;
-		QueuedInputTag = FGameplayTag();
-		TryQueueOrConsumeComboInput(BufferedInput);
+		const auto* Instance = GetComboInstance();
+		if (!Instance || Instance->GetPosition() >= QueuedClosePosition || GetWorld()->GetTimeSeconds() > QueuedDeadline)
+		{
+			ClearBufferedInput();
+			return;
+		}
+		if (Instance->GetPosition() < QueuedOpenPosition) { return; }
 	}
+	// Clear before calling GAS. A commit may synchronously cancel or start another node.
+	const FGameplayTag BufferedInput = QueuedInputTag;
+	ClearBufferedInput();
+	TryQueueOrConsumeComboInput(BufferedInput, true);
 }
 
 void UProject_JGameplayAbility_Melee::BindComboInputEvents()
@@ -417,9 +459,9 @@ FGameplayTagContainer UProject_JGameplayAbility_Melee::GetOwnerGameplayTags() co
 		Cast<AProject_JPlayerCharacter>(GetAvatarActorFromActorInfo()));
 }
 
-bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGameplayTag InputTag)
+bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGameplayTag InputTag, bool bFromQueue)
 {
-	if (bCommittingNode) { return false; }
+	if (!IsActive() || bEndingAttack || bCommittingNode) { return false; }
 	const FProject_JComboNode* CurrentNode = GetCurrentComboNode();
 	if (!CurrentNode || !ActiveComboDefinition)
 	{
@@ -436,17 +478,18 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 	{
 		if (IsComboDebugEnabled())
 		{
-			UE_LOG(LogProjectJCombatCombo, Warning, TEXT("No Transition From=%s Input=%s"), *CurrentNode->NodeTag.ToString(), *InputTag.ToString());
+			UE_LOG(LogProjectJCombatCombo, Log, TEXT("No Transition From=%s Input=%s"), *CurrentNode->NodeTag.ToString(), *InputTag.ToString());
 		}
 		return false;
 	}
 
 	const FProject_JComboNode* NextNode = ActiveComboDefinition->FindNode(Transition->TargetNodeTag);
-	if (!NextNode || !NextNode->AttackDefinition)
+	if (!NextNode || !NextNode->AttackDefinition || !OwnerTags.HasAll(NextNode->RequiredOwnerTags)
+		|| OwnerTags.HasAny(NextNode->BlockedOwnerTags))
 	{
 		if (IsComboDebugEnabled())
 		{
-			UE_LOG(LogProjectJCombatCombo, Warning, TEXT("Transition Target Missing From=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *Transition->TargetNodeTag.ToString());
+			UE_LOG(LogProjectJCombatCombo, Log, TEXT("Transition Target Unavailable From=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *Transition->TargetNodeTag.ToString());
 		}
 		return false;
 	}
@@ -461,10 +504,36 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 		return false;
 	}
 
-	if (!bIsComboWindowOpen)
+	bool bCanTransition = bIsComboWindowOpen;
+	FProject_JComboInterval Interval;
+	if (ActiveComboDefinition->bUseTimedTransitions)
 	{
-		if (CurrentNode->bAllowInputBuffer)
+		const auto* Instance = GetComboInstance();
+		if (!Instance || !Instance->IsPlaying() || !CurrentNode->FindInterval(Instance->GetPosition(), Transition->OpenDelay, Interval)) { return false; }
+		const float Position = Instance->GetPosition();
+		const float Rate = Instance->GetPlayRate() * ActiveComboMontage->RateScale;
+		if (!(Rate > 0.f)) { return false; }
+		bCanTransition = bCanTransition && !ComboWindows.IsEmpty() && Position >= Interval.Open;
+		if (!bCanTransition && !Interval.CanReserve(Position, Rate, CurrentNode->BufferStart, CurrentNode->BufferSeconds))
 		{
+			return false;
+		}
+	}
+	if (!bCanTransition)
+	{
+		if (!bFromQueue && CurrentNode->bAllowInputBuffer)
+		{
+			// Only the newest legal command survives. Repeated taps do not
+			// extend the reservation indefinitely during a stall.
+			if (ActiveComboDefinition->bUseTimedTransitions)
+			{
+				const double Now = GetWorld()->GetTimeSeconds();
+				if (QueuedInputTag == InputTag && QueuedOpenPosition == Interval.Open && Now <= QueuedDeadline) { return true; }
+				QueuedOpenPosition = Interval.Open;
+				QueuedClosePosition = Interval.Close;
+				// Leave one 20 Hz notify dispatch step for a sample crossing the opening.
+				QueuedDeadline = Now + CurrentNode->BufferSeconds + .05;
+			}
 			QueuedInputTag = InputTag;
 			bHasNextComboQueued = true;
 			if (IsComboDebugEnabled())
@@ -601,8 +670,6 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		}
 	}
 	ResetComboWindows();
-	bHasNextComboQueued = false;
-	QueuedInputTag = FGameplayTag();
 	HitActorsThisSwing.Reset();
 	CurrentComboNodeTag = Node.NodeTag;
 	ActiveAttackDefinition = AttackDefinition;
@@ -735,6 +802,7 @@ bool UProject_JGameplayAbility_Melee::EndComboWindow(uint64 Token)
 
 void UProject_JGameplayAbility_Melee::ResetComboWindows()
 {
+	ClearBufferedInput();
 	ComboWindows.Reset();
 	bIsComboWindowOpen = false;
 }
@@ -757,7 +825,8 @@ const UProject_JAttackDefinition* UProject_JGameplayAbility_Melee::FindTransitio
 	const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
 	const auto* Transition = ActiveComboDefinition->FindTransition(*Node, InputTag, OwnerTags);
 	const auto* TargetNode = Transition ? ActiveComboDefinition->FindNode(Transition->TargetNodeTag) : nullptr;
-	if (!TargetNode || !TargetNode->AttackDefinition) { return nullptr; }
+	if (!TargetNode || !TargetNode->AttackDefinition || !OwnerTags.HasAll(TargetNode->RequiredOwnerTags)
+		|| OwnerTags.HasAny(TargetNode->BlockedOwnerTags)) { return nullptr; }
 	return CanExecuteAttackNode(*TargetNode->AttackDefinition, OwnerTags, GetAbilitySystemComponentFromActorInfo(), GetAbilityLevel())
 		? TargetNode->AttackDefinition.Get() : nullptr;
 }

@@ -29,10 +29,12 @@ public:
 	static bool CanDispatchAttackNotify(const USkeletalMeshComponent& Mesh, const FAnimNotifyEventReference& EventReference);
 	void ReleaseAttackForVisualRecovery(const USkeletalMeshComponent& Mesh, const UAnimMontage& Montage, int32 InstanceID);
 	bool EndComboWindow(uint64 Token);
+	void AdvanceBufferedInput(uint64 WindowToken);
 	bool IsComboWindowCurrent(uint64 Token) const { return ComboWindows.Contains(Token); }
 	const class UProject_JCombatStyleDefinition* GetExecutingCombatStyle() const { return ActiveGameplayStyle; }
 	bool LocksFacingDuringSwing() const;
 	bool AllowsLocomotionJump() const;
+	bool AllowsDodgeCancel() const;
 	bool AcceptsComboInput(FGameplayTag InputTag) const;
 	bool HasComboTransition(FGameplayTag InputTag) const;
 	/** Returns the AttackDefinition targeted by InputTag from the current combo node, or null if none. */
@@ -77,7 +79,7 @@ protected:
 	void ApplyAttackMovementPolicy(const UProject_JAttackDefinition& AttackDefinition);
 	void RestoreAttackMovementMode(bool bWasCancelled);
 	void StartComboNode(const FProject_JComboNode& Node);
-	bool TryQueueOrConsumeComboInput(FGameplayTag InputTag);
+	bool TryQueueOrConsumeComboInput(FGameplayTag InputTag, bool bFromQueue = false);
 	const FProject_JComboNode* GetCurrentComboNode() const;
 	FGameplayTagContainer GetOwnerGameplayTags() const;
 	void BindComboInputEvents();
@@ -100,6 +102,9 @@ private:
 	FDelegateHandle ComboInputHandle;
 	uint64 ComboInputBindingRevision = 0;
 	void ResetComboWindows();
+	void ClearBufferedInput();
+	void ConsumeBufferedInput();
+	const struct FAnimMontageInstance* GetComboInstance() const;
 	uint64 NextComboWindowToken = 0;
 	TSet<uint64> ComboWindows;
 	UPROPERTY(Transient)
@@ -131,6 +136,9 @@ private:
 	bool bRootMotionForcedFlying = false;
 	bool bIsComboWindowOpen = false;
 	bool bHasNextComboQueued = false;
+	float QueuedOpenPosition = 0.f;
+	float QueuedClosePosition = 0.f;
+	double QueuedDeadline = 0.;
 	
 	UPROPERTY()
 	class UAbilityTask_PlayMontageAndWait* MontageTask = nullptr;

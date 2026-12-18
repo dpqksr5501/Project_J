@@ -86,6 +86,30 @@ void UProject_JAnimNotifyState_ComboWindow::NotifyBegin(USkeletalMeshComponent* 
 	UAbilitySystemBlueprintLibrary::SendGameplayEventToActor(Owner, ComboWindowTag, Payload);
 }
 
+void UProject_JAnimNotifyState_ComboWindow::AdvanceLease(USkeletalMeshComponent* Mesh, int32 ID)
+{
+	// Consuming an input can end this exact notify and invalidate both maps.
+	const auto* Entries = Windows.Find(TObjectKey<USkeletalMeshComponent>(Mesh));
+	const auto* Lease = Entries ? Entries->Find(ID) : nullptr;
+	if (auto* Ability = Lease ? Lease->Ability.Get() : nullptr)
+	{
+		Ability->AdvanceBufferedInput(Lease->Token);
+	}
+}
+
+void UProject_JAnimNotifyState_ComboWindow::NotifyTick(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float DeltaSeconds, const FAnimNotifyEventReference& EventReference)
+{
+	Super::NotifyTick(MeshComp, Animation, DeltaSeconds, EventReference);
+	AdvanceLease(MeshComp, EventReference.GetNotifyInstanceID());
+}
+
+void UProject_JAnimNotifyState_ComboWindow::BranchingPointNotifyTick(FBranchingPointNotifyPayload& Payload, float DeltaSeconds)
+{
+	FAnimNotifyEventReference Reference(Payload.NotifyEvent, Payload.SequenceAsset);
+	Reference.SetNotifyInstanceID(Payload.MontageInstanceID);
+	NotifyTick(Payload.SkelMeshComponent, Payload.SequenceAsset, DeltaSeconds, Reference);
+}
+
 void UProject_JAnimNotifyState_ComboWindow::NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference)
 {
 	const TObjectKey<USkeletalMeshComponent> MeshKey(MeshComp);

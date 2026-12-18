@@ -7,9 +7,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Scripts" / "Authoring"))
 from SpellbladeRoutes import EXITS, LINKS, MOVES, stride, passage_times, discharge, leg_fold, STRIDES, SEAMS, PASS_THROUGH
+from SpellbladeRoutes import input_timing, transition_delay, dodge_unlock
 
 
 class SpellbladeRoutesTest(unittest.TestCase):
+    def test_anticipation_and_contact_guards(self):
+        for name, routes in LINKS.items():
+            if routes:
+                floor, lead = input_timing(name, .90, 1.)
+                self.assertGreaterEqual(floor, .08, name)
+                self.assertLess(floor, .90 - lead, name)
+        self.assertEqual(input_timing('Kick', .1, 2.)[0], .08)
+        self.assertEqual(transition_delay('Finisher', 1., .12, .97), .03)
+        self.assertEqual(transition_delay('Flurry_2', 1., .20, 1.04), .052)
+        with self.assertRaises(ValueError):
+            transition_delay('Light02', 1., .12, 1.03)
+
+    def test_dodge_commitment(self):
+        for name in ('Finisher', 'Nightfall'):
+            self.assertEqual(dodge_unlock(name, .72), -1.)
+        for name in ('ChargeRelease', 'Flurry_4', 'Bash4', 'Twin2', 'GroundGush', 'Rift'):
+            self.assertEqual(dodge_unlock(name, .72), .77, name)
+        for name in ('Light01', 'Flurry_1', 'Kick', 'QuickSkill'):
+            self.assertEqual(dodge_unlock(name, .72), 0., name)
+
     def test_support_and_flight(self):
         for move in MOVES:
             for side in ('l','r'):

@@ -183,6 +183,53 @@ for name in ('FlankL','FlankR'):
 # Late exits on formerly terminal originals. Damage and trail events finish first.
 EXITS={'Light03':(.74,.20),'RightAttack':(.81,.18),'Kick':(.40,.22),
        'QuickFollow':(.71,.18),'SprintAttack':(.95,.18),'ChargeRelease':(1.08,.18)}
+# Gameplay seconds of anticipation. Keep double strikes playable on their
+# second beat, short kicks deliberate and heavy exits more committed.
+BUFFER_LEAD = {
+    'Kick': .20, 'ShortDash': .25, 'Light01': .30, 'Light02': .30, 'Light03': .31,
+    'Flurry_1': .36, 'Flurry_2': .34, 'Flurry_3': .34,
+    'Bash1': .32, 'Bash2': .27, 'Bash3': .27, 'Twin1': .31,
+    'ChargeRelease': .29, 'RightAttack': .32, 'SprintAttack': .34,
+    'QuickSkill': .28, 'QuickFollow': .30, 'ChordLunge': .30,
+}
+_MOVE_BY_NAME = {m.name:m for m in MOVES}
+
+def dodge_unlock(name,last_contact):
+    """Committed casts and heavy releases. Ordinary actions retain free dodge."""
+    if name in ('Finisher','Nightfall'):
+        return -1.
+    move = _MOVE_BY_NAME.get(name)
+    source = move.source if move else name
+    if source in ('ChargeRelease','Flurry_4','Bash4','Twin2','GroundGush'):
+        return round(last_contact+.05,4)
+    return 0.
+
+def input_timing(name, start, rate):
+    """Authored lower bound in source seconds plus a game-time look-ahead."""
+    move = _MOVE_BY_NAME.get(name)
+    lead = BUFFER_LEAD[move.source if move else name]
+    if move and math.hypot(move.forward,move.right) >= 1000:
+        lead = max(lead, .35)
+    # At increased speed, still require the windup to be visible. The live
+    # instance rate determines the later of this floor and the real-time gate.
+    return round(max(.08, start - lead * rate * 1.35), 4), lead
+
+def transition_delay(target, start, duration, last_contact):
+    """Delay the exit inside its own notify. Never cut the final damage sample."""
+    move = _MOVE_BY_NAME.get(target)
+    if target in ('Finisher', 'ChargeRelease', 'Rift', 'FinalEdge', 'Corona', 'Nightfall'):
+        settle = .045
+    elif move and move.forward >= 900:
+        settle = .024
+    else:
+        settle = 0.
+    # Leave 90ms of source time on narrow windows. Compress only the
+    # optional anticipation of the destination, never the contact guard.
+    delay = round(max(0., min(settle, duration - .090), last_contact + .012 - start), 4)
+    if duration - delay < .0899:
+        raise ValueError(f'{target} needs a later or longer transition window')
+    return delay
+
 # Only long through-cuts carry body contacts during travel. Other movements
 # choose an endpoint hit, or leave a line for a deliberately separate attack.
 PASS_THROUGH={'Eclipse','Afterstep','StarRun','Overtake'}

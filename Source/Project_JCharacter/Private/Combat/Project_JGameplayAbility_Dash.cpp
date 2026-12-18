@@ -1,4 +1,5 @@
 #include "Combat/Project_JGameplayAbility_Dash.h"
+#include "Combat/Project_JGameplayAbility_Melee.h"
 
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "AbilitySystemComponent.h"
@@ -36,6 +37,10 @@ bool UProject_JGameplayAbility_Dash::CanActivateAbility(FGameplayAbilitySpecHand
 	const FGameplayTagContainer* TargetTags, FGameplayTagContainer* OptionalRelevantTags) const
 {
 	const auto* Player = ActorInfo ? Cast<AProject_JPlayerCharacter>(ActorInfo->AvatarActor.Get()) : nullptr;
+	const auto* ASC = ActorInfo ? ActorInfo->AbilitySystemComponent.Get() : nullptr;
+	const auto* Combo = ASC ? Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility()) : nullptr;
+	// Reject before spending resources. Forced interrupts still own their normal GAS path.
+	if (Combo && !Combo->AllowsDodgeCancel()) { return false; }
 	return Montage && Montage->HasRootMotion() && Montage->RateScale > UE_KINDA_SMALL_NUMBER &&
 		TravelEndPosition > 0.f && TravelEndPosition < Montage->GetPlayLength() &&
 		Player && !Player->IsMoveInputIgnored() && Player->GetMover() && Player->GetMover()->IsOnGround() &&

@@ -9,6 +9,19 @@
 
 class UProject_JAttackDefinition;
 
+/** Half-open montage interval. BufferSeconds is measured by the game clock. */
+struct PROJECT_JCHARACTER_API FProject_JComboInterval
+{
+	float Open = 0.f;
+	float Close = 0.f;
+
+	bool CanReserve(float Position, float Rate, float Floor, float Seconds) const
+	{
+		return Rate > 0.f && Seconds > 0.f && Position >= Floor && Position < Close
+			&& Open < Close && Position + Seconds * Rate >= Open;
+	}
+};
+
 /** A directed input edge between two authored combo nodes. */
 USTRUCT(BlueprintType)
 struct PROJECT_JCHARACTER_API FProject_JComboTransition
@@ -20,6 +33,10 @@ struct PROJECT_JCHARACTER_API FProject_JComboTransition
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combo")
 	FGameplayTag TargetNodeTag;
+
+	/** Delay from the native window start, in source montage seconds. Cannot open a closed window. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timing", meta=(ClampMin="0"))
+	float OpenDelay = 0.f;
 
 	/** All of these tags must be on the owner when this input is consumed. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Conditions")
@@ -51,6 +68,19 @@ struct PROJECT_JCHARACTER_API FProject_JComboNode
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
 	bool bAllowInputBuffer = true;
 
+	/** Earliest eligible press on the montage timeline, even at high playback rates. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timing", meta=(ClampMin="0"))
+	float BufferStart = 0.f;
+
+	/** Maximum look-ahead in gameplay seconds, adjusted for the current montage rate. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timing", meta=(ClampMin="0", ClampMax="1"))
+	float BufferSeconds = .3f;
+
+	/** Voluntary dodge only. Zero permits immediate dodge, -1 commits through ability end.
+	 * Positive values are montage positions, independent of visual recovery. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timing", meta=(ClampMin="-1"))
+	float DodgeUnlock = 0.f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Conditions")
 	FGameplayTagContainer RequiredOwnerTags;
 
@@ -59,6 +89,9 @@ struct PROJECT_JCHARACTER_API FProject_JComboNode
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combo")
 	TArray<FProject_JComboTransition> Transitions;
+
+	/** Find the next usable native window in the attack's playback section. */
+	bool FindInterval(float Position, float Delay, FProject_JComboInterval& Out) const;
 };
 
 /**
@@ -73,6 +106,10 @@ class PROJECT_JCHARACTER_API UProject_JComboDefinition : public UPrimaryDataAsse
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combo")
 	TArray<FProject_JComboNode> Nodes;
+
+	/** Native combo windows control admission. Leave disabled for graphs driven by external events. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Timing")
+	bool bUseTimedTransitions = false;
 
 	const FProject_JComboNode* FindNode(FGameplayTag NodeTag) const;
 	const FProject_JComboNode* FindStartNode(FGameplayTag InputTag, const FGameplayTagContainer& OwnerTags) const;

@@ -36,6 +36,19 @@ def run(world,pawn,pc):
         edge(key,True)
         yield from wait(.05)
         edge(key,False)
+    def prepare_followup():
+        deadline=now()+1.5
+        while not anim.get_current_active_montage() and now()<deadline:
+            yield
+        current=anim.get_current_active_montage()
+        assert current,'No attack before follow-up input'
+        window,=[e for e in u.AnimationLibrary.get_animation_notify_events(current)
+            if isinstance(e.get_editor_property('notify_state_class'),u.Project_JAnimNotifyState_ComboWindow)]
+        pos=u.AnimationLibrary.get_anim_notify_event_trigger_time(window)-.16
+        deadline=now()+6.
+        while anim.montage_get_position(current)<pos:
+            assert anim.get_current_active_montage()==current and now()<deadline,current.get_name()
+            yield
     def rest():
         end=now()+6.
         # GAS retains heavy finishers through blend out, after the active
@@ -107,9 +120,10 @@ def run(world,pawn,pc):
             break
         report['chain'].append(name())
         if index<2:
-            yield from wait(.22)
+            began=now()
+            yield from prepare_followup()
             yield from tap('LMB')
-            delay-=.27
+            delay-=(now()-began)*1.05
         yield from wait(delay/1.05)
         snap('Light'+str(index+1))
     yield from rest()
@@ -140,7 +154,7 @@ def run(world,pawn,pc):
         yield from wait(.055)
         yield from tap(first)
         edge('Shift',False)
-        yield from wait(.27)
+        yield from prepare_followup()
         yield from tap(button)
         if not (yield from until(second)):
             report['misses'].append(second)
@@ -161,7 +175,7 @@ def run(world,pawn,pc):
         ):
             observed=[]
             for chord,suffix in entries:
-                if observed:yield from wait(.22)
+                if observed:yield from prepare_followup()
                 keys=chord.split('.')
                 if len(keys)==2:
                     edge(keys[0],True)
