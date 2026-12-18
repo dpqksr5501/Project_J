@@ -1,5 +1,7 @@
 # 전투
 
+연타와 취소를 조정할 때는 [공통 연계 타이밍과 자세 복귀](Architecture/ComboTiming.md)와 [스펠블레이드 입력 예시](Authoring/SpellbladeArts.md#연타와-분기)를 함께 본다.
+
 [사냥과 전투 스킬 적용 현황](Reports/Hunting_Combat_Baseline_2026-12-03.md)에서 현재 초원 사냥, 산악룡, 허수아비, 스킬별 판정과 실제 검증 범위를 확인한다. 공격 후 자세를 다듬을 때는 [스펠블레이드 복귀 재작업 기준](../Animation/Authoring/Spellblade_Skill_Handoff.md#복귀-재작업-기준)에서 현재 몸체·하체 인계와 이전 롤백 범위를 확인한다.
 
 전용 서버 근접 공격은 라이브 소켓의 `GameplayPose`와 검증된 베이크 공격의 `MontageTiming`을 분리한다. 라이브 경로는 본 갱신으로 소켓을 읽고, 베이크 경로는 `OnPostTickPose`에서 캡처한 Mover 루트와 몽타주 시각을 사용한다. 두 경로의 요청 종료와 기존 정책 복원을 회귀로 확인했다. SpellbladeKit은 기본 `Light01`을 포함한 활성 근접 공격 26개, 타격 창 28개에 베이크를 적용했다. [공격 데이터와 전용 서버 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#스펠블레이드-실전-공격-전체-베이크) · [베이크 제작 절차](../Animation/Authoring/Spellblade_CombatKit.md#근접-타격-궤적-베이크) [라이브 공격의 본 평가 구간](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)은 요청 수명 안에서만 조절한다. 대검 1타의 끝점과 오른손 이동이 달라 실제 타격 범위 대조가 남았다.
@@ -16,7 +18,7 @@
 | --- | --- |
 | 직업과 전투 흐름 | `guides/02-classes.md`부터 `04-combos.md` 중 해당 부분. 같은 첫 행동에서 갈라지는 선택과 멈추는 경우를 본다. |
 | 모션 재사용과 복귀 | `guides/05-reuse.md`, `07-feedback.md`, `13-variants.md`. 몸의 끝 자세와 실제 유효 시점, 다음 선택을 비교한다. |
-| 연출의 크기와 환경 반응 | `guides/06-presentation.md`, `14-quality.md`. 화면 폭, 실제 판정과 지형 접촉을 구분한다. |
+| 연출의 크기와 환경 반응 | `guides/06-presentation.md`, `14-quality.md`. 큰 형태와 풍부한 입자를 선호한다. 실전 카메라에서 정점과 다음 입력을 비교한다. [스펠블레이드 단독·연계 검수](Authoring/SpellbladeArts.md)는 재현 예시다. |
 
 시각 근거는 자료실의 `data/visual.json`에서 질문에 맞는 항목을 고르거나 `data/records/`에서 해당 자료의 구간을 찾는다. 사진과 발췌 경로는 자료실 루트 기준이다. Git LFS 포인터는 미디어로 볼 수 없다. 파일이 없다면 아래 구현 문서와 로컬에 남아 있는 관련 기록을 활용하고, 영상으로 확인하지 못한 부분을 구분한다. 비공개 미디어·분석 파일은 자료실에서만 관리한다.
 
