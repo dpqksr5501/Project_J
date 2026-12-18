@@ -8,6 +8,18 @@
 
 늦은 Controller 도착에 따른 GAS ActorInfo cache 누락과 전투·탑승 레이어 자원 수명 공통화는 [구조 개선 후속](../Review/Audits/Project_J_Structural_Improvement_2026-10-13.md)을 읽는다. 전투 판정·예측·능력/콤보 상태는 기존 owner가 유지한다.
 
+## 전투 자료실을 함께 쓰는 방법
+
+접근 권한이 있는 환경에서는 Project_J 루트에서 `../MMO_Action_Reference/guides/00-start.md`를 열고 그 자료실의 `guides/01-direction.md`에서 확정된 방향을 확인한다. 웹 서버를 켜거나 매번 인계 파일을 받을 필요는 없다. 두 저장소는 독립적으로 갱신한다.
+
+| 필요한 판단 | 자료실에서 고를 근거 |
+| --- | --- |
+| 직업과 전투 흐름 | `guides/02-classes.md`부터 `04-combos.md` 중 해당 부분. 같은 첫 행동에서 갈라지는 선택과 멈추는 경우를 본다. |
+| 모션 재사용과 복귀 | `guides/05-reuse.md`, `07-feedback.md`, `13-variants.md`. 몸의 끝 자세와 실제 유효 시점, 다음 선택을 비교한다. |
+| 연출의 크기와 환경 반응 | `guides/06-presentation.md`, `14-quality.md`. 화면 폭, 실제 판정과 지형 접촉을 구분한다. |
+
+시각 근거는 자료실의 `data/visual.json`에서 질문에 맞는 항목을 고르거나 `data/records/`에서 해당 자료의 구간을 찾는다. 사진과 발췌 경로는 자료실 루트 기준이다. Git LFS 포인터는 미디어로 볼 수 없다. 파일이 없다면 아래 구현 문서와 로컬에 남아 있는 관련 기록을 활용하고, 영상으로 확인하지 못한 부분을 구분한다. 비공개 미디어·분석 파일은 자료실에서만 관리한다.
+
 ## 기준·설계
 
 | 문서 | 범위 |

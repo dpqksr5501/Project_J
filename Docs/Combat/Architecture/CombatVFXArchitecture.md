@@ -1,5 +1,7 @@
 # Combat VFX Architecture
 
+For visual targets, follow the [combat reference workflow](../README.md). Compare the attack peak with the ground response after it fades. Keep visual goals separate from verified gameplay behavior.
+
 ## Runtime boundary
 
 The server owns hit geometry and timing through `AttackDefinition`, montage notifies, and hit validation. The authoring recipe derives the crescent contact samples and the visible mesh from the same guide. At runtime saved contact data drives gameplay independently of Niagara simulation, culling and individual particle lifetimes.

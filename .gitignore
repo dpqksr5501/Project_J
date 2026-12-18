@@ -45,3 +45,9 @@ __pycache__/
 
 # Share project instructions even when this checkout locally excludes AGENTS.md.
 !/AGENTS.md
+
+# Local copies of the private action reference and on-demand exports.
+/Docs/Combat/Authoring/CombatDirection/
+/Docs/Combat/Authoring/CombatVFXReference/
+/MMO_Action_Reference/
+Project-J-Action-*.zip
