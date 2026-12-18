@@ -118,7 +118,7 @@
 | 정확한 현재 경로 | Git 인덱스 경로와의 관계 |
 | --- | --- |
 | [Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset](../../Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset) | 현재 작업본 |
-| [Content/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.uasset](../../Content/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.uasset) | 현재 작업본 |
+| `Content/Characters/Spellblade/Animation/ABP_Spellblade_Retarget.uasset` (당시 경로) | 현재 작업본 |
 | `Content/Spellblade/Animation/ABP_Spellblade_Secondary.uasset` (당시 경로) | 이주 비교용. 후속 참조 점검 후 [로컬 중앙 보관](../Animation/Authoring/Spellblade_Migration_2026-11-01.md) |
 | [Content/Characters/Spellblade/Animation/IK_Spellblade_Contact.uasset](../../Content/Characters/Spellblade/Animation/IK_Spellblade_Contact.uasset) | 현재 작업본 |
 | [Content/Characters/Spellblade/Animation/IK_Spellblade_UE5.uasset](../../Content/Characters/Spellblade/Animation/IK_Spellblade_UE5.uasset) | 현재 작업본 |
@@ -152,8 +152,8 @@
 | [Content/Characters/Spellblade/Physics/PA_Spellblade_Hair.uasset](../../Content/Characters/Spellblade/Physics/PA_Spellblade_Hair.uasset) | 현재 작업본 |
 | [Content/Characters/Spellblade/Physics/PA_Spellblade_Skirt.uasset](../../Content/Characters/Spellblade/Physics/PA_Spellblade_Skirt.uasset) | 현재 작업본 |
 | [Content/Characters/Spellblade/Profiles/DA_HGP_Spellblade_UE5.uasset](../../Content/Characters/Spellblade/Profiles/DA_HGP_Spellblade_UE5.uasset) | 현재 작업본 |
-| [Content/Characters/Spellblade/Profiles/DA_RTB_Spellblade_UE5.uasset](../../Content/Characters/Spellblade/Profiles/DA_RTB_Spellblade_UE5.uasset) | 현재 작업본 |
-| [Content/Characters/Spellblade/Profiles/DA_RTF_Spellblade_UE5.uasset](../../Content/Characters/Spellblade/Profiles/DA_RTF_Spellblade_UE5.uasset) | 현재 작업본 |
+| `Content/Characters/Spellblade/Profiles/DA_RTB_Spellblade_UE5.uasset` (당시 경로) | 현재 작업본 |
+| `Content/Characters/Spellblade/Profiles/DA_RTF_Spellblade_UE5.uasset` (당시 경로) | 현재 작업본 |
 | [Content/Characters/Spellblade/Profiles/DA_Spellblade_UE5_AnimProfile.uasset](../../Content/Characters/Spellblade/Profiles/DA_Spellblade_UE5_AnimProfile.uasset) | 현재 작업본 |
 | [Content/Characters/Spellblade/Rigs/CR_Spellblade_Body.uasset](../../Content/Characters/Spellblade/Rigs/CR_Spellblade_Body.uasset) | 현재 작업본 |
 | [Content/Characters/Spellblade/Rigs/IK_Quinn_Source.uasset](../../Content/Characters/Spellblade/Rigs/IK_Quinn_Source.uasset) | 현재 작업본 |

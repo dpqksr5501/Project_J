@@ -226,6 +226,6 @@
 
 ### 8-3. 추가 즉시 수정 완료 (`Project_JCameraComponent.cpp`) 및 실험 롤백 기록
 
-- **채택**: [Project_JCameraComponent.cpp](file:///C:/Users/I/Documents/GitHub/Project_J/Source/Project_JCharacter/Private/Camera/Project_JCameraComponent.cpp) — 원격 199명 `FollowCamera->SetComponentTickEnabled(bIsLocallyControlled)` 추가 → `Ticks/CameraComponent` **`201.0 → 2.0`**, `Ticks/Total` **`1,442 → 1,234`** (-208 틱/프레임, `PerfDec133` 확인).
+- **채택**: [Project_JCameraComponent.cpp](../../../Source/Project_JCharacter/Private/Camera/Project_JCameraComponent.cpp) — 원격 199명 `FollowCamera->SetComponentTickEnabled(bIsLocallyControlled)` 추가 → `Ticks/CameraComponent` **`201.0 → 2.0`**, `Ticks/Total` **`1,442 → 1,234`** (-208 틱/프레임, `PerfDec133` 확인).
 - **롤백**: `Project_JCharacterAnimInstance.Budget.cpp`의 공중 단독 프레젠테이션 `Near` 승격 제외 실험은 `PerfDec133`에서 Takeoff 피크 개선을 보이지 못해(`33.63ms`, `row=9401` 워커 `177ms`/RT `33ms` 지배) 원칙에 따라 원복했다.
 

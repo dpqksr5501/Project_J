@@ -35,7 +35,7 @@ pwsh -NoProfile -File Scripts/Validation/Measure-Network.ps1 -RunName CpuReview 
 
 [월드 예산](../../../Source/Project_JCharacter/Private/System/Project_JCharacterAnimationBudgetSubsystem.cpp)에서 이미 보호한 대상과 거리 등급을 [원격 메시](../../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.cpp)가 사용한다. 기존에는 별도 화면 예산이나 GPU 경로가 꺼져 있으면 원격 시각용 몽타주까지 근접 품질로 돌아갔다. 중복 상태를 삭제했다. 로컬 플레이어, 주변 12m, 파티, 주시 대상, 판정과 루트 모션 요구는 계속 보호한다. 원격 등급에서도 손과 발의 접점과 리타깃을 유지한다.
 
-UE 5.9의 `SkeletalMeshComponent.cpp`에서 `DispatchParallelTickPose`는 평가를 생략해도 `DoInstancePreEvaluation`을 거친다. [리타깃 프록시](../../../Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstanceProxy.cpp)는 이 호출 동안에만 발 접지 준비를 생략한다. 실제 본 평가로 재진입하면 다시 준비한다. 월드 틱이 1/12초를 넘으면 해당 틱에 평가하고 다음 짧은 틱의 재사용 근거로 삼는다. 같은 몽타주와 LOD, 직전 평가, 유효한 본이 필요하다. 연속 생략은 허용하지 않는다.
+UE 5.9의 `SkeletalMeshComponent.cpp`에서 `DispatchParallelTickPose`는 평가를 생략해도 `DoInstancePreEvaluation`을 거친다. [당시 리타깃 프록시](https://github.com/dpqksr5501/Project_J/blob/6bef27d83bb054d74be801a9f09869e6a8bec037/Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstanceProxy.cpp)는 이 호출 동안에만 발 접지 준비를 생략한다. 실제 본 평가로 재진입하면 다시 준비한다. 월드 틱이 1/12초를 넘으면 해당 틱에 평가하고 다음 짧은 틱의 재사용 근거로 삼는다. 같은 몽타주와 LOD, 직전 평가, 유효한 본이 필요하다. 연속 생략은 허용하지 않는다.
 
 | 단계와 실행명 | 활성 / 동시 표본 | 활성 프레임 p50 / p95 ms | 동시 프레임 / GT / GT 애니메이션 p50 ms |
 |---|---:|---:|---:|

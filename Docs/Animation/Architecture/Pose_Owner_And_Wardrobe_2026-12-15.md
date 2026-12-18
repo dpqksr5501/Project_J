@@ -122,7 +122,7 @@
 
 ## 재현과 근거
 
-- [에셋 제작 코드](../../../Source/Project_JCharacterEditor/Private/Authoring/Project_JPoseOwnerTrial.inl)는 공식 에디터에서 `-run=Project_JSpellbladePolish -PoseOwnerTrial=Body` 등으로 `/Game/Tests/PoseOwners`에 별도 BP와 필요한 메시만 만든다. 원래 BP와 스켈레톤을 저장하지 않는다. `Soft`는 `Minimal` 생성 후에 만든다. 로컬 측정 경로는 `Saved/Validation/GroupD_20260910/PerfDec번호`다. 실행마다 비어 있는 이름과 포트를 선택하고 직전 실행 종료를 확인한다.
+- 당시 에셋 제작 코드 `Source/Project_JCharacterEditor/Private/Authoring/Project_JPoseOwnerTrial.inl`는 현재 저장소에 없다. 실험 당시에는 공식 에디터에서 `-run=Project_JSpellbladePolish -PoseOwnerTrial=Body` 등으로 `/Game/Tests/PoseOwners`에 별도 BP와 필요한 메시만 만들었다. 원래 BP와 스켈레톤은 저장하지 않았고 `Soft`는 `Minimal` 생성 후에 만들었다. 로컬 측정 경로는 `Saved/Validation/GroupD_20260910/PerfDec번호`다. 실행마다 비어 있는 이름과 포트를 선택하고 직전 실행 종료를 확인한다.
 - [측정 도구](../../../Scripts/Validation/Measure-Network.ps1)의 일반 옵션은 아래와 같다. `-PoseOwnerTrial Body -VisibleLeaderPolicy`로 실행하면 시험 BP에 실사용 설정을 켠다. 본문 표의 대조군은 `-PoseOwnerTrial`을 생략한다. `-BodyVisualBudgetTrial`은 가시 리더의 몽타주 분류, `-VisibleCadenceTrial`은 원격 이동 갱신 분산, `-BodyLateTrial`은 전투의 늦은 갱신 시점, `-InitialBudgetDelay 1`은 관찰 클라이언트의 ABA 갱신 제한 비교다. 원격 품질 옵션을 따로 표시한 경우에만 `-RenderedRemotePosePopulation 32 -RenderedHoldPose`를 추가한다.
 - [분석기](../../../Scripts/Validation/Compare-PoseOwners.py)는 소스, 로컬 품질, 공중 평가, 구간별 선후 지연과 전투 수치를 추출한다. 각 실행의 `verification.json`이 성공한 자료만 해석한다. 정확한 재현에는 스크립트와 엔진 버전뿐 아니라 각 실행의 manifest, 프로파일, 에셋 해시도 사용한다.
 

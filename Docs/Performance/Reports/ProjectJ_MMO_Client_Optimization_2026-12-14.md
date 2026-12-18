@@ -112,7 +112,7 @@
 
 ## 3. 공격 시 애니메이션
 
-PerfDec1 전원 공격 첫 8틱에는 GT 일반 예측 반복문이 없었다. 몸체 후처리 입력 수집과 발 접지 준비의 구간 합은 각각 13.39ms와 13.83ms였다. 천 워커 합은 181.46ms였지만 GT 완료 대기는 18.76ms였다. [후처리](../../../Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstance.cpp)는 직접 골격에도 품질 정책과 손 접촉 상태를 제공하고 [UAF 슬롯](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_UAFSequenceSample.cpp)은 원본 가중치와 시간 진행을 구분한다. 동일 프레임이라는 이유로 다른 갱신의 입력을 재사용하면 이동·전환 뒤의 다른 값이 누락될 수 있다.
+PerfDec1 전원 공격 첫 8틱에는 GT 일반 예측 반복문이 없었다. 몸체 후처리 입력 수집과 발 접지 준비의 구간 합은 각각 13.39ms와 13.83ms였다. 천 워커 합은 181.46ms였지만 GT 완료 대기는 18.76ms였다. [당시 후처리](https://github.com/dpqksr5501/Project_J/blob/80f50078dd4f4fc0e60148d92edb25c100841edf/Source/Project_JCharacter/Private/Animation/Project_JRetargetAnimInstance.cpp)는 직접 골격에도 품질 정책과 손 접촉 상태를 제공하고 [UAF 슬롯](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_UAFSequenceSample.cpp)은 원본 가중치와 시간 진행을 구분한다. 동일 프레임이라는 이유로 다른 갱신의 입력을 재사용하면 이동·전환 뒤의 다른 값이 누락될 수 있다.
 
 **제외한 후보** · 낮음에서 먼 캐릭터의 완전히 덮인 단일 몽타주에만 50ms 이내 연속 두 프레임 포즈 유지를 허용해 봤다. PerfDec9에서 시계만 진행한 인원 중앙값은 34명, 포즈 유지 72명, GT 애니메이션 14.80ms, 전원 공격 중앙값 25.29ms / p95 31.94ms였다. 같은 빌드에서 추가 유지를 끈 10은 48명, 70명, 12.78ms, 22.38ms / 29.69ms였다. 한 쌍에서 포즈 유지 인원이 거의 늘지 않고 프레임 이득도 확인되지 않아 후보와 전용 옵션을 제거했다. 기존 한 프레임 제한과 복귀 절차를 보존했다.
 
