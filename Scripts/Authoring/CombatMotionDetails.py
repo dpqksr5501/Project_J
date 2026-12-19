@@ -181,7 +181,7 @@ def material(name,code,echo=False,scatter=False,travel=False):
     else:
         inputs.update(Start=param(0,'Birth'),Color=param(4,'Light'))
     tex=node(u.MaterialExpressionTextureObject,-615)
-    put(tex,'texture',u.load_asset('/Game/Effects/ProjectJ/Combat/Dodge/T_SpellbladeDodgeWakeBreakup'))
+    put(tex,'texture',u.load_asset('/Game/Effects/ProjectJ/Combat/Shared/Textures/T_SpellbladeDodgeWakeBreakup'))
     put(tex,'sampler_type',u.MaterialSamplerType.SAMPLERTYPE_MASKS)
     inputs['NoiseTex']=tex
     if echo or travel:

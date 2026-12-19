@@ -707,7 +707,7 @@ def build():
     for label,m in recipes().items():
         q=draw(m,label)
         assert len(q.v)<65535 and len(q.f)%3==0
-        mesh=arc.save_mesh('SM_GS_'+label,q.v,q.f,wheel if m.i in WAVES else heave if m.i==64 else rim,MESHES,flat=True)
+        mesh=arc.save_mesh('SM_GS_'+label,q.v,q.f,wheel if m.i in WAVES else heave if m.i==64 else rim,MESHES)
         bake_levels(mesh,m,label)
 
 

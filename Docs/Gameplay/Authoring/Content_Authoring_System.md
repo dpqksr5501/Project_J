@@ -26,7 +26,7 @@
 | --- | --- |
 | `/Game/Map_Resource` | 환경 메시, 텍스처, 머티리얼, 폴리지와 레벨 디자인에 쓰는 배치 자원 |
 | `/Game/World/<World>` | 레벨 파일, 월드 정의, 스트리밍과 맵 제작 데이터 |
-| `/Game/Effects/ProjectJ/Combat` | 프로젝트에서 관리하는 전투 연출 자원. `Trails`에는 리본·스케일러빌리티, `ForwardSlash`에는 반달 메시·머티리얼, `Buffs`에는 지속 버프 Niagara를 둔다. |
+| `/Game/Effects/ProjectJ/Combat` | 프로젝트에서 관리하는 전투 연출 자원. [직업별 폴더](../../Combat/Authoring/CombatEffectScalability.md#콘텐츠-브라우저에서-찾기)와 `Shared`를 구분한다. 공용 리본은 `Shared/Trails`, 스펠블레이드 버프는 `Spellblade/Buffs`에 둔다. |
 | `/Game/DataAssetSets/Presentation/SkillEffects` | 공격 태그에 연결할 시각 연출 프로필. `WeaponSlashes`는 검기, `SkillBursts`는 공중기·지면기 등 개별 스킬 연출, `BuffCasts`는 버프 시전 프로필용이다. |
 | `/Game/DataAssetSets/AbilitySets` | 직업·전투 스타일이 참조하는 공용 AbilitySet |
 | `/Game/Animation_Logic/Compression` | 여러 캐릭터 애니메이션이 공유하는 압축 설정 |

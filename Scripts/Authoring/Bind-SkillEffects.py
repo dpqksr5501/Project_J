@@ -21,7 +21,7 @@ anim = u.AnimationLibrary
 root = "/Game/DataAssetSets/Presentation"
 skill_effects = root + "/SkillEffects"
 combat_effects = "/Game/Effects/ProjectJ/Combat"
-trails = combat_effects + "/Trails/"
+trails = combat_effects + "/Shared/Trails/"
 magic = "/Game/Free_Magic/VFX_Niagara/NS_Free_Magic_"
 distortion = "/Game/SlashTrail_SoftTofu/Niagara/Distortion_Only/NS_SlashTrail_Distortion_Only_Loop"
 trail = trails + "NS_CombatTrail"
@@ -244,7 +244,7 @@ def remove_generated_accent(montage):
 
 
 def bind_buff_cue():
-    target = combat_effects + "/Buffs/NS_SpellbladeBuffSlash"
+    target = combat_effects + "/Spellblade/Buffs/NS_SpellbladeBuffSlash"
     if not assets.does_asset_exist(target):
         assert assets.duplicate_asset(magic+"Slash", target)
     follow = load(target)
@@ -419,7 +419,7 @@ def rebuild_detached_arcs():
             continue
         for index, guide in enumerate(guides[name]):
             asset = stroke_name(name, index)
-            prior = arcs.existing(asset+"/StaticMeshes/"+asset) or arcs.existing(asset)
+            prior = arcs.existing(asset, arcs.folder+"/Meshes")
             assert prior, (name, asset)
             path = prior.get_path_name()
             style = stroke_style(name, index)

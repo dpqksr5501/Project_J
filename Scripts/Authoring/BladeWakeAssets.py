@@ -6,7 +6,7 @@ from SkillGlintAssets import count_emitters
 
 
 def retire():
-    system = art.existing("NS_CombatTrail", "/Game/Effects/ProjectJ/Combat/Trails")
+    system = art.existing("NS_CombatTrail", "/Game/Effects/ProjectJ/Combat/Shared/Trails")
     assert system
     name = "ProjectJ_BladeWake"
     if not count_emitters(system, name):

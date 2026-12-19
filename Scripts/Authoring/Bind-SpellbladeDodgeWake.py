@@ -6,9 +6,9 @@ import runpy
 import unreal as u
 
 
-FOLDER = '/Game/Effects/ProjectJ/Combat/Dodge'
+FOLDER = '/Game/Effects/ProjectJ/Combat/Spellblade/Dodge'
 OWNER = 'ProjectJ.Spellblade.DodgeWake.v1'
-WAKE_MASK = f'{FOLDER}/T_SpellbladeDodgeWakeBreakup'
+WAKE_MASK = '/Game/Effects/ProjectJ/Combat/Shared/Textures/T_SpellbladeDodgeWakeBreakup'
 PRESSURE_MASK = f'{FOLDER}/T_SpellbladeDodgePressureRim'
 WIND_MASK = f'{FOLDER}/T_SpellbladeDodgeWindGrain'
 FLOW_MASK = f'{FOLDER}/T_SpellbladeDodgeEnergyFlow'
@@ -248,7 +248,7 @@ def main():
     tools = u.AssetToolsHelpers.get_asset_tools()
     required_textures = (
         WAKE_MASK, PRESSURE_MASK, WIND_MASK, FLOW_MASK, DISTORTION_MASK, PARTICLE_MASK,
-        f'{FOLDER}/T_DodgeTravelMote', '/Game/Effects/ProjectJ/Combat/Zap/T_CombatZapArc',
+        f'{FOLDER}/T_DodgeTravelMote', '/Game/Effects/ProjectJ/Combat/Shared/Zap/T_CombatZapArc',
     )
     missing = [path for path in required_textures if not library.does_asset_exist(path)]
     if missing:

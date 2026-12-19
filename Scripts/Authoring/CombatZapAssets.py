@@ -3,8 +3,8 @@
 import unreal as u
 
 
-COMBAT_ZAP = '/Game/Effects/ProjectJ/Combat/Zap'
-DODGE = '/Game/Effects/ProjectJ/Combat/Dodge'
+COMBAT_ZAP = '/Game/Effects/ProjectJ/Combat/Shared/Zap'
+DODGE = '/Game/Effects/ProjectJ/Combat/Spellblade/Dodge'
 OWNER = 'ProjectJ.CombatZap.v1'
 ZAP_CODE = '''
 float tile = clamp(floor(Variant + .5), 0., 3.);

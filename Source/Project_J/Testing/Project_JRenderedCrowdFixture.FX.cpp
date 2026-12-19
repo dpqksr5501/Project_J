@@ -90,14 +90,14 @@ bool UProject_JRenderedCrowdFixture::SetupFXResourceCohort(FString& Failure)
     FXResourceCamera=FXResourceViewer.IsValid()?Cast<ACameraActor>(FXResourceViewer->GetViewTarget()):nullptr;
     bFXResourceSetup=true; const uint64 Epoch=++FXResourceEpoch;
     if (!IsFXResourceCurrent(Epoch)) { Failure=TEXT("Existing native camera/local observer is unavailable"); return false; }
-    FXResourceSystem=LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail"));
+    FXResourceSystem=LoadObject<UNiagaraSystem>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail.NS_CombatTrail"));
     if (FParse::Param(FCommandLine::Get(),TEXT("ProjectJRenderedOfflineAudio")))
     {
         MixedAudioProbe=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/Foley/SoundWaves/Body/Foley_bs_1p_body_concrete_tumble_01.Foley_bs_1p_body_concrete_tumble_01"));
         if (!MixedAudioProbe || !FParse::Param(FCommandLine::Get(),TEXT("NonRealtimeAudio")) || !bNetworkObserver)
         { Failure=TEXT("Offline mixer probe requires the project Foley wave and an offline observer"); return false; }
     }
-    FXResourceType=LoadObject<UNiagaraEffectType>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.NET_CombatTrail"));
+    FXResourceType=LoadObject<UNiagaraEffectType>(nullptr,TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NET_CombatTrail.NET_CombatTrail"));
     const auto* Pool=IConsoleManager::Get().FindConsoleVariable(TEXT("ProjectJ.Combat.Presentation.Pool"));
     if (!IsFXResourceCurrent(Epoch) || !MixedFXPolicy(FXResourceSystem,FXResourceType) || !Pool || !Pool->GetInt())
     { Failure=TEXT("Unchanged saved128 trail/EffectType/pool32 policy is unavailable"); return false; }

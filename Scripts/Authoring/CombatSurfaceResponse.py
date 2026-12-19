@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import GroundLineMaterials as ground
 import ForwardSlashAssets as art
 
-ROOT = "/Game/Effects/ProjectJ/Combat/Surface"
+ROOT = "/Game/Effects/ProjectJ/Combat/Shared/Surface"
 NAME = "M_CombatSurface"
 # UV.x runs down the projected +Z axis. Shape parameters are release time,
 # projection mode (sweep, travelling impact, radial impact), and strength.

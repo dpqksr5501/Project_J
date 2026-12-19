@@ -10,7 +10,7 @@ import unreal as u
 import ForwardSlashAssets as art
 
 
-ROOT = "/Game/Effects/ProjectJ/Combat/SkillDetails"
+ROOT = "/Game/Effects/ProjectJ/Combat/Shared/SkillDetails"
 SOURCE = "/Game/Free_Magic/VFX_Niagara/NS_Free_Magic_"
 EMITTER = "ProjectJ_SkillDetail"
 FLASH_TEXTURE = "/Game/Free_Magic/Textures/T_Free_Magic_Flash2"
@@ -112,7 +112,7 @@ return float4(float3(3.34,1.64,4.48),fade*softPin*(.38+.56*mask)*brightness);
 
 def system_path(kind):
     return ROOT + "/Systems/NS_Free_Magic_" + kind if kind != "Slash" else (
-        "/Game/Effects/ProjectJ/Combat/Buffs/NS_SpellbladeBuffSlash")
+        "/Game/Effects/ProjectJ/Combat/Spellblade/Buffs/NS_SpellbladeBuffSlash")
 
 
 def detail_material():

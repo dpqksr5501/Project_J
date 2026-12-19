@@ -360,7 +360,7 @@ bool FProjectJCueAudioBridgeAndValidationTest::RunTest(const FString&)
 	TestEqual(TEXT("StopCue retires looping audio voice"), MockAudio.StopCalls, 1);
 
 	// Regression check: looping cue with BOTH visual (NiagaraSystem) AND audio must still start & retire its looping sound.
-	UNiagaraSystem* RealTrailSystem = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail"));
+	UNiagaraSystem* RealTrailSystem = LoadObject<UNiagaraSystem>(nullptr, TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail.NS_CombatTrail"));
 	if (TestNotNull(TEXT("Loaded real NS_CombatTrail for dual visual+audio regression test"), RealTrailSystem))
 	{
 		auto& DualLoopCue = Profile->Cues.AddDefaulted_GetRef();

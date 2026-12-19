@@ -49,8 +49,8 @@ UE_DEFINE_GAMEPLAY_TAG_STATIC(CrowdCueExtra7, "ProjectJ.Tests.Crowd.Extra7");
 
 namespace
 {
-constexpr const TCHAR* OwnedTrailSystemPath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.NS_CombatTrail");
-constexpr const TCHAR* OwnedTrailTypePath=TEXT("/Game/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.NET_CombatTrail");
+constexpr const TCHAR* OwnedTrailSystemPath=TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail.NS_CombatTrail");
+constexpr const TCHAR* OwnedTrailTypePath=TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NET_CombatTrail.NET_CombatTrail");
 constexpr const TCHAR* GreatswordTrailProfilePath=TEXT("/Game/DataAssetSets/Presentation/SkillEffects/WeaponSlashes/DA_AP_Cut_LMB1.DA_AP_Cut_LMB1");
 constexpr const TCHAR* GreatswordPresentationSetPath=TEXT("/Game/DataAssetSets/Presentation/Greatsword/DA_CPS_Greatsword_Base.DA_CPS_Greatsword_Base");
 constexpr const TCHAR* GreatswordTrailAttackTag=TEXT("Attack.Greatsword.LMB.1");

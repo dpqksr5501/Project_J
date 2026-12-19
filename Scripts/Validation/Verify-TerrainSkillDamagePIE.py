@@ -129,7 +129,7 @@ def run(world, pawn, pc):
         row=cases[key]=dict(start_cm=pawn.get_actor_location().to_tuple(),montages=[],combat=pawn.is_combat_mode_active())
 
         system={"Chord":"Attack_Line","LR1":"Attack_Line","Gush":"Area1","Q":"Attack_Line","T":"Area2","AirLight":"Attack1","AirHeavy":"Area1"}[skill]
-        fx=u.load_asset("/Game/Effects/ProjectJ/Combat/SkillDetails/Systems/NS_Free_Magic_"+system)
+        fx=u.load_asset("/Game/Effects/ProjectJ/Combat/Shared/SkillDetails/Systems/NS_Free_Magic_"+system)
         previous_fx={c.get_path_name():c.get_world_location().to_tuple() for c in u.ObjectIterator(u.NiagaraComponent)
                      if c.get_world()==world and c.is_active() and c.get_asset()==fx}
         baseline={k:0 for k in targets}

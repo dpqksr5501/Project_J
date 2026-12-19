@@ -9,7 +9,7 @@
 
 대검 14·15·62와 스펠블레이드 뇌광절은 좌우 동작을 별도 노드로 저장한다. 입력 연결에는 보조키 유지 등 같은 기술을 여는 다른 입력도 포함한다. 대검은 F → E 폭쇄 추진, Shift+우클릭 지반 뒤집기부터 확인할 수 있다. 스펠블레이드의 [공간 연계 15종](Authoring/SpellbladeArts.md#공간-연계-15종)은 V·Shift+V·S+G·Caps+R·Caps+G에서 시작한다.
 
-[공통 전투 이펙트 최적화](Authoring/CombatEffectScalability.md)에서 직업별 제작과 공통 재생 예산, 메시 단계와 나이아가라 검사 방법을 확인한다.
+[전투 이펙트 폴더](Authoring/CombatEffectScalability.md#콘텐츠-브라우저에서-찾기)는 `Greatsword`, `Spellblade`, `Shared`로 나눈다. [공통 전투 이펙트 최적화](Authoring/CombatEffectScalability.md)에서 직업별 제작과 공통 재생 예산, 메시 단계와 나이아가라 검사 방법을 확인한다.
 
 [대검 전투 기술](Authoring/GreatswordArts.md)에서 시작 키와 후속기, 장거리 이동, 가드, 판정 설정과 검증 절차를 확인한다.
 

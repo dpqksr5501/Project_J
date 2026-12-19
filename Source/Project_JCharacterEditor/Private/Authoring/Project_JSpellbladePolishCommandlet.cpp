@@ -952,7 +952,7 @@ bool ApplyBasicCut03Trail()
 bool PolishSwingTrailsAndCastFacing(bool bApply)
 {
 	auto* Style = Asset<UProject_JCombatStyleDefinition>(StylePath);
-	const FString TrailPath = TEXT("/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail");
+	const FString TrailPath = TEXT("/Game/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail");
 	auto* TrailSystem = Asset<UNiagaraSystem>(TrailPath);
 	if (!Style || !Style->ComboDefinition || !Style->CombatPresentationSet || !TrailSystem) { return false; }
 	const FGameplayTag TrailTag = Tag(TEXT("PresentationCue.Combat.Trail"));

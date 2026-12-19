@@ -12,7 +12,7 @@ import ForwardSlashAssets as art
 
 wake = runpy.run_path(str(HERE/'Bind-SpellbladeDodgeWake.py'))
 sprite = wake['add_dodge_sprite']
-folder = '/Game/Effects/ProjectJ/Combat/Eclipse'
+folder = '/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse'
 owner = 'ProjectJ.Eclipse.Particles.v1'
 assets, editor, put = art.assets, art.editor, art.put
 

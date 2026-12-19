@@ -9,7 +9,7 @@ import unreal as u
 
 from BladeArcGuide import crescent_vertices, detail_cards, smoke_strip
 
-folder = "/Game/Effects/ProjectJ/Combat/ForwardSlash"
+folder = "/Game/Effects/ProjectJ/Combat/Shared/ForwardSlash"
 work = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir())) / "ForwardSlash"
 assets = u.EditorAssetLibrary
 editor = u.MaterialEditingLibrary
@@ -50,20 +50,19 @@ def existing(name, target_folder=folder):
     return assets.load_asset(path) if assets.does_asset_exist(path) else None
 
 
-def imported(source, target_folder, replace=False, *, flat=False):
+def imported(source, target_folder, replace=False):
     task = u.AssetImportTask()
     for k,v in dict(filename=str(source),destination_name=source.stem,destination_path=target_folder,
                     automated=True,replace_existing=replace,save=False).items():
         put(task,k,v)
-    if flat:
-        pipeline=u.InterchangeGenericAssetsPipeline()
-        put(pipeline,'scene_name_sub_folder',False)
-        put(pipeline,'asset_type_sub_folders',False)
-        # Preserve UV-coded faces and custom LODs from the first build.
-        put(get(pipeline,'mesh_pipeline'),'build_nanite',False)
-        stack=u.InterchangePipelineStackOverride()
-        stack.add_pipeline(pipeline)
-        put(task,'options',stack)
+    pipeline=u.InterchangeGenericAssetsPipeline()
+    put(pipeline,'scene_name_sub_folder',False)
+    put(pipeline,'asset_type_sub_folders',False)
+    # Preserve UV-coded faces and custom LODs from the first build.
+    put(get(pipeline,'mesh_pipeline'),'build_nanite',False)
+    stack=u.InterchangePipelineStackOverride()
+    stack.add_pipeline(pipeline)
+    put(task,'options',stack)
     tools.import_asset_tasks([task])
     obj, = task.get_objects()
     assert obj.get_name() == source.stem, obj
@@ -125,16 +124,18 @@ def mesh_source(name, vertices, indices):
     return source, doc, data
 
 
-def save_mesh(name, vertices, indices, material, target_folder=folder, *, flat=False):
+def save_mesh(name, vertices, indices, material, target_folder=folder):
     assert material, name
-    mesh = existing(name+"/StaticMeshes/"+name, target_folder) or existing(name, target_folder)
+    if not target_folder.endswith("/Meshes"):
+        target_folder += "/Meshes"
+    mesh = existing(name, target_folder)
     source, doc, data = mesh_source(name, vertices, indices)
     digest=hashlib.sha256(data+material.get_path_name().encode()).hexdigest()
     if mesh and assets.get_metadata_tag(mesh,"ProjectJArcShape")==digest and mesh.get_material(0)==material:
         return mesh
     source.write_text(json.dumps(doc))
-    mesh=imported(source,target_folder,bool(mesh),flat=flat)
-    if flat:assert mesh.get_path_name().split('.')[0]==target_folder+'/'+name,mesh
+    mesh=imported(source,target_folder,bool(mesh))
+    assert mesh.get_path_name().split('.')[0]==target_folder+'/'+name,mesh
     settings=get(mesh,"nanite_settings")
     if get(settings,"enabled"):
         put(settings,"enabled",False)

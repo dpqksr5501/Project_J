@@ -17,7 +17,7 @@ from SpellbladeRoutes import MOVES
 fx=runpy.run_path(str(HERE/'Bind-SkillEffects.py'))
 assets, editor = art.assets, art.editor
 get,put,save=art.get,art.put,art.save
-folder='/Game/Effects/ProjectJ/Combat/Eclipse'
+folder='/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse'
 load=fx['load']
 
 # Extra UV islands share the strike mesh and clock. Only the central blade

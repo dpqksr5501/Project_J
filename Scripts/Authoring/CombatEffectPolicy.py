@@ -3,7 +3,7 @@ import json
 import unreal as u
 
 ROOT='/Game/Effects/ProjectJ/Combat/'
-TYPE=ROOT+'Scalability/NET_CombatSupport'
+TYPE=ROOT+'Shared/Scalability/NET_CombatSupport'
 assets=u.EditorAssetLibrary
 get=lambda obj,key:obj.get_editor_property(key)
 

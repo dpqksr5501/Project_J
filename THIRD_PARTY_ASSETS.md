@@ -37,7 +37,7 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 | **A09 · 템플릿·맵·미디어** | `Content/ThirdPerson/`, `Content/Input/Touch/`, `Content/Level/`, `Content/World/MainWorld/`, `Content/__ExternalActors__/`, `Content/__ExternalObjects__/`, `Docs/Media/ProjectJ_Video_Thumbnail.jpg`와 비교 이미지 | **`Needs Review`**. 템플릿·프로젝트 저작·외부 파생 자원을 구분. 맵·blend의 포함 데이터, 영상·이미지의 외부 아트·상표·음원도 해당 조건 확인 |
 | **A10 · Winger 캐릭터와 제작 원본** | 원격 작업 브랜치의 `Content/Characters/Winger/`, `SourceArt/Characters/Winger/UE5/`. 원작은 넥슨 **마비노기 영웅전(Vindictus)**의 **레지나(Regina)**. 작성자가 Project J의 Winger에 사용한 원작 캐릭터를 확인함. [국내 공식 업데이트](https://heroes.nexon.com/guide/update_view?no=44), [글로벌 공식 레이드 소개](https://vindictus.nexon.net/news/2784/season-3-episode-1) | **`Needs Review`**. 개별 FBX·SMD·텍스처의 최초 배포처와 취득 조건, 외부 게임 사용 및 원본·수정본 공개 Git/LFS 재배포 허락은 미확인. |
 
-2026-12-01 전투 VFX에 [Free Magic Niagara (Fab)](https://www.fab.com/listings/d0fe50c4-6ebe-40d5-b78a-56960832f49e)의 UE 5.8 배포본을 UE 5.9 프로젝트의 `Content/Free_Magic/`에 설치했다. 잡몹용 `Content/Effects/ProjectJ/Combat/Trails/NS_HuntSwing`은 로컬 A08 굴절 궤적에서 파생했다. Fab 원본 파일의 공개 Git/LFS 재배포 허락은 별도 확인 대상이다.
+2026-12-01 전투 VFX에 [Free Magic Niagara (Fab)](https://www.fab.com/listings/d0fe50c4-6ebe-40d5-b78a-56960832f49e)의 UE 5.8 배포본을 UE 5.9 프로젝트의 `Content/Free_Magic/`에 설치했다. 잡몹용 `Content/Effects/ProjectJ/Combat/Shared/Trails/NS_HuntSwing`은 로컬 A08 굴절 궤적에서 파생했다. Fab 원본 파일의 공개 Git/LFS 재배포 허락은 별도 확인 대상이다.
 
 전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
@@ -50,7 +50,7 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 | Spellblade·Winger | 전환 직전의 공개 `main`과 공개 `5.9` 양쪽에 캐릭터 에셋이 있었다. 출처·권리 상태와 패키지 배포 검토는 아래 A01·A10 세부 기록을 따른다. |
 | 기존 공개 `5.9` 사냥·필드 보스·전투 이펙트 | Stickman, Armored Stone Golem, MountainDragon과 Free Magic Niagara의 파일은 공개 `5.9`에 이미 포함돼 있다. 각 팩의 공개 소스 배포 권리 상태는 위 항목과 배포 전 점검을 따른다. |
 | 검은맥 광산의 제작 원본과 연결된 맵 | 5.9 통합분에 `Content/Scene_OldMine/`, `Content/minotaur1/`, `Content/Maps/BlackveinMine/`이 포함된다. Old Mine과 Minotaur는 Fab의 Personal/Professional 라이선스 선택으로 취득하는 팩이다. 편집 가능한 원본의 공개 Git/LFS 재배포 허락은 미확인이다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) |
-| 회피·Zap 제작 에셋 | 5.9 통합분에 회피 런타임, 제작 스크립트와 외부 텍스처를 포함한 `Content/Effects/ProjectJ/Combat/Dodge/` 및 `Content/Effects/ProjectJ/Combat/Zap/` 패키지가 있다. 편집 가능한 텍스처의 공개 Git/LFS 재배포 허락은 출처별로 확인해야 한다. [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md) |
+| 회피·Zap 제작 에셋 | 5.9 통합분에 회피 런타임, 제작 스크립트와 외부 텍스처를 포함한 `Content/Effects/ProjectJ/Combat/Spellblade/Dodge/`, `Content/Effects/ProjectJ/Combat/Shared/Textures/` 및 `Content/Effects/ProjectJ/Combat/Shared/Zap/` 패키지가 있다. 편집 가능한 텍스처의 공개 Git/LFS 재배포 허락은 출처별로 확인해야 한다. [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md) |
 
 [Fab 표준 라이선스 안내](https://www.fab.com/eula?lang=en)는 프로젝트에 통합한 콘텐츠의 배포와 제작 협업자에게 공유하는 범위를 설명한다. 무료로 취득한 팩도 원본을 독립적으로 재배포하는 조건은 별도다.
 

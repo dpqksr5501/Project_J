@@ -3,7 +3,7 @@ import math
 import unreal as u
 import ForwardSlashAssets as art
 from LunarGeometry import RINGS
-FOLDER='/Game/Effects/ProjectJ/Combat/Lunar'
+FOLDER='/Game/Effects/ProjectJ/Combat/Spellblade/Lunar'
 SHADER="""
 float t=Timing.g>0?saturate((Clock-Timing.r)/Timing.g):.35;
 float lane=floor(UV.x);

@@ -390,8 +390,8 @@ if ($RenderedMixedCombat) {
     $renderedAssetFiles += @(
         'Content/NPCs/BP_NPC_Test.uasset'
         'Content/DataAssetSets/NPC/DA_NPC_PrototypeCleaveCanonicalActivation.uasset'
-        'Content/Effects/ProjectJ/Combat/Trails/NS_CombatTrail.uasset'
-        'Content/Effects/ProjectJ/Combat/Trails/NET_CombatTrail.uasset'
+        'Content/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail.uasset'
+        'Content/Effects/ProjectJ/Combat/Shared/Trails/NET_CombatTrail.uasset'
     )
 }
 if ($RenderedOfflineAudio) {

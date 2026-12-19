@@ -18,7 +18,7 @@ def exercise(world,pawn,pc):
     attack=u.load_asset("/Game/DataAssetSets/AttackDefinition/Spellblade/Longblade/DA_Attack_Spellblade_Longblade_QuickFollow")
     cue=u.GameplayTag()
     cue.import_text('(TagName="PresentationCue.Combat.Accent")')
-    fx=u.load_asset("/Game/Effects/ProjectJ/Combat/SkillDetails/Systems/NS_Free_Magic_Attack_Line")
+    fx=u.load_asset("/Game/Effects/ProjectJ/Combat/Shared/SkillDetails/Systems/NS_Free_Magic_Attack_Line")
     now=lambda: u.GameplayStatics.get_time_seconds(world)
     def wait(sec):
         end=now()+sec

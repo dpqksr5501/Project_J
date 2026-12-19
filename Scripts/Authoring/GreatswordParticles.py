@@ -247,7 +247,7 @@ def make():
     def clone(src,label):
         folder=fronts.PARTICLES if label.startswith('NS_') else fronts.MATERIALS
         return art.existing(label,folder) or art.assets.duplicate_asset(src,folder+'/'+label)
-    mi=clone('/Game/Effects/ProjectJ/Combat/Trails/MI_WeaponTrailViolet','MI_GS_Trail')
+    mi=clone('/Game/Effects/ProjectJ/Combat/Shared/Trails/MI_WeaponTrailViolet','MI_GS_Trail')
     mi.modify()
     assert art.editor.set_material_instance_vector_parameter_value(mi,'emissive color',u.LinearColor(.78,.002,.007,1.))
     # A travelling blade can cross the horizon in a single sample. Avoid pulling
@@ -255,7 +255,7 @@ def make():
     assert art.editor.set_material_instance_scalar_parameter_value(mi,'mul_Refraction',0.)
     art.editor.update_material_instance(mi)
     art.save(mi)
-    trail=clone('/Game/Effects/ProjectJ/Combat/Trails/NS_CombatTrail','NS_GS_Trail')
+    trail=clone('/Game/Effects/ProjectJ/Combat/Shared/Trails/NS_CombatTrail','NS_GS_Trail')
     rend,=[v for v in u.ObjectIterator(u.NiagaraRibbonRendererProperties) if v.get_path_name().startswith(trail.get_path_name()+':')]
     trail.modify()
     rend.modify()

@@ -25,6 +25,19 @@ started = time.monotonic()
 
 
 def run(w, pawn, pc):
+    # Three successive moving buffs can reach the blockout wall at the default spawn.
+    if test_map == "/Game/ThirdPerson/Lvl_ThirdPerson":
+        from PlayerLocomotionRegression import prepare_open_floor
+        restore = prepare_open_floor(w, pawn)
+        try:
+            yield from verify_cues(w, pawn, pc)
+        finally:
+            restore()
+    else:
+        yield from verify_cues(w, pawn, pc)
+
+
+def verify_cues(w, pawn, pc):
     anim = pawn.get_mesh().get_anim_instance()
     inputs = local_inputs(w)
     now = lambda: u.GameplayStatics.get_time_seconds(w)
@@ -242,7 +255,7 @@ def run(w, pawn, pc):
         ("AirLight", ("Jump", "Attack_LMB"), "Attack1", 555),
         ("AirHeavy", ("Jump", "Attack_RMB"), "Area1", 555),
         ("QuickFollow", ("Skill_Q", "Attack_LMB"), "Attack_Line", 70),
-        ("Finisher", ("Skill_T",), "Eclipse/NS_EclipseCataclysm", 505),
+        ("Finisher", ("Skill_T",), "Spellblade/Eclipse/NS_EclipseCataclysm", 505),
         ("Kick", ("Interact",), "Hit1", 105),
         ("Elbow", ("Skill_G",), "Attack2", 105),
     ):
@@ -261,7 +274,7 @@ def run(w, pawn, pc):
         began = now()
         seen = []
         recorded = None
-        expected = payload if "/" in payload else "SkillDetails/Systems/NS_Free_Magic_" + payload
+        expected = payload if "/" in payload else "Shared/SkillDetails/Systems/NS_Free_Magic_" + payload
         system_name = expected.split("/")[-1]
         saw_release = False
         while now() - began < 5:

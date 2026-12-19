@@ -6,7 +6,7 @@ import traceback
 import unreal as u
 
 
-ROOT = "/Game/Effects/ProjectJ/Combat/Impacts"
+ROOT = "/Game/Effects/ProjectJ/Combat/Shared/Impacts"
 IMPACT_SYSTEM = ROOT + "/NS_HuntContact"
 SOURCE = "/Game/Free_Magic/VFX_Niagara/NS_Free_Magic_Hit2"
 TOOLSET = "NiagaraToolsets.NiagaraToolset_System"

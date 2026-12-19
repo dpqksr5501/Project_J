@@ -1,5 +1,21 @@
 # 플레이어 전투 이펙트의 공통 최적화
 
+## 콘텐츠 브라우저에서 찾기
+
+전투 이펙트의 루트는 `/Game/Effects/ProjectJ/Combat`이다. 아래 개수는 2026-12-20 정리 후 에셋 수다. 기술 하나가 여러 자원을 쓰고 같은 자원을 여러 기술이 공유한다.
+
+| 폴더 | 에셋 | 관리 범위 |
+| --- | ---: | --- |
+| `Greatsword` | 128 | 대검 전용 `Materials`, `Meshes`, `Particles` |
+| `Spellblade` | 88 | `Eclipse` 검기와 파편, `Lunar` 공간 연계, `Dodge` 회피, `Buffs` 지속 버프 |
+| `Shared` | 84 | `Trails` 검 궤적, `ForwardSlash` 공통 검기, `SkillDetails` 세부 연출, `Surface` 지면 반응, `Impacts` 피격, `Zap` 번개, `Textures` 공용 텍스처, `Scalability` 나이아가라 예산 |
+
+- 새 직업은 루트 아래에 직업 폴더를 만든다. 두 직업에서 쓰는 자원은 `Shared`에 한 번만 저장한다. 예를 들어 `T_SpellbladeDodgeWakeBreakup`은 대검과 지면 효과도 사용하므로 `Shared/Textures`에 있다. 원본 팩, 판정과 연출 프로필, GameplayCue는 기존 소유 경로에 둔다.
+- [메시 제작 함수](../../../Scripts/Authoring/ForwardSlashAssets.py)는 각 효과 폴더의 `Meshes`에 직접 가져온다. 예를 들어 `Spellblade/Eclipse/Meshes`에서 검기를 찾는다. 재제작 전에 기존 메시 경로와 LOD를 확인한다.
+- `NS_SeamBreak`와 지면 자원 6개는 [게임 설정](../../../Config/DefaultGame.ini)에서 불러오고 Cook 대상에 포함한다. 직접 참조가 없어도 유지한다. `Shared/Zap/NS_CombatZapBurst`는 [제작용 번개](../../Animation/Authoring/Spellblade_CombatKit.md)다. `Shared/ForwardSlash/Audio`의 음원 4개는 현재 패키지 참조가 없지만 대체본이나 폐기 근거를 확인하지 못해 보존했다.
+- 버프 큐가 가리키는 `Spellblade/Buffs/NS_SpellbladeBuffSlash`는 유지했다. 이전 루트의 버프 복사본, Twin2의 소용돌이로 대체된 `SM_ArcTwin2`, 궤적 이미터 제거 후 남은 `M_BladeWakeSmoke`는 제거했다.
+- [경로 검사](../../../Scripts/Tests/test_combat_effect_paths.py)로 폴더, 설정과 Cook 경로를 확인한다. 실제 이동 후에는 에디터를 다시 열고 참조가 새 패키지를 가리키는지, 리다이렉터가 남았는지 확인한다. 이번 이동에서는 172개 에셋과 참조 패키지 158개를 저장했다. 300개 모두 새로 불러왔고, 이름 변경과 폐기분을 반영해 레지스트리 참조 1,224건 및 의존성을 대조했다.
+
 ## 실시간 처리
 
 [전투 연출 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatPresentationComponent.cpp)가 현재 공격의 월드 메시 유무를 한 번 기록한다. 원격 플레이어의 단발 효과는 기존 품질 옵션, 거리 제한과 [월드 재생 예산](../../../Source/Project_JCharacter/Private/System/Project_JPresentationBudgetSubsystem.cpp)을 사용한다. 직업별 분기는 없다.
@@ -21,7 +37,7 @@
 
 2026-12-20에 저장본의 세 세트에서 공격 등록 194건을 검사했다. 대검 기본 11건, 대검 기술 93건, 스펠블레이드 90건이다. 고유 월드 메시 160개 중 131개가 3단계 LOD이고 300삼각형 미만의 29개는 원본을 유지한다. 나이아가라 시스템은 보호 대상 16개와 공통 타입을 사용하는 보조 14개를 확인했다. 검사에서 변경이 필요한 에셋은 없었다. 목록 개수는 다음 전직이 추가돼도 검증 조건으로 고정하지 않는다.
 
-- 2026-12-20에 UE 5.9 Development Editor에서 전투·연출·스타일·군중 기본값 등 관련 자동 검사 42건을 통과했다. `GameplayWarningLifetime`과 `PresentationRecovery`는 렌더링이 필요하므로 백그라운드 검증에도 `-RenderOffscreen`을 쓴다. `-nullrhi`에서는 두 검사가 제외된다.
+- 2026-12-20에 UE 5.9 Development Editor에서 전투·연출·스타일·군중 기본값 등 관련 자동 검사 42건을 통과했다. 이펙트 이동 후에는 스킬 구조와 원격 효과 풀 수명까지 포함해 51건을 다시 통과했다. `GameplayWarningLifetime`과 `PresentationRecovery`는 렌더링이 필요하므로 백그라운드 검증에도 `-RenderOffscreen`을 쓴다. `-nullrhi`에서는 두 검사가 제외된다.
 - 오프라인 테스트는 `test_combat_effect_lod.py`, `test_greatsword_arts.py`, `test_spellblade_routes.py`, `test_crowd_optimization_defaults.py`를 사용한다. UE의 `ProjectJ.Integrated.GameplayWarningLifetime`은 예산 소진과 경고 수명을 함께 검증한다.
 - [지반 뒤집기](GreatswordArts.md#64번-지반-뒤집기)의 자동 전환과 강제 단계를 비교한다. 시야각, 해상도, 화면 크기 배율, 월드 위치 오프셋에 따라 전환 거리가 달라진다.
 - 삼각형 감소는 프레임 개선 수치가 아니다. 다인 성능 비교는 [기존 대규모 전투 측정 기준](../../Performance/Reports/ProjectJ_Optimization_2026-12-17.md)을 따른다. 실제 연결 수와 표시 수, 전송 한도와 품질을 고정하고 원격 재생 거절 수, 긴 프레임, CPU·GPU와 교전 지연을 함께 본다.

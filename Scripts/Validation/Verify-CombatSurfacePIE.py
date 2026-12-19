@@ -39,7 +39,7 @@ def run(world, pawn, pc):
         path = base["output"].with_name(base["output"].stem+"-"+label+".png")
         cmd(f'HighResShot 1 filename="{path.as_posix()}"')
 
-    for name in ("SkillDetails/M_SkillDetail","Surface/M_CombatSurface"):
+    for name in ("Shared/SkillDetails/M_SkillDetail","Shared/Surface/M_CombatSurface"):
         material=u.load_asset("/Game/Effects/ProjectJ/Combat/"+name)
         assert material and not list(u.MaterialEditingLibrary.recompile_material(material)), name
     yield from wait(.6)

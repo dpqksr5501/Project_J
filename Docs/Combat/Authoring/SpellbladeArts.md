@@ -2,6 +2,10 @@
 
 2026-12-20 기준. [기존 입력·복귀 자세](../../Animation/Authoring/Spellblade_Skill_Handoff.md)와 함께 본다. 장비는 Longblade, 기준은 발도한 지상 캐릭터와 평지다. 입력은 키보드 왼쪽 Shift 기준이다. 아래 이름은 설명용이고 실제 에셋 이름은 영문이다.
 
+## 이펙트 위치
+
+전용 이펙트는 `/Game/Effects/ProjectJ/Combat/Spellblade` 아래에 있다. 검기와 입자는 `Eclipse`, 공간 연계는 `Lunar`, 회피는 `Dodge`, 지속 버프는 `Buffs`에서 찾는다. [공용 궤적과 지면 효과 위치](CombatEffectScalability.md#콘텐츠-브라우저에서-찾기)도 함께 확인한다.
+
 ## 이동 잔상
 
 이동 궤적과 발광은 `SpellbladeRoutes.wants_travel`에서 판정한다. 3m 이상 이동하거나 뒤로 1.8m 이상 빠지면 이동 구간에 잔상을 남긴다. 짧은 Reprise와 FinalEdge는 원래 루트 곡선을 유지하고, Ward와 WakeWave의 작은 반동은 제외한다. 일반 회피는 직업의 `DodgeEchoColor`로 색상을 정하고 기존 지면 효과와 별개로 몽타주의 이동 구간만 따라간다.
@@ -53,6 +57,8 @@ Shift+우클릭 이동 대시는 약공격 중에도 쓸 수 있다. T와 Shift+
 - 제작은 `Build-SpellbladeArts.py -LunarOnly`로 한정할 수 있다. 새 재질 생성에는 렌더링이 필요하다. 경로는 `SpellbladeRoutes.py`, 판정은 `LunarGeometry.py`, 메시와 재질은 `LunarBursts.py`, 몽타주와 큐 결합은 `SpellbladeLunar.py`에서 관리한다. 저장 후 별도 프로세스의 `-KitCheck`와 `Verify-SpellbladeBranchesPIE.py -Lunar`로 확인한다. `-BranchShots`는 정지 화면, `-ComboNet`은 클라이언트와 서버의 몽타주를 대조한다.
 
 ### 검증 범위
+
+이펙트 경로를 정리한 뒤 [연출 PIE 검사](../../../Scripts/Validation/Verify-DirectedSkillEffectsPIE.py)에서 공격 9건과 X·C·Z의 지속 버프를 확인했다. `PROJECT_J_DIRECTED_MAP=/Game/ThirdPerson/Lvl_ThirdPerson`을 지정하면 세 차례 연속 이동에 필요한 빈 공간을 PIE 월드에만 준비하고 검사 후 원래 위치와 바닥 크기를 복원한다. 세 버프 모두 6초간 유지됐고 4.46~4.86m 이동 후에도 시전자와의 거리 변화는 0cm였다.
 
 2026-12-20에 저장한 그래프 90개 노드와 404개 전이를 다시 불러왔다. 별도 30fps PIE의 `-Lunar` 입력 16건이 모두 통과했다. 좌우 뇌광절, 방어 실패 시 반천 거절, 유월 없는 회월 거절, 쌍영검 후속 재사용 차단도 포함한다.
 

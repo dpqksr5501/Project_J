@@ -41,7 +41,7 @@ def run(server,client,host,hpc,body,replica):
     remote=u.GameplayStatics.get_player_pawn(client,0)
     auth,=[p for p in u.GameplayStatics.get_all_actors_of_class(server,u.Project_JPlayerCharacter) if p!=host and p.get_controller() is not None]
     target=body.get_actor_location()
-    area=u.load_asset("/Game/Effects/ProjectJ/Combat/Eclipse/NS_EclipseCataclysm")
+    area=u.load_asset("/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/NS_EclipseCataclysm")
     assert area
     for w,p,server_p,control in ((client,remote,auth,pc),(server,host,host,hpc)):
         label="client" if w==client else "host"
