@@ -1,5 +1,10 @@
 #include "Project_JCCResistanceComponent.h"
 #include "GameFramework/Actor.h"
+#include "AbilitySystemGlobals.h"
+#include "AbilitySystemComponent.h"
+#include "NativeGameplayTags.h"
+
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Resolve, "State.Combat.Resolve");
 
 UProject_JCCResistanceComponent::UProject_JCCResistanceComponent()
 {
@@ -27,7 +32,8 @@ float UProject_JCCResistanceComponent::TryApplyCC(
 	{
 		return 0.0f;
 	}
-	if (bHasSuperArmor && Category != EProject_JCCCategory::Slow)
+	const auto* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetOwner());
+	if ((bHasSuperArmor || (ASC && ASC->HasMatchingGameplayTag(TAG_Resolve))) && Category != EProject_JCCCategory::Slow)
 	{
 		return 0.0f;
 	}

@@ -25,6 +25,7 @@
 #include "Animation/Project_JWeaponAnimProfile.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JDodgePresentationProfile.h"
+#include "Combat/Project_JCombatSurfaceSubsystem.h"
 #include "Equipment/Project_JWeaponPresentationProfile.h"
 #include "Equipment/Project_JEquipmentItemDefinition.h"
 #include "Engine/LocalPlayer.h"
@@ -1094,6 +1095,11 @@ void AProject_JPlayerCharacter::PresentGameplayDodge(FVector Direction, const UA
 {
 	const auto* Style = GetCombatStyleDefinition();
 	auto* Profile = Style ? Style->DodgePresentation.Get() : nullptr;
+	if (Style && Style->DodgeEchoColor.A > .01f && GetWorld() && GetMesh() && IsLocallyControlled())
+	{
+		if (auto* Details = GetWorld()->GetSubsystem<UProject_JCombatSurfaceSubsystem>())
+			Details->FollowDodge(*GetMesh(), Montage, TravelEndPosition, Style->DodgeEchoColor);
+	}
 	if (!Profile || !Profile->HasPresentation() || !GetWorld()) return;
 	if (++DodgePresentationSequence == 0) ++DodgePresentationSequence;
 

@@ -34,6 +34,12 @@ STRIDES = {
 }
 
 
+def wants_travel(move):
+    # Short retreats still displace the body. Leave planted counter steps and
+    # ordinary casting recoil alone. This must not select the long root curve.
+    return math.hypot(move.forward,move.right)>=300 or move.forward<=-180
+
+
 def stride(move, t):
     """Normalized distance and a mesh-only weight shift along the authored path."""
     def ease(start, stop):
@@ -148,6 +154,34 @@ MOVES = (
     Move('Corona',    'ChargeRelease','',       142,   0,.38,.79,1.05,0,0,'orbit'),
 )
 
+# ForkL is the left root track of Fork, never an additional unlock.
+LUNAR = (
+    Move('Crescent','Light03','V',0,0,.10,.55,1.09,.89,0,'orbit'),
+    Move('Fork','SprintAttack','Shift.V',1736,636,.12,.78,1.09,.89,0,'cross'),
+    Move('ForkL','SprintAttack','ShiftLeft.V',1736,-636,.12,.78,1.09,.89,0,'cross'),
+    Move('Ward','QuickSkill','S.G',-120,0,.02,.24,1.14,.50),
+    Move('Gate','RightAttack','Caps.R',0,0,.12,.60,1.08,.78,0,'rift'),
+    Move('Void','ChargeRelease','Caps.G',0,0,.35,.74,1.03,.99,0,'orbit'),
+    Move('Recall','Light02','',0,0,.09,.48,1.18,.79,0,'cross'),
+    Move('Refract','QuickSkill','',0,0,.06,.44,1.12,.74,0,'rift'),
+    Move('Reverse','QuickFollow','',900,0,.08,.51,1.13,.70),
+    Move('RearArc','Light03','',0,0,.08,.54,1.14,.68,0,'orbit'),
+    Move('Riposte','QuickSkill','',540,0,.06,.45,1.30,.68),
+    Move('WakeWave','RightAttack','',-85,0,.14,.61,1.15,.77,0,'rift'),
+    Move('Converge','Light01','',0,0,.10,.57,1.13,.76,0,'cross'),
+    Move('Traverse','SprintAttack','',1200,0,.15,.78,1.19,.89,0,'cross'),
+    Move('Collapse','Light03','',0,0,.11,.54,1.12,.76,0,'orbit'),
+    Move('Rupture','ChargeRelease','',0,0,.35,.75,1.06,1.02,0,'rift'),
+)
+MOVES += LUNAR
+LUNAR_NAMES = {move.name for move in LUNAR}
+
+def translation(move,a):
+    if move.name in ('Fork','ForkL'):
+        leg=max(0.,(a-.55)/.45)
+        return min(1100.,2000*a)+636*leg, move.right*leg
+    return move.forward*a, move.right*a + move.bend*math.sin(math.pi*a)
+
 # A donor window is kept if one already exists. Every edge is a fresh input,
 # never a timer. Existing light/quick/bash chains keep their original priorities.
 LINKS = {
@@ -217,7 +251,7 @@ def input_timing(name, start, rate):
 def transition_delay(target, start, duration, last_contact):
     """Delay the exit inside its own notify. Never cut the final damage sample."""
     move = _MOVE_BY_NAME.get(target)
-    if target in ('Finisher', 'ChargeRelease', 'Rift', 'FinalEdge', 'Corona', 'Nightfall'):
+    if target in ('Finisher', 'ChargeRelease', 'Rift', 'FinalEdge', 'Corona', 'Nightfall','Void','Rupture'):
         settle = .045
     elif move and move.forward >= 900:
         settle = .024
@@ -241,6 +275,9 @@ SEAMS={
     'DETONATE': {'Light03','RightAttack','ChargeRelease','Flurry_4','Bash4','Rift','Reprise','Sweep',
                  'Turning','Dusk','StarFall','Backlash','KickMoon','Scatter','FinalEdge','Corona'},
 }
+SEAMS['PASSAGE'].update(('Fork','ForkL','Traverse','Reverse','Riposte'))
+SEAMS['CROSSCUT'].update(('Refract','Converge','WakeWave'))
+SEAMS['DETONATE'].update(('RearArc','Recall','Rupture','Collapse'))
 def seam_action(name):
     return next((role for role,nodes in SEAMS.items() if name in nodes),'NONE')
 
@@ -291,6 +328,39 @@ for name,additions in EXTRA_LINKS.items():
     routes=LINKS.setdefault(name,{})
     assert not (routes.keys() & additions.keys()),name
     routes.update(additions)
+LUNAR_LINKS = {
+    'Crescent':dict(Secondary='Recall',Quick='Refract',Eclipse='Eclipse',Orbit='Orbit'),
+    'Eclipse':dict(Crescent='Recall',ElbowRush='RearArc'),
+    'Horizon':dict(ElbowRush='RearArc',Void='Void'),
+    'StarRun':dict(ElbowRush='RearArc',Gate='Gate'),
+    'Sever':dict(Secondary='WakeWave',Gate='Gate'),
+    'Reflux':dict(Secondary='WakeWave',Ward='Ward'),
+    'Ebb':dict(Secondary='WakeWave',Crescent='Crescent'),
+    'HalfMoon':dict(Secondary='WakeWave'),
+    'Light01':dict(Crescent='Crescent',Ward='Ward'),
+    'Light02':dict(Gate='Gate',Fork='Fork',ForkL='ForkL'),
+    'Light03':dict(Void='Void',Crescent='Crescent'),
+    'Orbit':dict(Void='Void',Ward='Ward'),
+    'Fork':dict(Quick='Reverse',ElbowRush='RearArc',Eclipse='Eclipse',Flurry='Flurry_1'),
+    'Ward':dict(Primary='Riposte',Secondary='WakeWave',Sever='Sever'),
+    'Gate':dict(Primary='Converge',Flurry='Traverse',Orbit='Orbit'),
+    'Void':dict(Secondary='Collapse',Release='Rupture',Horizon='Horizon'),
+    'Recall':dict(Flurry='Flurry_1',Release='ChargeRelease',Orbit='Orbit'),
+    'Refract':dict(Horizon='Horizon',Eclipse='Eclipse',Gate='Gate'),
+    'Reverse':dict(Eclipse='Eclipse',Secondary='RightAttack',Ward='Ward'),
+    'RearArc':dict(Primary='Light01',Flurry='Flurry_1',Void='Void'),
+    'Riposte':dict(Flurry='Flurry_1',Release='ChargeRelease',Eclipse='Eclipse'),
+    'WakeWave':dict(Crescent='Crescent',Fork='Fork',ForkL='ForkL',Horizon='Horizon'),
+    'Converge':dict(Flurry='Traverse',Release='ChargeRelease',Void='Void'),
+    'Traverse':dict(Primary='Converge',ElbowRush='RearArc',Orbit='Orbit'),
+    'Collapse':dict(Orbit='Orbit',Finisher='Finisher',Phantom='Phantom'),
+    'Rupture':dict(Finisher='Finisher',Eclipse='Eclipse'),
+}
+LUNAR_LINKS['ForkL']=LUNAR_LINKS['Fork'].copy()
+for name,extensions in LUNAR_LINKS.items():
+    routes=LINKS.setdefault(name,{})
+    assert not routes.keys() & extensions.keys(),name
+    routes.update(extensions)
 # Holding the initiating chord must not prevent deliberate mouse follow-ups.
 for routes in LINKS.values():
     if 'Primary' in routes and 'Flash' not in routes:

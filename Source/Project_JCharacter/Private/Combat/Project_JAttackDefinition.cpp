@@ -191,6 +191,19 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 {
 	EDataValidationResult Result = Super::IsDataValid(Context);
 	bool bHasError = Result == EDataValidationResult::Invalid;
+	if (!(OriginForwardCm >= 0.f && OriginForwardCm <= 3000.f && ReturnDistanceCm >= 0.f && ReturnDistanceCm <= 3000.f)
+		|| (SaveOrigin.IsNone() && OriginForwardCm > 0.f) || (!SaveOrigin.IsNone() && !UseOrigin.IsNone())
+		|| (UseOrigin.IsNone() != (OriginCost == 0))
+		|| (UseOrigin.IsNone() && (bAimFromOrigin || bRecallToOwner || ReturnDistanceCm > 0.f))
+		|| (int32(bAimFromOrigin) + int32(bRecallToOwner) + int32(ReturnDistanceCm > 0.f) > 1))
+		Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJAttackDefinition","ChainOrigin","Invalid chain origin source, consumption or direction."));
+	if (!(SharedCooldownSeconds >= 0.f && SharedCooldownSeconds <= 120.f) ||
+		(SharedCooldownSeconds > 0.f && (CooldownBlockedTags.IsEmpty() || NodeCooldownEffect)) ||
+		!(FrontalGuardSeconds >= 0.f && FrontalGuardSeconds <= 1.f) ||
+		!(ResolveHealthFraction >= 0.f && ResolveHealthFraction <= .25f) ||
+		(FrontalGuardSeconds > 0.f && ResolveHealthFraction > 0.f))
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "NodeEffectContract",
+			"Timed cooldown needs tags and no separate cooldown effect. Guard and resolve are mutually exclusive and must be in range."));
 	if (const FString Failure = GetWarningContractFailure(); !Failure.IsEmpty())
 		Project_J::DataValidation::AddError(Context, bHasError, FText::FromString(Failure));
 	if (WarningPolicy == EProject_JAttackWarningPolicy::Legacy &&

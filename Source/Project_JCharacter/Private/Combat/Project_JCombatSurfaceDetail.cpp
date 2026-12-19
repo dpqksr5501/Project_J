@@ -1,6 +1,9 @@
 // Client presentation. All transforms come from the rendered actor and the
 // surface subsystem. No animation graphs, simulation actors or gameplay traces.
 #include "Combat/Project_JCombatSurfaceSubsystem.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Camera/CameraActor.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/DecalComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -32,6 +35,20 @@ namespace
     {
         const APawn* Pawn = Cast<APawn>(&Actor);
         return Pawn && Pawn->IsLocallyViewed();
+    }
+
+    // A directed camera replaces the view target. Keep only its nearby possessed
+    // performer eligible. Spectators and other pawns retain the normal budget.
+    bool TravelViewed(const AActor& Source)
+    {
+        if (Viewed(Source)) return true;
+        const auto* Pawn=Cast<APawn>(&Source);
+        const auto* PC=Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+        if (!PC || !PC->IsLocalController() || PC->GetPawn()!=Pawn || !Cast<ACameraActor>(PC->GetViewTarget())) return false;
+        FVector Eye;
+        FRotator Rotation;
+        PC->GetPlayerViewPoint(Eye,Rotation);
+        return FVector::DistSquared(Eye,Source.GetActorLocation()) < FMath::Square(2400.);
     }
 
     bool NearViewer(const AActor& Source, const FVector& Point, const FVector* End = nullptr)
@@ -86,12 +103,28 @@ void UProject_JCombatSurfaceSubsystem::ShutdownDetails()
     Pool.Reset();
 }
 
-void UProject_JCombatSurfaceSubsystem::Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response)
+void UProject_JCombatSurfaceSubsystem::Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed)
 {
-    if (!Viewed(Source) || Response.A <= .01f || GetWorld()->bIsTearingDown) return;
+    if (!TravelViewed(Source) || Response.A <= .01f || GetWorld()->bIsTearingDown) return;
     EndFollow(&System);
     if (Trails.Num()>=2) return;
-    Trails.Add({&System,&Source,Source.GetActorLocation(),Response,FMath::Clamp(Spacing,65.f,400.f),0.f,GetWorld()->GetTimeSeconds(),0,{},{}});
+    Trails.Add({&System,&Source,Source.GetActorLocation(),Response,FMath::Clamp(Spacing,65.f,400.f),0.f,GetWorld()->GetTimeSeconds(),0,{},{},VanishSpeed,{},{},{},{}});
+    Watch();
+}
+
+void UProject_JCombatSurfaceSubsystem::FollowDodge(USkeletalMeshComponent& Body, const UAnimMontage& Montage, float EndPosition, FLinearColor Response)
+{
+    auto* Source=Body.GetOwner();
+    if (!Source || !TravelViewed(*Source) || EndPosition<=0.f || GetWorld()->bIsTearingDown) return;
+    // Dodge cancels the attack. Drop its overlay before taking ownership.
+    for (int32 I=Trails.Num()-1; I>=0; --I)
+        if (Trails[I].Source.Get()==Source)
+        {
+            Trails[I].ClearVeil();
+            Trails.RemoveAtSwap(I);
+        }
+    if (Trails.Num()>=2) return;
+    Trails.Add({{},Source,Source->GetActorLocation(),Response,93.f,0.f,GetWorld()->GetTimeSeconds(),0,{},{},0.f,{},{},&Body,&Montage,EndPosition});
     Watch();
 }
 
@@ -99,14 +132,23 @@ void UProject_JCombatSurfaceSubsystem::EndFollow(const UNiagaraComponent* System
 {
     for (int32 I=Trails.Num()-1; I>=0; --I)
     {
-        if (Trails[I].System.Get()!=System) continue;
+        if (!System || Trails[I].System.Get()!=System) continue;
         Trails[I].ClearVeil();
         Trails.RemoveAtSwap(I);
     }
 }
 
+void UProject_JCombatSurfaceSubsystem::FTravel::Reveal()
+{
+    if (auto* PC=Viewer.Get())
+        for (const auto& Item : Concealed) PC->HiddenPrimitiveComponents.RemoveSingleSwap(Item);
+    Concealed.Reset();
+    Viewer.Reset();
+}
+
 void UProject_JCombatSurfaceSubsystem::FTravel::ClearVeil()
 {
+    Reveal();
     // Appearance, equipment and status effects retain ownership of their own materials.
     for (const auto& Surface : Surfaces)
     {
@@ -157,7 +199,34 @@ void UProject_JCombatSurfaceSubsystem::Phase(FTravel& Entry, USkeletalMeshCompon
             if (auto* Weapon=Gear->GetSpawnedWeapon(); IsValid(Weapon) && !Weapon->IsHidden())
                 for (auto* Part : TInlineComponentArray<USkeletalMeshComponent*>(Weapon)) Apply(Part);
     }
-    Material->SetScalarParameterValue(TEXT("TravelWeight"),Weight);
+    Material->SetScalarParameterValue(TEXT("TravelWeight"),Entry.VanishSpeed>0.f ? Weight*.84f : Weight);
+    if (Entry.VanishSpeed <= 0.f) return;
+
+    // Restrict to the local camera and only while the wake is live. Keep the actual
+    // components visible for pose evaluation, weapon sampling and the rest of the world.
+    auto* PC=GetWorld()->GetFirstPlayerController();
+    auto* Owner=Entry.Source.Get();
+    const bool Hide=PC && PC->IsLocalController() && Owner && (PC->GetViewTarget()==Owner || PC->GetPawn()==Owner) &&
+        Speed >= Entry.VanishSpeed*(Entry.Concealed.IsEmpty() ? 1.f : .83f) &&
+        EchoQuality.GetValueOnGameThread() && Entry.Samples>0 && Entry.Response.A>.3f && !Entry.Surfaces.IsEmpty();
+    if (!Hide || PC!=Entry.Viewer.Get()) Entry.Reveal();
+    if (!Hide || !Entry.Concealed.IsEmpty()) return;
+    Entry.Viewer=PC;
+    auto Conceal=[&](UPrimitiveComponent* Part)
+    {
+        if (!IsValid(Part) || !Part->IsVisible() || Part->bHiddenInGame) return;
+        TWeakObjectPtr<UPrimitiveComponent> Item(Part);
+        if (!PC->HiddenPrimitiveComponents.Contains(Item))
+        {
+            PC->HiddenPrimitiveComponents.Add(Item);
+            Entry.Concealed.Add(Item);
+        }
+    };
+    for (const auto& Surface : Entry.Surfaces) Conceal(Surface.Mesh.Get());
+    if (auto* Gear=Owner->FindComponentByClass<UProject_JWeaponPresentationComponent>())
+        if (auto* Weapon=Gear->GetSpawnedWeapon(); IsValid(Weapon))
+            for (auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Weapon))
+                if (Part->GetStaticMesh()) Conceal(Part);
 }
 
 void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tick, float Delta)
@@ -181,6 +250,7 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
         else if (Pose.Until>0.)
         {
             for (auto& Part : Pose.Parts) if (Part.IsValid()) Part->SetVisibility(false);
+            if (auto* Weapon=Pose.RigidWeapon.Get()) Weapon->SetVisibility(false);
             Pose.Until=0.;
         }
     }
@@ -189,8 +259,13 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
         FTravel& Entry=Trails[I];
         UNiagaraComponent* System=Entry.System.Get();
         AActor* Source=Entry.Source.Get();
-        if (!System || !Source || !System->IsActive() || !Viewed(*Source) || Now-Entry.Start>1.5 ||
-            !System->GetAttachParent() || System->GetAttachParent()->GetOwner()!=Source)
+        const bool Dodge=Entry.DodgeEnd>0.f;
+        auto* Body=Dodge ? Entry.DodgeBody.Get() : (System ? Cast<USkeletalMeshComponent>(System->GetAttachParent()) : nullptr);
+        auto* Anim=Dodge && Body ? Body->GetAnimInstance() : nullptr;
+        const auto* Montage=Entry.DodgeMontage.Get();
+        const bool Live=Dodge ? Anim && Montage && Anim->Montage_IsPlaying(Montage) &&
+            Anim->Montage_GetPosition(Montage)<Entry.DodgeEnd : System && System->IsActive();
+        if (!Live || !Source || !Body || Body->GetOwner()!=Source || !TravelViewed(*Source) || Now-Entry.Start>1.5)
         {
             Entry.ClearVeil();
             Trails.RemoveAtSwap(I);
@@ -207,16 +282,16 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
             Entry.Distance=0.f;
             continue;
         }
-        auto* Body=Cast<USkeletalMeshComponent>(System->GetAttachParent());
         Phase(Entry,Body,Distance/Delta);
-        if (Entry.Samples>=8 || Distance<1.f || Distance<Delta*750.f) continue;
+        const float MinSpeed=Dodge || Entry.Spacing<=87.f ? 480.f : 750.f;
+        if (Entry.Samples>=(Entry.VanishSpeed>0.f ? 12 : 8) || Distance<1.f || Distance<Delta*MinSpeed) continue;
         Entry.Distance+=Distance;
         if (Entry.Distance<Entry.Spacing) continue;
         Entry.Distance=FMath::Fmod(Entry.Distance,Entry.Spacing);
         ++Entry.Samples;
         if (EchoQuality.GetValueOnGameThread())
-            Capture(*Source,Body,Entry.Response);
-        if (!Admit(*Source,1,Entry.Response.A)) continue;
+            Capture(*Source,Body,Entry.Response,Dodge || Entry.VanishSpeed>0.f,Distance/Delta);
+        if (Dodge || Entry.Samples>8 || !Admit(*Source,1,Entry.Response.A)) continue;
         FHitResult Hit;
         const FVector Foot=Location-FVector(0,0,Source->GetSimpleCollisionHalfHeight());
         if (!Probe(*Source,Foot,36.,64.,Hit)) continue;
@@ -231,7 +306,7 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
     }
 }
 
-void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color)
+void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPoseEcho);
     if (!EchoMaterial.IsValid() || EchoMaterial->IsCompiling() || !IsValid(Body) || !Body->GetSkinnedAsset() ||
@@ -240,7 +315,8 @@ void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComp
     FPose& Pose=Poses[0].Until<=Poses[1].Until ? Poses[0] : Poses[1];
     const double Now=GetWorld()->GetTimeSeconds();
     if (Pose.Until>Now) return;
-    constexpr float Life=.155f;
+    // Maintain two spaced silhouettes even on the fastest charges. Never recycle a live pose.
+    const float Life=bRigidEcho ? FMath::Clamp(640.f/Speed,.093f,.19f) : .155f;
     int32 Count=0;
     auto Snapshot=[&](USkeletalMeshComponent* Part, UPoseableMeshComponent* Leader)->UPoseableMeshComponent*
     {
@@ -301,6 +377,33 @@ void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComp
                 if (Part->IsVisible() && !Part->bHiddenInGame && Part->GetSkinnedAsset() &&
                     (!Weapon || Weapon->Bounds.SphereRadius<Part->Bounds.SphereRadius)) Weapon=Part;
             if (Weapon) Snapshot(Weapon,nullptr);
+            else if (bRigidEcho && Count<11)
+            {
+                UStaticMeshComponent* Blade=nullptr;
+                for (auto* Part : TInlineComponentArray<UStaticMeshComponent*>(Actor))
+                    if (Part->IsVisible() && !Part->bHiddenInGame && Part->GetStaticMesh() &&
+                        (!Blade || Part->Bounds.SphereRadius>Blade->Bounds.SphereRadius)) Blade=Part;
+                if (Blade)
+                {
+                    auto* Echo=Pose.RigidWeapon.Get();
+                    if (!Echo)
+                    {
+                        Echo=NewObject<UStaticMeshComponent>(this,NAME_None,RF_Transient);
+                        Configure(Echo,TEXT("CombatWeaponEcho"));
+                        Echo->SetForceDisableNanite(true);
+                        Pool.Add(Echo);
+                        Pose.RigidWeapon=Echo;
+                    }
+                    if (Echo->GetStaticMesh()!=Blade->GetStaticMesh())
+                    {
+                        Echo->SetStaticMesh(Blade->GetStaticMesh());
+                        for (int32 Index=0; Index<Echo->GetNumMaterials(); ++Index) Echo->SetMaterial(Index,EchoMaterial.Get());
+                    }
+                    Echo->SetWorldTransform(Blade->GetComponentTransform());
+                    if (!Echo->IsRegistered()) Echo->RegisterComponentWithWorld(GetWorld());
+                    Stamp(Echo,Now,Life,Color,FLinearColor::White);
+                }
+            }
         }
     }
     Pose.Until=Now+Life;
@@ -383,9 +486,9 @@ void UProject_JCombatSurfaceSubsystem::Seam(const AActor& Source, FVector From, 
     }
 }
 
-void UProject_JCombatSurfaceSubsystem::Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal)
+void UProject_JCombatSurfaceSubsystem::Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal, bool bSurfaceOnly)
 {
-    if (Radius<=0.f || Response.A<=.01f || !Energy.IsValid() || !EnergyQuality.GetValueOnGameThread() ||
+    if (Radius<=0.f || Response.A<=.01f || (!bSurfaceOnly && !Energy.IsValid()) || !EnergyQuality.GetValueOnGameThread() ||
         !NearViewer(Source,Point)) return;
     const bool Local=Viewed(Source);
     if (DetailFrame==GFrameCounter && DetailUsed>=(Local ? 6 : 2)) return;
@@ -402,8 +505,11 @@ void UProject_JCombatSurfaceSubsystem::Release(const AActor& Source, const FVect
         Normal=Hit.ImpactNormal;
     }
     const double Scale=FMath::Clamp(Radius/200.f,.25f,2.f);
-    Volume(Energy.Get(),FTransform(FRotationMatrix::MakeFromZX(Normal,Axis).ToQuat(),Base,
-        FVector(Scale,Scale,FMath::Sqrt(Scale))),Response,FLinearColor::White,.46f,Local);
+    if (!bSurfaceOnly)
+    {
+        Volume(Energy.Get(),FTransform(FRotationMatrix::MakeFromZX(Normal,Axis).ToQuat(),Base,
+            FVector(Scale,Scale,FMath::Sqrt(Scale))),Response,FLinearColor::White,.46f,Local);
+    }
     if (Contact && Admit(Source,1,Response.A))
     {
         Project(Hit,Axis,FVector(18.,Radius*.78f,Radius*.78f),EShape::Burst,Response,.54f,.16f);

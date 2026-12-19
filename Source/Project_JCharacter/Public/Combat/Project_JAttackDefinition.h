@@ -12,6 +12,18 @@ class UAnimMontage;
 class UGameplayEffect;
 struct FAnimNotifyEvent;
 
+/** Shared per loadout. Only authored effect strokes opt in, never client traces or rewind. */
+UCLASS(BlueprintType, Const)
+class PROJECT_JCHARACTER_API UProject_JContactLimits : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditDefaultsOnly, Category="Contact", meta=(ClampMin="1", ClampMax="4500"))
+	float MaxEndpointCm = 800.f;
+	UPROPERTY(EditDefaultsOnly, Category="Contact", meta=(ClampMin="1", ClampMax="500"))
+	float MaxRadiusCm = 125.f;
+};
+
 /** Optional server action at the primary effect contact. No class or input dependencies. */
 UENUM(BlueprintType)
 enum class EProject_JCombatSeam : uint8
@@ -71,6 +83,35 @@ class PROJECT_JCHARACTER_API UProject_JAttackDefinition : public UPrimaryDataAss
 public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Identity")
 	FGameplayTag AttackTag;
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	TObjectPtr<UProject_JContactLimits> ContactLimits;
+
+	/** One combo-local reference. A new producer replaces the old one. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") FName SaveOrigin;
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") float OriginForwardCm = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") FName UseOrigin;
+	/** Each bit can be spent once, in either order. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") uint8 OriginCost = 0;
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") bool bAimFromOrigin = false;
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") bool bRecallToOwner = false;
+	/** Positive only for a reverse root-motion leg. Suppress when travel was obstructed. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") float ReturnDistanceCm = 0.f;
+
+	/** Grants the cooldown tags together via one timed GE. Alternative to NodeCooldownEffect. */
+	UPROPERTY(EditDefaultsOnly, Category="Execution", meta=(ClampMin="0", ClampMax="120"))
+	float SharedCooldownSeconds = 0.f;
+
+	/** Optional nonlethal max-health payment for CC resistance until node exit. */
+	UPROPERTY(EditDefaultsOnly, Category="Execution", meta=(ClampMin="0", ClampMax="0.25"))
+	float ResolveHealthFraction = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Execution", meta=(ClampMin="0", ClampMax="1"))
+	float FrontalGuardSeconds = 0.f;
+
+	/** Inherit the heading of the previous release instead of resampling camera yaw. */
+	UPROPERTY(EditDefaultsOnly, Category="Movement")
+	bool bPreserveEntryHeading = false;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Seam")
 	EProject_JCombatSeam SeamAction = EProject_JCombatSeam::None;

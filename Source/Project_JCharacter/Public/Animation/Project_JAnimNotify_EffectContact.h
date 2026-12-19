@@ -30,6 +30,10 @@ public:
 	/** Start the stroke at the previous authoritative passage sample, including the node start. */
 	UPROPERTY(EditAnywhere, Category="Contact") bool bSweepPassage = false;
 	UPROPERTY(EditAnywhere, Category="Contact", meta=(ClampMin="0", ClampMax="7")) uint8 SampleIndex = 0;
+	/** Landing contacts require walkable support within a step below the capsule. */
+	UPROPERTY(EditAnywhere, Category="Contact") bool bRequireFloor = false;
+	/** First passage station may seed a later sweep without damaging the wind-up. */
+	UPROPERTY(EditAnywhere, Category="Contact") bool bSeedPassage = false;
 	bool IsGeometryValid() const;
 	virtual void Notify(USkeletalMeshComponent* Mesh, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& Event) override;
 };

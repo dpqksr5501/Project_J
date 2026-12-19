@@ -125,7 +125,7 @@ private:
 	const FProject_JCombatVFXCueDefinition* ResolveCue(FGameplayTag CueTag) const;
 	const FProject_JCombatVFXCueDefinition* ResolveCueForAttack(FGameplayTag AttackTag, FGameplayTag CueTag) const;
 	FProject_JCombatCueGroundContact ResolveCueGroundContact(const FProject_JCombatVFXCueDefinition& Cue) const;
-	void CaptureLockedAttackGrounds(FGameplayTag AttackTag);
+	void PrepareAttackCues(FGameplayTag AttackTag);
 	TArray<TPair<FGameplayTag, FProject_JCombatCueGroundContact>, TInlineAllocator<2>> LockedAttackGrounds;
 	void PlayCueAudio(const FProject_JCombatVFXCueDefinition& Cue, USceneComponent* AttachComponent, const FVector& WorldLocation);
 	void StopCueAudio(FGameplayTag CueTag);
@@ -159,7 +159,8 @@ private:
 	TMap<FGameplayTag, FPendingLoop> PendingLoopingAudio;
 	uint32 VisualAssetRevision = 0;
 	uint32 ResetVisualAssetLeases();
-	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false, bool bAudio = false);
+	bool EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue = false, bool bExpectMesh = false, bool bAudio = false,
+		TConstArrayView<FSoftObjectPath> ProtectedPaths = {});
 	void PreloadVisualAssets();
 	void OnVisualAssetReady(const FSoftObjectPath& Path, uint32 Revision, UObject* Asset, bool bExpectMesh = false);
 	void QueueReadyLoopApplications();
@@ -201,6 +202,8 @@ private:
 	/** Each semantic cue starts once per attack, preventing local prediction and server multicast from double-spawning it. */
 	UPROPERTY(Transient)
 	FGameplayTagContainer StartedCueTags;
+	// Computed once from the resolved base/style/skin stack; no synchronous asset reads.
+	bool bAttackHasWorldBurst = false;
 
 	UPROPERTY(ReplicatedUsing = OnRep_PresentationState)
 	FProject_JReplicatedCombatPresentationState ReplicatedPresentationState;

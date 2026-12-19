@@ -85,6 +85,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
 	TObjectPtr<UProject_JDodgePresentationProfile> DodgePresentation = nullptr;
 
+	/** Optional local pose trail, independent of the replicated ground wake. Zero alpha disables it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	FLinearColor DodgeEchoColor = FLinearColor::Transparent;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UProject_JComboDefinition> ComboDefinition = nullptr;
 

@@ -46,7 +46,9 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX|World Burst")
 	TSoftObjectPtr<UStaticMesh> WorldBurstMesh;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX|World Burst", meta=(ClampMin="0.05", ClampMax="1"))
+	static constexpr float MaxBurstSeconds = 1.25f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX|World Burst", meta=(ClampMin="0.05", ClampMax="1.25"))
 	float BurstSeconds = .32f;
 
 	/** Positive for a blade arc. RelativeTransform locates its grip pivot in pose-source
@@ -107,6 +109,10 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX")
 	FTransform RelativeTransform = FTransform::Identity;
 
+	/** One-shot world cue relative to the gameplay contact frame. */
+	UPROPERTY(EditDefaultsOnly, Category="Presentation")
+	bool bUseContactFrame = false;
+
 	/** World one-shots can project to walkable ground within this range from the attacker. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "VFX|Placement")
 	EProject_JCombatGroundPlacement GroundPlacement = EProject_JCombatGroundPlacement::None;
@@ -126,9 +132,18 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0", ClampMax="400"))
 	float EchoSpacingCm = 0.f;
 
+	/** Opt in to a camera-only high speed disappearance with rigid weapon echoes. Zero keeps the regular overlay. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0"))
+	float VanishSpeedCmPerSec = 0.f;
+
 	/** Cosmetic 3D release envelope, anchored to the resolved one-shot position. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0", ClampMax="400"))
 	float EnergyRadiusCm = 0.f;
+
+	/** Use the surface response without the shared energy mesh when the skill
+	 * owns its volume. Requires a non-grounded world burst with a probe radius. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(EditCondition="EnergyRadiusCm > 0"))
+	bool bSurfaceOnlyRelease = false;
 
 	/** Niagara user parameters applied before activation. Effects can share a system across attack families. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance")
@@ -202,6 +217,10 @@ class PROJECT_JCHARACTER_API UProject_JCombatPresentationSet : public UPrimaryDa
 public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
 	TArray<FProject_JCombatAttackPresentationEntry> AttackPresentations;
+
+	/** Large local move lists can warm the selected attack during its windup, within the existing lease cap. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	bool bPrefetchSelectedAttack = false;
 
 	const UProject_JAttackPresentationProfile* FindProfile(FGameplayTag AttackTag) const;
 #if WITH_EDITOR

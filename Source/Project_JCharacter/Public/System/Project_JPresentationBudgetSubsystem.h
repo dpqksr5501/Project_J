@@ -17,7 +17,7 @@ struct FProjectJPresentationBudgetStats
 	uint64 Cancelled = 0, QueueVisits = 0;
 	int32 Pending = 0, LastApplications = 0;
 	uint64 Frame = MAX_uint64, ImmediateApplications = 0, ImmediateRejected = 0;
-	uint64 RejectedInvalid = 0, RejectedFrameCap = 0, RejectedReserved = 0;
+	uint64 RejectedInvalid = 0, RejectedFrameCap = 0, RejectedReserved = 0, RejectedSupporting = 0;
 	int32 FrameApplications = 0, FrameVisits = 0, PeakFrameApplications = 0;
 	// Queued apply time only. Immediate one-shots share the hard count, not this soft timer.
 	double FrameQueueMilliseconds = 0;
@@ -37,7 +37,7 @@ public:
 	bool Request(UProject_JWeaponPresentationComponent* Component, uint64 Revision);
 	bool Request(UProject_JCombatPresentationComponent* Component, uint64 Revision);
 	/** Acquire this instant or drop it; reserve one credit per pending owner. No refund or late replay. */
-	bool TryAcquireOneShot(UProject_JCombatPresentationComponent* Component);
+	bool TryAcquireOneShot(UProject_JCombatPresentationComponent* Component, bool bSupporting = false);
 	// Caller owns the cue slot and timer. The world owns the shared render component.
 	bool TryInstanceBurst(UStaticMesh* Mesh, const FTransform& Transform, float Duration, float Opacity,
 		TWeakObjectPtr<UInstancedStaticMeshComponent>& OutGroup, FPrimitiveInstanceId& OutId);

@@ -5,6 +5,7 @@
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Combat/Project_JGameplayAbility_Melee.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 
 #include "Project_JGameplayTags.h"
 #include "Project_JPlayerCharacter.h"
@@ -524,6 +525,11 @@ bool UProject_JSkillInputRouterComponent::DoesChordMatchButton(const FProject_JS
 
 bool UProject_JSkillInputRouterComponent::IsChordAvailableForStyle(const FProject_JSkillInputChord& Chord) const
 {
+	if (!Chord.RequiredHeldKey.GetFName().IsNone())
+	{
+		const auto* PC = BoundPlayerCharacter ? Cast<APlayerController>(BoundPlayerCharacter->GetController()) : nullptr;
+		if (!PC || !Chord.RequiredHeldKey.IsValid() || !PC->IsInputKeyDown(Chord.RequiredHeldKey)) return false;
+	}
 	if (!Chord.RequiredStyleCommand.IsValid()) { return true; }
 	const auto* Style = BoundPlayerCharacter ? BoundPlayerCharacter->GetCurrentCombatStyle() : nullptr;
 	const auto* ASC = BoundPlayerCharacter ? BoundPlayerCharacter->GetAbilitySystemComponent() : nullptr;

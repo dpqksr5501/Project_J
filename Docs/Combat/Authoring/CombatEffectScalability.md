@@ -1,0 +1,27 @@
+# 플레이어 전투 이펙트의 공통 최적화
+
+## 실시간 처리
+
+[전투 연출 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatPresentationComponent.cpp)가 현재 공격의 월드 메시 유무를 한 번 기록한다. 원격 플레이어의 단발 효과는 기존 품질 옵션, 거리 제한과 [월드 재생 예산](../../../Source/Project_JCharacter/Private/System/Project_JPresentationBudgetSubsystem.cpp)을 사용한다. 직업별 분기는 없다.
+
+- 한 프레임에 허용하는 시도는 기존 4회다. 대기 중인 소유자 몫을 뺀 마지막 한 자리를 보조 입자에 쓰지 않는다. 이때 `RejectedSupporting`이 증가한다. 거절한 단발 효과를 다음 프레임에 뒤늦게 재생하지 않는다.
+- 월드 메시가 있는 플레이어 공격에서 메시 자체, 지면 지정, 사운드를 제외한 단발 입자가 보조 대상이다. 입자만 사용하는 공격은 기존 일반 예산을 쓴다. 본인·현재 관전 대상과 게임플레이 경고는 이 예산을 거치지 않는다. 반복 효과에는 기존 대기열과 취소 규칙을 유지한다.
+- `NET_CombatSupport`는 나이아가라가 생성 시점에 확인하는 두 번째 제한이다. 기본 조건은 이 타입을 공유하는 활성 인스턴스 96개와 효과 위치 기준 55m다. 로컬 효과는 허용하며, 이미 재생 중인 효과를 거리 변화로 중단하거나 다시 시작하지 않는다. 일반 원격 효과의 기존 시전자 거리 옵션과 별개다.
+- [이동 잔상](../../../Source/Project_JCharacter/Private/Combat/Project_JCombatSurfaceDetail.cpp)의 `TravelViewed`는 직접 보고 있는 캐릭터와 별도 카메라로 촬영하는 본인을 구분한다. 카메라 액터가 시점일 때는 로컬 컨트롤러가 조종하는 캐릭터이고 카메라와 거리가 24m 미만일 때만 추가로 허용한다. 주변 원격 캐릭터 전체에 이 예외가 적용되지 않는다.
+- 전투 판정과 이동은 서버 로직을 유지한다. 원격 효과를 꺼도 경고와 피해 판정이 남아야 한다. 전용 서버에 이펙트 메시를 생성할 필요가 없다.
+
+## 직업·전직 추가
+
+1. 플레이어 세트를 `/Game/DataAssetSets/Presentation/` 아래에 두고 프로필에서 원격 예산을 기본으로 사용한다. 경고나 정확한 타이밍이 필요한 신호와 장식용 시스템을 별도로 제작한다.
+2. [메시 제작 함수](../../../Scripts/Authoring/CombatEffectLOD.py)는 원본을 보존하고 화면 크기 기준으로 두 단계를 추가한다. 새 검기는 [기존 검기 제작 경로](../../../Scripts/Authoring/ForwardSlashAssets.py)를 사용한다. 대검은 [구간별 제작 함수](../../../Scripts/Authoring/GreatswordBursts.py)에서 파편·볼륨 수와 곡선 샘플을 줄인다. 새 형태는 고유한 UV 시간 코드, 중심선과 양 끝을 유지한 두 단계의 정점과 인덱스를 `bake`에 전달한다. 300삼각형 미만의 소형 메시는 그대로 둔다. 커스텀 LOD를 새로 가져올 때는 전체 에디터의 `-ExecutePythonScript`로 실행한다.
+3. 세트 저장 후 [공통 검사](../../../Scripts/Authoring/CombatEffectPolicy.py)를 UE Python으로 실행한다. 기본은 읽기 전용이다. `"-EnablePlugins=CascadeToNiagaraConverter,NiagaraToolsets" -ApplyCombatFX`를 붙이면 프로젝트 소유의 적합한 보조 시스템 중 기존 타입이 없는 것에만 공통 타입을 연결한다. 타사 원본이나 기존 전용 타입은 교체하지 않는다. 등록된 다른 세트에서 주 효과나 반복·지면·소리·예산 예외로 공유되는 시스템은 제외한다. 직접 스폰하는 별도 호출자는 공유 전에 확인한다.
+4. 별도 프로세스에서 저장 여부를 다시 검사한다. 현재 대검과 스펠블레이드의 `-KitCheck`에도 검사가 포함되어 있다. 새 제작 스크립트에서는 검증 시 `CombatEffectPolicy.run()`을 호출한다. 기존 보조 시스템을 새로 중요 신호와 공유했거나 큰 메시의 단계가 빠졌으면 제작 단계에서 해결한다.
+
+## 검증 범위
+
+2026-12-20에 저장본의 세 세트에서 공격 등록 194건을 검사했다. 대검 기본 11건, 대검 기술 93건, 스펠블레이드 90건이다. 고유 월드 메시 160개 중 131개가 3단계 LOD이고 300삼각형 미만의 29개는 원본을 유지한다. 나이아가라 시스템은 보호 대상 16개와 공통 타입을 사용하는 보조 14개를 확인했다. 검사에서 변경이 필요한 에셋은 없었다. 목록 개수는 다음 전직이 추가돼도 검증 조건으로 고정하지 않는다.
+
+- 2026-12-20에 UE 5.9 Development Editor에서 전투·연출·스타일·군중 기본값 등 관련 자동 검사 42건을 통과했다. `GameplayWarningLifetime`과 `PresentationRecovery`는 렌더링이 필요하므로 백그라운드 검증에도 `-RenderOffscreen`을 쓴다. `-nullrhi`에서는 두 검사가 제외된다.
+- 오프라인 테스트는 `test_combat_effect_lod.py`, `test_greatsword_arts.py`, `test_spellblade_routes.py`, `test_crowd_optimization_defaults.py`를 사용한다. UE의 `ProjectJ.Integrated.GameplayWarningLifetime`은 예산 소진과 경고 수명을 함께 검증한다.
+- [지반 뒤집기](GreatswordArts.md#64번-지반-뒤집기)의 자동 전환과 강제 단계를 비교한다. 시야각, 해상도, 화면 크기 배율, 월드 위치 오프셋에 따라 전환 거리가 달라진다.
+- 삼각형 감소는 프레임 개선 수치가 아니다. 다인 성능 비교는 [기존 대규모 전투 측정 기준](../../Performance/Reports/ProjectJ_Optimization_2026-12-17.md)을 따른다. 실제 연결 수와 표시 수, 전송 한도와 품질을 고정하고 원격 재생 거절 수, 긴 프레임, CPU·GPU와 교전 지연을 함께 본다.

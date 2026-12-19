@@ -37,7 +37,7 @@ struct PROJECT_JCHARACTER_API FProject_JCombatCueGroundContact
 {
 	GENERATED_BODY()
 
-	enum : uint8 { Unset, NoSurface, HasSurface };
+	enum : uint8 { Unset, NoSurface, HasSurface, ContactFrame };
 	// Reflected fields are required by Iris's RPC struct descriptor.
 	UPROPERTY()
 	uint8 State = Unset;

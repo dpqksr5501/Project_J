@@ -80,6 +80,12 @@ bool UProject_JGameplayAbility_Melee::CanExecuteAttackNode(
 	{
 		return false;
 	}
+	if (!AttackDefinition.UseOrigin.IsNone())
+	{
+		auto* Avatar = ASC ? ASC->GetAvatarActor() : nullptr;
+		const auto* Hit = Avatar ? Avatar->FindComponentByClass<UProject_JCombatHitValidationComponent>() : nullptr;
+		if (!Hit || !Hit->CanUseComboOrigin(AttackDefinition)) return false;
+	}
 	if (AttackDefinition.NodeCostEffect)
 	{
 		const UGameplayEffect* CostGE = AttackDefinition.NodeCostEffect->GetDefaultObject<UGameplayEffect>();
@@ -222,6 +228,7 @@ void UProject_JGameplayAbility_Melee::EndAbility(const FGameplayAbilitySpecHandl
 		UE_LOG(LogProjectJCombatCombo, Log, TEXT("End Owner=%s Ability=%s Cancelled=%d"),
 			*GetNameSafe(GetAvatarActorFromActorInfo()), *GetName(), bWasCancelled);
 	}
+	ReleaseNodeDefense();
 	RestoreAttackMovementMode(bWasCancelled);
 	if (AActor* AvatarActor = GetAvatarActorFromActorInfo())
 	{
@@ -645,6 +652,15 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		if (!IsActive()) { return; }
 	}
 
+	{
+		TGuardValue<bool> CommitGuard(bCommittingNode, true);
+		ReleaseNodeDefense();
+		if (!IsActive()) return;
+		CommitNodeEffects(*AttackDefinition);
+		if (!IsActive()) return;
+	}
+	if (bRootMotionForcedFlying && !AttackDefinition->bUseFlyingMovementModeForRootMotion)
+		RestoreAttackMovementMode(false);
 	ApplyAttackMovementPolicy(*AttackDefinition);
 	if (IsComboDebugEnabled())
 	{
@@ -657,7 +673,12 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	}
 
 	auto* Player = Cast<AProject_JPlayerCharacter>(GetAvatarActorFromActorInfo());
-	if (!AttackDefinition->bUseLocomotionFacing)
+	if (Player && AttackDefinition->ReturnDistanceCm > 0.f)
+	{
+		if (const auto* Hit = Player->FindComponentByClass<UProject_JCombatHitValidationComponent>())
+			Player->FaceGameplayDirection(Hit->GetComboReturnDirection().Rotation());
+	}
+	else if (!AttackDefinition->bUseLocomotionFacing && !(AttackDefinition->bPreserveEntryHeading && CurrentComboNodeTag.IsValid()))
 	{
 		const FVector MoveDirection = AttackDefinition->bFaceMoveInput && Player ? Player->GetGameplayMoveDirection() : FVector::ZeroVector;
 		if (!MoveDirection.IsNearlyZero())

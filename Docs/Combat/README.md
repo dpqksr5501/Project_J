@@ -1,10 +1,23 @@
 # 전투
 
+## 2026-12-20 저장본
+
+| 직업 | 시작 / 후속 전용 | 기술 수 | 전투 노드 | 입력 연결 |
+| --- | ---: | ---: | ---: | ---: |
+| [대검](Authoring/GreatswordArts.md) | 34 / 56 | 90 | 93 | 473 |
+| [스펠블레이드](Authoring/SpellbladeArts.md) | 48 / 41 | 89 | 90 | 404 |
+
+대검 14·15·62와 스펠블레이드 뇌광절은 좌우 동작을 별도 노드로 저장한다. 입력 연결에는 보조키 유지 등 같은 기술을 여는 다른 입력도 포함한다. 대검은 F → E 폭쇄 추진, Shift+우클릭 지반 뒤집기부터 확인할 수 있다. 스펠블레이드의 [공간 연계 15종](Authoring/SpellbladeArts.md#공간-연계-15종)은 V·Shift+V·S+G·Caps+R·Caps+G에서 시작한다.
+
+[공통 전투 이펙트 최적화](Authoring/CombatEffectScalability.md)에서 직업별 제작과 공통 재생 예산, 메시 단계와 나이아가라 검사 방법을 확인한다.
+
+[대검 전투 기술](Authoring/GreatswordArts.md)에서 시작 키와 후속기, 장거리 이동, 가드, 판정 설정과 검증 절차를 확인한다.
+
 연타와 취소를 조정할 때는 [공통 연계 타이밍과 자세 복귀](Architecture/ComboTiming.md)와 [스펠블레이드 입력 예시](Authoring/SpellbladeArts.md#연타와-분기)를 함께 본다.
 
 [사냥과 전투 스킬 적용 현황](Reports/Hunting_Combat_Baseline_2026-12-03.md)에서 현재 초원 사냥, 산악룡, 허수아비, 스킬별 판정과 실제 검증 범위를 확인한다. 공격 후 자세를 다듬을 때는 [스펠블레이드 복귀 재작업 기준](../Animation/Authoring/Spellblade_Skill_Handoff.md#복귀-재작업-기준)에서 현재 몸체·하체 인계와 이전 롤백 범위를 확인한다.
 
-전용 서버 근접 공격은 라이브 소켓의 `GameplayPose`와 검증된 베이크 공격의 `MontageTiming`을 분리한다. 라이브 경로는 본 갱신으로 소켓을 읽고, 베이크 경로는 `OnPostTickPose`에서 캡처한 Mover 루트와 몽타주 시각을 사용한다. 두 경로의 요청 종료와 기존 정책 복원을 회귀로 확인했다. SpellbladeKit은 기본 `Light01`을 포함한 활성 근접 공격 26개, 타격 창 28개에 베이크를 적용했다. [공격 데이터와 전용 서버 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#스펠블레이드-실전-공격-전체-베이크) · [베이크 제작 절차](../Animation/Authoring/Spellblade_CombatKit.md#근접-타격-궤적-베이크) [라이브 공격의 본 평가 구간](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)은 요청 수명 안에서만 조절한다. 대검 1타의 끝점과 오른손 이동이 달라 실제 타격 범위 대조가 남았다.
+전용 서버 근접 공격은 라이브 소켓의 `GameplayPose`와 검증된 베이크 공격의 `MontageTiming`을 분리한다. 라이브 경로는 본 갱신으로 소켓을 읽고, 베이크 경로는 `OnPostTickPose`에서 캡처한 Mover 루트와 몽타주 시각을 사용한다. 두 경로의 요청 종료와 기존 정책 복원을 회귀로 확인했다. 기존 SpellbladeKit 검증 시점에는 기본 `Light01`을 포함한 활성 근접 공격 26개, 타격 창 28개에 베이크를 적용했다. [공격 데이터와 전용 서버 검증](../Architecture/Planning/Project_J_MMO_Audit_Followup_2026-11-24.md#스펠블레이드-실전-공격-전체-베이크) · [베이크 제작 절차](../Animation/Authoring/Spellblade_CombatKit.md#근접-타격-궤적-베이크) [라이브 공격의 본 평가 구간](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md#L323)은 요청 수명 안에서만 조절한다. 대검 1타의 끝점과 오른손 이동이 달라 실제 타격 범위 대조가 남았다.
 
 실제 R 도중 빠른 RMB 연계와 공통 마우스 수명, Avatar 교체·원격 입력의 최신 증거는 [2026-10-13 전체 감사](../Review/Audits/Project_J_Whole_Project_Audit_2026-10-13.md)를 읽는다. 입력 grace나 클립별 예외를 추가하지 않고 공통 press/release 계약을 수정했다.
 

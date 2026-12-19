@@ -11,6 +11,45 @@ from SpellbladeRoutes import input_timing, transition_delay, dodge_unlock
 
 
 class SpellbladeRoutesTest(unittest.TestCase):
+    def test_retreat_wakes(self):
+        from SpellbladeRoutes import wants_travel
+        by_name={m.name:m for m in MOVES}
+        for name in ('Sever','Reflux','HalfMoon','Ebb','Dusk','Backlash','KickMoon','Scatter','Reprise','FinalEdge'):
+            m=by_name[name]
+            self.assertTrue(wants_travel(m),name)
+            self.assertGreater(m.stop,m.start)
+            self.assertAlmostEqual(stride(m,m.stop)[0],1.)
+        for name in ('Ward','WakeWave','Nightfall','Rift'):
+            self.assertFalse(wants_travel(by_name[name]),name)
+
+    def test_lunar_footprints_and_routes(self):
+        from LunarGeometry import samples, SAVE, USE, RINGS
+        from SpellbladeRoutes import LUNAR, translation
+        by_name={m.name:m for m in LUNAR}
+        self.assertEqual(sum(bool(m.keys) for m in LUNAR if m.name!='ForkL'),5)
+        self.assertEqual(sum(not m.keys for m in LUNAR),10)
+        for n,m in by_name.items():
+            events=list(samples(m))
+            self.assertTrue(0<len(events)<=8)
+            self.assertLess(events[-1][0]+.012,m.window,n)
+            for t,shapes in events:
+                self.assertTrue(0<t and 0<len(shapes)<=16)
+                for x,y,ex,ey,r in shapes:
+                    self.assertLessEqual(max(x*x+y*y,ex*ex+ey*ey)+144,1800**2)
+                    self.assertTrue(0<r<=230)
+                    if n in RINGS:
+                        mid=(((x+ex)/2)**2+((y+ey)/2)**2)**.5
+                        self.assertGreaterEqual(mid-r,RINGS[n][0]-26)
+        for name,side in [('Fork',1),('ForkL',-1)]:
+            self.assertEqual(translation(by_name[name],.55),(1100.,0.))
+            x,y=translation(by_name[name],1.)
+            self.assertAlmostEqual(x,1736.)
+            self.assertAlmostEqual(y,636.*side)
+        self.assertEqual(LINKS['Eclipse']['Secondary'],'Reprise')
+        self.assertEqual(LINKS['Eclipse']['Crescent'],'Recall')
+        self.assertEqual(USE['Recall'][0],SAVE['Crescent'][0])
+        self.assertFalse(USE['Converge'][1]&USE['Traverse'][1])
+
     def test_anticipation_and_contact_guards(self):
         for name, routes in LINKS.items():
             if routes:
@@ -47,7 +86,7 @@ class SpellbladeRoutesTest(unittest.TestCase):
         effects={m.name:discharge(m) for m in MOVES}
         self.assertEqual(set(effects.values()),{'Break','Shear','Surge'})
         self.assertEqual({m for m,fx in effects.items() if fx=='Break'},
-                         {'Eclipse','Afterstep','Horizon','Overtake','StarRun','SkyDivide'})
+                         {'Eclipse','Afterstep','Horizon','Overtake','StarRun','SkyDivide','Fork','ForkL','Traverse'})
         self.assertEqual(effects['Orbit'],'Shear')
         for name in ('Nightfall','Pierce','Reflux'):
             self.assertEqual(effects[name],'Surge')
@@ -67,7 +106,7 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 if move.name in PASS_THROUGH:
                     self.assertLessEqual(len(samples),7)
                     self.assertLessEqual(move.forward/len(samples),215.)
-            elif move.source=='QuickSkill':
+            elif move.source=='QuickSkill' and move.forward**2+move.right**2>=300**2:
                 self.assertGreater(stride(move,.25)[1],10.)
 
     def test_bindings_and_tags(self):
@@ -114,8 +153,8 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 self.assertLessEqual(move.forward**2+move.right**2,3000**2)
         self.assertNotIn('Nightfall',unique)
         self.assertNotIn('Finisher',unique)
-        self.assertEqual(len(MOVES),45)
-        self.assertEqual(sum(bool(m.keys) for m in MOVES),24)
+        self.assertEqual(len(MOVES),61)
+        self.assertEqual(sum(bool(m.keys) for m in MOVES),30)
 
     def test_known_nodes_and_late_exits(self):
         # A typo on an original can silently drop its mark even when all

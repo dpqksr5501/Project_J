@@ -247,26 +247,44 @@ UProject_JCombatHitValidationComponent* UProject_JCombatPresentationComponent::G
 	return CachedHitValidation.Get();
 }
 
-void UProject_JCombatPresentationComponent::CaptureLockedAttackGrounds(const FGameplayTag AttackTag)
+void UProject_JCombatPresentationComponent::PrepareAttackCues(const FGameplayTag AttackTag)
 {
 	LockedAttackGrounds.Reset();
+	bAttackHasWorldBurst = false;
 	if (!AttackTag.IsValid()) { return; }
 	FPresentationSets Sets;
 	GatherPresentationSets(Sets);
 	FGameplayTagContainer SeenCues;
+	TArray<FSoftObjectPath, TInlineAllocator<8>> Selected;
+	uint32 MeshMask = 0;
 	for (int32 Index = Sets.Num() - 1; Index >= 0; --Index)
 	{
 		const auto* Profile = Sets[Index]->FindProfile(AttackTag);
 		if (!Profile) { continue; }
+		const bool bPrepare = Sets[Index]->bPrefetchSelectedAttack && FApp::CanEverRender() &&
+			GetNetMode() != NM_DedicatedServer && ProjectJCombatPresentationDebug::HasLocalPresentationOwner(Cast<APawn>(GetOwner()));
 		for (const auto& Cue : Profile->Cues)
 		{
 			if (!Cue.CueTag.IsValid() || SeenCues.HasTagExact(Cue.CueTag)) { continue; }
 			SeenCues.AddTag(Cue.CueTag);
+			bAttackHasWorldBurst |= !Cue.WorldBurstMesh.IsNull();
 			if (Cue.GroundPlacement == EProject_JCombatGroundPlacement::LockedCameraCenter)
 			{
 				LockedAttackGrounds.Emplace(Cue.CueTag, ResolveCueGroundContact(Cue));
 			}
+			if (bPrepare && Selected.Num() < 8 && Cue.PayloadPath().IsValid())
+			{
+				const int32 Slot = Selected.AddUnique(Cue.PayloadPath());
+				if (Cue.NiagaraSystem.IsNull()) { MeshMask |= 1u << Slot; }
+			}
 		}
+	}
+	// Protect this swing's entire set while replacing unused warm leases. No late one-shot replay.
+	const uint32 Revision = VisualAssetRevision, Instance = ActiveAttackInstance;
+	for (int32 Slot = 0; Slot < Selected.Num(); ++Slot)
+	{
+		EnsureVisualAsset(Selected[Slot], true, (MeshMask & (1u << Slot)) != 0, false, Selected);
+		if (!CanAcceptPresentation() || VisualAssetRevision != Revision || ActiveAttackInstance != Instance) { return; }
 	}
 }
 
@@ -377,8 +395,8 @@ void UProject_JCombatPresentationComponent::BeginAttackPresentation(const FGamep
 		ActiveAttackTag = AttackTag;
 		StopAllCues();
 		if (!CanAcceptPresentation() || ActiveAttackInstance != Instance || ActiveAttackTag != AttackTag) { return; }
-		LockedAttackGrounds.Reset();
-		CaptureLockedAttackGrounds(AttackTag);
+		PrepareAttackCues(AttackTag);
+		if (!CanAcceptPresentation() || ActiveAttackInstance != Instance || ActiveAttackTag != AttackTag) { return; }
 		if (UProject_JWeaponPresentationComponent* Weapon = GetCachedWeaponPresentation())
 		{
 			Weapon->SetActiveAttackPresentation(AttackTag);
@@ -412,6 +430,7 @@ void UProject_JCombatPresentationComponent::EndAttackPresentation()
 			*GetNameSafe(GetOwner()), *ActiveAttackTag.ToString(), GetOwner() && GetOwner()->HasAuthority() ? 1 : 0);
 	}
 	ActiveAttackTag = FGameplayTag();
+	bAttackHasWorldBurst = false;
 	LockedAttackGrounds.Reset();
 	StopAllCues();
 	if (ActiveAttackInstance != Instance || ActiveAttackTag.IsValid()) { return; }
@@ -498,7 +517,7 @@ void UProject_JCombatPresentationComponent::PlayCue(const FGameplayTag CueTag)
 		// the cosmetic locally before notifying remote clients.
 		const FProject_JCombatCueGroundContact Ground = Cue ? ResolveCueGroundContact(*Cue) : FProject_JCombatCueGroundContact{};
 		const bool bOptionalBroadcast = !bWarning && Cue && !Cue->bLooping &&
-			Ground.State == FProject_JCombatCueGroundContact::Unset;
+			(Ground.State == FProject_JCombatCueGroundContact::Unset || Ground.State == FProject_JCombatCueGroundContact::ContactFrame);
 		PlayCueLocal(CueTag, false, &Ground);
 		// A Niagara activation callback can end or replace the attack. Do not
 		// stamp the outgoing cue with the new attack or a newer recovery state.
@@ -593,7 +612,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 
 	// Copy authored values before async admission or Niagara callbacks. The array
 	// storage and currently selected profile may be replaced by reentrant code.
-	const FProject_JCombatVFXCueDefinition CueValues = *Cue;
+	FProject_JCombatVFXCueDefinition CueValues = *Cue;
 	const bool bHasVisual = bCanRenderVisuals && CueValues.HasVisualPayload();
 	if (!bHasVisual && !CueValues.HasAudioPayload())
 	{
@@ -611,6 +630,16 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	const bool bGround = CueValues.AttachmentTarget == EProject_JCombatVFXAttachmentTarget::World
 		&& CueValues.GroundPlacement != EProject_JCombatGroundPlacement::None;
 	FProject_JCombatCueGroundContact Contact;
+	if (CueValues.bUseContactFrame)
+	{
+		Contact = GroundContact ? *GroundContact : ResolveCueGroundContact(CueValues);
+		if (Contact.State != FProject_JCombatCueGroundContact::ContactFrame) return;
+		const FTransform Frame(Contact.Normal.Rotation(), Contact.Point);
+		auto Scale = CueValues.RelativeTransform.GetScale3D();
+		Scale.X *= Contact.HeadingYaw / 1024.;
+		CueValues.RelativeTransform = Frame.GetRelativeTransform(GetOwner()->GetActorTransform());
+		CueValues.RelativeTransform.SetScale3D(Scale);
+	}
 	if (bGround)
 	{
 		Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
@@ -711,7 +740,11 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		// not replay this one-shot once a new frame has replenished the world's credits.
 		StartedCueTags.AddTag(CueTag);
 		auto* Budget = GetWorld()->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
-		if (!Budget || !Budget->TryAcquireOneShot(this)) { return; }
+		// Only subordinate one-shots compete for spare capacity. A particle-only
+		// attack, a targeted ground cue or a sound must retain ordinary admission.
+		const bool bSupporting = bAttackHasWorldBurst && !bMeshBurst && !bGround
+			&& !CueValues.HasAudioPayload() && Cast<AProject_JPlayerCharacter>(GetOwner());
+		if (!Budget || !Budget->TryAcquireOneShot(this, bSupporting)) { return; }
 	}
 	if (bMeshBurst)
 	{
@@ -964,10 +997,10 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 			FLinearColor Color = CueValues.SurfaceRadiance;
 			Color.A *= GetCueOpacityMultiplier(CueTag);
 			if (CueValues.EchoSpacingCm > 0.f)
-				Details->Follow(*PinnedOwner, *NiagaraComponent, CueValues.EchoSpacingCm, Color);
+				Details->Follow(*PinnedOwner, *NiagaraComponent, CueValues.EchoSpacingCm, Color, CueValues.VanishSpeedCmPerSec);
 			else
 				Details->Release(*PinnedOwner, NiagaraComponent->GetComponentLocation(), CueValues.EnergyRadiusCm, Color,
-					bGround ? &Contact.Normal : nullptr);
+					bGround ? &Contact.Normal : nullptr, CueValues.bSurfaceOnlyRelease);
 		}
 	}
 	const bool bAudioStillCurrent = CanAcceptPresentation() && GetOwner() == PinnedOwner.Get() && GetWorld() == PinnedWorld.Get()
@@ -1036,7 +1069,7 @@ void UProject_JCombatPresentationComponent::ShowWorldBurst(const FProject_JComba
 		}
 	}
 	LatestWorldBurst = Slot;
-	const float Duration = FMath::Clamp(Cue.BurstSeconds, .05f, 1.f);
+	const float Duration = FMath::Clamp(Cue.BurstSeconds, .05f, FProject_JCombatVFXCueDefinition::MaxBurstSeconds);
 	FTransform Released = Stroke * Frame;
 	const float Opacity = GetCueOpacityMultiplier(Cue.CueTag);
 	const bool bTryGroup = CVarGPUWorldBursts.GetValueOnGameThread() != 0 && GetNetMode() == NM_Client &&
@@ -1236,6 +1269,22 @@ const FProject_JCombatVFXCueDefinition* UProject_JCombatPresentationComponent::R
 FProject_JCombatCueGroundContact UProject_JCombatPresentationComponent::ResolveCueGroundContact(
 	const FProject_JCombatVFXCueDefinition& Cue) const
 {
+	if (Cue.bUseContactFrame)
+	{
+		FProject_JCombatCueGroundContact Result;
+		auto* Hit = GetCachedHitValidation();
+		const auto* Attack = Hit ? Hit->GetActiveAttackDefinition() : nullptr;
+		if (Attack && Attack->AttackTag == ActiveAttackTag)
+		{
+			const FTransform World = Cue.RelativeTransform * Hit->GetContactFrame();
+			Result.State = FProject_JCombatCueGroundContact::ContactFrame;
+			Result.Point = World.GetLocation();
+			// ContactFrame uses Normal for heading and the spare 16 bits for longitudinal stretch.
+			Result.Normal = World.GetUnitAxis(EAxis::X);
+			Result.HeadingYaw = FMath::Clamp(FMath::RoundToInt(Hit->GetContactFrame().GetScale3D().X * 1024.),1,65535);
+		}
+		return Result;
+	}
 	if (Cue.GroundPlacement != EProject_JCombatGroundPlacement::None && GetOwner())
 	{
 		if (auto* Hit = GetCachedHitValidation())
@@ -1298,7 +1347,8 @@ uint32 UProject_JCombatPresentationComponent::ResetVisualAssetLeases()
 	return Revision;
 }
 
-bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue, bool bExpectMesh, bool bAudio)
+bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectPath& Path, bool bAtCue, bool bExpectMesh, bool bAudio,
+	TConstArrayView<FSoftObjectPath> ProtectedPaths)
 {
 	if (!CanAcceptPresentation() || GetNetMode() == NM_DedicatedServer || !Path.IsValid()
 		|| (bAudio ? !Project_J::Audio::FindBudgetService(GetOwner()) : !FApp::CanEverRender())) { return false; }
@@ -1315,8 +1365,9 @@ bool UProject_JCombatPresentationComponent::EnsureVisualAsset(const FSoftObjectP
 		if (!bAtCue) { return false; }
 		// An actual cue can displace unused prewarming, then an idle earlier cue.
 		// Already-playing/pending loops keep their residency and admission priority.
-		const auto InUse = [this](const FSoftObjectPath& Candidate)
+		const auto InUse = [this, ProtectedPaths](const FSoftObjectPath& Candidate)
 		{
+			if (ProtectedPaths.Contains(Candidate)) { return true; }
 			for (const auto& Pending : PendingLoopingCues)
 			{
 				if (Pending.Value.SystemPath == Candidate) { return true; }

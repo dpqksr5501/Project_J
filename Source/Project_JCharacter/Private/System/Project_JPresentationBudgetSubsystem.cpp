@@ -15,7 +15,7 @@ void UProject_JPresentationBudgetSubsystem::RefreshFrameBudget()
 	if (Stats.Frame == GFrameCounter) { return; }
 	Stats.Frame = GFrameCounter; Stats.FrameApplications = Stats.FrameVisits = 0; Stats.FrameQueueMilliseconds = 0;
 }
-bool UProject_JPresentationBudgetSubsystem::TryAcquireOneShot(UProject_JCombatPresentationComponent* Component)
+bool UProject_JPresentationBudgetSubsystem::TryAcquireOneShot(UProject_JCombatPresentationComponent* Component, bool bSupporting)
 {
 	check(IsInGameThread()); RefreshFrameBudget();
 	if (bStopped || !IsValid(Component) || !GetWorld() || GetWorld()->bIsTearingDown || Component->GetWorld() != GetWorld()
@@ -27,6 +27,9 @@ bool UProject_JPresentationBudgetSubsystem::TryAcquireOneShot(UProject_JCombatPr
 	{ ++Stats.ImmediateRejected; ++Stats.RejectedFrameCap; return false; }
 	if (Requests.Num() >= MaxApplications - Stats.FrameApplications)
 	{ ++Stats.ImmediateRejected; ++Stats.RejectedReserved; return false; }
+	// Protect one remaining unqueued attempt for the actual attack shape.
+	if (bSupporting && Stats.FrameApplications + Requests.Num() >= MaxApplications - 1)
+	{ ++Stats.ImmediateRejected; ++Stats.RejectedSupporting; return false; }
 	// Charge before Niagara callbacks. Cancellation/reentry cannot refund this frame.
 	++Stats.FrameApplications; ++Stats.ImmediateApplications;
 	Stats.PeakFrameApplications = FMath::Max(Stats.PeakFrameApplications,Stats.FrameApplications);

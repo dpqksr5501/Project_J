@@ -45,8 +45,12 @@ bool FProjectJMeleeLifetimeTest::RunTest(const FString& Parameters)
  auto* Equipment = NewObject<UProject_JEquipmentManagerComponent>(Player); Equipment->RegisterComponent();
  Player->FindComponentByClass<UProject_JEquipmentRuntimeComponent>()->BindToEquipmentManager(Equipment);
  auto* Item = NewObject<UProject_JEquipmentItemDefinition>(Player); Item->EquipmentSlot = EProject_JEquipmentSlot::Weapon;
- auto* EquippedStyle = DuplicateObject(Style, Item); EquippedStyle->AbilitySets.Reset(); Item->CombatStyleDefinition = EquippedStyle;
+ auto* EquippedStyle = DuplicateObject(Style, Item); EquippedStyle->AbilitySets.Reset();
+ EquippedStyle->InlineAbilities.Reset();
+ EquippedStyle->InlineEffects.Reset();
+ Item->CombatStyleDefinition = EquippedStyle;
  EquippedStyle->ComboDefinition = DuplicateObject(Style->ComboDefinition.Get(), EquippedStyle);
+ TestTrue(TEXT("Fixture supplies no implicit equipment grants"), EquippedStyle->GetRuntimeAbilitySets().IsEmpty());
  Equipment->EquipItem(Item);
  const auto& Tags = FProject_JGameplayTags::Get();
  ASC->AddLooseGameplayTag(Tags.State_CombatMode);
@@ -115,11 +119,25 @@ bool FProjectJMeleeLifetimeTest::RunTest(const FString& Parameters)
  const auto* NextNode = Transition ? Style->ComboDefinition->FindNode(Transition->TargetNodeTag) : nullptr;
  if (TestNotNull(TEXT("Existing LMB combo transition"), NextNode))
  {
+  // This test drives the branching point manually, without ticking the world.
+  // Reserve the input inside the real transition's buffer and advance to its open time.
+  auto* Anim = Player->GetMesh()->GetAnimInstance();
+  auto* Montage = ASC->GetCurrentMontage();
+  FProject_JComboInterval Interval;
+  if (TestNotNull(TEXT("Repeated attack plays a montage"), Montage)
+   && TestTrue(TEXT("LMB has an authored transition window"), StartNode->FindInterval(0.f, Transition->OpenDelay, Interval)))
+  {
+   const float Rate = Anim->Montage_GetPlayRate(Montage) * Montage->RateScale;
+   const float ReserveAt = FMath::Max(StartNode->BufferStart, Interval.Open - 0.5f * StartNode->BufferSeconds * Rate);
+   TestTrue(TEXT("LMB can be reserved ahead of the window"), ReserveAt < Interval.Open
+    && Interval.CanReserve(ReserveAt, Rate, StartNode->BufferStart, StartNode->BufferSeconds));
+   Anim->Montage_SetPosition(Montage, ReserveAt);
+  }
   FGameplayEventData Payload; Payload.EventTag = Tags.InputTag_Weapon_LMB;
   ASC->HandleGameplayEvent(Payload.EventTag, &Payload);
   TestEqual(TEXT("Buffered input preserves the current attack"), Presentation->GetActiveAttackTag(), StartNode->AttackDefinition->AttackTag);
-  auto* Montage = ASC->GetCurrentMontage();
-  const auto* Instance = Player->GetMesh()->GetAnimInstance()->GetActiveInstanceForMontage(Montage);
+  if (Montage) { Anim->Montage_SetPosition(Montage, Interval.Open); }
+  const auto* Instance = Anim->GetActiveInstanceForMontage(Montage);
   if (TestNotNull(TEXT("The new montage has an execution identity"), Instance))
   {
    auto* Notify = NewObject<UProject_JAnimNotifyState_ComboWindow>(Montage);

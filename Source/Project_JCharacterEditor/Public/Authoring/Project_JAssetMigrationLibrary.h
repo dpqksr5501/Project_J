@@ -28,6 +28,10 @@ public:
     UFUNCTION(BlueprintCallable, Category="Project J|Combat")
     static bool RebindAttackVariant(UProject_JAttackDefinition* Attack, UAnimMontage* Montage, UAnimSequence* Clip);
 
+    /** Rebuild a single-slot variant from a window of an authored motion. Clears inherited events. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Combat")
+    static bool BuildAttackWindow(UAnimMontage* Montage, UAnimSequence* Clip, float Start, float End, float Blend);
+
     /** Check a freshly loaded definition using the native authoring contract. */
     UFUNCTION(BlueprintCallable, Category="Project J|Combat")
     static bool ValidateCombatAsset(UDataAsset* Asset);

@@ -72,6 +72,9 @@ public:
 	void EndAttack();
 	void CaptureGroundAim(const UProject_JAttackDefinition& Attack);
 	FProject_JCombatCueGroundContact GetGroundContact();
+	bool CanUseComboOrigin(const UProject_JAttackDefinition& Attack) const;
+	FVector GetComboReturnDirection() const;
+	FTransform GetContactFrame() const;
 	const ProjectJGroundPath::FSurfacePath* GetGroundPath();
 	void ReleaseGroundStrike();
 	void ReleaseStrikePulse(uint8 Index);
@@ -212,6 +215,15 @@ private:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastSeam(FVector_NetQuantize10 From, FVector_NetQuantize10 To, bool bDetonate);
 	TOptional<FTransform> EffectReleaseFrame;
+	struct FChainOrigin
+	{
+		FTransform Frame;
+		FName Key;
+		double Expires = 0.;
+		uint8 Spent = 0;
+	};
+	TOptional<FChainOrigin> ChainOrigin;
+	void EnterContactFrame(const UProject_JAttackDefinition& Attack);
 	FVector ActivePulseOrigin = FVector::ZeroVector;
 	void ApplyAreaHits(const FProject_JHitQuerySpec& Query, const FVector& Extent, TSubclassOf<UGameplayEffect> Damage,
 		TSet<TWeakObjectPtr<AActor>>& Victims, TFunctionRef<bool()> IsCurrent,

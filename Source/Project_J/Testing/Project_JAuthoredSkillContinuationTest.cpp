@@ -70,22 +70,22 @@ bool FProjectJAuthoredSkillContinuationTest::RunTest(const FString&)
  const auto* Style = Player->GetCombatStyleDefinition();
  const auto* Combo = Style ? Style->ComboDefinition.Get() : nullptr;
  if (!TestNotNull(TEXT("Actual equipped combo definition"), Combo)) { Cleanup(); return false; }
- const auto* RNode = Combo->FindStartNode(Tags.InputTag_Skill_R, FGameplayTagContainer());
- if (!TestNotNull(TEXT("Authored R entry"), RNode)) { Cleanup(); return false; }
- const auto* Edge = Combo->FindTransition(*RNode, Tags.InputTag_Weapon_RMB, FGameplayTagContainer());
- if (!TestNotNull(TEXT("Authored R to RMB transition"), Edge)) { Cleanup(); return false; }
- const auto* Montage = RNode->AttackDefinition->Montage.Get();
+ const auto* EntryNode = Combo->FindStartNode(Tags.InputTag_Weapon_LMB, FGameplayTagContainer());
+ if (!TestNotNull(TEXT("Authored LMB entry"), EntryNode)) { Cleanup(); return false; }
+ const auto* Edge = Combo->FindTransition(*EntryNode, Tags.InputTag_Weapon_RMB, FGameplayTagContainer());
+ if (!TestNotNull(TEXT("Authored LMB to RMB transition"), Edge)) { Cleanup(); return false; }
+ const auto* Montage = EntryNode->AttackDefinition->Montage.Get();
  for (const auto& Notify : Montage->Notifies)
-  AddInfo(FString::Printf(TEXT("R notify=%s time=%.4f duration=%.4f"), *GetNameSafe(Notify.NotifyStateClass), Notify.GetTime(), Notify.GetDuration()));
+  AddInfo(FString::Printf(TEXT("LMB notify=%s time=%.4f duration=%.4f"), *GetNameSafe(Notify.NotifyStateClass), Notify.GetTime(), Notify.GetDuration()));
 
  // Early buffered and late window inputs use the production execution component,
  // granted ability, montage task, and native authored notifies. No synthetic window.
  for (const bool bThroughMouse : {false, true})
- for (const float InputAt : {.25f, 4.f, 4.25f})
+ for (const float InputAt : {.49f, .64f, .72f})
  {
   const int32 InputFrame = Frames(InputAt);
   bMouseTap = bThroughMouse;
-  Press(Tags.InputTag_Skill_R);
+  Press(Tags.InputTag_Weapon_LMB);
   bool bObservedTarget = false;
   FString LastState;
   for (int32 Frame = 0; Frame < Frames(500.f / 60.f); ++Frame)
@@ -100,28 +100,28 @@ bool FProjectJAuthoredSkillContinuationTest::RunTest(const FString&)
     *GetNameSafe(ASC->GetCurrentMontage()), ASC->HasMatchingGameplayTag(Tags.State_Attacking));
    if (StateText != LastState) { AddInfo(FString::Printf(TEXT("MouseTap=%d InputFrame=%d frame=%d %s"), bMouseTap, InputFrame, Frame, *StateText)); LastState = StateText; }
   }
-  TestTrue(FString::Printf(TEXT("MouseTap=%d R RMB input at frame %d traverses authored target"), bMouseTap, InputFrame), bObservedTarget);
+  TestTrue(FString::Printf(TEXT("MouseTap=%d LMB RMB input at frame %d traverses authored target"), bMouseTap, InputFrame), bObservedTarget);
   TestNull(TEXT("Natural completion retires ability"), GetActive());
   TestFalse(TEXT("Natural completion releases attack ownership"), ASC->HasMatchingGameplayTag(Tags.State_Attacking));
   if (auto* Ability = GetActive()) ASC->CancelAbilityHandle(Ability->GetCurrentAbilitySpecHandle());
   for (int32 Frame = 0; Frame < Frames(.5f); ++Frame) Tick();
  }
- Press(Tags.InputTag_Skill_R);
+ Press(Tags.InputTag_Weapon_LMB);
  for (int32 Frame = 0; Frame < Frames(5.5f); ++Frame) Tick();
- TestNull(TEXT("R alone completes naturally"), GetActive());
+ TestNull(TEXT("LMB alone completes naturally"), GetActive());
  Press(Tags.InputTag_Weapon_RMB);
- for (int32 Frame = 0; Frame < Frames(.25f); ++Frame) Tick();
+ for (int32 Frame = 0; Frame < Frames(.49f); ++Frame) Tick();
  Press(Tags.InputTag_Weapon_RMB);
  bool bObservedRMB2 = false;
  for (int32 Frame = 0; Frame < Frames(140.f / 60.f); ++Frame)
  {
-  Tick(); if (auto* Ability = GetActive()) bObservedRMB2 |= Ability->CurrentComboNodeTag.ToString() == TEXT("Combo.Greatsword.RMB.2");
+  Tick(); if (auto* Ability = GetActive()) bObservedRMB2 |= Ability->CurrentComboNodeTag.ToString() == TEXT("Combo.Greatsword.Arts.G27");
  }
- TestTrue(TEXT("R natural end permits a fresh RMB combo"), bObservedRMB2);
+ TestTrue(TEXT("LMB natural end permits a fresh RMB combo"), bObservedRMB2);
  if (auto* Ability = GetActive()) ASC->CancelAbilityHandle(Ability->GetCurrentAbilitySpecHandle());
  // A cancelled buffered follow-up owns neither a later window nor the next grant.
- Press(Tags.InputTag_Skill_R);
- for (int32 Frame = 0; Frame < Frames(.25f); ++Frame) Tick();
+ Press(Tags.InputTag_Weapon_LMB);
+ for (int32 Frame = 0; Frame < Frames(.49f); ++Frame) Tick();
  Press(Tags.InputTag_Weapon_RMB);
  State->GetEquipmentManagerComponent()->UnequipSlot(EProject_JEquipmentSlot::Weapon);
  for (int32 Frame = 0; Frame < Frames(5.f); ++Frame) Tick();
@@ -129,9 +129,9 @@ bool FProjectJAuthoredSkillContinuationTest::RunTest(const FString&)
  TestFalse(TEXT("Unequip releases attack tag"), ASC->HasMatchingGameplayTag(Tags.State_Attacking));
  auto* Item = LoadObject<UProject_JEquipmentItemDefinition>(nullptr, TEXT("/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.DA_Greatsword_Equip"));
  State->GetEquipmentManagerComponent()->EquipItem(Item);
- Press(Tags.InputTag_Skill_R);
+ Press(Tags.InputTag_Weapon_LMB);
  auto* NewAttack = GetActive();
- TestTrue(TEXT("Re-equip starts an independent authored entry"), NewAttack && NewAttack->CurrentComboNodeTag == RNode->NodeTag);
+ TestTrue(TEXT("Re-equip starts an independent authored entry"), NewAttack && NewAttack->CurrentComboNodeTag == EntryNode->NodeTag);
  if (NewAttack) ASC->CancelAbilityHandle(NewAttack->GetCurrentAbilitySpecHandle());
  Cleanup(); return true;
 }

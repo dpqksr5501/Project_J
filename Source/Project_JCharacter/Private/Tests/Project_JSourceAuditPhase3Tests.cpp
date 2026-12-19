@@ -96,7 +96,7 @@ bool FProjectJAudit3MontageRateTest::RunTest(const FString&) {
     FindFProperty<FObjectPropertyBase>(AProject_JBaseCharacter::StaticClass(),TEXT("AbilitySystemComponent"))->SetObjectPropertyValue_InContainer(Player,ASC);
     auto* Source=LoadObject<UProject_JCombatStyleDefinition>(nullptr,TEXT("/Game/DataAssetSets/CombatStyle/Greatsword/DA_CombatStyle_Greatsword.DA_CombatStyle_Greatsword"));
     if(!TestNotNull(TEXT("Authored style fixture"),Source))return false;
-    auto* Style=DuplicateObject(Source,Player); Style->AbilitySets.Reset();Style->CommandSet=nullptr;
+    auto* Style=DuplicateObject(Source,Player); Style->AbilitySets.Reset(); Style->InlineAbilities.Reset(); Style->InlineEffects.Reset(); Style->CommandSet=nullptr;
     Style->ComboDefinition=DuplicateObject(Source->ComboDefinition.Get(),Style);
     auto& First=Style->ComboDefinition->Nodes[0]; auto Second=First;
     auto* Attack=DuplicateObject(First.AttackDefinition.Get(),Style);

@@ -41,6 +41,37 @@ bool UProject_JAssetMigrationLibrary::RebindAttackVariant(UProject_JAttackDefini
     return true;
 }
 
+bool UProject_JAssetMigrationLibrary::BuildAttackWindow(UAnimMontage* Montage, UAnimSequence* Clip, float Start, float End, float Blend)
+{
+    if (!Montage || !Clip || Montage->SlotAnimTracks.Num() != 1 || Montage->CompositeSections.IsEmpty() ||
+        Montage->GetSkeleton() != Clip->GetSkeleton() || !Clip->HasRootMotion() ||
+        !(Start >= 0 && End > Start + .18f && End <= Clip->GetPlayLength() + .0001f && Blend > 0 && Blend < .3f)) return false;
+    Montage->Modify();
+    Montage->Notifies.Reset();
+    Montage->CompositeSections.SetNum(1);
+    auto& Section = Montage->CompositeSections[0];
+    Section.NextSectionName = NAME_None;
+    auto& Segments = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
+    Segments.Reset();
+    auto& Segment = Segments.AddDefaulted_GetRef();
+    Segment.SetAnimReference(Clip, true);
+    Segment.AnimStartTime = Start;
+    Segment.AnimEndTime = FMath::Min(End, Clip->GetPlayLength());
+    Segment.StartPos = 0.f;
+    Segment.AnimPlayRate = 1.f;
+    Segment.LoopingCount = 1;
+    Montage->BlendIn.SetBlendTime(Blend);
+    Montage->BlendOut.SetBlendTime(.115f);
+    Montage->BlendOutTriggerTime = -1.f;
+    Montage->RateScale = 1.f;
+    Montage->SetCompositeLength(Montage->CalculateSequenceLength());
+    Section.Link(Montage, 0.f);
+    Montage->UpdateLinkableElements();
+    Montage->RefreshCacheData();
+    Montage->PostEditChange();
+    return true;
+}
+
 bool UProject_JAssetMigrationLibrary::ValidateCombatAsset(UDataAsset* Asset)
 {
     if (!Asset) return false;

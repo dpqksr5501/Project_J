@@ -5,6 +5,7 @@
 #include "Project_JCombatSurfaceSubsystem.generated.h"
 
 class UDecalComponent;
+class UAnimMontage;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UNiagaraComponent;
@@ -26,8 +27,9 @@ public:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     virtual void Deinitialize() override;
 
-    void Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response);
-    void Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal);
+    void Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed);
+    void FollowDodge(USkeletalMeshComponent& Body, const UAnimMontage& Montage, float EndPosition, FLinearColor Response);
+    void Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal, bool bSurfaceOnly);
     void EndFollow(const UNiagaraComponent* System);
     void Seam(const AActor& Source, FVector From, FVector To, bool bDetonate);
 
@@ -86,11 +88,19 @@ private:
             bool RestoreNanite;
         };
         TArray<FSurface,TInlineAllocator<12>> Surfaces;
+        float VanishSpeed = 0.f;
+        TWeakObjectPtr<APlayerController> Viewer;
+        TArray<TWeakObjectPtr<UPrimitiveComponent>,TInlineAllocator<4>> Concealed;
+        TWeakObjectPtr<USkeletalMeshComponent> DodgeBody;
+        TWeakObjectPtr<const UAnimMontage> DodgeMontage;
+        float DodgeEnd = 0.f;
+        void Reveal();
         void ClearVeil();
     };
     struct FPose
     {
         TArray<TWeakObjectPtr<UPoseableMeshComponent>> Parts;
+        TWeakObjectPtr<UStaticMeshComponent> RigidWeapon;
         double Until = 0.;
     };
     struct FVolume
@@ -108,7 +118,7 @@ private:
     int32 DetailUsed = 0;
     void Watch();
     void AfterActors(UWorld* World, ELevelTick Tick, float Delta);
-    void Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color);
+    void Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed);
     void Phase(FTravel& Entry, USkeletalMeshComponent* Body, float Speed);
     void Volume(UStaticMesh* Asset, const FTransform& Transform, FLinearColor Color, FLinearColor Tint, float Duration, bool bLocal);
     void Scatter(const AActor& Source, const FHitResult& Hit, FVector Axis, float Size, FLinearColor Response);

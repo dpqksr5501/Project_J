@@ -59,6 +59,15 @@ bool FProjectJComboInputSubscriptionTest::RunTest(const FString&)
  TestFalse(TEXT("Starting the first node does not queue a second attack"), Ability->bHasNextComboQueued);
  ASC->HandleGameplayEvent(Tags.State_Dead, &Payload);
  TestFalse(TEXT("Unrelated events cannot queue combo input"), Ability->bHasNextComboQueued);
+ // This fixture uses the timed greatsword graph. A dispatch on the entry frame is too early.
+ ASC->HandleGameplayEvent(Tags.InputTag_Weapon_LMB, &Payload);
+ TestFalse(TEXT("Entry-frame repeats cannot skip the opening swing"), Ability->bHasNextComboQueued);
+ for (int32 Frame = 0; Frame < 29; ++Frame)
+ {
+  ++GFrameCounter;
+  World->Tick(LEVELTICK_All, 1.f / 60.f);
+ }
+ TestFalse(TEXT("Reservation precedes the authored transition"), Ability->bIsComboWindowOpen);
  ASC->HandleGameplayEvent(Tags.InputTag_Weapon_LMB, &Payload);
  TestTrue(TEXT("Exact authored input still buffers while window is closed"), Ability->bHasNextComboQueued);
  TestTrue(TEXT("Dispatch tag replaces a mismatched payload tag"), Ability->QueuedInputTag == Tags.InputTag_Weapon_LMB);

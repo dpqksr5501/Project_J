@@ -96,14 +96,17 @@ EDataValidationResult UProject_JAttackPresentationProfile::IsDataValid(FDataVali
 	for (const auto& Cue : Cues)
 	{
 		const FLinearColor& Light = Cue.SurfaceRadiance;
-		if (!FMath::IsFinite(Cue.EchoSpacingCm) || Cue.EchoSpacingCm < 0.f || Cue.EchoSpacingCm > 400.f ||
+		if (!FMath::IsFinite(Cue.VanishSpeedCmPerSec) || Cue.VanishSpeedCmPerSec < 0.f ||
+			(Cue.VanishSpeedCmPerSec > 0.f && (Cue.EchoSpacingCm <= 0.f || Cue.VanishSpeedCmPerSec < 750.f)) ||
+			!FMath::IsFinite(Cue.EchoSpacingCm) || Cue.EchoSpacingCm < 0.f || Cue.EchoSpacingCm > 400.f ||
 			(Cue.EchoSpacingCm > 0.f && (Cue.EchoSpacingCm < 65.f || !Cue.bLooping || Cue.NiagaraSystem.IsNull() ||
 			 Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::CharacterMesh)) ||
 			!FMath::IsFinite(Cue.EnergyRadiusCm) || Cue.EnergyRadiusCm < 0.f || Cue.EnergyRadiusCm > 400.f ||
+			(Cue.bSurfaceOnlyRelease && (Cue.EnergyRadiusCm <= 0.f || Cue.GroundPlacement != EProject_JCombatGroundPlacement::None)) ||
 			(Cue.EnergyRadiusCm > 0.f && (Cue.bLooping || Cue.NiagaraSystem.IsNull() ||
 			 Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World)))
 		{
-			Context.AddError(FText::FromString(TEXT("Echoes require a character loop with 65-400 cm spacing. Energy needs a world one-shot within 400 cm.")));
+			Context.AddError(FText::FromString(TEXT("Echoes require a character loop with 65-400 cm spacing. Energy needs a world one-shot within 400 cm. Surface-only bursts require a positive radius and no ground placement override.")));
 			bValid = false;
 		}
 		if (!FMath::IsFinite(Light.R) || !FMath::IsFinite(Light.G) || !FMath::IsFinite(Light.B) ||
@@ -133,6 +136,8 @@ EDataValidationResult UProject_JAttackPresentationProfile::IsDataValid(FDataVali
 			bValid = false;
 		}
 		if (!Cue.CueTag.IsValid() || Seen.HasTagExact(Cue.CueTag) || !Cue.HasAnyPayload()
+			|| (Cue.bUseContactFrame && (Cue.bLooping || Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World
+				|| Cue.SampledBladeLengthCm > 0.f || Cue.GroundPlacement != EProject_JCombatGroundPlacement::None))
 			|| (!Cue.NiagaraSystem.IsNull() && !Cue.WorldBurstMesh.IsNull()))
 		{
 			Context.AddError(FText::FromString(TEXT("Combat presentation cues require unique valid tags, at least one visual or audio payload, and at most one visual payload."))); bValid = false;
@@ -140,7 +145,7 @@ EDataValidationResult UProject_JAttackPresentationProfile::IsDataValid(FDataVali
 		else if (!Cue.WorldBurstMesh.IsNull())
 		{
 			if (Cue.bLooping || Cue.AttachmentTarget != EProject_JCombatVFXAttachmentTarget::World
-				|| !(Cue.BurstSeconds >= .05f && Cue.BurstSeconds <= 1.f)
+				|| !(Cue.BurstSeconds >= .05f && Cue.BurstSeconds <= FProject_JCombatVFXCueDefinition::MaxBurstSeconds)
 				|| !FMath::IsFinite(Cue.SampledBladeLengthCm) || Cue.SampledBladeLengthCm < 0.f
 				|| (Cue.SampledBladeLengthCm > 0.f && (Cue.BladeBaseSocket.IsNone() || Cue.AttachSocketName.IsNone()))
 				|| !IsValid(Cue.WorldBurstMesh.LoadSynchronous()))

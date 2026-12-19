@@ -78,7 +78,7 @@ bool FProjectJComboTimingTest::RunTest(const FString&)
 			}
 		}
 	}
-	TestEqual(TEXT("Authored links"), Count, 318);
+	TestEqual(TEXT("Authored links"), Count, 404);
 	TestEqual(TEXT("Deliberate finishers and independent actions"), Terminal, 14);
 	return !HasAnyErrors();
 }

@@ -53,6 +53,10 @@ struct FProject_JSkillInputChord
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
 	FGameplayTag RequiredStyleCommand;
 
+	/** Optional physical modifier, sampled when resolving the mouse chord. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Input")
+	FKey RequiredHeldKey;
+
 	/** Let the ordinary mouse input win unless this chord can continue the current combo node. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
 	bool bRequiresComboTransition = false;

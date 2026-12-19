@@ -174,6 +174,14 @@ bool UProject_JAttributeSet::PreGameplayEffectExecute(FGameplayEffectModCallback
 			}
 		}
 	}
+	if (auto* ASC = Cast<UProject_JAbilitySystemComponent>(&Data.Target);
+		ASC && ASC->IsOwnerActorAuthoritative() && ASC->InterceptHealthHit.IsBound() &&
+		Data.EvaluatedData.ModifierOp == EGameplayModOp::Additive && Data.EvaluatedData.Magnitude < 0.f &&
+		Data.EffectSpec.GetPeriod() <= 0.f)
+	{
+		const auto* Source = Data.EffectSpec.GetContext().GetInstigatorAbilitySystemComponent();
+		if (Source && Source != ASC && ASC->InterceptHealthHit.Execute(Source->GetAvatarActor())) return false;
+	}
 	bool bObserve = OnConfirmedHealthGELoss.IsBound() || OnHealthGEObservationFailed.IsBound();
 	// Keep pairing nested executions until an existing observed execution unwinds, even if listeners detach.
 	if (!bObserve && HealthGEExecutions.IsEmpty() && SuppressedHealthGEDepth == 0) return true;

@@ -50,11 +50,20 @@ def existing(name, target_folder=folder):
     return assets.load_asset(path) if assets.does_asset_exist(path) else None
 
 
-def imported(source, target_folder, replace=False):
+def imported(source, target_folder, replace=False, *, flat=False):
     task = u.AssetImportTask()
     for k,v in dict(filename=str(source),destination_name=source.stem,destination_path=target_folder,
                     automated=True,replace_existing=replace,save=False).items():
         put(task,k,v)
+    if flat:
+        pipeline=u.InterchangeGenericAssetsPipeline()
+        put(pipeline,'scene_name_sub_folder',False)
+        put(pipeline,'asset_type_sub_folders',False)
+        # Preserve UV-coded faces and custom LODs from the first build.
+        put(get(pipeline,'mesh_pipeline'),'build_nanite',False)
+        stack=u.InterchangePipelineStackOverride()
+        stack.add_pipeline(pipeline)
+        put(task,'options',stack)
     tools.import_asset_tasks([task])
     obj, = task.get_objects()
     assert obj.get_name() == source.stem, obj
@@ -89,14 +98,14 @@ def geometry(name, shape, guide, palette, bands=1, progressive=False, *,
     if ornament:
         ornament(vertices, indices, section_count, bands, pivot_height)
     mesh = save_mesh(name, vertices, indices, material_override or existing("MI_Arc"+palette), destination)
+    from CombatEffectLOD import bake_arc
+    bake_arc(mesh,vertices,indices)
     assert u.Project_JAssetMigrationLibrary.bake_blade_floor_sockets(mesh), name
     assert assets.save_loaded_asset(mesh,only_if_is_dirty=True)
     return mesh
 
 
-def save_mesh(name, vertices, indices, material, target_folder=folder):
-    assert material, name
-    mesh = existing(name+"/StaticMeshes/"+name, target_folder) or existing(name, target_folder)
+def mesh_source(name, vertices, indices):
     points = [(x*.01, z*.01, y*.01) for _, _, (x, y, z) in vertices]
     uv = [(u_coord, v_coord) for u_coord, v_coord, _ in vertices]
 
@@ -113,11 +122,19 @@ def save_mesh(name, vertices, indices, material, target_folder=folder):
     doc["buffers"]=[dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode())]
     source=work/(name+".gltf")
     work.mkdir(exist_ok=True)
+    return source, doc, data
+
+
+def save_mesh(name, vertices, indices, material, target_folder=folder, *, flat=False):
+    assert material, name
+    mesh = existing(name+"/StaticMeshes/"+name, target_folder) or existing(name, target_folder)
+    source, doc, data = mesh_source(name, vertices, indices)
     digest=hashlib.sha256(data+material.get_path_name().encode()).hexdigest()
     if mesh and assets.get_metadata_tag(mesh,"ProjectJArcShape")==digest and mesh.get_material(0)==material:
         return mesh
     source.write_text(json.dumps(doc))
-    mesh=imported(source,target_folder,bool(mesh))
+    mesh=imported(source,target_folder,bool(mesh),flat=flat)
+    if flat:assert mesh.get_path_name().split('.')[0]==target_folder+'/'+name,mesh
     settings=get(mesh,"nanite_settings")
     if get(settings,"enabled"):
         put(settings,"enabled",False)

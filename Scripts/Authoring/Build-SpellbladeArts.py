@@ -12,6 +12,9 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 from SpellbladeRoutes import MOVES, LINKS, stride, passage_times, discharge, leg_fold
 from SpellbladeRoutes import EXITS, PASS_THROUGH, seam_action, input_timing, transition_delay, dodge_unlock
+from SpellbladeRoutes import LUNAR_NAMES, translation, wants_travel
+expansion_only = '-LunarOnly' in u.SystemLibrary.get_command_line().split()
+selected = [m for m in MOVES if not expansion_only or m.name in LUNAR_NAMES]
 from BladeArcGuide import cross, delta
 fx = runpy.run_path(str(HERE/'Bind-SkillEffects.py'))
 load, g, put, tag, assets, anim = (fx[k] for k in ('load','prop','assign','tag','assets','anim'))
@@ -30,7 +33,7 @@ particle_path = '/Game/Effects/ProjectJ/Combat/Eclipse/NS_Eclipse'
 travel = 'PresentationCue.Combat.Travel'
 burst = 'PresentationCue.Combat.Discharge'
 names = {m.name for m in MOVES}
-new_inputs = {'InputTag.Skill.'+m.keys for m in MOVES if m.keys}
+new_inputs = {'InputTag.Skill.'+m.keys for m in MOVES if m.keys and m.keys!='V'}
 new_commands = {'Command.Spellblade.'+m.name for m in MOVES if m.keys}
 air, mounted, sprint = 'State.Movement.InAir','State.Mounted','State.Movement.Sprinting'
 mesh = load('/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader')
@@ -76,7 +79,7 @@ def wire_inputs():
     mods.append(back)
     for m in MOVES:
         if not m.keys: continue
-        mod,button = m.keys.split('.')
+        mod,_,button = m.keys.partition('.')
         raw = tag('InputTag.Skill.'+m.keys).export_text()
         command = tag('Command.Spellblade.'+m.name).export_text()
         blocked = [air,mounted]
@@ -84,15 +87,19 @@ def wire_inputs():
             blocked.append(sprint)
         cond = tags('State.CombatMode')
         cmds.append(parsed(type(cmds[0]), f'(CommandTag={command},OrderedInputSequence=({raw}),ResultInputTag={command},RequiredOwnerTags={cond},BlockedOwnerTags={tags(*blocked)})'))
+        if m.keys=='V':
+            # The existing airborne command owns this same physical binding.
+            continue
         if button in ('LMB','RMB'):
             hold = tags('InputTag.Modifier.'+('Shift' if mod=='Shift' else 'Backward'))
             chords.append(parsed(type(chords[0]),f'(bRequiresLMB={button=="LMB"},bRequiresRMB={button=="RMB"},Priority=18,InputTag={raw},RequiredStyleCommand={command},RequiredModifierTags={hold})'))
         else:
             action = load('/Game/Input/Actions/IA_'+('Interact' if button=='F' else 'Skill_'+button))
             # Physical order is sampled at press, not on key release. Caps commands win.
-            priority = {'W':3,'S':4,'A':5,'D':6,'Shift':8}[mod]
-            held = 'LeftShift' if mod == 'Shift' else mod
-            row = parsed(type(direct[0]), f'(InputAction="{action.get_path_name()}",InputTag={raw},Priority={priority},RequiredHeldKey={held})')
+            priority = {'W':3,'S':4,'A':5,'D':6,'Shift':8,'ShiftLeft':9,'Caps':12}[mod]
+            held = {'Shift':'LeftShift','ShiftLeft':'A','Caps':'CapsLock'}.get(mod,mod)
+            modifiers=tags('InputTag.Modifier.Shift') if mod=='ShiftLeft' else tags()
+            row = parsed(type(direct[0]), f'(InputAction="{action.get_path_name()}",InputTag={raw},Priority={priority},RequiredHeldKey={held},RequiredModifierTags={modifiers})')
             assert g(row,'input_action')==action
             direct.append(row)
     for row in direct:
@@ -173,8 +180,8 @@ def root_curve(move,clip,donor):
     def offset(t,pose):
         a = stride(move,t)[0]
         # Leader component is yaw -90. Root Y points forward, negative X right.
-        lateral = move.right*a + move.bend*math.sin(math.pi*a)
-        return u.Vector(-lateral,move.forward*a,pose.translation.z)
+        forward,lateral=translation(move,a)
+        return u.Vector(-lateral,forward,pose.translation.z)
     ctrl = g(clip,'controller')
     ctrl.open_bracket('Bake authored combat travel',False)
     try:
@@ -255,6 +262,9 @@ def make_variant(m,source_profiles):
     put(attack,'face_move_input',False)
     put(attack,'use_locomotion_facing',False)
     root_curve(m,clip,src)
+    if m.name in LUNAR_NAMES:
+        from SpellbladeLunar import author
+        return author(m,attack,mont,clip,fx,profiles+m.name,particle_path,travel,burst)
     assert lib.rebind_attack_variant(attack,mont,clip), m.name
     passage_contacts(m,attack,mont)
     put(attack,'node_cost_effect',g(donor,'node_cost_effect'))
@@ -278,7 +288,7 @@ def make_variant(m,source_profiles):
         # Share the animation and contact, never inherit the standalone T
         # crown and wind-up when regenerating the longer-range Shift+T.
         cues=[fx['directed_accent'](m.source)]
-    if math.hypot(m.forward,m.right) >= 300:
+    if wants_travel(m):
         yaw=math.degrees(math.atan2(m.right,m.forward))
         cues.append(fx['cue'](travel,particle_path+'Wake','CHARACTER_MESH',socket='root',
                               location=(0,0,82),yaw=yaw,looping=True))
@@ -288,6 +298,8 @@ def make_variant(m,source_profiles):
         arrival=m.start+.44*(m.stop-m.start)
     cues.append(fx['cue'](burst,particle_path+discharge(m),'WORLD',location=(54,0,-17)))
     movement_flare(mont,arrival,.06)
+    import CombatMotionDetails
+    CombatMotionDetails.bind(m.name,cues)
     profile = fx['profile'](profiles+m.name,cues)
     if m.name=='Nightfall':
         # Resolved ground placement is shared by authority and visual.
@@ -373,19 +385,23 @@ def timing(nodes, write):
     return report
 
 def wire_graph():
-    original=[n for n in g(combo,'nodes') if source_key(n) not in names]
+    put(edit(style),'dodge_echo_color',u.LinearColor(.18,.014,.42,.78))
+    rebuilding={m.name for m in selected}
+    original=[n for n in g(combo,'nodes') if source_key(n) not in rebuilding]
     nodes={source_key(n):n for n in original}
     assert len(nodes)==len(original)
-    table=[x for x in g(cps,'attack_presentations') if key(g(x,'attack_tag')).split('.')[-1] not in names]
+    table=[x for x in g(cps,'attack_presentations') if key(g(x,'attack_tag')).split('.')[-1] not in rebuilding]
     src_profiles=profile_map()
-    original_actions(nodes)
-    for m in MOVES:
+    if not expansion_only: original_actions(nodes)
+    for m in selected:
         u.log('ART_BUILD '+m.name)
         attack,profile=make_variant(m,src_profiles)
         table.append(fx['entry'](attack,profile))
         start = tags('Command.Spellblade.'+m.name) if m.keys else tags()
         node = parsed(type(original[0]),f'(NodeTag={tag("Combo.Spellblade."+m.name).export_text()},StartInputTags={start},BlockedOwnerTags={tags(air,mounted,"State.HitReacting","State.Dead")})')
         put(node,'attack_definition',attack)
+        if m.name=='Riposte':
+            put(node,'required_owner_tags',parsed(u.GameplayTagContainer,tags('State.Combat.GuardConfirmed')))
         nodes[m.name]=node
     for name,links in LINKS.items():
         node=nodes[name]
@@ -405,12 +421,18 @@ def wire_graph():
         put(node,'transitions',list(edges.values()))
     timing(nodes,True)
     rows(cps,'attack_presentations',table)
+    # The kit exceeds the initial warm set. Reserve only the selected attack on the owner.
+    if not g(cps,'prefetch_selected_attack'):
+        put(edit(cps),'prefetch_selected_attack',True)
     wire_inputs()
 
 def verify(write=False):
     if not write:
         import CombatMotionDetails
+    echo=g(style,'dodge_echo_color')
+    assert echo.a>.01 and echo.b>echo.r
     table=profile_map()
+    assert g(cps,'prefetch_selected_attack')
     nodes={source_key(n):n for n in g(combo,'nodes')}
     assert names.issubset(nodes) and g(style,'derive_attack_catalog')
     assert len(nodes)==len(g(combo,'nodes'))==len(table)==len(g(cps,'attack_presentations'))
@@ -452,7 +474,7 @@ def verify(write=False):
             if name in names:
                 move=next(m for m in MOVES if m.name==name)
                 expected={burst:particle_path+discharge(move)}
-                if math.hypot(move.forward,move.right)>=300:
+                if wants_travel(move):
                     expected[travel]=particle_path+'Wake'
                 systems={key(g(c,'cue_tag')):g(c,'niagara_system') for c in g(p,'cues')
                          if key(g(c,'cue_tag')) in owned}
@@ -466,7 +488,7 @@ def verify(write=False):
                 assert burst in observed,name
         assert lib.validate_combat_asset(p),name
     report={}
-    for m in MOVES:
+    for m in selected:
         if write:
             a=g(nodes[m.name],'attack_definition')
             for asset in (load(motions+m.name),g(a,'montage'),a):
@@ -483,7 +505,15 @@ def verify(write=False):
             assert sorted(g(n,'sample_index') for n in passages)==list(range(1,len(expected)+1)),m.name
             assert all(g(n,'sweep_passage') for n in passages),m.name
         p=table[key(g(a,'attack_tag'))]
-        if g(g(a,'melee_trajectory'),'enabled'):
+        if not write:
+            wakes=[c for c in g(p,'cues') if key(g(c,'cue_tag'))==travel]
+            assert len(wakes)==int(wants_travel(m)),m.name
+            if wakes:
+                assert g(wakes[0],'echo_spacing_cm')>=65 and g(wakes[0],'surface_radiance').a>.01,m.name
+        if m.name in LUNAR_NAMES:
+            from SpellbladeLunar import verify_lunar
+            verify_lunar(m,a,p,fx)
+        if g(g(a,'melee_trajectory'),'enabled') and (not write or m in selected):
             result=json.loads(lib.bake_canonical_melee_trajectory(a,mesh,write,write))
             if not result['preflight_success'] or (write and not result['executed']):
                 lib.validate_combat_asset(a)
@@ -517,6 +547,9 @@ if __name__=='__main__':
         timing({source_key(n):n for n in g(combo,'nodes')},True)
     if write: wire_graph()
     verify(write)
+    if '-KitCheck' in args:
+        from CombatEffectPolicy import run as verify_effects
+        verify_effects()
     if only and combo.get_path_name() in pending:
         assert assets.save_loaded_asset(combo,False)
         u.log('ART_RESULT saved combo timing')

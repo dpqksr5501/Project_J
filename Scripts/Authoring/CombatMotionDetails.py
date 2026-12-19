@@ -32,7 +32,9 @@ float vein=exp2(-21.*abs(.48-grain+.17*tear));
 float streak=pow(saturate(.5+.5*sin(Pos.z*.39+grain*6.+Clock*9.)),10.);
 float ink=smoothstep(.23,.74,.73*grain+.57*tear);
 float3 shell=Color*(.038+ink*.37+streak*.42)+float3(.011,.001,.024);
-float3 crest=float3(2.15,.59,4.45)*(rim*(.21+.51*tear)+.50*vein);
+// Retain the cool treatment at zero. Warm cues drive both the shell and its rim.
+float warmth=saturate((Color.r-Color.b)*4.);
+float3 crest=lerp(float3(2.15,.59,4.45),float3(3.8,.46,.06),warmth)*(rim*(.21+.51*tear)+.50*vein);
 float w=saturate(Weight)*smoothstep(58.,145.,DepthCm);
 return float4(shell+crest,w*(.81+.19*saturate(ink+rim+vein)));
 """
@@ -44,7 +46,7 @@ float bands=pow(saturate(.5+.5*cos(Pos.z*.38+n*3.5-t*8.)),8.);
 float rim=pow(saturate(Facing),.74);
 float intensity=.19+.32*n+.88*rim+bands*.30;
 float3 ink=float3(.012,.002,.038)+Color*intensity;
-float3 light=float3(2.7,1.1,4.6)*rim*rim*(.42+bands);
+float3 light=lerp(float3(2.7,1.1,4.6),float3(3.2,.51,.096),saturate((Color.r-Color.b)*4.))*rim*rim*(.42+bands);
 float fade=smoothstep(88.,256.,DepthCm);
 return float4((ink+light)*(.88-.6*t),life*cut*fade*(.27+.33*rim));
 """

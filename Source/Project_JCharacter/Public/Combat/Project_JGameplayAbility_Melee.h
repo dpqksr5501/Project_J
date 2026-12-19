@@ -102,6 +102,12 @@ private:
 	FDelegateHandle ComboInputHandle;
 	uint64 ComboInputBindingRevision = 0;
 	void ResetComboWindows();
+	void ReleaseNodeDefense();
+	bool InterceptFrontalHit(const AActor* Source);
+	void CommitNodeEffects(const UProject_JAttackDefinition& Attack);
+	TWeakObjectPtr<class UProject_JAbilitySystemComponent> DefenseOwner;
+	FActiveGameplayEffectHandle DefenseHandle;
+	double GuardUntil = 0.;
 	void ClearBufferedInput();
 	void ConsumeBufferedInput();
 	const struct FAnimMontageInstance* GetComboInstance() const;

@@ -211,6 +211,7 @@ void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag 
 	ActivePredictionKey = PredictionKey;
 	ActiveAttackNodeTag = AttackNodeTag;
 	ActiveAttackDefinition = AttackDefinition;
+	if (AttackDefinition && GetOwner()) EnterContactFrame(*AttackDefinition);
 	ActiveGroundPath.Reset();
 	ActiveGroundContact = {};
 	bGroundReleased = false;
@@ -259,6 +260,7 @@ void UProject_JCombatHitValidationComponent::EndAttack()
 	bNodeClockRetired = false;
 	ActiveAttackNodeTag = FGameplayTag();
 	ActiveAttackDefinition = nullptr;
+	ChainOrigin.Reset();
 	ActiveGroundPath.Reset();
 	bHasAuthoritativeTrace = false;
 	ServerHitActors.Reset();
@@ -269,6 +271,7 @@ void UProject_JCombatHitValidationComponent::ResetSpatialHistory()
 {
 	check(IsInGameThread());
 	++SpatialRevision;
+	ChainOrigin.Reset();
 	LastSeam.Reset();
 	ConsumedPulseMask = MAX_uint8;
 	ConsumedEffectContacts = MAX_uint8;
@@ -373,12 +376,29 @@ bool UProject_JCombatHitValidationComponent::CanAdvanceWithoutMeleeBones(const U
 bool UProject_JCombatHitValidationComponent::CanUseDedicatedServerMontageOnlyPose(const USkeletalMeshComponent* Mesh) const
 {
 	const UWorld* World = GetWorld();
-	return World && World->GetNetMode() == NM_DedicatedServer
-		&& Cast<UProject_JBudgetedSkeletalMeshComponent>(Mesh) != nullptr
-		&& ActiveAttackDefinition != nullptr
-		&& ActiveAttackDefinition->MeleeTrajectory.bEnabled
-		&& ActiveAttackDefinition->GetMeleeTrajectoryFailure(Mesh->GetSkeletalMeshAsset()).IsEmpty()
-		&& ActiveAttackDefinition->Montage && !ActiveAttackDefinition->Montage->Notifies.ContainsByPredicate([this](const FAnimNotifyEvent& Event)
+	if (!World || World->GetNetMode() != NM_DedicatedServer || !Cast<UProject_JBudgetedSkeletalMeshComponent>(Mesh)
+		|| !ActiveAttackDefinition || !ActiveAttackDefinition->Montage) return false;
+	if (!ActiveAttackDefinition->MeleeTrajectory.bEnabled)
+	{
+		// Only actor-space stations. Unknown events, socket reads and live weapon windows need a pose.
+		bool bContact = false;
+		for (const auto& Event : ActiveAttackDefinition->Montage->Notifies)
+		{
+			if (const auto* State = Event.NotifyStateClass.Get())
+			{
+				if (State->GetClass() != UProject_JAnimNotifyState_CombatPresentationCue::StaticClass()
+					&& State->GetClass() != UProject_JAnimNotifyState_ComboWindow::StaticClass()) return false;
+				continue;
+			}
+			const auto* Contact = Cast<UProject_JAnimNotify_EffectContact>(Event.Notify.Get());
+			if (!Contact || Contact->GetClass() != UProject_JAnimNotify_EffectContact::StaticClass()
+				|| !Contact->bActorSpace || !Contact->MeshSocket.IsNone() || Contact->Attack.Get() != ActiveAttackDefinition) return false;
+			bContact = true;
+		}
+		return bContact;
+	}
+	return ActiveAttackDefinition->GetMeleeTrajectoryFailure(Mesh->GetSkeletalMeshAsset()).IsEmpty()
+		&& !ActiveAttackDefinition->Montage->Notifies.ContainsByPredicate([this](const FAnimNotifyEvent& Event)
 		{
 			const auto* Contact = Cast<UProject_JAnimNotify_EffectContact>(Event.Notify.Get());
 			return Contact && !Contact->MeshSocket.IsNone() && Contact->Attack.Get() == ActiveAttackDefinition;

@@ -8,7 +8,61 @@
 #include "Project_JGameplayTags.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/OverlapResult.h"
+#include "Components/CapsuleComponent.h"
+#include "Movement/Project_JMovementQueries.h"
 #include "Engine/World.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogProjectJEffectContact, Log, All);
+
+void UProject_JCombatHitValidationComponent::EnterContactFrame(const UProject_JAttackDefinition& Attack)
+{
+	if (!Attack.SaveOrigin.IsNone())
+	{
+		auto& Origin = ChainOrigin.Emplace();
+		Origin.Key = Attack.SaveOrigin;
+		Origin.Frame = GetOwner()->GetActorTransform();
+		Origin.Frame.AddToTranslation(GetOwner()->GetActorForwardVector() * Attack.OriginForwardCm);
+		Origin.Expires = GetWorld()->GetTimeSeconds() + 3.;
+	}
+	else if (!Attack.UseOrigin.IsNone() && ChainOrigin && ChainOrigin->Key == Attack.UseOrigin)
+	{
+		ChainOrigin->Spent |= Attack.OriginCost;
+		if (Attack.bAimFromOrigin) ChainOrigin->Frame.SetRotation(GetOwner()->GetActorQuat());
+	}
+}
+
+FVector UProject_JCombatHitValidationComponent::GetComboReturnDirection() const
+{
+	return ChainOrigin ? (ChainOrigin->Frame.GetLocation() - GetOwner()->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+}
+
+bool UProject_JCombatHitValidationComponent::CanUseComboOrigin(const UProject_JAttackDefinition& Attack) const
+{
+	if (!ChainOrigin || ChainOrigin->Key != Attack.UseOrigin || (ChainOrigin->Spent & Attack.OriginCost)
+		|| !GetWorld() || GetWorld()->GetTimeSeconds() >= ChainOrigin->Expires || !GetOwner()) return false;
+	const FVector Here = GetOwner()->GetActorLocation(), There = ChainOrigin->Frame.GetLocation();
+	const double Distance = FVector::Dist2D(Here,There);
+	if (Distance > 3400. || FMath::Abs(Here.Z - There.Z) > 220.) return false;
+	if (Attack.ReturnDistanceCm > 0.f && FMath::Abs(Distance - Attack.ReturnDistanceCm) > 110.) return false;
+	return !GetWorld()->LineTraceTestByChannel(Here,There,ECC_WorldStatic,
+		FCollisionQueryParams(SCENE_QUERY_STAT(ComboOrigin),false,GetOwner()));
+}
+
+FTransform UProject_JCombatHitValidationComponent::GetContactFrame() const
+{
+	const auto* Attack = ActiveAttackDefinition.Get();
+	if (!Attack || !ChainOrigin || ChainOrigin->Key != Attack->UseOrigin || Attack->ReturnDistanceCm > 0.f)
+		return GetOwner()->GetActorTransform();
+	FTransform Frame = ChainOrigin->Frame;
+	if (Attack->bRecallToOwner)
+	{
+		const FVector Delta = GetOwner()->GetActorLocation() - Frame.GetLocation();
+		Frame.SetRotation(Delta.ToOrientationQuat());
+		// Recall strokes use a ten metre reference length. Width stays in cm.
+		Frame.SetScale3D(FVector(FMath::Clamp(Delta.Size()/1000., .001, 3.4),1.,1.));
+	}
+	return Frame;
+}
 
 void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject_JAnimNotify_EffectContact& Contact, USkeletalMeshComponent& Mesh)
 {
@@ -32,7 +86,9 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 			&& !ASC->HasMatchingGameplayTag(FProject_JGameplayTags::Get().State_Dead) && HasValidAttackWeapon();
 	};
 	if (!IsCurrent() || (!Contact.MeshSocket.IsNone() && !Mesh.DoesSocketExist(Contact.MeshSocket))) return;
-	FTransform Frame = Contact.bActorSpace ? Source->GetActorTransform() : Mesh.GetSocketTransform(Contact.MeshSocket);
+	if (!Attack->UseOrigin.IsNone() && (!ChainOrigin || ChainOrigin->Key != Attack->UseOrigin)) return;
+	FTransform Frame = Contact.bActorSpace && !Contact.bSweepPassage ? GetContactFrame() :
+		Contact.bActorSpace ? Source->GetActorTransform() : Mesh.GetSocketTransform(Contact.MeshSocket);
 	if (Contact.bKeepReleaseFrame)
 	{
 		// Never reinterpret a late station as a fresh release after skipping its launch.
@@ -41,6 +97,21 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 		Frame = EffectReleaseFrame.GetValue();
 	}
 	ConsumedEffectContacts |= 1u << Contact.SampleIndex;
+	if (Contact.bRequireFloor)
+	{
+		const auto* Capsule = Cast<UCapsuleComponent>(Source->GetRootComponent());
+		if (!Capsule) return;
+		const FVector Origin = Capsule->GetComponentLocation();
+		FHitResult Support;
+		const bool bFound = World->LineTraceSingleByChannel(Support, Origin,
+			Origin - FVector::UpVector * (Capsule->GetScaledCapsuleHalfHeight() + 40.), ECC_WorldStatic,
+			FCollisionQueryParams(SCENE_QUERY_STAT(EffectSupport),false,Source));
+		const bool bSupported = bFound && !Cast<APawn>(Support.GetActor()) && Project_J::Movement::IsWalkable(Source, Support);
+		UE_LOG(LogProjectJEffectContact, Verbose, TEXT("Landing %s origin=%s support=%s gap=%.2f valid=%d"),
+			*GetNameSafe(Attack), *Origin.ToCompactString(), *GetNameSafe(Support.GetActor()),
+			Support.Distance-Capsule->GetScaledCapsuleHalfHeight(), bSupported);
+		if (!bSupported) return;
+	}
 	if (Contact.SampleIndex == 0 && Attack->SeamAction != EProject_JCombatSeam::None)
 	{
 		ResolveSeam(IsCurrent);
@@ -54,6 +125,7 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 	{
 		PassageOffset = PreviousPassage - Frame.GetLocation();
 		PreviousPassage = Frame.GetLocation();
+		if (Contact.bSeedPassage) return;
 		if (PassageOffset.SizeSquared() > FMath::Square(1600.) || FMath::Abs(PassageOffset.Z) > 110.) return;
 	}
 	TArray<FProject_JEffectStroke,TInlineAllocator<16>> Strokes;
@@ -63,7 +135,7 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 		auto& Stroke = Strokes.AddDefaulted_GetRef();
 		Stroke.Start = Frame.TransformPosition(Local.Start) + PassageOffset;
 		Stroke.End = Frame.TransformPosition(Local.End);
-		Stroke.Radius = Local.Radius * Frame.GetMaximumAxisScale();
+		Stroke.Radius = Local.Radius * (Attack->bRecallToOwner ? 1.f : Frame.GetMaximumAxisScale());
 		FBox Piece(ForceInit);
 		Piece += Stroke.Start;
 		Piece += Stroke.End;
@@ -76,6 +148,8 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 	TArray<FOverlapResult> Candidates;
 	World->OverlapMultiByObjectType(Candidates, Bounds.GetCenter(), FQuat::Identity, Types,
 		FCollisionShape::MakeBox(Bounds.GetExtent()), FCollisionQueryParams(SCENE_QUERY_STAT(EffectContact),false,Source));
+	UE_LOG(LogProjectJEffectContact, Verbose, TEXT("Contact %s sample=%d centre=%s candidates=%d"),
+		*GetNameSafe(Attack), Contact.SampleIndex, *Bounds.GetCenter().ToCompactString(), Candidates.Num());
 	if (Candidates.IsEmpty()) return;
 	if (!Contact.FloorProbes.IsEmpty())
 	{
@@ -110,6 +184,7 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 			}
 			// An arc on the far side of a wall must not bypass cover merely by spawning there.
 			if (IsTargetObstructedFromLocation(Target,Source->GetActorLocation(),Hit.ImpactPoint)) continue;
+			if (!Attack->UseOrigin.IsNone() && IsTargetObstructedFromLocation(Target,Frame.GetLocation(),Hit.ImpactPoint)) continue;
 			if (!IsCurrent()) return;
 			if (!Part.IsNone()) Hit.BoneName = Part;
 			ServerHitActors.Add(Target); // Shared with the weapon trace and rewind, before GAS callbacks.

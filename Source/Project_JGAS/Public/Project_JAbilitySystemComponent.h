@@ -34,6 +34,10 @@ public:
 	/** Refresh cached controller/component metadata only for the current owner/avatar. */
 	bool RefreshActorInfoForCurrentActor(AActor* Requester);
 	UProject_JAbilitySystemComponent();
+
+	/** Scoped by the current defensive action. Only a hostile, direct health GE can trigger it. */
+	DECLARE_DELEGATE_RetVal_OneParam(bool, FInterceptHealthHit, const AActor*);
+	FInterceptHealthHit InterceptHealthHit;
 	/** Preserve GAS cue dispatch. The target is server-local context for a synchronous, single-impact multicast only. */
 	static void ExecuteImpactCue(UAbilitySystemComponent& Source, AActor* Target, FGameplayTag Tag, const FGameplayCueParameters& Params);
 	virtual void Call_InvokeGameplayCueExecuted_WithParams(FGameplayTag Tag, FPredictionKey Key, FGameplayCueParameters Params) override;

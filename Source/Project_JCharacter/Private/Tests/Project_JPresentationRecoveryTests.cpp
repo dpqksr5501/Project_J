@@ -793,6 +793,8 @@ bool FProjectJGameplayWarningTest::RunTest(const FString&)
     TestFalse(TEXT("The last queued credit remains protected"), Budget->TryAcquireOneShot(S.Cue));
     TestEqual(TEXT("One reservation rejection"), Budget->GetStats().RejectedReserved, uint64(1));
     Budget->Cancel(S.Cue);
+    TestFalse(TEXT("Secondary particles leave the last credit for the main attack"), Budget->TryAcquireOneShot(S.Cue, true));
+    TestEqual(TEXT("Support drop has a separate counter"), Budget->GetStats().RejectedSupporting, uint64(1));
     TestTrue(TEXT("Cancel releases only the unused credit"), Budget->TryAcquireOneShot(S.Cue));
     TestFalse(TEXT("The next ordinary cosmetic is rejected"), Budget->TryAcquireOneShot(S.Cue));
     const int32 Applications = Budget->GetStats().FrameApplications;
