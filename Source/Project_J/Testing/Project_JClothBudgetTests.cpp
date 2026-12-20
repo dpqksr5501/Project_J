@@ -1,10 +1,14 @@
 #if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
 #include "Testing/Project_JAuthoredAnimationFixture.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
+#include "Animation/Project_JPlayerLocomotionLibrary.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
 #include "Components/Project_JModularMeshComponent.h"
 #include "System/Project_JCharacterAnimationBudgetSubsystem.h"
+#include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/WorldSettings.h"
 #include "GameFramework/PlayerController.h"
@@ -15,6 +19,10 @@
 #include "Misc/ScopeExit.h"
 #include "HAL/IConsoleManager.h"
 #include "DynamicRHI.h"
+#include "Serialization/JsonSerializer.h"
+#include "SkinnedAssetCompiler.h"
+#include "StaticToSkeletalMeshConverter.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace
 {
@@ -93,12 +101,53 @@ bool FProjectJClothLifecycleTest::RunTest(const FString&)
     auto* World=ClothTestWorld();ON_SCOPE_EXIT{EndClothTestWorld(World);};
     auto* Player=ClothTestPawn(World,FVector(0,0,1000));
     if(!TestNotNull(TEXT("Production pawn exists"),Player))return false;
-    TInlineComponentArray<UProject_JModularMeshComponent*> Parts(Player);
-    UProject_JModularMeshComponent* Cape=nullptr;
-    for(auto* Part:Parts)if(Part->GetSkeletalMeshAsset()->HasActiveClothingAssets()){Cape=Part;break;}
-    if(!TestNotNull(TEXT("Real cloth garment exists"),Cape))return false;
+    // Use engine geometry with a nonzero height: the upper vertices are pinned,
+    // the lower vertices move. Neither the garment nor the plain replacement
+    // depends on the production avatar having any particular outfit or sections.
+    auto* Body=Player->GetMesh();
+    auto* BodyAsset=Body ? Body->GetSkeletalMeshAsset() : nullptr;
+    auto* Shape=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
+    if(!TestNotNull(TEXT("Pose source"),BodyAsset) || !TestNotNull(TEXT("Section geometry"),Shape) ||
+       !TestNotNull(TEXT("Collision asset"),Body->GetPhysicsAsset()))return false;
+    TStrongObjectPtr<USkeletalMesh> Plain(NewObject<USkeletalMesh>(GetTransientPackage(),NAME_None,RF_Transient));
+    if(!TestTrue(TEXT("Build a private skinned section"),FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromStaticMesh(
+        Plain.Get(),Shape,BodyAsset->GetRefSkeleton())))return false;
+    USkinnedAsset* PlainAssets[]={Plain.Get()};
+    FSkinnedAssetCompilingManager::Get().FinishCompilation(PlainAssets);
+    Plain->SetSkeleton(BodyAsset->GetSkeleton());
+    if(!TestTrue(TEXT("Plain replacement can share the production pose"),
+        UProject_JModularMeshComponent::CanShareLeaderPose(BodyAsset,Plain.Get())) ||
+       !TestEqual(TEXT("Single test material"),Plain->GetMaterials().Num(),1))return false;
+
+    TStrongObjectPtr<USkeletalMesh> Garment(DuplicateObject<USkeletalMesh>(Plain.Get(),GetTransientPackage(),
+        MakeUniqueObjectName(GetTransientPackage(),USkeletalMesh::StaticClass(),TEXT("ClothLifecycle"))));
+    if(!TestNotNull(TEXT("Transient garment"),Garment.Get()))return false;
+    USkinnedAsset* GarmentAssets[]={Garment.Get()};
+    FSkinnedAssetCompilingManager::Get().FinishCompilation(GarmentAssets);
+    const FString Result=UProject_JPlayerLocomotionLibrary::CreateSurfaceClothing(
+        Garment.Get(),Body->GetPhysicsAsset(),5.f,50.f,8.f,Garment->GetMaterials()[0].MaterialSlotName);
+    FSkinnedAssetCompilingManager::Get().FinishCompilation(GarmentAssets);
+    TSharedPtr<FJsonObject> Report;
+    if(!TestTrue(TEXT("Author real Chaos cloth on the transient section"),
+        FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Result),Report) && Report.IsValid() &&
+        Report->HasField(TEXT("ok")) && Report->GetBoolField(TEXT("ok")) &&
+        Report->GetArrayField(TEXT("sections")).Num()==1 && Garment->HasActiveClothingAssetsForLOD(0)))return false;
+    const auto Section=Report->GetArrayField(TEXT("sections"))[0]->AsObject();
+    const double Pinned=Section->GetNumberField(TEXT("pinned"));
+    if(!TestTrue(TEXT("The section has both pinned and simulated vertices"),
+        Pinned>0 && Pinned<Section->GetNumberField(TEXT("vertices"))) ||
+       !TestFalse(TEXT("The unbound replacement is unchanged"),Plain->HasActiveClothingAssets()))return false;
+
     World->bShouldSimulatePhysics=true;
+    auto* Cape=NewObject<UProject_JModularMeshComponent>(Player,NAME_None,RF_Transient);
+    Player->AddInstanceComponent(Cape);
+    Cape->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Cape->SetSkeletalMeshAsset(Garment.Get());
+    Cape->AttachAndSetLeader(Body);
+    Cape->RegisterComponent();
+    if(!TestTrue(TEXT("Real cloth garment shares the production pose"),Cape->LeaderPoseComponent.Get()==Body))return false;
     Cape->RecreateClothingActors();
+    if(!TestFalse(TEXT("Native cloth simulation was created"),Cape->GetClothingSimulationInstances().IsEmpty()))return false;
     auto* Coordinator=Player->FindComponentByClass<UProject_JAnimationUpdateCoordinatorComponent>();
     Coordinator->DiscoverVisualMeshes();
     if(!TestEqual(TEXT("Actual garment supports an instance binding"),Coordinator->GetManagedClothCount(),1))return false;
@@ -189,7 +238,7 @@ bool FProjectJClothLifecycleTest::RunTest(const FString&)
     Coordinator->ClothDowngradeSince=World->GetTimeSeconds()-.3;
     Coordinator->RefreshClothBudget(Source,false);
     StageOwnedScalars();
-    Cape->SetSkeletalMeshAsset(Player->GetMesh()->GetSkeletalMeshAsset());
+    Cape->SetSkeletalMeshAsset(Plain.Get());
     TestEqual(TEXT("Virtual mesh replacement releases component blend before changing resources"),Cape->ClothBlendWeight,OriginalBlend);
     TestFalse(TEXT("Virtual mesh replacement cannot retain the old lease suspension"),Cape->IsClothingSimulationSuspended());
     Coordinator->RefreshClothBudget(Source,false);

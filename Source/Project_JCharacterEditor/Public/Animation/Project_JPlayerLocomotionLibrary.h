@@ -28,15 +28,18 @@ public:
  /** Bake bounded sole skin samples into the explicitly selected footwear/body mesh. Standard geometry/weights stay unchanged. Re-run after mesh/bind changes. Refuses PIE; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static FString AuthorFootSupport(USkeletalMesh* Mesh,FName LeftFoot,FName RightFoot,float SoleBand=3.5f,float Clearance=.15f,float MaxLift=10.f);
+ /** Bake independent support samples for switchable footwear and exposed feet on one mesh. */
+ UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
+ static FString AuthorSectionFootSupport(USkeletalMesh* Mesh,FName LeftFoot,FName RightFoot,const TArray<FName>& MaterialSlots,float SoleBand=3.5f,float Clearance=.15f,float MaxLift=10.f);
  /** Install optional mesh-driven sole clearance before existing body-contact stages; never adds a common-master writer or a second pose producer. Refuses duplicate/ambiguous input and PIE; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool InstallFootClearance(UAnimBlueprint* Blueprint);
  /** Install current-input wrist goal publication, standard full-body contact IK and final arm refinement in a direct post process. Preserves input feet, blends contact alpha once, refuses retarget graphs/duplicate stages and PIE. Never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool InstallDirectBodyContactIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig);
- /** Bind existing body RigidBody nodes to the shared cosmetic-quality snapshot. Works for direct post processes and retarget followers; refuses conflicting alpha writers and PIE. Never saves. */
+ /** Bind existing accessory nodes to the quality snapshot. An optional garment solver also checks section visibility. Never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
- static bool BindBodySecondaryMotion(UAnimBlueprint* Blueprint);
+ static bool BindBodySecondaryMotion(UAnimBlueprint* Blueprint, UPhysicsAsset* GarmentPhysics = nullptr);
  /** Publish four final-pose limb markers before direct-body contact. Preserve authored ik_hand_gun by default; explicitly derive it from hand_r only for a wrist-reference contract. Keeps marker writers out of the common master. Refuses PIE/conflicting writers/retarget graphs; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool InstallBodyPoseMarkers(UAnimBlueprint* Blueprint, bool RebuildWeaponReferenceFromHand=false);

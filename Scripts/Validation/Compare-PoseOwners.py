@@ -54,7 +54,9 @@ def compare(root):
     observer = root / 'Client1/Rendered'
     if trial == 'Body':
         # Archived Body trials also used a test mesh before adoption.
-        owners, _ = validate_pose_routes(observer / 'pose_routes.csv', require_production_mesh=False)
+        topology = manifest.get('poseTopology', 'Modular')
+        owners, _ = validate_pose_routes(observer / 'pose_routes.csv',
+                                         require_production_mesh=topology != 'Modular', topology=topology)
     else:
         # Only the historical comparison reader accepts the old ten-part captures.
         if trial not in {'Original', 'Minimal', 'HeadLOD', 'Wardrobe', 'Cloak', 'Soft'}:
@@ -113,7 +115,7 @@ def compare(root):
         late_visual=manifest.get('bodyLateTrial', False),
         allocator_throttle=manifest.get('budgetStateChangeThrottleInFrames') or 'default',
         source=sorted({r['asset'] for r in owners}), parts=med('modular_parts'),
-        render_lods=[med(f'render_lod{i}_parts') for i in range(3)],
+        render_lods=[med(f'render_lod{i}_parts') for i in range(4 if 'render_lod3_parts' in active[0] else 3)],
         sources_at_lod0=med('body_lod0'), parked=med('cloth_execution_parked_parts'),
         cloth_creations=client_log.count('Recreating Clothing Actors'),
         server_material_warnings=server_log.count('LogMaterial: Warning:'),

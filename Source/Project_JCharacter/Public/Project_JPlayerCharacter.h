@@ -97,7 +97,8 @@ class PROJECT_JCHARACTER_API AProject_JPlayerCharacter : public AProject_JBaseCh
 	GENERATED_BODY()
 
 public:
-	virtual void ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence) override;
+	virtual void ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence,
+		FGameplayTag SourceNode = {}, int16 ActivationKey = 0) override;
 	virtual ELifetimeCondition AllowActorComponentToReplicate(const UActorComponent* ComponentToReplicate) const override;
 	virtual void ProduceInput_Implementation(int32 SimTimeMs, FMoverInputCmdContext& InputCmd) override;
 	/** Returns move intent and, when requested, the forward axis of the same input sample. */
@@ -215,13 +216,19 @@ private:
 
 protected:
 	/**
-	 * Prototype-only bootstrap for a job Blueprint. The server equips this item
-	 * only when the replicated Weapon slot is empty. Persistent characters should
-	 * receive equipment from inventory/backend loadout restoration instead.
+	 * Jobs without starting armor or spares retain their prototype weapon-only bootstrap.
+	 * A new owned set includes this weapon. Restored characters keep their saved slots.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment|Prototype", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProject_JEquipmentItemDefinition> PrototypeStartingWeapon = nullptr;
 
+	/** Opt in to a one-time, inventory-backed starter set, including PrototypeStartingWeapon. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment|Prototype")
+	TArray<TObjectPtr<UProject_JEquipmentItemDefinition>> PrototypeStartingArmor;
+
+	/** Optional alternatives in the same one-time grant. They start unlocked in the bag, never in a slot. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment|Prototype")
+	TArray<TObjectPtr<UProject_JEquipmentItemDefinition>> PrototypeStartingSpareEquipment;
 
 	/** Jump Input Action */
 	UPROPERTY(EditAnywhere, Category="Input")
@@ -281,6 +288,10 @@ public:
 
 	/** Constructor */
 	AProject_JPlayerCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
+
+#if !UE_BUILD_SHIPPING
+	friend struct FProjectJStartingInventoryFixture;
+#endif
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 

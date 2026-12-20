@@ -45,6 +45,27 @@ portions = {
 }
 
 
+def contact_guide(keys, length, start, end):
+    """Use one final, baked melee window in mesh space, in montage order.
+
+    The gameplay keys already contain the transformed offset's unit vector.
+    The hand anchor is reconstructed from it, not from another character's
+    pose or a second sample clock. Foot, elbow and magic contacts have no
+    blade axis and must never silently turn into cuts.
+    """
+    if not math.isfinite(length) or length <= 0 or not end > start or len(keys) < 3:
+        raise ValueError('Expected a blade with a non-empty contact interval')
+    if abs(keys[0][0]-start) > 1.e-4 or abs(keys[-1][0]-end) > 1.e-4:
+        raise ValueError('Contact window and trajectory endpoints disagree')
+    samples = []
+    for t, tip, axis in keys:
+        if (len(tip)!=3 or len(axis)!=3 or not all(map(math.isfinite, (t,*tip,*axis)))
+                or abs(math.hypot(*axis)-1.) > .001 or (samples and t <= samples[-1][0])):
+            raise ValueError(f'Invalid blade key at {t}')
+        samples.append((t, tip, [p-length*d for p,d in zip(tip,axis)]))
+    return extract(samples, start, end-start, None, None)
+
+
 def extract(samples, start, duration, name, window):
     rows=[]
     distances=[]
@@ -57,7 +78,8 @@ def extract(samples, start, duration, name, window):
             continue
         distances.append((distances[-1] if rows else 0)+length)
         rows.append([t,*tip,*grip])
-    assert len(rows)>=3 and distances[-1]>65, ("Insufficient drawn swing",name,start,len(rows))
+    if len(rows)<3 or distances[-1] <= 65:
+        raise ValueError(("Insufficient drawn swing",name,start,len(rows)))
 
     # Reject the windup and recovery of spins and long holds. Prefer the
     # forward crossing among fast sections of the authored window.
@@ -79,9 +101,12 @@ def extract(samples, start, duration, name, window):
     middle=knots[5]
     # The shader reaches half reveal roughly 35 ms after activation.
     onset=max(start,min(middle[0]-.035,start+duration-.005))
-    return dict(window=[round(start,5),round(duration,5)],onset=round(onset,5),
-                length=round(length,2),
-                points=[[round(v,2) for v in row[1:]] for row in knots])
+    result = dict(window=[round(start,5),round(duration,5)],onset=round(onset,5),
+                  length=round(length,2),
+                  points=[[round(v,2) for v in row[1:]] for row in knots])
+    if name is None:
+        result['crossing'] = round(middle[0], 5)
+    return result
 
 
 def frame(guide, along):

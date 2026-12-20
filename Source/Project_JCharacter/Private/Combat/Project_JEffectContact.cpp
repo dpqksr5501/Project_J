@@ -21,7 +21,10 @@ void UProject_JCombatHitValidationComponent::EnterContactFrame(const UProject_JA
 		auto& Origin = ChainOrigin.Emplace();
 		Origin.Key = Attack.SaveOrigin;
 		Origin.Frame = GetOwner()->GetActorTransform();
-		Origin.Frame.AddToTranslation(GetOwner()->GetActorForwardVector() * Attack.OriginForwardCm);
+		// FaceGameplayDirection queues a Mover effect. The actor may still have
+		// the previous heading for this frame when a new combo node enters.
+		if (Attack.HasAuthoredTravel()) Origin.Frame.SetRotation(Travel.Facing.ToOrientationQuat());
+		Origin.Frame.AddToTranslation(Origin.Frame.GetUnitAxis(EAxis::X) * Attack.OriginForwardCm);
 		Origin.Expires = GetWorld()->GetTimeSeconds() + 3.;
 	}
 	else if (!Attack.UseOrigin.IsNone() && ChainOrigin && ChainOrigin->Key == Attack.UseOrigin)
@@ -29,6 +32,38 @@ void UProject_JCombatHitValidationComponent::EnterContactFrame(const UProject_JA
 		ChainOrigin->Spent |= Attack.OriginCost;
 		if (Attack.bAimFromOrigin) ChainOrigin->Frame.SetRotation(GetOwner()->GetActorQuat());
 	}
+}
+
+bool UProject_JCombatHitValidationComponent::CanStartTravel(const UProject_JAttackDefinition& Attack) const
+{
+	if (!GetOwner() || !Travel.Allows(Attack.TravelGroup, Attack.MaxConsecutiveTravel)) return false;
+	if (Attack.bRequireRightAngle && (bPassageInterrupted || !Travel.HasRightAngle(GetOwner()->GetActorLocation()))) return false;
+	switch (Attack.TravelFrame)
+	{
+	case EProject_JTravelFrame::OppositeTravel: return !bPassageInterrupted && Travel.HasMoved(GetOwner()->GetActorLocation());
+	case EProject_JTravelFrame::PreviousFacing: return !Travel.Facing.IsNearlyZero();
+	case EProject_JTravelFrame::SavedFacing: return ChainOrigin.IsSet() && ChainOrigin->Key == Attack.UseOrigin;
+	default: return true;
+	}
+}
+
+FVector UProject_JCombatHitValidationComponent::ResolveTravelFacing(const UProject_JAttackDefinition& Attack, FVector Camera) const
+{
+	switch (Attack.TravelFrame)
+	{
+	case EProject_JTravelFrame::OppositeTravel: return -Travel.Axis;
+	case EProject_JTravelFrame::PreviousFacing: return Travel.Facing;
+	case EProject_JTravelFrame::SavedFacing: if (ChainOrigin) return ChainOrigin->Frame.GetUnitAxis(EAxis::X); break;
+	default: break;
+	}
+	return Camera;
+}
+
+float UProject_JCombatHitValidationComponent::ResolveTravelLength(const UProject_JAttackDefinition& Attack) const
+{
+	if (Attack.ReturnDistanceCm <= 0.f) return float(Attack.TravelCm.Size());
+	return ChainOrigin && GetOwner() && !bPassageInterrupted ? float(FProject_JCombatTravel::ReturnLength(
+		ChainOrigin->Frame, GetOwner()->GetActorLocation(), Attack.ReturnDistanceCm)) : 0.f;
 }
 
 FVector UProject_JCombatHitValidationComponent::GetComboReturnDirection() const
@@ -40,10 +75,17 @@ bool UProject_JCombatHitValidationComponent::CanUseComboOrigin(const UProject_JA
 {
 	if (!ChainOrigin || ChainOrigin->Key != Attack.UseOrigin || (ChainOrigin->Spent & Attack.OriginCost)
 		|| !GetWorld() || GetWorld()->GetTimeSeconds() >= ChainOrigin->Expires || !GetOwner()) return false;
+	// A chain-only cut consumes the token but never attacks a distant point.
+	// Spatial invalidation clears the token. Actual returns and remote contacts
+	// still require a supported, unobstructed origin within the range below.
+	if (Attack.bChainTokenOnly) return !bPassageInterrupted;
 	const FVector Here = GetOwner()->GetActorLocation(), There = ChainOrigin->Frame.GetLocation();
 	const double Distance = FVector::Dist2D(Here,There);
 	if (Distance > 3400. || FMath::Abs(Here.Z - There.Z) > 220.) return false;
-	if (Attack.ReturnDistanceCm > 0.f && FMath::Abs(Distance - Attack.ReturnDistanceCm) > 110.) return false;
+	if (Attack.ReturnDistanceCm > 0.f)
+	{
+		if (Attack.HasAuthoredTravel() ? ResolveTravelLength(Attack) <= 0.f : FMath::Abs(Distance - Attack.ReturnDistanceCm) > 110.) return false;
+	}
 	return !GetWorld()->LineTraceTestByChannel(Here,There,ECC_WorldStatic,
 		FCollisionQueryParams(SCENE_QUERY_STAT(ComboOrigin),false,GetOwner()));
 }
@@ -51,7 +93,9 @@ bool UProject_JCombatHitValidationComponent::CanUseComboOrigin(const UProject_JA
 FTransform UProject_JCombatHitValidationComponent::GetContactFrame() const
 {
 	const auto* Attack = ActiveAttackDefinition.Get();
-	if (!Attack || !ChainOrigin || ChainOrigin->Key != Attack->UseOrigin || Attack->ReturnDistanceCm > 0.f)
+	// A moving cut lands at the accepted position. Its saved frame can
+	// constrain the route without relocating the final hit to its start.
+	if (!Attack || Attack->bChainTokenOnly || !ChainOrigin || ChainOrigin->Key != Attack->UseOrigin || Attack->ReturnDistanceCm > 0.f)
 		return GetOwner()->GetActorTransform();
 	FTransform Frame = ChainOrigin->Frame;
 	if (Attack->bRecallToOwner)
@@ -112,12 +156,6 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 			Support.Distance-Capsule->GetScaledCapsuleHalfHeight(), bSupported);
 		if (!bSupported) return;
 	}
-	if (Contact.SampleIndex == 0 && Attack->SeamAction != EProject_JCombatSeam::None)
-	{
-		ResolveSeam(IsCurrent);
-		if (!IsCurrent()) return;
-	}
-
 	// Notifies can bunch up in a single movement update. Bridge the actual
 	// server positions, even when several distance samples share a frame.
 	FVector PassageOffset = FVector::ZeroVector;
@@ -125,8 +163,17 @@ void UProject_JCombatHitValidationComponent::ReleaseEffectContact(const UProject
 	{
 		PassageOffset = PreviousPassage - Frame.GetLocation();
 		PreviousPassage = Frame.GetLocation();
+		if (PassageOffset.SizeSquared() > FMath::Square(1600.) || FMath::Abs(PassageOffset.Z) > 110.)
+		{
+			bPassageInterrupted = true;
+			return;
+		}
 		if (Contact.bSeedPassage) return;
-		if (PassageOffset.SizeSquared() > FMath::Square(1600.) || FMath::Abs(PassageOffset.Z) > 110.) return;
+	}
+	if (!bPassageInterrupted && Contact.SampleIndex == Attack->SeamSample && Attack->SeamAction != EProject_JCombatSeam::None)
+	{
+		ResolveSeam(IsCurrent);
+		if (!IsCurrent()) return;
 	}
 	TArray<FProject_JEffectStroke,TInlineAllocator<16>> Strokes;
 	FBox Bounds(ForceInit);

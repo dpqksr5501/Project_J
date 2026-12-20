@@ -103,6 +103,12 @@ bool FProjectJCombatInputBoundaryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Duplicate sequence does not replay input"), ValidInputs, 1);
 	int32 CommandEvents = 0;
 	const FGameplayTag CommandTag = FGameplayTag::RequestGameplayTag(TEXT("Command.Greatsword.Special1"));
+	// A lost follow-up may only be filled inside its original active ability.
+	// No command, stale activation or future sequence can create one.
+	Input->ReceiveAuthorityCombatInput(Tags.InputTag_Weapon_LMB, 0.0, 3, CommandTag, 12);
+	Input->ReceiveAuthorityCombatInput(Tags.InputTag_Weapon_LMB, 0.0, 4, CommandTag, 12);
+	Input->ReceiveAuthorityCombatInput(Tags.InputTag_Weapon_LMB, 0.0, 3, CommandTag, 0);
+	TestEqual(TEXT("A backup outside an active source cannot inject an input or displace the next press"), ValidInputs, 1);
 	ASC->GenericGameplayEventCallbacks.FindOrAdd(CommandTag).AddLambda(
 		[&CommandEvents](const FGameplayEventData*) { ++CommandEvents; });
 	Input->ReceiveAuthorityCombatInput(CommandTag, 0.0f, 3);

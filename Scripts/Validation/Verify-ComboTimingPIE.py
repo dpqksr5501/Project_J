@@ -46,7 +46,11 @@ def run(*params):
     yield from wait(.7)
     if not pawn.is_combat_mode_active():
         base['local_inputs'](w).inject_input_vector_for_action(u.load_asset('/Game/Input/Actions/IA_ToggleCombat'),u.Vector(1,0,0),[],[])
-    yield from wait(2.5)
+    expiry=now()+6.
+    while now()<expiry and (not pawn.is_combat_mode_active() or not auth.is_combat_mode_active()
+                            or any(a.is_any_montage_playing() for a in anims)):
+        yield
+    yield from wait(.36)
     assert pawn.is_combat_mode_active() and auth.is_combat_mode_active()
     lag,loss=option('ComboLag'),option('ComboLoss')
     if network:
@@ -55,6 +59,9 @@ def run(*params):
                 u.SystemLibrary.execute_console_command(world,f'NetEmulation.{k} {v}')
         yield from wait(.7)
     report.update(cases={},misses=[],lag=lag,loss=loss)
+    # Source montage transition positions / default play rates. Keep these
+    # independent of the runtime queue so a too-early cancel still fails.
+    earliest=(1.002/1.21,.842/1.22,.910/1.18)
     full=['Flurry_1','Flurry_2','Flurry_3','Flurry_4']
     def play(label,taps,expected,hold=.025):
         seen=[[] for _ in anims]
@@ -89,7 +96,7 @@ def run(*params):
         for k in down:edge(k,False)
         ok=i==len(taps) and not down and all(row==expected for row in seen)
         if not network:
-            for j,lower in enumerate((1.002,.842,.910)):
+            for j,lower in enumerate(earliest):
                 if len(seen[0])>j+1 and seen[0][:j+2]==full[:j+2]:
                     ok &= stamps[0][j+1]-stamps[0][j]>=lower-report['frame']-.002
         if not ok:report['misses'].append(label)
@@ -100,17 +107,17 @@ def run(*params):
     report['frame']=u.GameplayStatics.get_world_delta_seconds(w)
     def repeat(*times):return [(t,'E') for t in times]
     yield from play('too_early',repeat(0,.16,.26),full[:1])
-    yield from play('one_slot',repeat(0,.70,.76,.83,.91),full[:2])
-    yield from play('branch',repeat(0,.71)+[(.82,'RightMouseButton')],['Flurry_1','Revolve'])
-    yield from play('deliberate',repeat(0,.78,1.69,2.58),full)
+    yield from play('one_slot',repeat(0,.55,.62,.695,.76),full[:2])
+    yield from play('branch',repeat(0,.56)+[(.70,'RightMouseButton')],['Flurry_1','Revolve'])
+    yield from play('deliberate',repeat(0,.64,1.34,2.145),full)
     if not network:
         yield from play('held',repeat(0),full[:1],1.5)
-        yield from play('late',repeat(0,1.19),full[:1])
-        yield from play('invalid_keeps_slot',repeat(0,.71)+[(.84,'T')],full[:2])
-        yield from play('buffer_to_direct',repeat(0,1.05),full[:2])
+        yield from play('late',repeat(0,.99),full[:1])
+        yield from play('invalid_keeps_slot',repeat(0,.56)+[(.70,'T')],full[:2])
+        yield from play('buffer_to_direct',repeat(0,.866),full[:2])
     def dodge(at):
         return [(at-.095,'W'),(at-.055,'LeftShift'),(at,'RightMouseButton')]
-    yield from play('dodge_clears_slot',repeat(0,.70)+dodge(.855),['Flurry_1','MovementDash'],.17)
+    yield from play('dodge_clears_slot',repeat(0,.54)+dodge(.70),['Flurry_1','MovementDash'],.17)
     yield from play('committed_cast',[(0,'T')]+dodge(.855),['Finisher'],.17)
     yield from play('heavy_before_contact',[(0,'R')]+dodge(.75),['ChargeRelease'],.17)
     yield from play('heavy_after_contact',[(0,'R')]+dodge(1.065),['ChargeRelease','MovementDash'],.17)

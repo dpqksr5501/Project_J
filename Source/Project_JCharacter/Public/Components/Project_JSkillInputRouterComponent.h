@@ -80,6 +80,34 @@ struct FProject_JSkillModifierBinding
 };
 
 /** A direct Enhanced Input action mapped to a gameplay skill input tag. */
+UENUM(BlueprintType)
+enum class EProject_JSkillDirection : uint8
+{
+	Neutral, Forward, Backward, Left, Right, Cancelled
+};
+
+/** Physical direction keys are separate from the gait and camera axes. */
+USTRUCT(BlueprintType)
+struct FProject_JSkillDirections
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, Category="Input") FKey Forward = EKeys::W;
+	UPROPERTY(EditDefaultsOnly, Category="Input") FKey Backward = EKeys::S;
+	UPROPERTY(EditDefaultsOnly, Category="Input") FKey Left = EKeys::A;
+	UPROPERTY(EditDefaultsOnly, Category="Input") FKey Right = EKeys::D;
+
+	/** Negative stamp means up. A tie goes to the longitudinal axis. */
+	static EProject_JSkillDirection Resolve(float F, float B, float L, float R)
+	{
+		using D = EProject_JSkillDirection;
+		const bool bLength = (F >= 0) != (B >= 0), bWidth = (L >= 0) != (R >= 0);
+		if (bLength && (!bWidth || FMath::Max(F,B) >= FMath::Max(L,R))) return F >= 0 ? D::Forward : D::Backward;
+		if (bWidth) return L >= 0 ? D::Left : D::Right;
+		return F >= 0 || L >= 0 ? D::Cancelled : D::Neutral;
+	}
+};
+
 USTRUCT(BlueprintType)
 struct FProject_JDirectSkillInputBinding
 {
@@ -106,6 +134,10 @@ struct FProject_JDirectSkillInputBinding
 	/** Optional physical key sampled once when this skill button is pressed. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Modifiers")
 	FKey RequiredHeldKey;
+
+	/** Optional single direction in addition to the held key, e.g. Shift + left. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Input|Modifiers")
+	EProject_JSkillDirection Direction = EProject_JSkillDirection::Neutral;
 };
 
 UCLASS(BlueprintType)
@@ -114,6 +146,9 @@ class PROJECT_JCHARACTER_API UProject_JSkillInputMappingData : public UPrimaryDa
 	GENERATED_BODY()
 
 public:
+	UPROPERTY(EditDefaultsOnly, Category="Input|Skills")
+	FProject_JSkillDirections DirectionKeys;
+
 	/** Maximum interval between LMB/RMB presses for a simultaneous two-button chord. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input|Skills", meta = (ClampMin = "0.0", ClampMax = "0.25", UIMin = "0.0", UIMax = "0.15"))
 	float SimultaneousChordGraceSeconds = 0.08f;
@@ -210,6 +245,7 @@ private:
 	FGameplayTag ActiveLMBInputTag;
 	FGameplayTag ActiveRMBInputTag;
 	FGameplayTag ActiveCombinedInputTag;
+	FGameplayTag PendingSingleInputTag;
 	FTimerHandle PendingChordTimerHandle;
 	EProject_JSkillInputButton PendingChordButton = EProject_JSkillInputButton::LMB;
 	bool bHasPendingChordButton = false;

@@ -47,49 +47,65 @@ FString UProject_JPlayerLocomotionLibrary::InspectFootClearance(USkeletalMeshCom
 
 FString UProject_JPlayerLocomotionLibrary::AuthorFootSupport(USkeletalMesh* Mesh,FName LeftFoot,FName RightFoot,float SoleBand,float Clearance,float MaxLift)
 {
+	return AuthorSectionFootSupport(Mesh,LeftFoot,RightFoot,{},SoleBand,Clearance,MaxLift);
+}
+
+FString UProject_JPlayerLocomotionLibrary::AuthorSectionFootSupport(USkeletalMesh* Mesh,FName LeftFoot,FName RightFoot,const TArray<FName>& MaterialSlots,float SoleBand,float Clearance,float MaxLift)
+{
 	if(!Mesh || LeftFoot.IsNone() || RightFoot.IsNone() || LeftFoot==RightFoot || (GEditor && GEditor->PlayWorld) || !FMath::IsFinite(SoleBand) || SoleBand<=0 || !FMath::IsFinite(Clearance) || Clearance<0 || !FMath::IsFinite(MaxLift) || MaxLift<=0)return TEXT("{}");
 	const auto* Model=Mesh->GetImportedModel();if(!Model || Model->LODModels.IsEmpty())return TEXT("{}");
 	const auto& Ref=Mesh->GetRefSkeleton();TArray<FTransform> Bind=Ref.GetRefBonePose();
 	for(int32 B=1;B<Bind.Num();++B)Bind[B]*=Bind[Ref.GetParentIndex(B)];
 	TArray<FProject_JFootSupportSole> Soles;
 	TArray<TSharedPtr<FJsonValue>> Reports;
-	for(FName Foot:{LeftFoot,RightFoot})
+	TArray<FName> Slots = MaterialSlots;
+	if (Slots.IsEmpty()) Slots.Add(NAME_None);
+	for (const FName Slot : Slots)
 	{
-		const int32 FootIndex=Ref.FindBoneIndex(Foot);if(FootIndex==INDEX_NONE)return TEXT("{}");
-		const int32 Calf=Ref.GetParentIndex(FootIndex),Thigh=Calf!=INDEX_NONE?Ref.GetParentIndex(Calf):INDEX_NONE;if(Thigh==INDEX_NONE)return TEXT("{}");
-		if(Bind[FootIndex].GetLocation().Equals(Bind[Calf].GetLocation(),.001) || Bind[Calf].GetLocation().Equals(Bind[Thigh].GetLocation(),.001))return TEXT("{}");
-		auto Descendant=[&](int32 Index){for(;Index!=INDEX_NONE;Index=Ref.GetParentIndex(Index))if(Index==FootIndex)return true;return false;};
-		struct FSample {FVector Position;FProject_JFootSupportPoint Point;};TArray<FSample> Candidates;
-		for(const auto& Section:Model->LODModels[0].Sections)for(const auto& Vertex:Section.SoftVertices)
+		const int32 Material = Slot.IsNone() ? INDEX_NONE : Mesh->GetMaterials().IndexOfByPredicate([Slot](const auto& Entry){ return Entry.MaterialSlotName == Slot; });
+		if (!MaterialSlots.IsEmpty() && (Material == INDEX_NONE || MaterialSlots.Find(Slot) != MaterialSlots.FindLast(Slot))) return TEXT("{}");
+		for(FName Foot:{LeftFoot,RightFoot})
 		{
-			FSample Sample;Sample.Position=FVector(Vertex.Position);float Sum=0;bool Valid=true;
-			for(int32 I=0;I<UE_ARRAY_COUNT(Vertex.InfluenceBones);++I)
+			const int32 FootIndex=Ref.FindBoneIndex(Foot);if(FootIndex==INDEX_NONE)return TEXT("{}");
+			const int32 Calf=Ref.GetParentIndex(FootIndex),Thigh=Calf!=INDEX_NONE?Ref.GetParentIndex(Calf):INDEX_NONE;if(Thigh==INDEX_NONE)return TEXT("{}");
+			if(Bind[FootIndex].GetLocation().Equals(Bind[Calf].GetLocation(),.001) || Bind[Calf].GetLocation().Equals(Bind[Thigh].GetLocation(),.001))return TEXT("{}");
+			auto Descendant=[&](int32 Index){for(;Index!=INDEX_NONE;Index=Ref.GetParentIndex(Index))if(Index==FootIndex)return true;return false;};
+			struct FSample {FVector Position;FProject_JFootSupportPoint Point;};TArray<FSample> Candidates;
+			for(const auto& Section:Model->LODModels[0].Sections)
 			{
-				const float Weight=Vertex.InfluenceWeights[I];if(Weight<=0)continue;
-				const int32 LocalIndex=Vertex.InfluenceBones[I];
-				if(!Section.BoneMap.IsValidIndex(LocalIndex)){Valid=false;break;}
-				const int32 Bone=Section.BoneMap[LocalIndex];if(!Ref.IsValidIndex(Bone) || !Descendant(Bone)){Valid=false;break;}
-				auto& Influence=Sample.Point.Influences.AddDefaulted_GetRef();Influence.Bone=Ref.GetBoneName(Bone);
-				Influence.Position=Bind[Bone].InverseTransformPosition(Sample.Position);Influence.Weight=Weight;Sum+=Weight;
+				if (Material != INDEX_NONE && Section.MaterialIndex != Material) continue;
+				for(const auto& Vertex:Section.SoftVertices)
+				{
+					FSample Sample;Sample.Position=FVector(Vertex.Position);float Sum=0;bool Valid=true;
+					for(int32 I=0;I<UE_ARRAY_COUNT(Vertex.InfluenceBones);++I)
+					{
+						const float Weight=Vertex.InfluenceWeights[I];if(Weight<=0)continue;
+						const int32 LocalIndex=Vertex.InfluenceBones[I];
+						if(!Section.BoneMap.IsValidIndex(LocalIndex)){Valid=false;break;}
+						const int32 Bone=Section.BoneMap[LocalIndex];if(!Ref.IsValidIndex(Bone) || !Descendant(Bone)){Valid=false;break;}
+						auto& Influence=Sample.Point.Influences.AddDefaulted_GetRef();Influence.Bone=Ref.GetBoneName(Bone);
+						Influence.Position=Bind[Bone].InverseTransformPosition(Sample.Position);Influence.Weight=Weight;Sum+=Weight;
+					}
+					if(!Valid || Sum<=0)continue;
+					for(auto& Influence:Sample.Point.Influences)Influence.Weight/=Sum;
+					Sample.Point.Influences.Sort([](const auto& A,const auto& B){return A.Bone.LexicalLess(B.Bone);});
+					Candidates.Add(MoveTemp(Sample));
+				}
 			}
-			if(!Valid || Sum<=0)continue;
-			for(auto& Influence:Sample.Point.Influences)Influence.Weight/=Sum;
-			Sample.Point.Influences.Sort([](const auto& A,const auto& B){return A.Bone.LexicalLess(B.Bone);});
-			Candidates.Add(MoveTemp(Sample));
+			if(Candidates.IsEmpty())return TEXT("{}");
+			double MinZ=TNumericLimits<double>::Max();for(const auto& C:Candidates)MinZ=FMath::Min(MinZ,C.Position.Z);
+			FProject_JFootSupportSole Sole;Sole.MaterialSlot=Slot;Sole.Foot=Foot;Sole.Calf=Ref.GetBoneName(Calf);Sole.Thigh=Ref.GetBoneName(Thigh);Sole.Clearance=Clearance;Sole.MaxLift=MaxLift;
+			TSet<FString> Seen;
+			for(const auto& C:Candidates)
+			{
+				if(C.Position.Z>MinZ+SoleBand)continue;
+				FString Key=FString::Printf(TEXT("%.5f,%.5f,%.5f"),C.Position.X,C.Position.Y,C.Position.Z);
+				for(const auto& I:C.Point.Influences)Key+=FString::Printf(TEXT("/%s:%.7f"),*I.Bone.ToString(),I.Weight);
+				if(!Seen.Contains(Key)){Seen.Add(Key);Sole.Points.Add(C.Point);}
+			}
+			if(Sole.Points.IsEmpty() || Sole.Points.Num()>UProject_JFootContactData::MaxPointsPerLeg)return TEXT("{}");
+			const auto Row=MakeShared<FJsonObject>();Row->SetStringField(TEXT("slot"),Slot.ToString());Row->SetStringField(TEXT("foot"),Foot.ToString());Row->SetNumberField(TEXT("points"),Sole.Points.Num());Row->SetNumberField(TEXT("reference_min_z_cm"),MinZ);Reports.Add(MakeShared<FJsonValueObject>(Row));Soles.Add(MoveTemp(Sole));
 		}
-		if(Candidates.IsEmpty())return TEXT("{}");
-		double MinZ=TNumericLimits<double>::Max();for(const auto& C:Candidates)MinZ=FMath::Min(MinZ,C.Position.Z);
-		FProject_JFootSupportSole Sole;Sole.Foot=Foot;Sole.Calf=Ref.GetBoneName(Calf);Sole.Thigh=Ref.GetBoneName(Thigh);Sole.Clearance=Clearance;Sole.MaxLift=MaxLift;
-		TSet<FString> Seen;
-		for(const auto& C:Candidates)
-		{
-			if(C.Position.Z>MinZ+SoleBand)continue;
-			FString Key=FString::Printf(TEXT("%.5f,%.5f,%.5f"),C.Position.X,C.Position.Y,C.Position.Z);
-			for(const auto& I:C.Point.Influences)Key+=FString::Printf(TEXT("/%s:%.7f"),*I.Bone.ToString(),I.Weight);
-			if(!Seen.Contains(Key)){Seen.Add(Key);Sole.Points.Add(C.Point);}
-		}
-		if(Sole.Points.IsEmpty() || Sole.Points.Num()>UProject_JFootContactData::MaxPointsPerLeg)return TEXT("{}");
-		const auto Row=MakeShared<FJsonObject>();Row->SetStringField(TEXT("foot"),Foot.ToString());Row->SetNumberField(TEXT("points"),Sole.Points.Num());Row->SetNumberField(TEXT("reference_min_z_cm"),MinZ);Reports.Add(MakeShared<FJsonValueObject>(Row));Soles.Add(MoveTemp(Sole));
 	}
 	Mesh->Modify();auto* Data=Cast<UProject_JFootContactData>(Mesh->GetAssetUserDataOfClass(UProject_JFootContactData::StaticClass()));
 	if(!Data){Data=NewObject<UProject_JFootContactData>(Mesh,NAME_None,RF_Transactional);Mesh->AddAssetUserData(Data);}

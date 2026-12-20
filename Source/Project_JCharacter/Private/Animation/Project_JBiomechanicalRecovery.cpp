@@ -63,6 +63,83 @@ namespace Project_J::Animation::BioRecovery
 		return Axis * Rate;
 	}
 
+	FVector ReferenceKneePole(const FVector& Bend, const FVector& LegAxis, const FVector& Fallback)
+	{
+		if (LegAxis.IsNearlyZero()) return Fallback;
+		const FVector Pole = FQuat::FindBetweenNormals(LegAxis, FVector::DownVector).RotateVector(Bend);
+		return Pole.GetSafeNormal2D(UE_SMALL_NUMBER, Fallback);
+	}
+
+	FVector RecoveryKneePole(const FVector& Start, const FVector& End, const FVector& LegAxis,
+		const FVector& Outward, float Phase)
+	{
+		// A 3D guide projected onto a moving thigh-to-ankle axis can vanish
+		// and reverse during a deep pivot. Turn in one fixed plane and rotate
+		// that plane rigidly onto the leg so even a folded knee keeps its side.
+		const double T = FMath::Clamp(double(Phase), 0., 1.);
+		const double Dot = FVector::DotProduct(Start, End);
+		const double Cross = Start.X * End.Y - Start.Y * End.X;
+		const double Angle = Dot < 0. && FMath::Abs(Cross) < 1.e-6
+			? FMath::Sign(Outward.X * End.Y - Outward.Y * End.X) * UE_DOUBLE_PI
+			: FMath::Atan2(Cross, Dot);
+		const FVector Guide = FQuat(FVector::UpVector, Angle * T).RotateVector(Start);
+		if (LegAxis.IsNearlyZero()) return Guide;
+		return FQuat::FindBetweenNormals(FVector::DownVector, LegAxis).RotateVector(Guide);
+	}
+
+	int32 SelectRecoveryLead(const FVector& Left, const FVector& Right, const FVector& GoalL,
+		const FVector& GoalR, double Clearance, int32 Preferred)
+	{
+		// Test both the moving sole against the planted foot and the second
+		// step against the first landing. Height is provided by the step arc.
+		const auto Gap = [](const FVector& From, const FVector& To, const FVector& Support)
+		{
+			const FVector2D Step(To - From);
+			const FVector2D Offset(Support - From);
+			const double T = FMath::Clamp((Step | Offset) / FMath::Max(UE_DOUBLE_SMALL_NUMBER, Step.SizeSquared()), 0., 1.);
+			return (Offset - Step * T).SizeSquared();
+		};
+		const double LeftFirst = FMath::Min(Gap(Left, GoalL, Right), Gap(Right, GoalR, GoalL));
+		const double RightFirst = FMath::Min(Gap(Right, GoalR, Left), Gap(Left, GoalL, GoalR));
+		if (FMath::Min(LeftFirst, RightFirst) >= FMath::Square(Clearance)
+			|| FMath::Abs(LeftFirst - RightFirst) < FMath::Square(Clearance) * .15)
+		{
+			return Preferred;
+		}
+		return LeftFirst > RightFirst ? 0 : 1;
+	}
+
+	FQuat LimitBladeDip(const FQuat& Hand, const FVector& LocalAxis, double Length, double HandHeight)
+	{
+		if (Length <= 0. || HandHeight >= Length + 6.) return Hand;
+		const FVector Dir = Hand.RotateVector(LocalAxis);
+		const double Tip = HandHeight + Dir.Z * Length;
+		if (Tip >= 6. || Dir.SizeSquared2D() < UE_SMALL_NUMBER) return Hand;
+		// Match the baked clearance with a soft transition. Preserve the
+		// horizontal cutting direction and leave the wrist rate budget intact.
+		const double Lift = Tip > -3. ? FMath::Square(6. - Tip) / 18. : 1.5 - Tip;
+		const double Z = FMath::Clamp(Dir.Z + Lift / Length, -1., 1.);
+		FVector Raised = Dir.GetSafeNormal2D() * FMath::Sqrt(FMath::Max(0., 1. - Z * Z));
+		Raised.Z = Z;
+		return (FQuat::FindBetweenNormals(Dir, Raised) * Hand).GetNormalized();
+	}
+
+	FVector RecoveryFootDrift(const FVector& Velocity, float Height, float Age)
+	{
+		if (Height <= 5.f || Age <= 0.f || Velocity.IsNearlyZero()) return FVector::ZeroVector;
+		// A swing can be cut mid-flight. Preserve its initial derivative, but
+		// keep the heel clear and leave planted pivots exactly where they were.
+		const double Tau = 0.046;
+		const double Seconds = Tau * (1. - FMath::Exp(-Age / Tau)) * SmootherStep(5.f, 12.f, Height);
+		FVector Offset = Velocity * Seconds;
+		if (Offset.Z < 0.)
+		{
+			const double Clearance = Height * .48;
+			Offset.Z /= FMath::Sqrt(1. + FMath::Square(Offset.Z / Clearance));
+		}
+		return Offset;
+	}
+
 	FVector DeadBlendPositionStaged(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
 		float Age, float HoldDuration, float TotalDuration, float HalfLife)
 	{
@@ -70,35 +147,75 @@ namespace Project_J::Animation::BioRecovery
 		const double Lambda = 0.69314718056 / FMath::Max(0.015, static_cast<double>(HalfLife));
 		const double DecayIntegral = (1.0 - FMath::Exp(-Lambda * static_cast<double>(FMath::Max(0.f, Age)))) / Lambda;
 		// Extrapolate momentum smoothly with bounded displacement so high attack velocities settle cleanly.
-		const FVector ExtrapOffset = (StartVel * DecayIntegral).GetClampedToMaxSize(12.0);
+		const FVector Travel = StartVel * DecayIntegral;
+		const FVector ExtrapOffset = Travel / FMath::Sqrt(1. + Travel.SizeSquared() / FMath::Square(12.));
 		const FVector Extrapolated = StartPos + ExtrapOffset;
 		const float Blend = SmoothStep(HoldDuration, TotalDuration, Age);
 		return FMath::Lerp(Extrapolated, TargetPos, Blend);
 	}
 
-	FQuat DeadBlendRotationStaged(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
-		float Age, float HoldDuration, float TotalDuration, float HalfLife, double MaxExtrapDegrees)
+	FQuat GuardReturnRotation(const FQuat& Start, const FQuat& Guard, const FVector& AngularVelocity,
+		float Age, float Phase)
+	{
+		// Critically damp the initial component-space rotation relative to a fixed
+		// shortest arc. t*exp(-t/tau) starts with unit derivative and has a
+		// bounded peak of tau/e, independent of frame rate or montage length.
+		const float Progress = FMath::Clamp(Phase, 0.f, 1.f);
+		const FQuat Arc = FQuat::Slerp(Start, EnsureSameHemisphere(Guard, Start), Progress).GetNormalized();
+		if (Progress >= 1.f || Age <= 0.f || !FMath::IsFinite(Age) || AngularVelocity.ContainsNaN()) return Arc;
+		const double Speed = AngularVelocity.Size();
+		if (Speed <= UE_DOUBLE_SMALL_NUMBER) return Arc;
+		constexpr double DecaySeconds = 0.067;
+		const double Excursion = FMath::Min(Speed, 9.) * Age * FMath::Exp(-Age / DecaySeconds) * (1. - Progress);
+		return (FQuat(AngularVelocity / Speed, Excursion) * Arc).GetNormalized();
+	}
+
+	FQuat ExtrapolateRecoveryRotation(const FQuat& StartRot, const FVector& StartAngVel,
+		float Age, float HalfLife, double MaxExtrapDegrees)
 	{
 		const FQuat SafeStart = StartRot.ContainsNaN() ? FQuat::Identity : StartRot.GetNormalized();
-		const FQuat SafeEnd = TargetRot.ContainsNaN() ? SafeStart : TargetRot.GetNormalized();
-		if (!FMath::IsFinite(TotalDuration) || TotalDuration <= UE_SMALL_NUMBER || Age >= TotalDuration) { return SafeEnd; }
 		if (!FMath::IsFinite(Age) || Age <= 0.f) { return SafeStart; }
 		const double SafeHalfLife = FMath::IsFinite(HalfLife) ? FMath::Max(0.015, static_cast<double>(HalfLife)) : 0.11;
 		const double Lambda = 0.69314718056 / SafeHalfLife;
 		const double DecayIntegral = (1.0 - FMath::Exp(-Lambda * static_cast<double>(Age))) / Lambda;
 		const FVector ScaledAxis = StartAngVel.ContainsNaN() ? FVector::ZeroVector : StartAngVel * DecayIntegral;
 		const double MaxAngle = FMath::IsFinite(MaxExtrapDegrees) ? FMath::DegreesToRadians(FMath::Max(0., MaxExtrapDegrees)) : 0.;
-		const double Angle = FMath::Min(ScaledAxis.Size(), MaxAngle);
+		// Preserve entry velocity and continuously brake toward the excursion
+		// limit. A hard clamp changes angular speed to zero in a single sample.
+		const double Travel = ScaledAxis.Size();
+		const double Angle = MaxAngle > UE_DOUBLE_SMALL_NUMBER
+			? Travel / FMath::Sqrt(1. + FMath::Square(Travel / MaxAngle)) : 0.;
 		FQuat Extrapolated = SafeStart;
 		if (Angle > UE_DOUBLE_SMALL_NUMBER)
 		{
 			Extrapolated = (FQuat(ScaledAxis.GetSafeNormal(), Angle) * Extrapolated).GetNormalized();
 		}
-		const FQuat SafeTarget = EnsureSameHemisphere(SafeEnd, Extrapolated);
+		return Extrapolated;
+	}
+
+	FQuat DeadBlendRotationStaged(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
+		float Age, float HoldDuration, float TotalDuration, float HalfLife, double MaxExtrapDegrees, ERotationPath Path)
+	{
+		const FQuat SafeEnd = TargetRot.ContainsNaN()
+			? (StartRot.ContainsNaN() ? FQuat::Identity : StartRot.GetNormalized()) : TargetRot.GetNormalized();
+		if (!FMath::IsFinite(TotalDuration) || TotalDuration <= UE_SMALL_NUMBER || Age >= TotalDuration) { return SafeEnd; }
+		const FQuat Extrapolated = ExtrapolateRecoveryRotation(StartRot, StartAngVel, Age, HalfLife, MaxExtrapDegrees);
+		if (!FMath::IsFinite(Age) || Age <= 0.f) { return Extrapolated; }
 		const float LastHold = FMath::Max(0.f, TotalDuration - 0.015f);
 		const float Hold = FMath::IsFinite(HoldDuration) ? FMath::Clamp(HoldDuration, 0.f, LastHold) : 0.f;
 		const float Blend = SmoothStep(Hold, TotalDuration, Age);
-		return FQuat::Slerp(Extrapolated, SafeTarget, Blend).GetNormalized();
+		// Recomputing the shortest path from the advancing extrapolation flips
+		// a half-turn when it crosses 180 degrees. Keep the tracked endpoint.
+		if (Path == ERotationPath::ContinuousTarget)
+		{
+			const double Dot = Extrapolated | SafeEnd;
+			// Antipodal quaternions represent the same pose and have no unique full arc.
+			if (Dot < 0. && Dot > -1. + UE_DOUBLE_KINDA_SMALL_NUMBER)
+			{
+				return FQuat::SlerpFullPath(Extrapolated, SafeEnd, Blend);
+			}
+		}
+		return FQuat::Slerp(Extrapolated, SafeEnd, Blend);
 	}
 
 	FTorsoFrame BuildTorsoFrame(const FVector& PelvisPos, const FVector& SpineTopPos,

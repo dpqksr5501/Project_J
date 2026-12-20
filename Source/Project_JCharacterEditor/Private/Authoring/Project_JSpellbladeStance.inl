@@ -4,38 +4,15 @@ constexpr TCHAR GuardPrefix[] = TEXT("AS_Spellblade_Longblade_Stance_");
 struct FStanceTake
 {
 	const TCHAR* Name;
-	const TCHAR* Source;
 };
 
-constexpr FStanceTake StanceTakes[] = {
-	{TEXT("Idle00"), TEXT("stand_idle_00")}, {TEXT("Idle01"), TEXT("stand_idle_01")},
-	{TEXT("Idle02"), TEXT("stand_idle_02")}, {TEXT("Idle03"), TEXT("stand_idle_03")},
-	{TEXT("Forward"), TEXT("move_run_f_00")}, {TEXT("Backward"), TEXT("move_run_b_00")},
-	{TEXT("Left"), TEXT("move_run_l_00")}, {TEXT("Right"), TEXT("move_run_r_00")}
-};
-
+// The migrated sequences are authoritative. No external FBX import or
+// intermediate retarget is allowed to overwrite a production stance.
 constexpr FStanceTake GuardTakes[] = {
-	{TEXT("Ready"), TEXT("stand_idle_00")}, {TEXT("Forward"), TEXT("move_run_f_00")},
-	{TEXT("Backward"), TEXT("move_run_b_00")}, {TEXT("Left"), TEXT("move_run_l_00")},
-	{TEXT("Right"), TEXT("move_run_r_00")}
+	{TEXT("Ready")}, {TEXT("Forward")}, {TEXT("Backward")}, {TEXT("Left")}, {TEXT("Right")}
 };
 // Ready and Forward feed gameplay. The directional takes remain available to authoring trials.
 const TConstArrayView<FStanceTake> GameplayGuardTakes(GuardTakes, 2);
-
-constexpr FStanceTake CastTakes[] = {
-	{TEXT("Buff"), TEXT("01_01_att_skill_buff_00")},
-	{TEXT("CastLeft"), TEXT("05_00_att_skill_stand_magic_l_00")},
-	{TEXT("CastRight"), TEXT("05_00_att_skill_stand_magic_r_00")}
-};
-
-constexpr FStanceTake LongbladeActionTakes[] = {
-	{TEXT("Draw"), TEXT("stand_weapon_out_00")},
-	{TEXT("Sheathe"), TEXT("stand_weapon_in_00")},
-	{TEXT("BasicCut01"), TEXT("01_01_att_normal_01")},
-	{TEXT("BasicCut02"), TEXT("01_01_att_normal_02")},
-	{TEXT("BasicCut03Ground"), TEXT("01_01_att_normal_r_02")},
-	{TEXT("MovementDash"), TEXT("01_01_att_move_dash_ing_01")}
-};
 
 const FStanceTake& GuardTakeAtSpeed(double Speed)
 {
@@ -43,7 +20,7 @@ const FStanceTake& GuardTakeAtSpeed(double Speed)
 	return GameplayGuardTakes[FMath::IsNearlyZero(Speed) ? 0 : 1];
 }
 
-void InspectArmTwist(const UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegacy)
+bool InspectArmTwist(const UAnimSequence& Clip, USkeletalMesh& Mesh)
 {
 	const FReferenceSkeleton& Reference = Mesh.GetRefSkeleton();
 	TArray<FTransform> Ref = Reference.GetRawRefBonePose();
@@ -58,14 +35,14 @@ void InspectArmTwist(const UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegac
 	{
 		FAnimPose Pose;
 		UAnimPoseExtensions::GetAnimPoseAtTime(&Clip, Clip.GetPlayLength() * Sample / 8., Options, Pose);
-		if (!Pose.IsValid()) { return; }
+		if (!Pose.IsValid()) { return false; }
 		for (const bool bRight : {false, true})
 		{
-			const FName Shoulder(bLegacy ? (bRight ? TEXT("Bip01-R-UpperArm") : TEXT("Bip01-L-UpperArm")) : (bRight ? TEXT("upperarm_r") : TEXT("upperarm_l")));
-			const FName Elbow(bLegacy ? (bRight ? TEXT("Bip01-R-Forearm") : TEXT("Bip01-L-Forearm")) : (bRight ? TEXT("lowerarm_r") : TEXT("lowerarm_l")));
-			const FName Hand(bLegacy ? (bRight ? TEXT("Bip01-R-Hand") : TEXT("Bip01-L-Hand")) : (bRight ? TEXT("hand_r") : TEXT("hand_l")));
+			const FName Shoulder(bRight ? TEXT("upperarm_r") : TEXT("upperarm_l"));
+			const FName Elbow(bRight ? TEXT("lowerarm_r") : TEXT("lowerarm_l"));
+			const FName Hand(bRight ? TEXT("hand_r") : TEXT("hand_l"));
 			const int32 A = Reference.FindBoneIndex(Shoulder), B = Reference.FindBoneIndex(Elbow), C = Reference.FindBoneIndex(Hand);
-			if (!Ref.IsValidIndex(A) || !Ref.IsValidIndex(B) || !Ref.IsValidIndex(C)) { return; }
+			if (!Ref.IsValidIndex(A) || !Ref.IsValidIndex(B) || !Ref.IsValidIndex(C)) { return false; }
 			const FTransform Upper = UAnimPoseExtensions::GetBonePose(Pose, Shoulder, EAnimPoseSpaces::World);
 			const FTransform Lower = UAnimPoseExtensions::GetBonePose(Pose, Elbow, EAnimPoseSpaces::World);
 			const FTransform Wrist = UAnimPoseExtensions::GetBonePose(Pose, Hand, EAnimPoseSpaces::World);
@@ -85,9 +62,10 @@ void InspectArmTwist(const UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegac
 				SignedTwist(Roll, Forearm), SignedTwist(WristDelta, Ref[B].GetRotation().UnrotateVector(RefLower.GetSafeNormal())));
 		}
 	}
+	return true;
 }
 
-void InspectStancePose(UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegacy)
+bool InspectStancePose(UAnimSequence& Clip, USkeletalMesh& Mesh)
 {
 	FAnimPoseEvaluationOptions Options;
 	Options.bShouldRetarget = false;
@@ -96,18 +74,19 @@ void InspectStancePose(UAnimSequence& Clip, USkeletalMesh& Mesh, bool bLegacy)
 	{
 		FAnimPose Pose;
 		UAnimPoseExtensions::GetAnimPoseAtTime(&Clip, Clip.GetPlayLength() * Sample / 4., Options, Pose);
-		if (!Pose.IsValid()) { return; }
+		if (!Pose.IsValid()) { return false; }
 		const auto Read = [&Pose](FName Name) { return UAnimPoseExtensions::GetBonePose(Pose, Name, EAnimPoseSpaces::World); };
-		const auto Chest = Read(bLegacy ? TEXT("Bip01-Spine2") : TEXT("spine_05"));
-		const auto Hand = Read(bLegacy ? TEXT("Bip01-R-Hand") : TEXT("hand_r"));
-		const auto Elbow = Read(bLegacy ? TEXT("Bip01-R-Forearm") : TEXT("lowerarm_r"));
-		const auto Shoulder = Read(bLegacy ? TEXT("Bip01-R-UpperArm") : TEXT("upperarm_r"));
-		const auto Other = Read(bLegacy ? TEXT("Bip01-L-Hand") : TEXT("hand_l"));
+		const auto Chest = Read(TEXT("spine_05"));
+		const auto Hand = Read(TEXT("hand_r"));
+		const auto Elbow = Read(TEXT("lowerarm_r"));
+		const auto Shoulder = Read(TEXT("upperarm_r"));
+		const auto Other = Read(TEXT("hand_l"));
 		const auto Pos = [&Chest](const FTransform& Bone) { return Chest.InverseTransformPosition(Bone.GetLocation()).ToCompactString(); };
 		UE_LOG(LogTemp, Display, TEXT("SpellbladeStance %s %s sample=%d Hand=%s Elbow=%s Shoulder=%s Left=%s Wrist=%s"),
 			*Clip.GetName(), *Mesh.GetName(), Sample, *Pos(Hand), *Pos(Elbow), *Pos(Shoulder), *Pos(Other),
 			*Hand.GetRelativeTransform(Elbow).GetRotation().Rotator().ToCompactString());
 	}
+	return true;
 }
 
 bool VerifyStance(const UBlendSpace& Blend)
@@ -168,142 +147,6 @@ bool VerifyStance(const UBlendSpace& Blend)
 	}
 	UE_LOG(LogTemp, Display, TEXT("SpellbladeStanceVerified Body=%s Samples=10"), *Body->GetName());
 	return true;
-}
-
-bool TrialArmJointMapping(UIKRetargeter& Rig, const USkeletalMesh& Legacy, const USkeletalMesh& Body)
-{
-	const auto SourceSide = ERetargetSourceOrTarget::Source;
-	const auto TargetSide = ERetargetSourceOrTarget::Target;
-	const auto* SourceRig = Rig.GetIKRig(SourceSide);
-	const auto* TargetRig = Rig.GetIKRig(TargetSide);
-	auto* Op = Rig.GetFirstRetargetOpOfType<FIKRetargetFKChainsOp>();
-	if (!Op || !SourceRig || !TargetRig) { return false; }
-
-	const auto JointCount = [](const FReferenceSkeleton& Reference, const FBoneChain& Chain)
-	{
-		const int32 Start = Reference.FindBoneIndex(Chain.StartBone.BoneName);
-		int32 Count = 1;
-		for (int32 Index = Reference.FindBoneIndex(Chain.EndBone.BoneName); Index != INDEX_NONE; Index = Reference.GetParentIndex(Index))
-		{
-			if (Index == Start) { return Count; }
-			++Count;
-		}
-		return 0;
-	};
-
-	int32 Matched = 0;
-	for (FRetargetFKChainSettings& Settings : Op->Settings.ChainsToRetarget)
-	{
-		const auto* Target = TargetRig->GetRetargetChains().FindByPredicate([&](const FBoneChain& Chain)
-		{
-			return Chain.ChainName == Settings.TargetChainName;
-		});
-		if (!Target) { continue; }
-		const FName Start = Target->StartBone.BoneName;
-		if (Start != TEXT("upperarm_l") && Start != TEXT("upperarm_r")
-			&& Start != TEXT("lowerarm_l") && Start != TEXT("lowerarm_r")) { continue; }
-		const FName SourceName = Op->Settings.ChainMapping.GetChainMappedTo(Settings.TargetChainName, TargetSide);
-		const auto* Source = SourceRig->GetRetargetChains().FindByPredicate([&](const FBoneChain& Chain)
-		{
-			return Chain.ChainName == SourceName;
-		});
-		if (!Source) { continue; }
-		const int32 SourceCount = JointCount(Legacy.GetRefSkeleton(), *Source);
-		const int32 TargetCount = JointCount(Body.GetRefSkeleton(), *Target);
-		UE_LOG(LogTemp, Display, TEXT("SpellbladeArmChain %s %s..%s (%d) -> %s %s..%s (%d) mode=%d"),
-			*SourceName.ToString(), *Source->StartBone.BoneName.ToString(), *Source->EndBone.BoneName.ToString(), SourceCount,
-			*Settings.TargetChainName.ToString(), *Start.ToString(), *Target->EndBone.BoneName.ToString(), TargetCount,
-			int32(Settings.RotationMode));
-		if (SourceCount > 1 && SourceCount == TargetCount)
-		{
-			Settings.RotationMode = EFKChainRotationMode::OneToOne;
-			++Matched;
-		}
-	}
-	return Matched == 2;
-}
-
-TArray<UAnimSequence*> RetargetStanceTakes(const FString& Params, TConstArrayView<FStanceTake> Takes,
-	const TCHAR* Prefix, bool bApply, const FString& OutputFolder = StanceFolder, UAnimSequence** FirstSource = nullptr,
-	TArray<UAnimSequence*>* SourceClips = nullptr)
-{
-	FString SourceFolder;
-	if (!FParse::Value(*Params, TEXT("FbxRoot="), SourceFolder)) { return {}; }
-	auto* Legacy = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Spellblade_Woman"));
-	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-	auto* Rig = Asset<UIKRetargeter>(TEXT("/Game/Characters/Spellblade/Animation/Retarget/RTG_Spellblade_LegacyToCharacter"));
-	if (!Legacy || !Body || !Rig) { return {}; }
-	if (!bApply && FParse::Param(*Params, TEXT("TrialResetArmAlignment")))
-	{
-		Rig = DuplicateObject<UIKRetargeter>(Rig, GetTransientPackage());
-		auto* Controller = UIKRetargeterController::GetController(Rig);
-		const auto Side = ERetargetSourceOrTarget::Target;
-		const TArray<FName> Bones = {TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"),
-			TEXT("upperarm_r"), TEXT("lowerarm_r"), TEXT("hand_r")};
-		for (const FName Bone : Bones)
-		{
-			const FQuat Delta = Controller->GetRotationOffsetForRetargetPoseBone(Bone, Side);
-			UE_LOG(LogTemp, Display, TEXT("SpellbladeArmAlignment %s %s"), *Bone.ToString(), *Delta.Rotator().ToCompactString());
-		}
-		Controller->ResetRetargetPose(Rig->GetCurrentRetargetPoseName(Side), Bones, Side);
-	}
-	if (!bApply && FParse::Param(*Params, TEXT("TrialArmJointMapping")))
-	{
-		Rig = DuplicateObject<UIKRetargeter>(Rig, GetTransientPackage());
-		if (!TrialArmJointMapping(*Rig, *Legacy, *Body)) { return {}; }
-	}
-	FIKRetargetBatchOperationInputs Retarget;
-	Retarget.SourceMesh = Legacy;
-	Retarget.TargetMesh = Body;
-	Retarget.IKRetargetAsset = Rig;
-	Retarget.TargetPath = bApply ? OutputFolder : Sequences + (FParse::Param(*Params, TEXT("BakeArmRollTrial"))
-		? TEXT("SourceTransient/ArmRollTrial") : TEXT("SourceTransient/StanceAudit"));
-	Retarget.Prefix = Prefix;
-	Retarget.bIncludeReferencedAssets = false;
-	TArray<UAssetImportTask*> Tasks;
-	for (const auto& Take : Takes)
-	{
-		const FString Filename = SourceFolder / (FString(TEXT("pdw_")) + (FChar::IsDigit(Take.Source[0]) ? TEXT("") : TEXT("01_01_")) + Take.Source + TEXT(".fbx"));
-		if (!FPaths::FileExists(Filename)) { return {}; }
-		auto* Task = NewObject<UAssetImportTask>();
-		auto* Options = NewObject<UFbxImportUI>(Task);
-		Options->bAutomatedImportShouldDetectType = false;
-		Options->MeshTypeToImport = FBXIT_Animation;
-		Options->bImportAsSkeletal = true;
-		Options->bImportMesh = false;
-		Options->bImportAnimations = true;
-		Options->Skeleton = Legacy->GetSkeleton();
-		Task->Filename = Filename;
-		Task->DestinationName = Take.Name;
-		Task->DestinationPath = Sequences + TEXT("SourceTransient/StanceOriginal");
-		Task->Factory = NewObject<UFbxFactory>(Task);
-		Task->Options = Options;
-		Task->bAutomated = true;
-		Task->bSave = false;
-		Tasks.Add(Task);
-	}
-	FAssetToolsModule::GetModule().Get().ImportAssetTasks(Tasks);
-	for (const auto* Task : Tasks)
-	{
-		const auto& Objects = Task->GetObjects();
-		auto* Original = Objects.Num() == 1 ? Cast<UAnimSequence>(Objects[0]) : nullptr;
-		if (!Original || Original->GetSkeleton() != Legacy->GetSkeleton()) { return {}; }
-		if (FirstSource && Retarget.AssetsToRetarget.IsEmpty()) { *FirstSource = Original; }
-		if (SourceClips) { SourceClips->Add(Original); }
-		if (!bApply) { InspectArmTwist(*Original, *Legacy, true); }
-		Retarget.AssetsToRetarget.Emplace(Original);
-	}
-	const auto Outputs = UIKRetargetBatchOperation::RunBatchRetarget(Retarget);
-	if (Outputs.Num() != Tasks.Num()) { return {}; }
-	TArray<UAnimSequence*> Clips;
-	for (const auto& Output : Outputs)
-	{
-		auto* Clip = Cast<UAnimSequence>(Output.GetAsset());
-		if (!Clip || Clip->GetSkeleton() != Body->GetSkeleton()) { return {}; }
-		if (!bApply) { InspectArmTwist(*Clip, *Body, false); }
-		Clips.Add(Clip);
-	}
-	return Clips;
 }
 
 bool BakeArmRollTrial(UAnimSequence& Clip, USkeletalMesh& Body)
@@ -385,36 +228,58 @@ bool BakeArmRollTrial(UAnimSequence& Clip, USkeletalMesh& Body)
 	return true;
 }
 
-bool AuditSharedArmRetarget(const FString& Params)
+// Traverse the live guard blend and attack/equipment montages once. A
+// sequence reused by several routes is sampled once, on the actual body.
+bool GatherLongbladeMotions(const UProject_JCombatStyleDefinition& Style, const UBlendSpace& Blend,
+	const USkeletalMesh& Body, TArray<UAnimSequence*>& Clips)
 {
-	const FStanceTake Attacks[] = {
-		{TEXT("Light01"), TEXT("05_01_att_skill_comboatt_01")},
-		{TEXT("Light02"), TEXT("05_01_att_skill_comboatt_02")},
-		{TEXT("Light03"), TEXT("05_01_att_skill_comboatt_03")},
-		{TEXT("RightAttack"), TEXT("01_01_att_normal_stand_01")},
-		{TEXT("QuickSkill"), TEXT("01_01_att_skill_crossatt_01")},
-		{TEXT("ChargeRelease"), TEXT("01_01_att_skill_charging_att_00")},
-		{TEXT("Finisher"), TEXT("01_01_att_skill_finish_00")},
-		{TEXT("Draw"), TEXT("stand_weapon_out_00")}, {TEXT("Sheathe"), TEXT("stand_weapon_in_00")}
-	};
-	TArray<FStanceTake> Takes;
-	for (const FStanceTake& Take : StanceTakes) { Takes.Add(Take); }
-	for (const FStanceTake& Take : Attacks) { Takes.Add(Take); }
-	const auto Clips = RetargetStanceTakes(Params, Takes, TEXT("ArmAudit_"), false);
-	if (Clips.IsEmpty()) { return false; }
-	if (FParse::Param(*Params, TEXT("BakeArmRollTrial")))
+	const auto Add = [&](UAnimSequence* Clip)
 	{
-		auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-		if (!Body) { return false; }
-		for (UAnimSequence* Clip : Clips)
+		if (!Clip || !Clip->GetDataModel() || Clip->GetSkeleton() != Body.GetSkeleton() || Clip->GetPlayLength() <= 0.f)
+			return false;
+		Clips.AddUnique(Clip);
+		return true;
+	};
+	for (const auto& Sample : Blend.GetBlendSamples())
+	{
+		if (!Add(Sample.Animation.Get())) return false;
+	}
+	const auto AddMontage = [&](const UAnimMontage* Montage)
+	{
+		if (!Montage || Montage->SlotAnimTracks.IsEmpty()) return false;
+		for (const auto& Slot : Montage->SlotAnimTracks)
 		{
-			if (!BakeArmRollTrial(*Clip, *Body)) { return false; }
-			InspectArmTwist(*Clip, *Body, false);
+			if (Slot.AnimTrack.AnimSegments.IsEmpty()) return false;
+			for (const auto& Segment : Slot.AnimTrack.AnimSegments)
+			{
+				if (!Add(Cast<UAnimSequence>(Segment.GetAnimReference()))) return false;
+			}
 		}
-		// Only the separate trial sequences may be persisted. No montage or blend space references them.
-		for (UAnimSequence* Clip : Clips)
+		return true;
+	};
+	const auto* Profile = Style.WeaponAnimationProfile.Get();
+	if (!Profile || !AddMontage(Profile->CombatIntroMontage.Get()) || !AddMontage(Profile->CombatOutroMontage.Get()) ||
+		!Style.ComboDefinition || Style.ComboDefinition->Nodes.IsEmpty()) return false;
+	for (const auto& Node : Style.ComboDefinition->Nodes)
+	{
+		if (!Node.AttackDefinition || !AddMontage(Node.AttackDefinition->Montage.Get())) return false;
+	}
+	return !Clips.IsEmpty();
+}
+
+bool AuditSharedArmRetarget(const FString& Params, const UProject_JCombatStyleDefinition& Style, const UBlendSpace& Blend)
+{
+	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
+	TArray<UAnimSequence*> Clips;
+	if (!Body || !GatherLongbladeMotions(Style, Blend, *Body, Clips)) return false;
+	const bool bTrial = FParse::Param(*Params, TEXT("BakeArmRollTrial"));
+	for (UAnimSequence* Clip : Clips)
+	{
+		if (!InspectArmTwist(*Clip, *Body)) return false;
+		if (bTrial)
 		{
-			if (!Save(Clip)) { return false; }
+			auto* Trial = DuplicateObject<UAnimSequence>(Clip, GetTransientPackage());
+			if (!Trial || !BakeArmRollTrial(*Trial, *Body) || !InspectArmTwist(*Trial, *Body)) return false;
 		}
 	}
 	return true;
@@ -471,99 +336,6 @@ bool ResolveStanceWeaponMount(const USkeletalMesh& Body, const USkeletalMesh& We
 	return Palm && Grip && Palm->BoneName == TEXT("hand_r") && Grip->BoneName == Weapon.GetRefSkeleton().GetBoneName(0)
 		&& Project_J::Animation::MakePrimaryGripAttachment(Grip->GetSocketLocalTransform(), Palm->GetSocketLocalTransform(),
 			Profile->Calibration.PrimaryHandOffset, WeaponInRightHand);
-}
-
-bool FitReadyGrip(UAnimSequence& Ready, UAnimSequence& Original)
-{
-	auto* Legacy = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Spellblade_Woman"));
-	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-	const auto* Weapon = Asset<USkeletalMesh>(TEXT("/Game/Weapons/Spellblade/SK_Spellblade_longblade"));
-	if (!Legacy || !Body || !Weapon) { return false; }
-	const auto* PalmL = Body->FindSocket(TEXT("PalmGrip_L"));
-	const auto* GripL = Weapon->FindSocket(TEXT("WeaponGrip_L"));
-	const FName Right(TEXT("hand_r")), RightForearm(TEXT("lowerarm_r")), RightUpper(TEXT("upperarm_r"));
-	const FName Left(TEXT("hand_l")), LeftForearm(TEXT("lowerarm_l")), LeftUpper(TEXT("upperarm_l"));
-	if (!PalmL || !GripL || PalmL->BoneName != Left || GripL->BoneName != Weapon->GetRefSkeleton().GetBoneName(0)) { return false; }
-	FTransform WeaponInRightHand;
-	if (!ResolveStanceWeaponMount(*Body, *Weapon, WeaponInRightHand)) { return false; }
-	const FTransform LeftGripInWeapon = GripL->GetSocketLocalTransform();
-	const FTransform LeftPalmInWrist = PalmL->GetSocketLocalTransform();
-
-	FAnimPoseEvaluationOptions SourceOptions, TargetOptions;
-	SourceOptions.OptionalSkeletalMesh = Legacy;
-	TargetOptions.OptionalSkeletalMesh = Body;
-	SourceOptions.bShouldRetarget = TargetOptions.bShouldRetarget = false;
-	const int32 Count = Ready.GetDataModel()->GetNumberOfKeys();
-	if (Count < 2 || !FMath::IsNearlyEqual(Ready.GetPlayLength(), Original.GetPlayLength(), .001)) { return false; }
-	const auto World = [](const FAnimPose& Pose, FName Bone)
-	{
-		return UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World);
-	};
-	const auto PalmBasis = [&World](const FAnimPose& Pose, FName Hand, FName Index, FName Middle, FName Pinky)
-	{
-		return FRotationMatrix::MakeFromXY(World(Pose, Middle).GetLocation() - World(Pose, Hand).GetLocation(),
-			World(Pose, Index).GetLocation() - World(Pose, Pinky).GetLocation()).ToQuat();
-	};
-	TArray<FTransform> RightKeys, RightForearmKeys, RightUpperKeys, LeftKeys, LeftForearmKeys, LeftUpperKeys;
-	double BeforeGap = 0., AfterGap = 0., MaxGripShift = 0.;
-	for (int32 Key = 0; Key < Count; ++Key)
-	{
-		FAnimPose Src, Dst;
-		UAnimPoseExtensions::GetAnimPoseAtTime(&Original, Ready.GetPlayLength() * Key / (Count - 1), SourceOptions, Src);
-		UAnimPoseExtensions::GetAnimPoseAtFrame(&Ready, Key, TargetOptions, Dst);
-		if (!Src.IsValid() || !Dst.IsValid()) { return false; }
-
-		const FQuat SourcePalm = PalmBasis(Src, TEXT("Bip01-R-Hand"), TEXT("Bip01-R-Finger1"),
-			TEXT("Bip01-R-Finger2"), TEXT("Bip01-R-Finger4"));
-		const FQuat TargetPalm = PalmBasis(Dst, Right, TEXT("index_01_r"), TEXT("middle_01_r"), TEXT("pinky_01_r"));
-		const FQuat DesiredWeapon = TargetPalm * SourcePalm.Inverse() * World(Src, TEXT("Bip_Weapon_R")).GetRotation();
-		const FTransform OldRight = World(Dst, Right), OldForearmR = World(Dst, RightForearm), OldUpperR = World(Dst, RightUpper);
-		FTransform NewRight = OldRight;
-		NewRight.SetRotation((DesiredWeapon * WeaponInRightHand.GetRotation().Inverse()).GetNormalized());
-		const FTransform OldLeft = World(Dst, Left), OldForearmL = World(Dst, LeftForearm), OldUpperL = World(Dst, LeftUpper);
-		const FVector OldPalm = (LeftPalmInWrist * OldLeft).GetLocation();
-		const FVector GripBefore = (LeftGripInWeapon * WeaponInRightHand * OldRight).GetLocation();
-		const FVector GripAfter = (LeftGripInWeapon * WeaponInRightHand * NewRight).GetLocation();
-		BeforeGap = FMath::Max(BeforeGap, FVector::Distance(OldPalm, GripBefore));
-		const FVector WristTarget = GripAfter - OldLeft.TransformVector(LeftPalmInWrist.GetLocation());
-		const FVector LeftReach = WristTarget - OldUpperL.GetLocation();
-		const double LeftArmLength = FVector::Distance(OldUpperL.GetLocation(), OldForearmL.GetLocation())
-			+ FVector::Distance(OldForearmL.GetLocation(), OldLeft.GetLocation());
-		// Move the whole two-handed grip into reach and retain bend in the
-		// support elbow. Neither limb is scaled, and the sword mount stays rigid.
-		const double Shift = FMath::Max(0., LeftReach.Length() - (LeftArmLength - 3.5));
-		const FVector GripShift = -LeftReach.GetSafeNormal() * Shift;
-		MaxGripShift = FMath::Max(MaxGripShift, Shift);
-		NewRight.AddToTranslation(GripShift);
-		FTransform NewLeft = OldLeft;
-		NewLeft.SetLocation(WristTarget + GripShift);
-		FTransform UpperR, ForearmR, UpperL, ForearmL;
-		if (!SolveReadyArm(OldUpperR, OldForearmR, OldRight, NewRight, UpperR, ForearmR)
-			|| !SolveReadyArm(OldUpperL, OldForearmL, OldLeft, NewLeft, UpperL, ForearmL)) { return false; }
-
-		const FVector TwistAxis = (NewRight.GetLocation() - ForearmR.GetLocation()).GetSafeNormal();
-		FQuat Swing, Twist;
-		(NewRight.GetRotation() * OldRight.GetRotation().Inverse()).ToSwingTwist(TwistAxis, Swing, Twist);
-		ForearmR.SetRotation((FQuat::Slerp(FQuat::Identity, Twist, .65) * ForearmR.GetRotation()).GetNormalized());
-		const auto UpperInParent = [&Dst](FName Bone, const FTransform& New, const FTransform& Old)
-		{
-			const FTransform Local = UAnimPoseExtensions::GetBonePose(Dst, Bone, EAnimPoseSpaces::Local);
-			return New.GetRelativeTransform(Local.Inverse() * Old);
-		};
-		RightUpperKeys.Add(UpperInParent(RightUpper, UpperR, OldUpperR));
-		RightForearmKeys.Add(ForearmR.GetRelativeTransform(UpperR));
-		RightKeys.Add(NewRight.GetRelativeTransform(ForearmR));
-		LeftUpperKeys.Add(UpperInParent(LeftUpper, UpperL, OldUpperL));
-		LeftForearmKeys.Add(ForearmL.GetRelativeTransform(UpperL));
-		LeftKeys.Add(NewLeft.GetRelativeTransform(ForearmL));
-		AfterGap = FMath::Max(AfterGap, FVector::Distance((LeftPalmInWrist * NewLeft).GetLocation(), GripAfter + GripShift));
-	}
-	UE_LOG(LogTemp, Display, TEXT("LongbladeReadyGrip offhand gap %.2f -> %.2f cm, grip shift %.2f cm over %d keys"),
-		BeforeGap, AfterGap, MaxGripShift, Count);
-	return AfterGap < .1 && SetTrack(Ready, RightUpper, RightUpperKeys)
-		&& SetTrack(Ready, RightForearm, RightForearmKeys) && SetTrack(Ready, Right, RightKeys)
-		&& SetTrack(Ready, LeftUpper, LeftUpperKeys) && SetTrack(Ready, LeftForearm, LeftForearmKeys)
-		&& SetTrack(Ready, Left, LeftKeys);
 }
 
 // Preserve the hand transform and move excessive axial rotation into the
@@ -960,13 +732,17 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr, TCon
 	}
 	if (TrialSource)
 	{
-		const auto Retargeted = RetargetStanceTakes(*TrialSource, Takes, TEXT("SourceCarryTrial_"), false);
+		// A fitting trial can edit keys. Isolate all variants, including the
+		// in-memory sweep, from the sequences used by the live blend space.
+		const bool bSaveReview = FParse::Param(**TrialSource, TEXT("TrialStanceGrips"))
+			&& FParse::Param(**TrialSource, TEXT("SaveStanceReview"));
 		for (int32 Index = 0; Index < Takes.Num(); ++Index)
 		{
-			const FString Expected = FString(TEXT("SourceCarryTrial_")) + Takes[Index].Name;
-			UAnimSequence* const* Match = Retargeted.FindByPredicate([&](const UAnimSequence* Candidate) { return Candidate->GetName() == Expected; });
-			if (!Match) { return false; }
-			Clips[Index] = *Match;
+			const FString Name = FString(TEXT("SourceCarryTrial_")) + Takes[Index].Name;
+			Clips[Index] = bSaveReview
+				? Duplicate(Clips[Index], Sequences + TEXT("SourceTransient/StanceAudit/") + Name)
+				: DuplicateObject<UAnimSequence>(Clips[Index], GetTransientPackage(), FName(*Name));
+			if (!Clips[Index]) return false;
 		}
 	}
 	const auto* ReadyClip = TrialSource ? Clips[0]
@@ -1015,7 +791,7 @@ bool PrepareCarryContact(bool bApply, const FString* TrialSource = nullptr, TCon
 			}
 			if (FParse::Param(**TrialSource, TEXT("SaveStanceReview")))
 			{
-				// These retarget packages are unlinked previews. Gameplay assets keep their original references.
+				// These trial packages are unlinked previews. Gameplay assets keep their original references.
 				for (auto* Clip : Clips)
 				{
 					if (!Clip->GetOutermost()->GetName().Contains(TEXT("/SourceTransient/StanceAudit/SourceCarryTrial_")) || !Save(Clip)) { return false; }
@@ -1380,8 +1156,8 @@ bool AuthorCastGroundClearance(bool bApply)
 	const auto Measure = [&](const FAnimPose& Pose, const FTransform& Wrist)
 	{
 		const FVector Tip = Wrist.TransformPosition(TipInHand), Grip = Wrist.TransformPosition(GripInHand);
-		const FVector Head = Read(Pose, TEXT("Bip01_Head")).GetLocation();
-		const FVector Neck = Read(Pose, TEXT("Bip01_Neck")).GetLocation();
+		const FVector Head = Read(Pose, TEXT("head")).GetLocation();
+		const FVector Neck = Read(Pose, TEXT("neck_01")).GetLocation();
 		return FVector(FVector::Distance(Head, FMath::ClosestPointOnSegment(Head, Grip, Tip)),
 			FVector::Distance(Neck, FMath::ClosestPointOnSegment(Neck, Grip, Tip)), Tip.Z);
 	};
@@ -1944,27 +1720,8 @@ bool InstallStanceGripTrial()
 	return true;
 }
 
-bool AuthorGuardStance(const FString& Params, UBlendSpace& Blend)
+bool AuthorGuardStance(UBlendSpace& Blend)
 {
-	TArray<FStanceTake> Missing;
-	for (const auto& Take : GameplayGuardTakes)
-	{
-		if (!FPackageName::DoesPackageExist(StanceFolder + FString(GuardPrefix) + Take.Name)) { Missing.Add(Take); }
-	}
-	if (!Missing.IsEmpty())
-	{
-		UAnimSequence* Source = nullptr;
-		const auto Clips = RetargetStanceTakes(Params, Missing, GuardPrefix, true, StanceFolder, &Source);
-		if (Clips.Num() != Missing.Num()) { return false; }
-		for (auto* Clip : Clips)
-		{
-			if (Clip->GetName() == FString(GuardPrefix) + GuardTakeAtSpeed(0.).Name && (!Source || !FitReadyGrip(*Clip, *Source)))
-			{
-				return false;
-			}
-		}
-		for (auto* Clip : Clips) { if (!Save(Clip)) { return false; } }
-	}
 	// Existing carry curves mark authored clips. Rebinding must not refit their poses.
 	const FAnimationCurveIdentifier CarryCurve(Project_J::Animation::LeftHandCarryIKCurve, ERawCurveTrackTypes::RCT_Float);
 	TArray<FStanceTake> NeedsCarryAuthoring;
@@ -1989,36 +1746,20 @@ bool AuthorGuardStance(const FString& Params, UBlendSpace& Blend)
 	return UProject_JAssetMigrationLibrary::RebuildBlendSpaceInterpolation(&Blend) && VerifyStance(Blend) && Save(&Blend);
 }
 
-bool PrepareStance(const FString& Params, UBlendSpace& Blend, bool bApply)
+bool PrepareStance(UBlendSpace& Blend, bool bApply)
 {
-	if (bApply)
-	{
-		return AuthorGuardStance(Params, Blend);
-	}
-
+	if (bApply) return AuthorGuardStance(Blend);
 	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-	if (!Body) { return false; }
-	UE_LOG(LogTemp, Display, TEXT("SpellbladeStanceSkeleton Blend=%s Body=%s"),
-		*GetPathNameSafe(Blend.GetSkeleton()), *GetPathNameSafe(Body->GetSkeleton()));
+	if (!Body || !VerifyStance(Blend)) return false;
+	TSet<UAnimSequence*> Active;
+	for (const auto& Sample : Blend.GetBlendSamples())
 	{
-		TSet<UAnimSequence*> Active;
-		for (const auto& Sample : Blend.GetBlendSamples())
-		{
-			if (!Sample.Animation || Active.Contains(Sample.Animation)) { continue; }
-			Active.Add(Sample.Animation);
-			InspectStancePose(*Sample.Animation, *Body, false);
-			FString OriginalName = Sample.Animation->GetName();
-			if (OriginalName.RemoveFromEnd(TEXT("_Grip")))
-			{
-				if (auto* Original = Asset<UAnimSequence>(StanceFolder + OriginalName))
-				{
-					InspectStancePose(*Original, *Body, false);
-				}
-			}
-		}
+		auto* Clip = Sample.Animation.Get();
+		if (!Clip || Active.Contains(Clip)) continue;
+		if (!InspectStancePose(*Clip, *Body)) return false;
+		Active.Add(Clip);
 	}
-
-	return !RetargetStanceTakes(Params, StanceTakes, TEXT("AuditBody_"), false).IsEmpty();
+	return Active.Num() == GameplayGuardTakes.Num();
 }
 
 bool VerifyGuardPose(UProject_JCombatStyleDefinition& Style, UBlendSpace& Blend)
@@ -2140,10 +1881,169 @@ UAnimGraphNode_LayeredBoneBlend* FindGuardLayer(UAnimBlueprint*& Blueprint)
 	return nullptr;
 }
 
+// The locomotion pelvis and the idle-break chest remain the base. Author a
+// local rotation delta in the standing rig's axes, not a second locomotion pose.
+UAnimSequence* ReadyPosture(bool bApply)
+{
+	const FString Path = FPackageName::GetLongPackagePath(BlendPath) / TEXT("AS_Spellblade_ReadyPosture");
+	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
+	auto* Standing = Asset<UAnimSequence>(TEXT("/Game/Characters/Mannequins/Animations/Locomotion/Idle/M_Neutral_Stand_Idle_Loop"));
+	if (!Body || !Standing) { return nullptr; }
+	const auto& Ref = Body->GetSkeleton()->GetReferenceSkeleton();
+	FAnimPoseEvaluationOptions Options;
+	Options.EvaluationType = EAnimDataEvalType::Raw;
+	Options.bShouldRetarget = false;
+	FAnimPose Sample;
+	UAnimPoseExtensions::GetAnimPoseAtTime(Standing, Standing->GetPlayLength() * .5, Options, Sample);
+	if (!Sample.IsValid()) { return nullptr; }
+
+	// Take the bow out of the lumbar chain, keep a slight forward guard,
+	// and preserve the line of sight rather than tipping the chin up.
+	const TPair<FName, double> Bend[] = {
+		{TEXT("spine_01"), 2.8}, {TEXT("spine_02"), 2.5}, {TEXT("spine_03"), 1.1}, {TEXT("neck_01"), -1.7}
+	};
+	TArray<FTransform> Targets;
+	for (const auto& [Name, Degrees] : Bend)
+	{
+		const int32 Index = Ref.FindBoneIndex(Name);
+		if (Index == INDEX_NONE || Ref.GetParentIndex(Index) == INDEX_NONE) { return nullptr; }
+		const FName Parent = Ref.GetBoneName(Ref.GetParentIndex(Index));
+		const auto Frame = UAnimPoseExtensions::GetBonePose(Sample, Parent, EAnimPoseSpaces::World);
+		const FVector Axis = Frame.GetRotation().UnrotateVector(FVector::ForwardVector);
+		auto Local = Ref.GetRefBonePose()[Index];
+		Local.SetRotation((FQuat(Axis, FMath::DegreesToRadians(Degrees)) * Local.GetRotation()).GetNormalized());
+		Targets.Add(Local);
+	}
+	auto* Clip = FPackageName::DoesPackageExist(Path) ? Asset<UAnimSequence>(Path) : nullptr;
+	if (Clip && (Clip->GetSkeleton() != Body->GetSkeleton() || Clip->GetAdditiveAnimType() != AAT_LocalSpaceBase ||
+		Clip->RefPoseType != ABPT_RefPose || Clip->HasRootMotion())) { return nullptr; }
+	const auto Matches = [&]()
+	{
+		if (!Clip || Clip->GetDataModel()->GetNumBoneTracks() != Targets.Num() ||
+			Clip->GetDataModel()->GetNumberOfKeys() != 2) { return false; }
+		for (int32 Index = 0; Index < Targets.Num(); ++Index)
+		{
+			TArray<FTransform> Keys;
+			Clip->GetDataModel()->GetBoneTrackTransforms(Bend[Index].Key, Keys);
+			if (Keys.Num() != 2 || !Keys[0].Equals(Targets[Index], 1.e-5) || !Keys[1].Equals(Keys[0], 1.e-5)) { return false; }
+		}
+		return true;
+	};
+	// This is an authored delta in the locomotion rig. It has no external
+	// clip or exported track file, so stamp the actual local data model.
+	const auto RecordSource = [&](bool bEdited)
+	{
+		auto& Metadata = Clip->GetOutermost()->GetMetaData();
+		const FString Source = TEXT("Project J / ") + Standing->GetName();
+		const FString Digest = UProject_JPlayerLocomotionLibrary::GetAnimationMotionFingerprint(Clip).ToLower();
+		if (Digest.Len() != 64) { return false; }
+		if (!bEdited && Metadata.GetValue(Clip, TEXT("ProjectJMotionSource")) == Source &&
+			Metadata.GetValue(Clip, TEXT("ProjectJMotionRole")) == TEXT("ReadyPosture") &&
+			Metadata.GetValue(Clip, TEXT("ProjectJMotionBake")) == Digest) { return true; }
+		if (!bApply) { return false; }
+		Metadata.SetValue(Clip, TEXT("ProjectJMotionSource"), *Source);
+		Metadata.SetValue(Clip, TEXT("ProjectJMotionRole"), TEXT("ReadyPosture"));
+		Metadata.SetValue(Clip, TEXT("ProjectJMotionBake"), *Digest);
+		return Save(Clip);
+	};
+	if (Matches()) { return RecordSource(false) ? Clip : nullptr; }
+	if (!bApply) { return nullptr; }
+	if (!Clip)
+	{
+		if (FPackageName::DoesPackageExist(Path)) { return nullptr; }
+		Clip = NewObject<UAnimSequence>(CreatePackage(*Path), *FPackageName::GetLongPackageAssetName(Path),
+			RF_Public | RF_Standalone | RF_Transactional);
+		Clip->SetSkeleton(Body->GetSkeleton());
+		Clip->GetController().InitializeModel();
+		Clip->SetPreviewMesh(Body);
+		Clip->AdditiveAnimType = AAT_LocalSpaceBase;
+		Clip->RefPoseType = ABPT_RefPose;
+		FAssetRegistryModule::AssetCreated(Clip);
+	}
+	auto& Controller = Clip->GetController();
+	{
+		IAnimationDataController::FScopedBracket Edit(Controller, FText::FromString(TEXT("Ready posture")), false);
+		Controller.RemoveAllBoneTracks(false);
+		Controller.SetNumberOfFrames(1, false);
+		for (int32 Index = 0; Index < Targets.Num(); ++Index)
+		{
+			const FName Name = Bend[Index].Key;
+			if (!Controller.AddBoneCurve(Name, false) || !SetTrack(*Clip, Name, {Targets[Index], Targets[Index]})) { return nullptr; }
+		}
+		Controller.NotifyPopulated();
+	}
+	Clip->PostEditChange();
+	if (!Matches())
+	{
+		UE_LOG(LogTemp, Error, TEXT("Ready posture data mismatch after writing %s"), *Path);
+		return nullptr;
+	}
+	return RecordSource(true) ? Clip : nullptr;
+}
+
+bool BindReadyPosture(UAnimGraphNode_LayeredBoneBlend& Layer, bool bApply)
+{
+	auto* Pose = ReadyPosture(bApply);
+	auto* Target = Layer.FindPin(TEXT("BasePose"));
+	if (!Pose || !Target || Target->LinkedTo.Num() != 1) { return false; }
+	auto* Source = Target->LinkedTo[0];
+	const FName Speed = GET_MEMBER_NAME_CHECKED(UProject_JCharacterAnimInstance, GraphCombatSpeed);
+	// Use the same 0..500 cm/s axis as Ready -> Forward, with no second clock.
+	constexpr float Scale = -1.f / 500.f;
+	if (auto* Blend = Cast<UAnimGraphNode_ApplyAdditive>(Source->GetOwningNode()))
+	{
+		const auto Input = [Blend](FName Name) -> UEdGraphNode*
+		{
+			const auto* Pin = Blend->FindPin(Name);
+			return Pin && Pin->LinkedTo.Num() == 1 ? Pin->LinkedTo[0]->GetOwningNode() : nullptr;
+		};
+		auto* Base = Input(TEXT("Base"));
+		auto* Value = Cast<UK2Node_VariableGet>(Input(TEXT("Alpha")));
+		auto* Sample = Cast<UAnimGraphNode_SequenceEvaluator>(Input(TEXT("Additive")));
+		return Base && Base->IsA<UAnimGraphNode_LinkedInputPose>() && Value && Value->VariableReference.GetMemberName() == Speed &&
+			Sample && Sample->Node.GetSequence() == Pose && Blend->Node.AlphaInputType == EAnimAlphaInputType::Float &&
+			FMath::IsNearlyEqual(Blend->Node.AlphaScaleBias.Scale, Scale) && Blend->Node.AlphaScaleBias.Bias == 1.f;
+	}
+	if (!bApply || !Source->GetOwningNode()->IsA<UAnimGraphNode_LinkedInputPose>()) { return false; }
+	auto* Graph = Layer.GetGraph();
+	Graph->Modify();
+	Source->GetOwningNode()->Modify();
+	const int32 X = Layer.NodePosX - 425, Y = Layer.NodePosY - 225;
+	Source->GetOwningNode()->NodePosX = X - 500;
+	Source->GetOwningNode()->NodePosY = Y - 110;
+	FGraphNodeCreator<UAnimGraphNode_SequenceEvaluator> SampleMaker(*Graph);
+	auto* Sample = SampleMaker.CreateNode();
+	Sample->Node.SetSequence(Pose);
+	Sample->NodePosX = X - 500;
+	Sample->NodePosY = Y;
+	SampleMaker.Finalize();
+	FGraphNodeCreator<UAnimGraphNode_ApplyAdditive> BlendMaker(*Graph);
+	auto* Blend = BlendMaker.CreateNode();
+	Blend->Node.AlphaScaleBias.Scale = Scale;
+	Blend->Node.AlphaScaleBias.Bias = 1.f;
+	Blend->NodePosX = X;
+	Blend->NodePosY = Y;
+	BlendMaker.Finalize();
+	FGraphNodeCreator<UK2Node_VariableGet> GetMaker(*Graph);
+	auto* Get = GetMaker.CreateNode();
+	Get->VariableReference.SetSelfMember(Speed);
+	Get->NodePosX = X - 300;
+	Get->NodePosY = Y + 150;
+	GetMaker.Finalize();
+	const auto Connect = [Graph](UEdGraphPin* From, UEdGraphPin* To)
+	{
+		return From && To && Graph->GetSchema()->TryCreateConnection(From, To);
+	};
+	Source->BreakLinkTo(Target);
+	return Connect(Source, Blend->FindPin(TEXT("Base"))) &&
+		Connect(Sample->FindPin(TEXT("Pose")), Blend->FindPin(TEXT("Additive"))) &&
+		Connect(Get->GetValuePin(), Blend->FindPin(TEXT("Alpha"))) && Connect(Blend->FindPin(TEXT("Pose")), Target);
+}
+
 bool VerifyGuardLayer()
 {
 	UAnimBlueprint* Blueprint = nullptr;
-	const auto* Layer = FindGuardLayer(Blueprint);
+	auto* Layer = FindGuardLayer(Blueprint);
 	if (!Layer || Layer->Node.BlendMode != ELayeredBoneBlendMode::BranchFilter
 		|| Layer->Node.bMeshSpaceRotationBlend || Layer->Node.bRootSpaceRotationBlend
 		|| Layer->Node.bMeshSpaceScaleBlend || Layer->Node.LayerSetup.Num() != 1) { return false; }
@@ -2156,7 +2056,8 @@ bool VerifyGuardLayer()
 			return Filter.BoneName == Clavicle && Filter.BlendDepth == 0;
 		})) { return false; }
 	}
-	UE_LOG(LogTemp, Display, TEXT("SpellbladeGuardLayerVerified LocalSpace clavicle_l:0 clavicle_r:0"));
+	if (!BindReadyPosture(*Layer, false)) { return false; }
+	UE_LOG(LogTemp, Display, TEXT("SpellbladeGuardLayerVerified LocalSpace clavicle_l:0 clavicle_r:0 ReadyPosture"));
 	return true;
 }
 
@@ -2176,6 +2077,12 @@ bool ApplyGuardLayer()
 	Layer->Node.bRootSpaceRotationBlend = false;
 	Layer->Node.bMeshSpaceScaleBlend = false;
 	Filters = {{TEXT("clavicle_l"), 0}, {TEXT("clavicle_r"), 0}};
+	if (!BindReadyPosture(*Layer, true))
+	{
+		UE_LOG(LogTemp, Error, TEXT("Unable to bind the ready posture to %s"), *Blueprint->GetPathName());
+		return false;
+	}
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 	FKismetEditorUtilities::CompileBlueprint(Blueprint);
 	return Blueprint->Status != BS_Error && VerifyGuardLayer() && Save(Blueprint);
 }
@@ -3076,7 +2983,7 @@ bool PrepareWeaponArms(UProject_JCombatStyleDefinition& Style, bool bApply, bool
 	return true;
 }
 
-bool PrepareDirectBodyUpperMontages(const FString& Params, UProject_JCombatStyleDefinition& Style, bool bApply)
+bool PrepareDirectBodyUpperMontages(UProject_JCombatStyleDefinition& Style, bool bApply)
 {
 	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
 	const auto* Profile = Style.WeaponAnimationProfile.Get();
@@ -3094,14 +3001,6 @@ bool PrepareDirectBodyUpperMontages(const FString& Params, UProject_JCombatStyle
 		if (!Clip || !BalanceDirectBodyNeck(*Clip, *Body, bApply)) { return false; }
 		ClipsToSave.Add(Clip);
 	}
-
-	TArray<FStanceTake> MissingTakes;
-	for (const auto& Take : CastTakes)
-	{
-		if (!Asset<UAnimSequence>(DirectSkillPath + Take.Name)) { MissingTakes.Add(Take); }
-	}
-	if (!MissingTakes.IsEmpty() && (!bApply || RetargetStanceTakes(Params, MissingTakes, TEXT("AS_Spellblade_Longblade_Direct_"),
-		true, Sequences + TEXT("DirectBody/Skill")).Num() != MissingTakes.Num())) { return false; }
 
 	for (const auto& Cast : BuffCasts())
 	{
@@ -3139,233 +3038,4 @@ bool PrepareDirectBodyUpperMontages(const FString& Params, UProject_JCombatStyle
 		for (auto* Montage : MontagesToSave) { if (!Save(Montage)) { return false; } }
 	}
 	return true;
-}
-
-// The shared driver joints still own the arm and weapon. The legacy children
-// carry the original costume and face deformation in the target chest space.
-bool TransferLongbladeDeformation(UAnimSequence& Clip, UAnimSequence& Source, USkeletalMesh& Body,
-	USkeletalMesh& Legacy, double HeadFitCm, bool bIncludeUpperTwist)
-{
-	const auto& Skeleton = Body.GetRefSkeleton();
-	const auto& SourceSkeleton = Legacy.GetRefSkeleton();
-	const FName Chest(TEXT("Bip01_Spine2")), SourceChest(TEXT("Bip01-Spine2"));
-	const FName Bones[] = {TEXT("Bip01_Neck"), TEXT("Bip01_Head"), TEXT("Bip01_L_Clavicle"), TEXT("Bip01_L_ClavicleTwist"),
-		TEXT("Bip01_LUpArmTwist"), TEXT("Bip01_LUpArmTwist1")};
-	constexpr int32 MaxBones = UE_ARRAY_COUNT(Bones);
-	const int32 BoneCount = bIncludeUpperTwist ? MaxBones : MaxBones - 2;
-	const int32 ChestIndex = Skeleton.FindBoneIndex(Chest);
-	if (ChestIndex == INDEX_NONE || SourceSkeleton.FindBoneIndex(SourceChest) == INDEX_NONE
-		|| !FMath::IsNearlyEqual(Clip.GetPlayLength(), Source.GetPlayLength(), 1.f / 30.f + UE_KINDA_SMALL_NUMBER))
-	{
-		return false;
-	}
-	const FTransform ChestBind = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, ChestIndex);
-	const FVector HeadFit = ChestBind.InverseTransformVectorNoScale(FVector::UpVector * HeadFitCm);
-	FName SourceNames[MaxBones];
-	FName Parents[MaxBones];
-	TArray<FTransform> SourceKeys[MaxBones], Keys[MaxBones];
-	const int32 KeyCount = Clip.GetDataModel()->GetNumberOfKeys();
-	if (KeyCount < 2) { return false; }
-	for (int32 Index = 0; Index < BoneCount; ++Index)
-	{
-		const int32 Bone = Skeleton.FindBoneIndex(Bones[Index]);
-		SourceNames[Index] = FName(*Bones[Index].ToString().Replace(TEXT("_"), TEXT("-")));
-		if (Bone <= 0 || SourceSkeleton.FindBoneIndex(SourceNames[Index]) == INDEX_NONE) { return false; }
-		Parents[Index] = Skeleton.GetBoneName(Skeleton.GetParentIndex(Bone));
-		SourceKeys[Index].Reserve(KeyCount);
-		Keys[Index].Reserve(KeyCount);
-	}
-	FAnimPoseEvaluationOptions TargetOptions;
-	TargetOptions.OptionalSkeletalMesh = &Body;
-	TargetOptions.bShouldRetarget = false;
-	FAnimPoseEvaluationOptions SourceOptions = TargetOptions;
-	SourceOptions.OptionalSkeletalMesh = &Legacy;
-	const auto Read = [](const FAnimPose& Pose, FName Bone)
-	{
-		return UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World);
-	};
-	const double SourceLength = Source.GetPlayLength();
-	for (int32 Key = 0; Key < KeyCount; ++Key)
-	{
-		FAnimPose Original;
-		UAnimPoseExtensions::GetAnimPoseAtTime(&Source, SourceLength * (double(Key) / (KeyCount - 1)), SourceOptions, Original);
-		if (!Original.IsValid()) { return false; }
-		const FTransform OriginalChest = Read(Original, SourceChest);
-		for (int32 Bone = 0; Bone < BoneCount; ++Bone)
-		{
-			SourceKeys[Bone].Add(Read(Original, SourceNames[Bone]).GetRelativeTransform(OriginalChest));
-		}
-	}
-
-	// Filter the original gesture symmetrically in chest space. Filtering the
-	// legacy local tracks would include compensating motion from the new parents.
-	const int32 Radius = FMath::Max(1, FMath::RoundToInt(.12 * Clip.GetDataModel()->GetFrameRate().AsDecimal()));
-	const auto Smooth = [&](int32 Bone, int32 Key)
-	{
-		const FQuat Center = SourceKeys[Bone][Key].GetRotation();
-		FQuat Rotation(0., 0., 0., 0.);
-		FVector Position = FVector::ZeroVector;
-		double WeightSum = 0.;
-		for (int32 Offset = -Radius; Offset <= Radius; ++Offset)
-		{
-			const FTransform& Sample = SourceKeys[Bone][FMath::Clamp(Key + Offset, 0, KeyCount - 1)];
-			const double Weight = Radius + 1 - FMath::Abs(Offset);
-			const FQuat Q = Sample.GetRotation();
-			Rotation += Q * ((Center | Q) >= 0. ? Weight : -Weight);
-			Position += Sample.GetLocation() * Weight;
-			WeightSum += Weight;
-		}
-		return FTransform(Rotation.GetNormalized(), Position / WeightSum);
-	};
-	for (int32 Key = 0; Key < KeyCount; ++Key)
-	{
-		FAnimPose Target;
-		UAnimPoseExtensions::GetAnimPoseAtFrame(&Clip, Key, TargetOptions, Target);
-		if (!Target.IsValid()) { return false; }
-		const FTransform NewChest = Read(Target, Chest);
-		FTransform Deformed[MaxBones];
-		for (int32 Index = 0; Index < BoneCount; ++Index)
-		{
-			FTransform& Desired = Deformed[Index];
-			Desired = Smooth(Index, Key);
-			if (Bones[Index] == TEXT("Bip01_Head")) { Desired.AddToTranslation(HeadFit); }
-			Desired *= NewChest;
-			Desired.SetScale3D(Read(Target, Bones[Index]).GetScale3D());
-			FTransform Parent = Read(Target, Parents[Index]);
-			for (int32 Prev = 0; Prev < Index; ++Prev)
-			{
-				if (Bones[Prev] == Parents[Index]) { Parent = Deformed[Prev]; break; }
-			}
-			Keys[Index].Add(Desired.GetRelativeTransform(Parent));
-		}
-	}
-	for (int32 Index = 0; Index < BoneCount; ++Index)
-	{
-		if (!SetTrack(Clip, Bones[Index], Keys[Index])) { return false; }
-	}
-	return true;
-}
-
-bool RetimeLongbladeCastGaze(UAnimSequence& Clip, USkeletalMesh& Body)
-{
-	const FName Chest(TEXT("Bip01_Spine2"));
-	const FName Bones[] = {TEXT("Bip01_Neck"), TEXT("Bip01_Head")};
-	constexpr int32 BoneCount = UE_ARRAY_COUNT(Bones);
-	constexpr double Window = .86;
-	constexpr double Strength = .90;
-	const int32 Samples = FMath::CeilToInt(Window * 240.);
-	const double Length = Clip.GetPlayLength();
-	const int32 KeyCount = Clip.GetDataModel()->GetNumberOfKeys();
-	const auto& Ref = Body.GetRefSkeleton();
-	if (Length <= Window || KeyCount < 2 || Ref.FindBoneIndex(Chest) == INDEX_NONE) { return false; }
-
-	FName Parents[BoneCount];
-	TArray<FTransform> ChestSamples[BoneCount], Keys[BoneCount];
-	for (int32 Index = 0; Index < BoneCount; ++Index)
-	{
-		const int32 Bone = Ref.FindBoneIndex(Bones[Index]);
-		if (Bone <= 0) { return false; }
-		Parents[Index] = Ref.GetBoneName(Ref.GetParentIndex(Bone));
-		ChestSamples[Index].Reserve(Samples + 1);
-		Keys[Index].Reserve(KeyCount);
-	}
-	FAnimPoseEvaluationOptions Options;
-	Options.OptionalSkeletalMesh = &Body;
-	Options.bShouldRetarget = false;
-	const auto Read = [](const FAnimPose& Pose, FName Bone)
-	{
-		return UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World);
-	};
-	TArray<double> Arc;
-	Arc.Reserve(Samples + 1);
-	for (int32 Index = 0; Index <= Samples; ++Index)
-	{
-		FAnimPose Pose;
-		UAnimPoseExtensions::GetAnimPoseAtTime(&Clip, Window * (double(Index) / Samples), Options, Pose);
-		if (!Pose.IsValid()) { return false; }
-		const FTransform ChestPose = Read(Pose, Chest);
-		for (int32 Bone = 0; Bone < BoneCount; ++Bone)
-			ChestSamples[Bone].Add(Read(Pose, Bones[Bone]).GetRelativeTransform(ChestPose));
-		const auto& Head = ChestSamples[1];
-		const double Distance = Index == 0 ? 0. : Arc.Last()
-			+ Head[Index - 1].GetRotation().AngularDistance(Head[Index].GetRotation());
-		Arc.Add(Distance);
-	}
-	if (Arc.Last() <= UE_SMALL_NUMBER) { return false; }
-
-	// Redistribute the measured angular path over the gesture interval. The
-	// blend fades to zero at both ends, leaving the adjacent poses continuous.
-	double PreviousClock = 0.;
-	for (int32 Key = 0; Key < KeyCount; ++Key)
-	{
-		FAnimPose Pose;
-		UAnimPoseExtensions::GetAnimPoseAtFrame(&Clip, Key, Options, Pose);
-		if (!Pose.IsValid()) { return false; }
-		const double Time = Length * (double(Key) / (KeyCount - 1));
-		if (Time <= 0. || Time >= Window)
-		{
-			for (int32 Bone = 0; Bone < BoneCount; ++Bone)
-				Keys[Bone].Add(UAnimPoseExtensions::GetBonePose(Pose, Bones[Bone], EAnimPoseSpaces::Local));
-			continue;
-		}
-		const double Phase = Time / Window;
-		const double Sample = Phase * Samples;
-		const int32 Original = FMath::FloorToInt(Sample);
-		const double OriginalDistance = FMath::Lerp(Arc[Original], Arc[Original + 1], Sample - Original);
-		const double Distance = FMath::Lerp(OriginalDistance, Phase * Arc.Last(), Strength * FMath::Sin(UE_DOUBLE_PI * Phase));
-		const int32 Lower = FMath::Clamp(Algo::UpperBound(Arc, Distance) - 1, 0, Samples - 1);
-		const double Span = Arc[Lower + 1] - Arc[Lower];
-		const double Alpha = Span <= UE_SMALL_NUMBER ? 0. : FMath::Clamp((Distance - Arc[Lower]) / Span, 0., 1.);
-		const double Clock = Lower + Alpha;
-		if (Clock < PreviousClock) { return false; }
-		PreviousClock = Clock;
-		const FTransform ChestPose = Read(Pose, Chest);
-		for (int32 Bone = 0; Bone < BoneCount; ++Bone)
-		{
-			FTransform Desired;
-			Desired.Blend(ChestSamples[Bone][Lower], ChestSamples[Bone][Lower + 1], Alpha);
-			Keys[Bone].Add((Desired * ChestPose).GetRelativeTransform(Read(Pose, Parents[Bone])));
-		}
-	}
-	for (int32 Bone = 0; Bone < BoneCount; ++Bone)
-		if (!SetTrack(Clip, Bones[Bone], Keys[Bone])) { return false; }
-	return true;
-}
-
-bool FitLongbladeBasicShoulder(UAnimSequence& Clip, USkeletalMesh& Body)
-{
-	const FName Chest(TEXT("Bip01_Spine2")), Collar(TEXT("Bip01_L_Clavicle"));
-	const auto& Ref = Body.GetRefSkeleton();
-	const int32 ChestIndex = Ref.FindBoneIndex(Chest), CollarIndex = Ref.FindBoneIndex(Collar);
-	const int32 TwistIndex = Ref.FindBoneIndex(TEXT("Bip01_L_ClavicleTwist"));
-	const int32 KeyCount = Clip.GetDataModel()->GetNumberOfKeys();
-	if (ChestIndex == INDEX_NONE || CollarIndex <= 0 || TwistIndex <= 0 || KeyCount < 2
-		|| Ref.GetParentIndex(TwistIndex) != CollarIndex) { return false; }
-	const FName Parent = Ref.GetBoneName(Ref.GetParentIndex(CollarIndex));
-	const FTransform ChestBind = FAnimationRuntime::GetComponentSpaceTransformRefPose(Ref, ChestIndex);
-	const FVector FitRotation(0., 20., -10.);
-	const FVector Axis = ChestBind.InverseTransformVectorNoScale(FitRotation.GetSafeNormal());
-	const double Angle = FMath::DegreesToRadians(FitRotation.Size());
-	const double Length = Clip.GetPlayLength();
-	FAnimPoseEvaluationOptions Options;
-	Options.OptionalSkeletalMesh = &Body;
-	Options.bShouldRetarget = false;
-	TArray<FTransform> Keys;
-	Keys.Reserve(KeyCount);
-	for (int32 Key = 0; Key < KeyCount; ++Key)
-	{
-		FAnimPose Pose;
-		UAnimPoseExtensions::GetAnimPoseAtFrame(&Clip, Key, Options, Pose);
-		if (!Pose.IsValid()) { return false; }
-		const auto Read = [&](FName Bone) { return UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World); };
-		const double Time = Length * (double(Key) / (KeyCount - 1));
-		// The source costume crosses the jaw from 0.63 to 1.95 seconds.
-		// Open the pauldron about its existing pivot over that swing.
-		const double Fit = FMath::SmoothStep(.32, .58, Time) * (1. - FMath::SmoothStep(2.02, 2.38, Time));
-		FTransform Shoulder = Read(Collar);
-		const FQuat Open(Read(Chest).TransformVectorNoScale(Axis), Fit * Angle);
-		Shoulder.SetRotation((Open * Shoulder.GetRotation()).GetNormalized());
-		Keys.Add(Shoulder.GetRelativeTransform(Read(Parent)));
-	}
-	return SetTrack(Clip, Collar, Keys);
 }

@@ -1,5 +1,17 @@
 # 성능 설계·수집·결과
 
+## 2026-12-20 · 칼리스타 군중과 장비 선택
+
+현재 [스펠블레이드](../Animation/Authoring/Spellblade_Calista.md)는 갑옷과 망토를 포함한 `SK_Spellblade_Leader` 하나를 `CharacterMesh0`에서 직접 재생한다. 몸체는 4단계 LOD를 사용한다. [머리카락 20본과 망토 10본](../Animation/Authoring/Secondary_Motion_Authoring.md)은 몸체 후처리에서 움직인다. 별도 모듈 의상과 Cloth 카운터가 0이어도 이 보조 움직임 비용은 남는다.
+
+| 확인할 내용 | [렌더 군중 시험](../../Scripts/Validation/Measure-RenderedCrowd.ps1)에서 선택할 조건 |
+| --- | --- |
+| 칼리스타의 실제 시작 장비와 전투 전환 | `-GroundCombat -AvatarLoadout`을 함께 사용한다. `BP_Spellblade`가 지급하는 `DA_Spellblade_Equip`과 장검·검집을 검사한다. |
+| 기존 비교용 무기 부하 | `-AvatarLoadout`을 생략하면 동일한 `BP_Spellblade`에 비교용 `DA_Greatsword_Equip`을 장착한다. `-GroundCombat`만으로는 장검을 선택하지 않는다. |
+| 네트워크·혼합 전투 | 별도 관찰 클라이언트와 서버의 접속 수·전송 한도·공격 지연을 기록한다. 아래 로컬 실행과 분리한다. |
+
+`CalistaCrowdArm1`에서 **로컬 200체, 서버 연결 0개**로 납도와 발도를 확인했다. 공격 입력 200건을 모두 관측했고, 지상에서 200체의 공격 몽타주가 동시에 활성화된 표본은 38프레임이었다. 이 결과는 장비와 동작 경로를 검증한 단일 실행이다. [재현 명령과 결과 판독](CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md#칼리스타-장검-200체-검증)을 참고한다. 12월 17일까지의 분리형 의상·천·Nanite 부하와 프레임 수치는 당시 에셋을 기준으로 읽는다.
+
 ## 2026-12-17 · 최적화 기준과 남은 병목
 
 [최적화 옵션과 200인 회귀 검증](Reports/ProjectJ_Optimization_2026-12-17.md)에서 비교 분기 제거를 보류한 이유와 실효값·표시 수·프레임·교전 지연 검증을 확인한다. [연결별 Iris 우선순위](Reports/ProjectJ_Engagement_2026-12-16.md)는 기본 활성 상태다. 과거 실험은 해당 날짜의 빌드·설정을 기준으로 읽는다.
@@ -11,7 +23,7 @@
 - **[200인 혼합 전투 종합 검증 (`a7dc132a`, `01e2ac0b`)](Reports/ProjectJ_MMO_Integrated_2026-12-16.md)** · 공간 스냅샷 ID 중복 검사 비트 배열 적용(200개 기준 7.737 → 4.910µs) 및 동일 골격 몸체 교체 시 장비·접촉 보정 유지 수정 채택; 포즈 원본 조회 후보 2종(294~302차)은 프레임 악화로 기각.
 - **[GPU 가림 결과 대기와 렌더 동기화 (283~293차)](Reports/ProjectJ_MMO_Render_Sync_2026-12-15.md)** · GPU 가림 쿼리 대기(240차 급증 40.663ms)와 현재 기준(283차 평균 0.209ms)을 분리 추적. RHI 명령 변환 한도 64/1024(284~289차)와 HZB 가림(290~293차) 모두 기각하고 기본 하드웨어 쿼리(`r.HZBOcclusion=0`) 및 변환 한도 256 유지.
 - **[200인 혼합 전투 Unreal Insights 작업 추적 (239~282차)](Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md)** · 9,280쌍 워커·GT 완료 선행 검증. 밀집 화면 자동 평가 우선순위 전환(`ProjectJ.AnimationBudget.DenseEvaluationPriority=1`, 279~282차 혼합 P95 28.10 → 25.68ms) 채택. 수요 기반 바운드(241~246차), 바운드 재사용 해제(247~252차), 상시 `Normal` 우선순위+읽기 전용 지상 예측 조합(271~278차) 기각.
-- **[기본 몸체 전환과 혼합 부하 검증](Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)** · 숨김 리더·실시간 리타깃 제거, `BP_Spellblade.CharacterMesh0` 직접 포즈 소유 및 의상 공유 유지.
+- **[기본 몸체 전환과 혼합 부하 검증](Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)** · 당시 숨김 리더와 실시간 리타깃을 제거하고 `BP_Spellblade.CharacterMesh0`이 직접 평가한 포즈를 별도 의상이 공유했다.
 - **2026-12-16 종합 점검 마감 검증** · GT/워커 원격 정책 데이터 경쟁 지연 적용, `ComboWindow` PostGC 정리, `Project_JMoverComponent.Prediction` 핫패스 CVar `Set()` → delegated atomic 카운터 교체, `AvatarAppearanceComponent` PushModel 전환, `HandoverManager` 지연 티커 등 수정 후 Direct UBT 0오류/0경고, UE 자동화 490건(D3D12 RHI 15건 포함) + Python 145건 통과, 200인 혼합 전투 단일 확인(`FinalAudit20261216_Mixed`: 46프레임 평균 21.520ms, P95 25.032ms, 최대 32.248ms, 33.33ms 초과 0프레임, 평가 232개, 서버/클라 로그 오류 0건). 단일 실행이므로 별도 A/B 향상으로 주장하지 않고 무회귀 확인으로 기록한다.
 
 ### 현재 적용된 최적화 vs 기각·선택형(Opt-In) 구분
@@ -125,6 +137,8 @@ Iris 필드 40인·던전 24인 완주와 별도 24인 Iris/Generic 대조는 [�
 
 ## 스펠블레이드 원격 망토의 본 기반 경량 모션 · 2026-12-01
 
+> 이 절은 2026-12-01 분리형 망토에 적용한 실험과 수치다. 칼리스타 망토는 몸체의 `cloak_*` 본을 사용한다. 원격 망토 파츠의 로드·정지·교체 조건을 현재 몸체의 통과 기준으로 사용하지 않는다.
+
 원격 전용 망토가 로드되고 기존 외형과 공용 스켈레톤을 쓸 때, 예산 밖 망토는 네이티브 천 가중치를 0으로 내린다. 현재 프레임의 네이티브 천 작업과 완료 틱이 모두 끝나면 컴포넌트의 시뮬레이션과 천 틱을 비활성화한다. 일반 `SuspendClothingSimulation()` 경로는 멈춰 있는 천의 기준 본이 움직일 때를 위해 여전히 컨텍스트를 갱신하고 위치를 복사한다. 경량 경로에서는 다섯 망토 본 체인에 이동 속도를 바탕으로 완만한 흔들림을 적용한다. 옷 끝에 가까울수록 흔들림이 커지며, 정지하면 제자리로 돌아온다. 망토를 다시 계산할 때는 네이티브 천의 완료를 확인한 뒤 기존 가중치로 돌아간다. [천 실행 상태](../../Source/Project_JCharacter/Private/Components/Project_JAnimationUpdateCoordinatorComponent.Cloth.cpp) · [본 기반 흔들림](../../Source/Project_JCharacter/Private/Animation/Project_JBudgetedSkeletalMeshComponent.Cloth.cpp)
 
 소유한 캐릭터와 관전 카메라가 따라가는 대상은 기존 천 품질을 유지한다. 경량 모션은 메시 섹션에서 실제로 쓰는 망토 본과 호환되는 리더 포즈를 확인한 경우에 자동 적용한다. 경량 상태에서는 몸체 충돌이나 망토 자체의 충돌을 계산하지 않는다. 일반 Effects 품질 0~3은 호환 원격 망토에 경량 모션을 사용하고 Cinematic 품질은 이전 네이티브 정책을 적용한다. `ProjectJ.ClothBudget.MaxFullRemoteParts`를 늘리면 가까운 원격 캐릭터에도 네이티브 천의 예산을 줄 수 있다. [품질 설정](../../Config/DefaultScalability.ini)
@@ -153,7 +167,7 @@ Epic의 Cloth 문서는 렌더 메시와 저해상도 시뮬레이션 메시를 
 
 ## 스펠블레이드 원격 경량 망토 적용 · 2026-11-24
 
-`BP_Spellblade.Cloak`에 `SK_Spellblade_cloak_remote`를 연결했다. 소유 캐릭터는 기존 망토와 몸체 충돌을 사용한다. 다른 플레이어의 망토는 클라이언트에서 기존 비동기 외형 로더로 읽고 준비 전에는 원본을 표시한다. 엔진 기본 Cloth Tick 설정을 사용한다. 세 Cloth 섹션, 렌더 LOD 0의 정점 2,798개와 인덱스, 스켈레톤과 충돌 에셋을 유지했다. 물리 메시 정점은 2,534→678개다. 적용 전에 보관한 원본 망토·머리카락·치마·망토 충돌 에셋의 SHA-256을 다시 확인했다.
+당시 `BP_Spellblade.Cloak`에 `SK_Spellblade_cloak_remote`를 연결했다. 이 두 이름은 과거 캡처의 식별자다. 소유 캐릭터는 원본 망토와 몸체 충돌을 사용했고 다른 플레이어의 망토는 기존 비동기 외형 로더로 읽었다. 준비 전에는 원본을 표시했다. 엔진 기본 Cloth Tick 설정과 세 Cloth 섹션, 렌더 LOD0의 정점 2,798개와 인덱스, 스켈레톤과 충돌 에셋을 유지했다. 물리 메시 정점은 2,534 → 678개로 줄였다. 적용 전에 보관한 원본 망토·머리카락·치마·망토 충돌 에셋의 SHA-256을 다시 확인했다.
 
 필드 샌드박스 `Sandbox_FieldBoss_01`과 `Test_MMO_Dungeon`의 `Dungeon_Starter_Boss`에서 Generic 전용 서버와 D3D12 1280×720 관측 클라이언트를 같은 PC로 실행했다. 각 행은 참가자 전원이 화면에 잡힌 공격 후 프레임의 중앙 FPS와 p95다. 이전 원본 값은 같은 장소와 인원의 별도 실행이다.
 
@@ -168,11 +182,11 @@ Epic의 Cloth 문서는 렌더 메시와 저해상도 시뮬레이션 메시를 
 
 모든 실행에서 소유 1명의 원본과 원격 전원의 경량 망토에 활성 Cloth 인스턴스와 기본 Tick 설정을 확인했다. 전원 타격, 체력 복제, 정상 접속 종료를 확인했다. 공격 단계 월드 처리 시간 p95는 30Hz 예산 33.33ms 이내였고, 같은 PC의 원본 실행 대비 서버 처리 시간이 줄어든 근거는 없었다. 24인 던전은 공격 p95 기준을 충족했으나 대기 단계 p95가 25.25ms로 기준 25ms를 넘어 서버 종합 기준이 미달이었다. 종합 기준은 러너의 `worldTickBudgetMet`이며 실제 틱 간격과 기능 통과는 각각 따로 기록한다. 24인 던전의 최소 가용 물리 메모리는 5,065MiB로 보호선 4,608MiB에 가까워 이 실행에서는 인원 증가를 멈췄다. [종합 기준과 결과 저장](../../Scripts/Validation/Run-LoopbackCohort.ps1#L281) · 24인 던전 원자료 (로컬 `Saved/Validation/Continuation_20261014/RemoteProxyDungeon24_20261124/verification.json`)
 
-재현은 `Scripts/Validation/Run-LoopbackCohort.ps1`의 `-MeasureCombat -BossCombat -RenderedClient -LegacyReplication -VerifyRemoteCloak`와 `-FieldArena` 또는 `-DungeonCombat`을 사용한다. 원자료는 `Saved/Validation/Continuation_20261014/RemoteProxy{Field,Dungeon}{16,20,24}_20261124`에 있다. Editor 증분 빌드와 D3D12 의상 배정·인터랙터 수명·모듈 틱 회귀 3건을 통과했다. 새 경량 메시와 Blueprint의 Data Validation은 유효했으며, 메시의 기존 Cloth LOD 수동 검수 안내 1건을 확인했다. 측정 원자료와 변경 전 Blueprint는 중앙 보관소의 `INDEX.csv`에서도 찾을 수 있다.
+당시 재현에는 `Scripts/Validation/Run-LoopbackCohort.ps1`의 `-MeasureCombat -BossCombat -RenderedClient -LegacyReplication -VerifyRemoteCloak`와 `-FieldArena` 또는 `-DungeonCombat`을 사용했다. 이 옵션은 분리형 원격 망토를 전제로 한다. 원자료는 `Saved/Validation/Continuation_20261014/RemoteProxy{Field,Dungeon}{16,20,24}_20261124`에 있다. Editor 증분 빌드와 D3D12 의상 배정·인터랙터 수명·모듈 틱 회귀 3건을 통과했다. 새 경량 메시와 Blueprint의 Data Validation은 유효했으며, 메시의 기존 Cloth LOD 수동 검수 안내 1건을 확인했다. 측정 원자료와 변경 전 Blueprint는 중앙 보관소의 `INDEX.csv`에서도 찾을 수 있다.
 
 ## 스펠블레이드 망토 계산 주기와 물리 메시 비교 · 2026-11-24
 
-Editor D3D12 1280×720, 같은 이동·착지·기본 공격과 카메라를 사용했다. 단독 프로세스의 실제 렌더링 군중으로 각 인원에 로컬 1명이 있다. `-CloakHz`는 시험에서 나머지 망토의 네이티브 Cloth Tick 간격만 조정한다. 원래 포즈 갱신과 네이티브 완료 경로를 사용하며, 중간 프레임용 별도 천 표면 보간은 없다. Hz 실측은 공격 단계 전체 약 8초의 겉단 Tick 호출 수다. 솔버 내부 서브스텝 수는 이 수치에 포함하지 않는다. 영상은 별도 고정 시간 간격 실행으로 수집했다.
+분리형 망토와 원격 대체 파츠가 있던 2026-11-24의 비교다. Editor D3D12 1280×720, 같은 이동·착지·기본 공격과 카메라를 사용했다. 단독 프로세스의 실제 렌더링 군중으로 각 인원에 로컬 1명이 있다. `-CloakHz`는 시험에서 나머지 망토의 네이티브 Cloth Tick 간격만 조정한다. 원래 포즈 갱신과 네이티브 완료 경로를 사용하며, 중간 프레임용 별도 천 표면 보간은 없다. Hz 실측은 공격 단계 전체 약 8초의 겉단 Tick 호출 수다. 솔버 내부 서브스텝 수는 이 수치에 포함하지 않는다. 영상은 별도 고정 시간 간격 실행으로 수집했다.
 
 | 인원 | 원격 역할 목표 / 실측 | 이동 중앙 FPS | 동시 공격 중앙 FPS | 동시 공격 p95 | 공격 표본 |
 | ---: | --- | ---: | ---: | ---: | ---: |
@@ -191,7 +205,7 @@ Editor D3D12 1280×720, 같은 이동·착지·기본 공격과 카메라를 사
 
 물리 메시 사본 `SK_Spellblade_Cloak_PhysicsProxy`는 세 섹션의 물리 정점을 **2,534→678**로 줄였다. 화면용 LOD0 정점 2,798개와 인덱스 수를 유지하고 물리 가중치를 재매핑했다. 세 새 물리 섹션에서 고정 정점과 움직이는 정점을 확인했다. 기존 몸 충돌 캡슐 10개를 재사용한다. 100체에서 기본 계산 주기로 비교한 동시 공격 중앙값은 25.51→42.49FPS, p95는 43.00→28.01ms였다. 원본 BP, 망토와 몸 충돌 에셋의 SHA-256은 이전 기본 적용 검증과 일치한다. 성능과 외관 비교는 원본과 사본을 각각 실행했다.
 
-영상은 `Saved/Validation/SpellbladeClothCadenceReview_20261124`에 있다. 각 영상은 같은 회전·점프와 착지·공격 구간 순서로 약 6초, 800×450, 30FPS 재생이다. 군중 원자료는 `Saved/Validation/WholeProjectAudit_20261013/ClothCadence*_20261124` 아래 `frames.csv`, `cloth-cadence.csv`, `verification.json`에서 확인할 수 있다.
+당시 영상의 기록 경로는 `Saved/Validation/SpellbladeClothCadenceReview_20261124`였다. 각 영상은 같은 회전·점프와 착지·공격 구간 순서로 약 6초, 800×450, 30FPS 재생이다. 군중 원자료는 `Saved/Validation/WholeProjectAudit_20261013/ClothCadence*_20261124` 아래 `frames.csv`, `cloth-cadence.csv`, `verification.json`에 기록했다.
 
 Generic 실접속 시험도 필드 샌드박스와 던전 각각 16인에서 수행했다. 각 장소에서 원격 역할 15명의 망토에 20Hz를 적용했고, 5초 관측 구간에서 네이티브 Tick을 각각 1,500회와 1,470회 기록했다. 필드는 공격 중앙 25.23FPS, 프레임 p95 46.02ms, 서버 월드 틱 p95 18.09ms였다. 던전은 23.96FPS, 50.26ms, 19.65ms였다. 두 장소 모두 16/16 타격, 체력 복제, 정상 종료를 확인했다. 원자료는 `Saved/Validation/Continuation_20261014/ClothCadence{FieldArena,DungeonCombat}16Hz20_20261124`에 있다.
 
@@ -267,7 +281,7 @@ Iris는 같은 필드에서 16개 연결, 공격 16회, 피해 160, 최종 체�
 
 ## 스펠블레이드 200체 표현 기준 · 2026-11-24
 
-현재 스펠블레이드의 망토·머리카락은 기존 기본 Physics Asset 경로에서 충돌을 줄인 구성을 사용한다. 로컬 720p 200체 기본 경로의 동시 공격 프레임 p95는 적용 전 94.00ms, 적용 후 86.09ms였다. 머리카락 시뮬레이션 호출당 평균은 56.95→39.64µs였다. 실행 조건과 표본 수, CPU 작업량, 메모리, 기본 경로 적용 결과는 [보조 움직임 성능 검증](Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)에 모았다. 신규 파츠는 [보조 움직임 제작 기준](../Animation/Authoring/Secondary_Motion_Authoring.md)을 따른다.
+당시 분리형 스펠블레이드의 망토와 머리카락은 기존 Physics Asset의 충돌 형상을 줄여 검증했다. 로컬 720p 200체 기본 경로의 동시 공격 프레임 p95는 적용 전 94.00ms, 적용 후 86.09ms였다. 머리카락 시뮬레이션 호출당 평균은 56.95→39.64µs였다. 실행 조건과 표본 수, CPU 작업량, 메모리, 기본 경로 적용 결과는 [보조 움직임 성능 검증](Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)에 모았다. 신규 파츠는 [보조 움직임 제작 기준](../Animation/Authoring/Secondary_Motion_Authoring.md)을 따른다.
 
 ### 그래픽 품질 프리셋 실측 · 2026-11-24
 
@@ -302,7 +316,7 @@ Ryzen 7 9800X3D와 RX 9070 XT에서 로컬 플레이어 1명을 포함한 스펠
 
 ### 군중 클라이언트와 전투 서버 CPU 추적 · 2026-11-24
 
-별도 D3D12 평지 100체에서 생산 스펠블레이드·망토·머리카락으로 동시 기본 공격을 재현했다. 근접 스윕이 지나간 8개 틱에서 게임 스레드의 Cloth 완료 대기 합계는 틱당 중앙값 8.50ms, 애니메이션 갱신은 3.68ms, 스윕은 0.10ms, 추적용 관찰기는 0.45ms였다. 애니메이션 평가 완료 스코프는 중앙값 1.31ms, 최대 14.13ms였다. 스코프에는 중첩이 있으므로 값을 합산해 전체 프레임으로 해석하지 않는다. 망토 실행비용을 줄이는 [기존 선택형 실행 예산](Architecture/PerformanceOptimizationFoundation.md)의 보호·복귀 계약을 재사용할 근거이며, 기본 활성화나 옷별 시각 승인까지 완료한 상태는 아니다.
+별도 D3D12 평지 100체에서 당시 분리형 스펠블레이드·망토·머리카락으로 동시 기본 공격을 재현했다. 근접 스윕이 지나간 8개 틱에서 게임 스레드의 Cloth 완료 대기 합계는 틱당 중앙값 8.50ms, 애니메이션 갱신은 3.68ms, 스윕은 0.10ms, 추적용 관찰기는 0.45ms였다. 애니메이션 평가 완료 스코프는 중앙값 1.31ms, 최대 14.13ms였다. 스코프에는 중첩이 있으므로 값을 합산해 전체 프레임으로 해석하지 않는다. 망토 실행비용을 줄이는 [기존 선택형 실행 예산](Architecture/PerformanceOptimizationFoundation.md)의 보호·복귀 계약을 재사용할 근거이며, 기본 활성화나 옷별 시각 승인까지 완료한 상태는 아니다.
 
 Generic 루프백 36인은 36/36 타격·정상 종료를 확인했고 공격 구간 서버 월드 틱 p95는 32.80ms였다. 타격 이후 60.32ms 틱 안에서 `ServerReplicateActors` 25.31ms, 틱 그룹 차단 31.52ms가 있었다. 같은 틱의 근접 스윕은 0건이다. 타격 이후의 복제와 틱 그룹을 분석 우선순위로 잡을 수 있는 관측이며, 틱 그룹 내부 대기 원인이나 40인 재현까지 확정하지 않는다. 사전 물리 RAM 여유 17.70GiB가 트레이스와 함께 실행할 40인 기준 18GiB에 못 미쳐 36인을 사용했다.
 
@@ -375,6 +389,8 @@ Development Editor에서 클라이언트 표시 밀도와 서버 실접속 수�
 | 200 | 71.56 / 73.72ms | 102.93 / 119.76ms (34표본) | 21.46GiB |
 
 공격 GT P95는 39.12→85.30ms, GPU P95는 10.16→16.81ms였다. 스레드별 시간은 별개 분포다. 먼저 200개 공격 구간의 GT 실행과 wait를 분석할 근거가 생겼다. 메모리는 준비를 포함한 전체 Editor 게임 프로세스의 500ms 샘플 peak이며, 개체당 비용이나 VRAM의 증가분으로 해석할 수 없다. 렌더 요약은 `Saved/StorageCleanup_20261104/ArchiveStore/02_Measurements/NPCFoundation_20261118_Render_Density.json`에 있다.
+
+아래 명령은 2026-11-18의 밀도 비교용이다. 현재 러너에서 같은 명령은 비교용 대검을 선택한다. 칼리스타의 시작 장검을 검사할 때는 [장비 검증 절차](CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md#칼리스타-장검-200체-검증)를 따른다.
 
 ```powershell
 foreach ($count in 100,200) {

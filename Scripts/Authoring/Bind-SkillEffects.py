@@ -128,6 +128,14 @@ radial_bursts = {"Area2": (315., .52, 660.), "Area1": (320., .52, 735.),
                  "Attack1": (165., .42, 182.)}
 
 
+# Body contact uses sparks, smoke and the central flash. Disable optional
+# swirls on this cue only; the same Niagara system also serves other roles.
+CONTACT_SHAPING = {
+    "Hit1": {"Scale_Spiral1": 0.},
+    "Attack2": {"Scale_Circle": 0., "Scale_Spiral1": 0., "Scale_Spiral2": 0.},
+}
+
+
 def effect(kind, attach="WORLD", socket="", offset=(0, 0, 0), scale=.65,
            placement="None", ground_range=0., ground_path=0., pitch=0.):
     channels = {
@@ -152,7 +160,7 @@ def effect(kind, attach="WORLD", socket="", offset=(0, 0, 0), scale=.65,
         "Area1": {"Shape_Mesh1": .71, "Shape_Mesh2": .80, "Scale_Mesh1": .88,
                   "Shape_Smoke": .85, "Scale_Smoke": 1.16},
         "Attack_Line": {"Scale_Smoke": 1.16, "Velocity_Sparks1": .82},
-        "Attack2": {"Scale_Circle": .70, "Scale_Spiral1": .74, "Scale_Spiral2": .70},
+        **CONTACT_SHAPING,
     }.get(kind, {})
     if kind in radial_bursts:
         radius,_,reference = radial_bursts[kind]
@@ -200,28 +208,74 @@ def entry(attack, presentation):
     return e
 
 
-def sweep_window(montage, start, cue_name):
-    duration = min(montage.get_play_length()-start,.12)
-    owned = anim.get_animation_notify_events_for_track(montage,track) if track in map(str,anim.get_animation_notify_track_names(montage)) else []
-    if any(isinstance(prop(e,"notify_state_class"),u.Project_JAnimNotifyState_CombatPresentationCue)
-           and prop(prop(e,"notify_state_class"),"cue_tag").export_text() == tag(cue_name).export_text()
-           and abs(anim.get_anim_notify_event_trigger_time(e)-start) < .002
-           and abs(anim.get_anim_notify_event_duration(e)-duration) < .002 for e in owned):
-        return
-    retained = []
-    for ev in owned:
-        state = prop(ev,"notify_state_class")
-        if isinstance(state,u.Project_JAnimNotifyState_CombatPresentationCue) and prop(state,"cue_tag").export_text() == tag(cue_name).export_text():
-            continue
-        # This track may also own the generated Greatsword hit window. Preserve the original object.
-        assert isinstance(state,(u.Project_JAnimNotifyState_MeleeHit,u.Project_JAnimNotifyState_CombatPresentationCue)), (montage,track)
-        retained.append((anim.get_anim_notify_event_trigger_time(ev),anim.get_anim_notify_event_duration(ev),state))
-    if owned:
+def sweep_window(montage, start, cue_name, duration=.12, *, lane=track):
+    """Set one authored visual state, or retire it with start=None.
+
+    SkillAccent may also carry the melee and combo windows. Reattach each
+    neighbour's original object at its original time, including one-shots.
+    """
+    cls = u.Project_JAnimNotifyState_CombatPresentationCue
+    marker = tag(cue_name).export_text()
+    if start is not None:
+        duration = min(montage.get_play_length()-start, duration)
+        assert start >= 0. and duration > 0., (montage, start, duration)
+    retained, existing = [], []
+    if str(lane) in map(str, anim.get_animation_notify_track_names(montage)):
+        for ev in anim.get_animation_notify_events_for_track(montage, lane):
+            t = anim.get_anim_notify_event_trigger_time(ev)
+            d = anim.get_anim_notify_event_duration(ev)
+            state = prop(ev, "notify_state_class")
+            if isinstance(state, cls) and prop(state, "cue_tag").export_text() == marker:
+                existing.append((t, d, state))
+            else:
+                shot = prop(ev, "notify")
+                assert state or shot, (montage, lane, t)
+                retained.append((t, d, state, shot))
+    if existing:
+        if (start is not None and len(existing) == 1 and abs(existing[0][0]-start) < .002
+                and abs(existing[0][1]-duration) < .002):
+            return
         changed(montage)
-        anim.remove_animation_notify_events_by_track(montage,track)
-        for t,d,state in retained:
-            anim.add_animation_notify_state_event_object(montage,t,d,state,track)
-    notify(montage,u.Project_JAnimNotifyState_CombatPresentationCue,start,duration,cue_name)
+        anim.remove_animation_notify_events_by_track(montage, lane)
+        if start is not None:
+            retained.append((start, duration, existing[0][2], None))
+        for t, d, state, shot in retained:
+            if state:
+                anim.add_animation_notify_state_event_object(montage, t, d, state, lane)
+            else:
+                anim.add_animation_notify_event_object(montage, t, shot, lane)
+    elif start is not None:
+        assert str(lane) == track
+        notify(montage, cls, start, duration, cue_name)
+
+
+def fit_arrival(move, attack, cues, *, verify=False):
+    """Retain the original melee state and authored lane. Move only ribbon onset."""
+    from BladeMotionWindow import arriving_stroke
+    path = prop(attack, "melee_trajectory")
+    if not prop(path, "enabled") or prop(attack, "additional_melee_trajectories"):
+        return
+    end = prop(path, "window_end")
+    start = arriving_stroke(move, prop(path, "window_start"), end)
+    if start is None:
+        return
+    montage = prop(attack, "montage")
+    systems = {prop(c, "cue_tag").export_text() for c in cues if prop(c, "niagara_system") == load(trail)}
+    cls = u.Project_JAnimNotifyState_CombatPresentationCue
+    tagged = [(t,d,prop(state,"cue_tag")) for t,d,state in events(montage, cls)]
+    impact, = [t for t,d,k in tagged if k.export_text()==tag(accent).export_text()]
+    candidates = [(t,d,k) for t,d,k in tagged if k.export_text() in systems]
+    assert len(candidates) == 1, (move.name, candidates)
+    (at, duration, marker), = candidates
+    assert start <= impact and abs(at+duration-end)<.002, (move.name,start,impact,at+duration,end)
+    if verify:
+        assert abs(at-start)<.002, (move.name,at,start)
+        return
+    lane, = [lane for lane in anim.get_animation_notify_track_names(montage)
+             for e in anim.get_animation_notify_events_for_track(montage,lane)
+             if isinstance(state := prop(e,"notify_state_class"),cls)
+             and prop(state,"cue_tag").export_text()==marker.export_text()]
+    sweep_window(montage, start, str(u.GameplayTagLibrary.get_tag_name(marker)), end-start, lane=lane)
 
 
 def remove_generated_accent(montage):
@@ -495,15 +549,8 @@ def twin_profile(montage, slashes):
             pulse = anim.add_animation_notify_event(montage, pulse_track, time, u.Project_JAnimNotify_StrikePulse)
             assign(pulse, "pulse_index", i)
 
-    # Own just the accent track. The source sword ribbon has its own notify.
-    states = [e for e in (anim.get_animation_notify_events_for_track(montage, track) if track in tracks else [])
-              if isinstance(prop(e, "notify_state_class"), u.Project_JAnimNotifyState_CombatPresentationCue)]
-    start, duration = .035, .65
-    if not (len(states) == 1 and prop(prop(states[0], "notify_state_class"), "cue_tag").export_text() == tag(accent).export_text()
-            and abs(anim.get_anim_notify_event_trigger_time(states[0])-start) < .002
-            and abs(anim.get_anim_notify_event_duration(states[0])-duration) < .002):
-        remove_generated_accent(montage)
-        notify(montage, u.Project_JAnimNotifyState_CombatPresentationCue, start, duration, accent)
+    # Preserve the first-pulse pressure front sharing this presentation track.
+    sweep_window(montage, .035, accent, .65)
     colors = {"User.Color_Smoke": (.035,.007,.062,.42), "User.Color_Spiral1": (.54,.058,1.04,1.),
               "User.Color_Sparks1": (.47,.07,.87,.78), "User.Color_Sparks2": (.27,.024,.54,.68)}
     vortex = cue(accent, magic+"Slash", "WORLD", location=(twin_forward_cm,0,0), looping=True,
@@ -823,38 +870,36 @@ def bind():
     u.log(f"RESULT: {len(report)} skill and enemy attack bindings, {len(dirty)} changed packages")
 
 
-def crescent_contact(name, index, guide, visual):
-    mesh = prop(visual,"world_burst_mesh")
-    assert mesh.get_name() == stroke_name(name,index), (mesh,name,index)
-    bands = band_counts.get(name,1)
-    width = arcs.styles[stroke_style(name,index)][0] * arcs.STROKE_SCALE
-    sections = 36
-    vertices = list(arcs.crescent_vertices(guide,width,arcs.STROKE_SCALE,8.+arcs.FORWARD_OFFSET_CM,sections,bands))
-    pivot = prop(visual,"relative_transform").translation
-    def local(p):
-        return (pivot + u.Vector(*p)).to_tuple()
-    probes = []
+def floor_samples(mesh, vertices):
     for j, socket_name in enumerate(("ArcFloorStart","ArcFloorMiddle","ArcFloorEnd")):
         socket = mesh.find_socket(socket_name)
+        if not socket:
+            raise ValueError(f'{mesh.get_path_name()}: missing {socket_name}')
         point = prop(socket,"relative_location").to_tuple()
         # Reject drift in imported axes, pivot or the released mesh recipe.
         within = [pos for uv,_,pos in vertices if min(2,int(uv*3))==j]
-        assert min(math.dist(point,v) for v in within)<.2,(name,socket_name,point)
-        probes.append(local(point))
+        if min(math.dist(point,v) for v in within) >= .2:
+            raise ValueError(f'{mesh.get_path_name()}: stale {socket_name} at {point}')
+        yield point
+
+
+def crescent_contact(name, index, guide, visual):
+    from BladeStrokePlacement import stroke_capsules
+    mesh = prop(visual,"world_burst_mesh")
+    assert mesh.get_name() == stroke_name(name,index), (mesh,name,index)
+    bands = band_counts.get(name,1)
+    sections = arcs.STROKE_SECTIONS
+    vertices = arcs.cutting_strips(stroke_style(name,index),guide,bands)
+    pivot = prop(visual,"relative_transform").translation
+    def local(p):
+        return (pivot + u.Vector(*p)).to_tuple()
+    probes = [local(point) for point in floor_samples(mesh,vertices)]
     strokes = []
+    stride = (sections+1)*3
     for band in range(bands):
-        side = vertices[band*(sections+1)*3:(band+1)*(sections+1)*3]
-        for i in range(0,sections,9):
-            start = u.Vector(*side[i*3+1][2])
-            end = u.Vector(*side[(i+9)*3+1][2])
-            delta = end-start
-            length = delta.dot(delta)
-            def distance(v):
-                d = u.Vector(*v)-start
-                t = max(0.,min(1.,d.dot(delta)/length)) if length>.001 else 0.
-                return (d-delta*t).length()
-            radius = max(distance(v) for _,_,v in side[i*3:(i+10)*3]) + 3.
-            strokes.append((local(start.to_tuple()),local(end.to_tuple()),max(8.,radius)))
+        side = vertices[band*stride:(band+1)*stride]
+        for start,end,radius in stroke_capsules(side,sections):
+            strokes.append((local(start),local(end),radius))
     return strokes,probes
 
 

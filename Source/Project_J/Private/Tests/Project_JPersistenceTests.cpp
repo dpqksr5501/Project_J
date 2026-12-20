@@ -33,6 +33,7 @@
 #include "Misc/Paths.h"
 #include "Project_JAbilitySystemComponent.h"
 #include "Project_JAttributeSet.h"
+#include "Testing/Project_JStartingInventoryFixture.h"
 #include "UObject/StrongObjectPtr.h"
 
 using namespace ProjectJ::MMO;
@@ -1297,6 +1298,150 @@ struct FJobProfileRestore : IAutomationLatentCommand
 	}
 };
 
+// Exercise the actual local profile hand-off. A fresh owner obtains its defaults
+// inside OnReady, whereas a restored owner must already be protected before OnReady.
+struct FStarterLoadoutRestore : IAutomationLatentCommand
+{
+	FAutomationTestBase* Test;
+	TStrongObjectPtr<UGameInstance> GI;
+	TStrongObjectPtr<AProject_JPlayerCharacter> Defaults;
+	UProject_JLocalProfileSubsystem* Profiles;
+	AProject_JPlayerState* Player = nullptr;
+	TSharedPtr<TOptional<bool>> OpenResult;
+	TArray<FProject_JItemInstanceData> Initial;
+	FGuid ChestId, BackId, SpareId;
+	int64 ExpectedRevision = 1;
+	bool bChestWorn = true;
+	bool bSpareWorn = false;
+	int32 Step = 0;
+	double Started = FPlatformTime::Seconds();
+
+	FStarterLoadoutRestore(FAutomationTestBase* InTest, UGameInstance* InGI, AProject_JPlayerCharacter* InDefaults)
+		: Test(InTest), GI(InGI), Defaults(InDefaults), Profiles(InGI->GetSubsystem<UProject_JLocalProfileSubsystem>()) {}
+	~FStarterLoadoutRestore()
+	{
+		auto* World = GI->GetWorld();
+		World->EndPlay(EEndPlayReason::Quit);
+		GI->Shutdown();
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+	}
+
+	void Open(bool bFirst)
+	{
+		Player = GI->GetWorld()->SpawnActor<AProject_JPlayerState>();
+		OpenResult = MakeShared<TOptional<bool>>();
+		Profiles->OpenProfile(Player, TEXT("StarterLoadout"),
+			[Result = OpenResult, Owner = TWeakObjectPtr<AProject_JPlayerState>(Player),
+				Avatar = TWeakObjectPtr<AProject_JPlayerCharacter>(Defaults.Get()), bFirst](bool bOK)
+			{
+				*Result = false;
+				if (!bOK || !Owner.IsValid() || !Avatar.IsValid()) return;
+				auto* Gear = Owner->GetEquipmentManagerComponent();
+				if (!Gear || Gear->bPersistentProfileBound == bFirst) return;
+				auto* Data = Owner->GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
+				auto* Class = Data->GetClassDefinition(TEXT("Spellblade"));
+				auto* Progression = Owner->FindComponentByClass<UProject_JProgressionComponent>();
+				if (!Class || !Progression) return;
+				if (bFirst)
+				{
+					Owner->GetProjectJAbilitySystemComponent()->InitAbilityActorInfo(Owner.Get(), nullptr);
+					Progression->InitializeDefaults(Class, nullptr, 1);
+				}
+				*Result = Progression->GetState().ClassDefinition == Class &&
+					FProjectJStartingInventoryFixture::Initialize(*Avatar.Get(), *Gear);
+			});
+	}
+
+	bool Update() override
+	{
+		if (FPlatformTime::Seconds() - Started > 30) { Test->AddError(TEXT("Starter loadout SQLite round-trip timed out")); return true; }
+		if (Step == 0) { Open(true); Step = 1; return false; }
+		if (!OpenResult->IsSet()) return false;
+		if (!Test->TestTrue(TEXT("Loadout admitted on the correct side of profile binding"),
+			OpenResult->GetValue() && Profiles->IsReady(Player))) return true;
+		if (Profiles->IsCheckpointPending(Player)) return false;
+		auto* Bag = Player->GetInventoryComponent();
+		auto* Gear = Player->GetEquipmentManagerComponent();
+		using ESlot = EProject_JEquipmentSlot;
+		if (Step == 1)
+		{
+			Initial = Bag->GetItemInstances();
+			TArray<FProject_JItemInstanceData> Remainder;
+			if (!Test->TestTrue(TEXT("One checkpoint owns the six equipped pieces and one bag-only spare"),
+				Profiles->GetCommittedRevision(Player) == 1 && Initial.Num() == 7 &&
+				FProjectJStartingInventoryFixture::ReadMaterials(*Defaults.Get(), *Player, Remainder) && Remainder.IsEmpty())) return true;
+			const auto* Data = GI->GetSubsystem<UProject_JCharacterDataSubsystem>();
+			const auto* Alternate = Data ? Cast<UProject_JEquipmentItemDefinition>(
+				Data->GetItemDefinition(TEXT("Spellblade.Calista.HalfMantle"), 1)) : nullptr;
+			const auto* Spare = Initial.FindByPredicate([Alternate](const auto& Item) { return Item.ItemDef.Get() == Alternate; });
+			if (!Test->TestTrue(TEXT("Registered alternate mantle is available for immediate use"),
+				Alternate && Alternate->EquipmentSlot == ESlot::Back && Spare && Spare->IsValid() &&
+				Spare->BagOrder == 6 && !Spare->bIsLocked && !Spare->bIsEquipped)) return true;
+			SpareId = Spare->InstanceId;
+			const struct { ESlot Slot; const TCHAR* Id; } Expected[] = {
+				{ESlot::Weapon, TEXT("Spellblade.Starter")}, {ESlot::Chest, TEXT("Spellblade.Calista.Chest")},
+				{ESlot::Hands, TEXT("Spellblade.Calista.Hands")}, {ESlot::Legs, TEXT("Spellblade.Calista.Legs")},
+				{ESlot::Feet, TEXT("Spellblade.Calista.Feet")}, {ESlot::Back, TEXT("Spellblade.Calista.Back")}
+			};
+			for (const auto& Part : Expected)
+			{
+				FProject_JItemInstanceData Owned;
+				if (!Test->TestTrue(Part.Id, Gear->GetEquippedItemInstance(Part.Slot, Owned) &&
+					Owned.ItemDef->ItemId == FName(Part.Id) && Owned.ItemDef->SchemaVersion == 1)) return true;
+				if (Part.Slot == ESlot::Chest) ChestId = Owned.InstanceId;
+				if (Part.Slot == ESlot::Back) BackId = Owned.InstanceId;
+			}
+		}
+		const auto Current = Bag->GetItemInstances();
+		FProject_JItemInstanceData WornBack;
+		if (!Test->TestTrue(TEXT("Only the requested slot changes, with no extra bootstrap commit on reopen"),
+			Profiles->GetCommittedRevision(Player) == ExpectedRevision && Current.Num() == Initial.Num() &&
+			Gear->GetPrivateEquipmentCount() == (bChestWorn ? 6 : 5) &&
+			Gear->GetEquippedItemInstance(ESlot::Back, WornBack) && WornBack.InstanceId == (bSpareWorn ? SpareId : BackId) &&
+			Bag->ValidatePersistentItems(Current, true) && Gear->ValidatePersistentEquipment(Gear->CapturePersistentEquipment(), Current, true))) return true;
+		for (auto Expected : Initial)
+		{
+			if (Expected.InstanceId == ChestId) Expected.bIsLocked = Expected.bIsEquipped = bChestWorn;
+			if (Expected.InstanceId == BackId) Expected.bIsLocked = Expected.bIsEquipped = !bSpareWorn;
+			if (Expected.InstanceId == SpareId) Expected.bIsLocked = Expected.bIsEquipped = bSpareWorn;
+			FProject_JItemInstanceData Actual;
+			if (!Test->TestTrue(TEXT("Instance identity, order, definition, quantity and lock survive"),
+				Bag->FindItemInstance(Expected.InstanceId, Actual) && Actual == Expected)) return true;
+		}
+		// Wait for each single edit before the next. Reopening must not create a revision.
+		switch (Step++)
+		{
+		case 1:
+			bChestWorn = false;
+			Gear->RequestEquipmentChange(Gear->NewRequestId(), ChestId, ESlot::Chest, true);
+			break;
+		case 2:
+			bSpareWorn = true;
+			Gear->RequestEquipmentChange(Gear->NewRequestId(), SpareId, ESlot::Back, false);
+			break;
+		case 3:
+		case 6:
+			Profiles->Detach(Player);
+			Player->Destroy();
+			Open(false);
+			return false;
+		case 4:
+			bChestWorn = true;
+			Gear->RequestEquipmentChange(Gear->NewRequestId(), ChestId, ESlot::Chest, false);
+			break;
+		case 5:
+			bSpareWorn = false;
+			Gear->RequestEquipmentChange(Gear->NewRequestId(), BackId, ESlot::Back, false);
+			break;
+		default:
+			return true;
+		}
+		++ExpectedRevision;
+		return false;
+	}
+};
+
 struct FProfileProgressAdmission : IAutomationLatentCommand
 {
 	FAutomationTestBase* Test;
@@ -1487,6 +1632,22 @@ bool FProjectJJobProfileRestoreTest::RunTest(const FString&)
 	World->GetWorldSettings()->NotifyBeginPlay();
 	World->GetWorldSettings()->NotifyMatchStarted();
 	ADD_LATENT_AUTOMATION_COMMAND(FJobProfileRestore(this, GI, Mode));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJStarterLoadoutTest, "ProjectJ.MMO.Persistence.StarterLoadout", PersistenceTestFlags)
+bool FProjectJStarterLoadoutTest::RunTest(const FString&)
+{
+	auto* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C"));
+	if (!TestNotNull(TEXT("Authored Spellblade starter loadout"), Class)) return false;
+	auto* GI = NewObject<UGameInstance>(GEngine);
+	GI->InitializeStandalone();
+	GI->GetSubsystem<UProject_JLocalProfileSubsystem>()->DatabasePath = TestDirectory() / TEXT("StarterLoadout.sqlite");
+	auto* World = GI->GetWorld();
+	World->InitializeActorsForPlay(FURL());
+	World->GetWorldSettings()->NotifyBeginPlay();
+	World->GetWorldSettings()->NotifyMatchStarted();
+	ADD_LATENT_AUTOMATION_COMMAND(FStarterLoadoutRestore(this, GI, Class->GetDefaultObject<AProject_JPlayerCharacter>()));
 	return true;
 }
 

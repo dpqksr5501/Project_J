@@ -2,13 +2,13 @@
 
 ## 콘텐츠 브라우저에서 찾기
 
-전투 이펙트의 루트는 `/Game/Effects/ProjectJ/Combat`이다. 아래 개수는 2026-12-20 정리 후 에셋 수다. 기술 하나가 여러 자원을 쓰고 같은 자원을 여러 기술이 공유한다.
+전투 이펙트의 루트는 `/Game/Effects/ProjectJ/Combat`이다. 아래는 2026-12-20 칼리스타 전환 후 폴더별 `.uasset` 파일 수다. 기술 하나가 여러 자원을 쓰고 같은 자원을 여러 기술이 공유한다.
 
 | 폴더 | 에셋 | 관리 범위 |
 | --- | ---: | --- |
 | `Greatsword` | 128 | 대검 전용 `Materials`, `Meshes`, `Particles` |
-| `Spellblade` | 88 | `Eclipse` 검기와 파편, `Lunar` 공간 연계, `Dodge` 회피, `Buffs` 지속 버프 |
-| `Shared` | 84 | `Trails` 검 궤적, `ForwardSlash` 공통 검기, `SkillDetails` 세부 연출, `Surface` 지면 반응, `Impacts` 피격, `Zap` 번개, `Textures` 공용 텍스처, `Scalability` 나이아가라 예산 |
+| `Spellblade` | 168 | `Eclipse` 검기와 파편, `Lunar` 공간 연계, `Dodge` 회피, `Buffs` 지속 버프 |
+| `Shared` | 86 | `Trails` 검 궤적, `ForwardSlash` 공통 검기, `SkillDetails` 세부 연출, `Surface` 지면 반응, `Impacts` 피격, `Zap` 번개, `Textures` 공용 텍스처, `Scalability` 나이아가라 예산 |
 
 - 새 직업은 루트 아래에 직업 폴더를 만든다. 두 직업에서 쓰는 자원은 `Shared`에 한 번만 저장한다. 예를 들어 `T_SpellbladeDodgeWakeBreakup`은 대검과 지면 효과도 사용하므로 `Shared/Textures`에 있다. 원본 팩, 판정과 연출 프로필, GameplayCue는 기존 소유 경로에 둔다.
 - [메시 제작 함수](../../../Scripts/Authoring/ForwardSlashAssets.py)는 각 효과 폴더의 `Meshes`에 직접 가져온다. 예를 들어 `Spellblade/Eclipse/Meshes`에서 검기를 찾는다. 재제작 전에 기존 메시 경로와 LOD를 확인한다.
@@ -26,6 +26,28 @@
 - [이동 잔상](../../../Source/Project_JCharacter/Private/Combat/Project_JCombatSurfaceDetail.cpp)의 `TravelViewed`는 직접 보고 있는 캐릭터와 별도 카메라로 촬영하는 본인을 구분한다. 카메라 액터가 시점일 때는 로컬 컨트롤러가 조종하는 캐릭터이고 카메라와 거리가 24m 미만일 때만 추가로 허용한다. 주변 원격 캐릭터 전체에 이 예외가 적용되지 않는다.
 - 전투 판정과 이동은 서버 로직을 유지한다. 원격 효과를 꺼도 경고와 피해 판정이 남아야 한다. 전용 서버에 이펙트 메시를 생성할 필요가 없다.
 
+### 스펠블레이드 네 방향 이동
+
+- [이동 연출](../../../Source/Project_JCharacter/Private/Combat/Project_JCombatSurfaceDetail.cpp)은 지정된 이동 중에만 진행 방향에 맞춰 짧은 흔적을 남긴다. `SM_CombatWake`의 표시 시간은 0.158초다. 보조 메시 풀은 본인 효과 기준 최대 16개, 한 프레임에 최대 6개를 허용한다. 원거리에서 줄여도 타격 경로나 입력은 달라지지 않는다. 전신 잔상에 쓸 포즈를 얻지 못할 때 원래 몸을 지우지 않는다.
+- [동작별 방출](../../../Scripts/Authoring/EclipseRelease.py)은 전진·횡단·후퇴 방향에 맞는 메시를 기존 단발 큐에서 선택한다. [지면 파쇄](../../../Scripts/Authoring/SpellbladeCataclysm.py)는 [표면 표현](../../../Scripts/Authoring/EclipseImpact.py)과 함께 검토한다. 바닥의 색·경사와 검기의 실루엣을 비교하고 원경에서 파편부터 줄인다.
+
+### 짧은 공격과 후속기
+
+- 가까이서 베거나 카메라를 향해 찌르면 검기 면이 좁아 보이기 쉽다. [검기 외곽 제작](../../../Scripts/Authoring/EclipseBrush.py)의 `ink_weight`는 동작과 형태에 맞춰 원래 궤적 바깥의 보조 검선과 파편에만 적용한다. 여러 타가 겹치는 E 연타의 첫 타와 둘째 타는 따로 조절한다. 길게 남는 수평선이나 물결을 만들지 않도록 원래 타격면, 손잡이 기준점, 지면 표본과 UV 시간 순서를 보존한다.
+- [타격 형상](../../../Scripts/Authoring/LunarStroke.py)과 [효과 연결](../../../Scripts/Authoring/LunarBursts.py)에서는 발차기·어깨 타격·칼자루 타격·방어에 짧은 파편과 연무만 만든다. 세 LOD 모두 칼날을 그리는 UV 구간을 비운다. 발차기는 첫 앞꿈치 판정, 어깨 타격은 전방 접점에 둔다. 두 프로필은 공용 나이아가라 안의 나선·원형 채널도 선택적으로 끈다. 같은 시스템을 쓰는 버프에는 이 설정이 전달되지 않는다. 실제 회전 공격인 `Twin2`는 첫 맥동의 중심과 반경을 따른다.
+- 137개 공격에 연출 항목 548개가 저장돼 있다. 이 중 검을 따라가는 리본은 공격 119개에 걸쳐 총 125구간이다. 한 공격에 검선이 여러 번 나오는 경우가 있다. 이 수치는 한 프레임에 동시에 보이는 효과 수와 구별한다.
+
+### 검을 휘둘렀을 때와 검으로 공격했을 때
+
+1. [이동표](SpellbladeMobility.csv)의 타격 방식과 연출로 검선 사용 여부를 결정한다. 단순 이동, 방어, 버프, 신체·칼자루 접점은 제외한다. 손목 속도나 입력 키로 검기를 켜지 않는다. 같은 원본 동작을 쓰더라도 다음 공격은 해당 몽타주와 프로필로 다시 판단한다.
+2. 소켓을 따라가는 근접 공격은 타격 궤적과 해당 공격의 방출 시각을 [검선 접점 검사](../../../Scripts/Authoring/CombatBladeContact.py)에서 맞춘다. 이동 거리를 따라 판정하는 기술은 실제 이동 경로와 몽타주에 지정한 접촉면을 사용한다. 확대된 검기나 추가 파편의 크기로 서버의 피해 범위를 정하지 않는다.
+3. 공간 연계 중 검을 쓰는 62개 기술은 [제작 단계](../../../Scripts/Authoring/BladeMotionWindow.py)에서 최종 자세와 장착된 검끝을 120Hz로 읽는다. 마지막 타격을 포함하고 검끝이 몸 앞에 연속으로 머무는 구간을 쓴다. 방출 전에는 시작하지 않는다. 베기는 타격 전 100ms·후 90ms, 찌르기는 전 120ms·후 50ms를 탐색 한도로 쓴다. 단위는 몽타주 시간이다. 재생률을 적용한 길이가 30Hz 한 프레임보다 짧거나 검끝이 타격 시점에 등 뒤라면 제작을 중단하고 자세를 확인한다.
+4. 원본 근접 판정을 물려받은 이동 베기는 한 타로 끝나는 경우에 한해 [도착 시점](../../../Scripts/Authoring/BladeMotionWindow.py)을 따로 계산한다. 타격 구간의 시작부터 끝까지 78cm 넘게 이동한다면 남은 변위가 78cm 이내이고 재생률을 고려한 직전 30Hz 한 프레임의 변위가 90cm 이내인 첫 표본을 쓴다. 100cm를 넘는 급변 시 긴 선을 자르는 보호 장치에 닿지 않게 여유를 둔다. 검선이 타격보다 늦어지거나 마지막 한 프레임도 확보하지 못하면 제작을 중단한다. 여러 번 베는 기술은 각 타의 창을 보존한다.
+5. [출처표](../../Animation/Authoring/Data/SpellbladeCombatKit/MotionProvenance.json)의 시퀀스 경로별 `bladeTrailSeconds`를 해당 몽타주의 `SkillAccent` 트랙에 저장한다. 실행 중에는 노티파이와 연출 프로필만 쓴다. 기존 검선은 동작 종료·전환 때 검에서 분리해 이미 찍힌 위치에서 사라진다. 회복 중 손이 움직여도 새 자국이 따라오지 않아야 한다.
+6. [칼리스타 제작 순서](../../Animation/Authoring/Spellblade_Calista.md)에 따라 출처표를 갱신한다. UE 전체 에디터의 `-ExecutePythonScript`로 [SpellbladeEclipse.py](../../../Scripts/Authoring/SpellbladeEclipse.py)에 `-RefreshStrikeCues`를 넘기면 해당 리본, 근접 충격 형상과 채널만 갱신한다. 일부 검기 장식도 갱신하려면 `-RefreshAccents`를 쓴다. 근접 몽타주를 바꿨으면 [Build-SpellbladeArts.py](../../../Scripts/Authoring/Build-SpellbladeArts.py)에 `-RefreshTrajectories -FitBladeContacts`를 함께 넘겨 오래된 궤적 지문과 접점 표식을 갱신한다. 새 프로세스에서 `-KitCheck`로 구간·접점·형상·LOD·예산을 확인한다. [방향성 연출 검사](../../../Scripts/Validation/Verify-DirectedSkillEffectsPIE.py)와 실제 입력에서 발차기 단독, 어깨 타격, 방어, 칼자루, 다음 검격을 비교한다.
+
+[연계 검사](../../../Scripts/Validation/Verify-SpellbladeBranchesPIE.py)의 `-Cardinal -CardinalTrail -UseFixedTimeStep -benchmark -FPS=60`은 [검선 관찰](../../../Scripts/Validation/SpellbladeTrail.py)을 사용한다. 30Hz에서도 반복한다. 실제 장착 프로필에서 리본을 실행하는 큐만 골라 캐릭터에 붙은 나이아가라를 센다. 예를 들어 `Release`는 기술에 따라 검선을 그리거나 바닥에 입자를 뿌린다. 직전 공격에서 이미 분리된 효과가 사라지는 동안 다음 공격의 검이 다시 빛나는지 확인한다. 노티파이와 관찰 시점 차이는 재생률을 반영한 한 프레임과 2ms까지 허용한다.
+
 ## 직업·전직 추가
 
 1. 플레이어 세트를 `/Game/DataAssetSets/Presentation/` 아래에 두고 프로필에서 원격 예산을 기본으로 사용한다. 경고나 정확한 타이밍이 필요한 신호와 장식용 시스템을 별도로 제작한다.
@@ -35,7 +57,7 @@
 
 ## 검증 범위
 
-2026-12-20에 저장본의 세 세트에서 공격 등록 194건을 검사했다. 대검 기본 11건, 대검 기술 93건, 스펠블레이드 90건이다. 고유 월드 메시 160개 중 131개가 3단계 LOD이고 300삼각형 미만의 29개는 원본을 유지한다. 나이아가라 시스템은 보호 대상 16개와 공통 타입을 사용하는 보조 14개를 확인했다. 검사에서 변경이 필요한 에셋은 없었다. 목록 개수는 다음 전직이 추가돼도 검증 조건으로 고정하지 않는다.
+2026-12-20 칼리스타 전환 후 저장본에서 세 세트의 공격 등록 241건을 검사했다. 대검 104건과 스펠블레이드 137건이다. 고유 월드 메시 212개 중 300삼각형 이상인 194개에 3단계 LOD를 확인한다. 이 기준보다 작은 근접 충격 4개도 별도로 각 254·94·28삼각형의 3단계와 단일 섹션을 검사한다. 나이아가라 시스템은 보호 대상 17개와 공통 타입을 사용하는 보조 23개를 확인했다. 재검사에서 변경이 필요한 에셋은 없었다. 이 검사는 연결과 콘텐츠 규칙을 확인하며 200인 동시 표시 성능은 별도 측정한다. 목록 개수는 다음 전직이 추가돼도 검증 조건으로 고정하지 않는다.
 
 - 2026-12-20에 UE 5.9 Development Editor에서 전투·연출·스타일·군중 기본값 등 관련 자동 검사 42건을 통과했다. 이펙트 이동 후에는 스킬 구조와 원격 효과 풀 수명까지 포함해 51건을 다시 통과했다. `GameplayWarningLifetime`과 `PresentationRecovery`는 렌더링이 필요하므로 백그라운드 검증에도 `-RenderOffscreen`을 쓴다. `-nullrhi`에서는 두 검사가 제외된다.
 - 오프라인 테스트는 `test_combat_effect_lod.py`, `test_greatsword_arts.py`, `test_spellblade_routes.py`, `test_crowd_optimization_defaults.py`를 사용한다. UE의 `ProjectJ.Integrated.GameplayWarningLifetime`은 예산 소진과 경고 수명을 함께 검증한다.

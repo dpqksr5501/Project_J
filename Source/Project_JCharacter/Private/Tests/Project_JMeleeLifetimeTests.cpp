@@ -30,6 +30,8 @@ bool FProjectJMeleeLifetimeTest::RunTest(const FString& Parameters)
 {
  UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
  GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+ // Combo facing queues a Mover effect. Initialize its backend on spawn without starting gameplay grants.
+ World->InitializeActorsForPlay(FURL());
  auto* Player = World->SpawnActor<AProject_JSpellbladeCharacter>();
  auto* ASC = NewObject<UProject_JAbilitySystemComponent>(Player);
  FindFProperty<FObjectPropertyBase>(AProject_JBaseCharacter::StaticClass(), TEXT("AbilitySystemComponent"))->SetObjectPropertyValue_InContainer(Player, ASC);

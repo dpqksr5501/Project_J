@@ -309,20 +309,68 @@ void UProject_JAvatarAppearanceComponent::RestoreParts()
 	}
 }
 
-void UProject_JAvatarAppearanceComponent::RestoreDetails()
+void UProject_JAvatarAppearanceComponent::ApplyCoverage(const TSet<FName>& Covered)
 {
-	for (const auto& Entry : Hidden)
+	// Compute the full union before changing anything. Only undo visibility we
+	// actually own. A second item can still cover a region after the first left.
+	TArray<FHidden, TInlineAllocator<32>> Wanted;
+	auto* Body = Covered.IsEmpty() ? nullptr : ResolvePart(TEXT("Body"));
+	for (FName Key : Covered)
+	{
+		const auto* Region = Regions.Find(Key);
+		if (!Region) continue;
+		auto* Part = Region->Part == TEXT("Body") ? Body : ResolvePart(Region->Part);
+		auto* Mesh = Part ? Part->GetSkeletalMeshAsset() : nullptr;
+		const auto* Modular = Cast<UProject_JModularMeshComponent>(Part);
+		if (!Mesh || Part->IsSimulatingPhysics() || Mesh->HasActiveClothingAssets() ||
+			(Modular && Modular->IsGPUOutfitInstanced())) continue;
+		if (Region->MaterialSlot.IsNone())
+		{
+			// Whole-part hiding is reserved for leaf followers.
+			if (Part->LeaderPoseComponent.IsValid() && Part->GetFollowerPoseComponents().IsEmpty())
+				Wanted.AddUnique({Part, Mesh, INDEX_NONE, INDEX_NONE});
+			continue;
+		}
+		const int32 Slot = Part->GetMaterialIndex(Region->MaterialSlot);
+		if (Slot == INDEX_NONE) continue;
+		for (int32 LOD = 0; LOD < Mesh->GetLODNum(); ++LOD)
+			Wanted.AddUnique({Part, Mesh, Slot, LOD});
+	}
+
+	for (int32 I = Hidden.Num() - 1; I >= 0; --I)
+	{
+		const auto Entry = Hidden[I];
+		auto* Part = Entry.Part.Get();
+		const bool bLive = Part && !Part->IsBeingDestroyed();
+		const bool bWhole = Entry.Slot == INDEX_NONE;
+		const bool bCurrent = bLive && Entry.Mesh.IsValid() && Part->GetSkeletalMeshAsset() == Entry.Mesh.Get();
+		if (bCurrent && (bWhole ? Part->bHiddenInGame : !Part->IsMaterialSectionShown(Entry.Slot, Entry.LOD)) &&
+			Wanted.RemoveSingleSwap(Entry, EAllowShrinking::No)) continue;
+		Hidden.RemoveAtSwap(I, 1, EAllowShrinking::No);
+		if (bWhole && bLive && Part->bHiddenInGame) Part->SetHiddenInGame(false, false);
+		else if (!bWhole && bCurrent) Part->ShowMaterialSection(Entry.Slot, INDEX_NONE, true, Entry.LOD);
+	}
+	for (const auto& Entry : Wanted)
 	{
 		auto* Part = Entry.Part.Get();
-		if (!Part || Part->IsBeingDestroyed()) continue;
-		if (Entry.Slot==INDEX_NONE)
+		if (!Part || Part->IsBeingDestroyed() || Part->GetSkeletalMeshAsset() != Entry.Mesh.Get()) continue;
+		if (Entry.Slot == INDEX_NONE)
 		{
-			if (Part->bHiddenInGame) Part->SetHiddenInGame(false, false);
+			if (Part->bHiddenInGame) continue;
+			Part->SetHiddenInGame(true, false);
 		}
-		else if (Entry.Mesh.IsValid() && Part->GetSkeletalMeshAsset()==Entry.Mesh.Get())
-			Part->ShowMaterialSection(Entry.Slot, INDEX_NONE, true, Entry.LOD);
+		else
+		{
+			if (!Part->IsMaterialSectionShown(Entry.Slot, Entry.LOD)) continue;
+			Part->ShowMaterialSection(Entry.Slot, INDEX_NONE, false, Entry.LOD);
+		}
+		Hidden.Add(Entry);
 	}
-	Hidden.Reset();
+}
+
+void UProject_JAvatarAppearanceComponent::RestoreDetails(bool bRestoreCoverage)
+{
+	if (bRestoreCoverage) ApplyCoverage({});
 	for (const auto& Entry : Materials)
 	{
 		auto* Part = Entry.Component.Get();
@@ -345,102 +393,116 @@ void UProject_JAvatarAppearanceComponent::RefreshEquipment()
 	{
 		TGuardValue<bool> Mutating(bUpdating, true);
 		// An equipment refresh changes coverage and morph recipients. Keep the
-	// character's own tint instances when their mesh and slot are still current.
-	TArray<FProject_JAppearanceMaterialOverride> Retained;
-	for (const auto& Entry : Materials)
-	{
-		auto* Part = Entry.Component.Get();
-		if (Part && !Part->IsBeingDestroyed() && Entry.Mesh.IsValid() && Part->GetSkeletalMeshAsset()==Entry.Mesh.Get() &&
-			Part->GetMaterial(Entry.Slot)==Entry.Installed) Retained.Add(Entry);
-	}
-	Materials.RemoveAll([&](const auto& Entry)
-	{
-		return Retained.ContainsByPredicate([&](const auto& Keep){return Entry.Installed==Keep.Installed;});
-	});
-	RestoreDetails();
-	Materials = MoveTemp(Retained);
-	TSet<FName> Covered;
-	for (FName Id : Applied.Styles)
-		if (const auto* Style = Styles.Find(Id)) Covered.Append(Style->CoveredRegions);
-	// Only a successfully registered item owns coverage. Pending/failed loads
-	// leave the previous body intact. Two slots may cover the same region.
-	if (const auto* Runtime = GetOwner()->FindComponentByClass<UProject_JEquipmentRuntimeComponent>())
-	{
-		for (const auto& Row : Runtime->RuntimeItems)
+		// character's own tint instances when their mesh and slot are still current.
+		TArray<FProject_JAppearanceMaterialOverride> Retained;
+		for (const auto& Entry : Materials)
 		{
-			const auto& Item = Row.Value;
-			if (IsValid(Item.SpawnedMesh) && Item.SpawnedMesh->IsRegistered() && IsValid(Item.ItemDef))
-				Covered.Append(Item.ItemDef->CoveredAppearanceRegions);
+			auto* Part = Entry.Component.Get();
+			if (Part && !Part->IsBeingDestroyed() && Entry.Mesh.IsValid() && Part->GetSkeletalMeshAsset()==Entry.Mesh.Get() &&
+				Part->GetMaterial(Entry.Slot)==Entry.Installed) Retained.Add(Entry);
 		}
-	}
-	for (FName Key : Covered)
-	{
-		const auto* Region = Regions.Find(Key);
-		auto* Part = Region ? ResolvePart(Region->Part) : nullptr;
-		auto* Mesh = Part ? Part->GetSkeletalMeshAsset() : nullptr;
-		const auto* Modular = Cast<UProject_JModularMeshComponent>(Part);
-		if (!Mesh || Part->bHiddenInGame || Part->IsSimulatingPhysics() || Mesh->HasActiveClothingAssets() ||
-			(Modular && Modular->IsGPUOutfitInstanced())) continue;
-		if (Region->MaterialSlot.IsNone())
+		Materials.RemoveAll([&](const auto& Entry)
 		{
-			// Never hide a pose producer, child transforms, or a simulation.
-			if (!Part->LeaderPoseComponent.IsValid() || Part->GetFollowerPoseComponents().Num()) continue;
-			Hidden.Add({Part, Mesh, INDEX_NONE, INDEX_NONE});
-			Part->SetHiddenInGame(true, false);
-			continue;
-		}
-		const int32 Slot = Part->GetMaterialIndex(Region->MaterialSlot);
-		if (Slot == INDEX_NONE) continue;
-		// Material slots, not section ordinals, are the stable identity across LODs.
-		// Pass INDEX_NONE since the material index is already resolved.
-		for (int32 LOD = 0; LOD < Mesh->GetLODNum(); ++LOD)
+			return Retained.ContainsByPredicate([&](const auto& Keep){return Entry.Installed==Keep.Installed;});
+		});
+		RestoreDetails(false);
+		Materials = MoveTemp(Retained);
+		TSet<FName> Covered;
+		for (FName Id : Applied.Styles)
+			if (const auto* Style = Styles.Find(Id)) Covered.Append(Style->CoveredRegions);
+		// Fitted sections already live on the pose owner. No second skeletal mesh,
+		// bone update or client-selected asset path is needed. Missing definitions
+		// leave the foundation visible. A separate mesh owns coverage only when ready.
+		TSet<FName> Enabled;
+		if (const auto* Runtime = GetOwner()->FindComponentByClass<UProject_JEquipmentRuntimeComponent>())
 		{
-			if (!Part->IsMaterialSectionShown(Slot, LOD)) continue;
-			Part->ShowMaterialSection(Slot, INDEX_NONE, false, LOD);
-			Hidden.Add({Part, Mesh, Slot, LOD});
-		}
-	}
-	for (const auto& Entry : Applied.Colors)
-	{
-		const auto* Binding = Tints.Find(Entry.Key);
-		auto* Part = Binding ? ResolvePart(Binding->Part) : nullptr;
-		if (!Part || !Part->GetSkeletalMeshAsset()) continue;
-		const int32 Slot = Part->GetMaterialIndex(Binding->MaterialSlot);
-		auto* Base = Slot != INDEX_NONE ? Part->GetMaterial(Slot) : nullptr;
-		FLinearColor Original;
-		if (!Base || !Base->GetVectorParameterValue(FMaterialParameterInfo(Binding->VectorParameter), Original)) continue;
-		auto* Owned = Materials.FindByPredicate([Part,Slot](const auto& E){return E.Component==Part && E.Slot==Slot;});
-		if (!Owned)
-		{
-			auto* MID = UMaterialInstanceDynamic::Create(Base, this);
-			if (!MID) continue;
-			Owned = &Materials.AddDefaulted_GetRef();
-			Owned->Component = Part;
-			Owned->Mesh = Part->GetSkeletalMeshAsset();
-			Owned->Slot = Slot;
-			Owned->Previous = Part->OverrideMaterials.IsValidIndex(Slot) ? Part->OverrideMaterials[Slot].Get() : nullptr;
-			Owned->Installed = MID;
-			Part->SetMaterial(Slot, MID);
-		}
-		Owned->Installed->SetVectorParameterValue(Binding->VectorParameter, FLinearColor::FromSRGBColor(Entry.Color));
-	}
-	if (!Applied.Shapes.IsEmpty())
-	{
-		TInlineComponentArray<USkeletalMeshComponent*> Parts(GetOwner());
-		for (const auto& Entry : Applied.Shapes)
-		{
-			const auto* Binding = Shapes.Find(Entry.Key);
-			if (!Binding) continue;
-			const float Value = FMath::Lerp(Binding->Minimum, Binding->Maximum, Entry.Value / 255.f);
-			for (auto* Part : Parts)
+			for (const auto& Row : Runtime->RuntimeItems)
 			{
-				auto* Mesh = IsValid(Part) && Part->IsRegistered() ? Part->GetSkeletalMeshAsset() : nullptr;
-				if (!Mesh || !Mesh->FindMorphTarget(Binding->Morph)) continue;
-				Morphs.Add({Part, Mesh, Binding->Morph, Part->GetMorphTarget(Binding->Morph), Value});
-				Part->SetMorphTarget(Binding->Morph, Value);
+				const auto& Item = Row.Value;
+				if (!IsValid(Item.ItemDef)) continue;
+				if (IsValid(Item.SpawnedMesh) || !Item.ItemDef->EquipmentMesh.IsNull())
+				{
+					if (IsValid(Item.SpawnedMesh) && Item.SpawnedMesh->IsRegistered())
+						Covered.Append(Item.ItemDef->CoveredAppearanceRegions);
+					continue;
+				}
+				const FName Style = Item.ItemDef->IntegratedAppearance;
+				if (Style.IsNone()) continue;
+				bool bBound = false;
+				for (const auto& Pair : Regions)
+				{
+					const auto& Region = Pair.Value;
+					if (Region.RequiredEquipment != Style) continue;
+					auto* Part = ResolvePart(Region.Part);
+					if (!Part || !Part->GetSkeletalMeshAsset() || Region.MaterialSlot.IsNone() ||
+						Part->GetMaterialIndex(Region.MaterialSlot) == INDEX_NONE)
+					{
+						bBound = false;
+						break;
+					}
+					bBound = true;
+				}
+				if (bBound)
+				{
+					Enabled.Add(Style);
+					Covered.Append(Item.ItemDef->CoveredAppearanceRegions);
+				}
 			}
 		}
-	}
+		// Evaluate joints against the original coverage, never against other
+		// computed results. Configuration order cannot affect visibility.
+		TArray<FName, TInlineAllocator<16>> Inactive;
+		for (const auto& Pair : Regions)
+		{
+			const auto& R = Pair.Value;
+			if ((!R.RequiredEquipment.IsNone() && !Enabled.Contains(R.RequiredEquipment)) ||
+				(!R.HideWhenAllCovered.IsEmpty() && !R.HideWhenAllCovered.ContainsByPredicate(
+					[&](FName Key) { return !Covered.Contains(Key); })))
+				Inactive.Add(Pair.Key);
+		}
+		for (FName Key : Inactive) Covered.Add(Key);
+		ApplyCoverage(Covered);
+		for (const auto& Entry : Applied.Colors)
+		{
+			const auto* Binding = Tints.Find(Entry.Key);
+			auto* Part = Binding ? ResolvePart(Binding->Part) : nullptr;
+			if (!Part || !Part->GetSkeletalMeshAsset()) continue;
+			const int32 Slot = Part->GetMaterialIndex(Binding->MaterialSlot);
+			auto* Base = Slot != INDEX_NONE ? Part->GetMaterial(Slot) : nullptr;
+			FLinearColor Original;
+			if (!Base || !Base->GetVectorParameterValue(FMaterialParameterInfo(Binding->VectorParameter), Original)) continue;
+			auto* Owned = Materials.FindByPredicate([Part,Slot](const auto& E){return E.Component==Part && E.Slot==Slot;});
+			if (!Owned)
+			{
+				auto* MID = UMaterialInstanceDynamic::Create(Base, this);
+				if (!MID) continue;
+				Owned = &Materials.AddDefaulted_GetRef();
+				Owned->Component = Part;
+				Owned->Mesh = Part->GetSkeletalMeshAsset();
+				Owned->Slot = Slot;
+				Owned->Previous = Part->OverrideMaterials.IsValidIndex(Slot) ? Part->OverrideMaterials[Slot].Get() : nullptr;
+				Owned->Installed = MID;
+				Part->SetMaterial(Slot, MID);
+			}
+			Owned->Installed->SetVectorParameterValue(Binding->VectorParameter, FLinearColor::FromSRGBColor(Entry.Color));
+		}
+		if (!Applied.Shapes.IsEmpty())
+		{
+			TInlineComponentArray<USkeletalMeshComponent*> Parts(GetOwner());
+			for (const auto& Entry : Applied.Shapes)
+			{
+				const auto* Binding = Shapes.Find(Entry.Key);
+				if (!Binding) continue;
+				const float Value = FMath::Lerp(Binding->Minimum, Binding->Maximum, Entry.Value / 255.f);
+				for (auto* Part : Parts)
+				{
+					auto* Mesh = IsValid(Part) && Part->IsRegistered() ? Part->GetSkeletalMeshAsset() : nullptr;
+					if (!Mesh || !Mesh->FindMorphTarget(Binding->Morph)) continue;
+					Morphs.Add({Part, Mesh, Binding->Morph, Part->GetMorphTarget(Binding->Morph), Value});
+					Part->SetMorphTarget(Binding->Morph, Value);
+				}
+			}
+		}
 	}
 	if (bRefreshPending)
 	{

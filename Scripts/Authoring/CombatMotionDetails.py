@@ -105,16 +105,25 @@ float hard=Strength;
 float phase=saturate(t*(1.+seed*.5));
 float fade=life*(1.-smoothstep(.67,.99,phase));
 if (lane<64.) {
-    float3 rock=Tint*(.27+1.28*seed);
-    float spark=pow(saturate(1.-phase*2.),3.)*(.28+hard);
-    return float4(rock+spark*(Color+.36),fade*(.38+.61*hard));
+    // Soft ground throws soil even under saturated foliage. UV.y stores
+    // the facet, so tiny chips turn from dark clods to a lit stone face.
+    float3 soil=dot(Tint,float3(.32,.49,.19))*float3(.74,.52,.29);
+    float3 albedo=lerp(soil,Tint,smoothstep(.13,.78,hard));
+    float gate=smoothstep(.35,.51,seed+hard*.51);
+    float3 rock=albedo*(.31+.71*seed)*(.36+1.06*UV.y);
+    float spark=pow(saturate(1.-phase*2.),3.)*(.08+hard)*UV.y;
+    return float4(rock+spark*(Color+.36),fade*gate*(.49+.48*hard));
 }
 float2 st=p*float2(.32,.42)+seed+float2(.0,t*.26);
 float n=Texture2DSample(NoiseTex,NoiseTexSampler,frac(st)).r;
 float grit=Texture2DSample(NoiseTex,NoiseTexSampler,frac(st*2.8-t*.36)).r;
 float r=length(p);
-float wash=(1.-smoothstep(.12,.97,r+.16*(grit-.48))) * smoothstep(.0,.54,n+grit*.7-phase*.49);
-float3 dust=Tint*(.46+1.09*grit)+Color*.095*(1.-t);
+float wash=(1.-smoothstep(.06,.97,r+.32*(grit-.48))) * smoothstep(.13,.79,n+grit*.7-phase*.49);
+// Vegetation lifts the soil underneath. Muted albedo keeps loose
+// particles earthy even when the surface pigment is very saturated.
+float3 neutral=dot(Tint,float3(.22,.68,.10))*float3(1.,.88,.71);
+float3 earth=lerp(Tint,neutral,.57-.33*hard);
+float3 dust=earth*(.39+1.15*grit)+Color*.061*(1.-t);
 return float4(dust,wash*fade*(1.18-.76*hard));
 """
 FLIGHT="""
@@ -204,6 +213,64 @@ def material(name,code,echo=False,scatter=False,travel=False):
     art.save(m)
     return m
 
+WAKE=CLOCK+"""
+float lane=floor(UV.x);
+float u=frac(UV.x)/.875;
+float v=2.*UV.y-1.;
+float seed=frac(lane*.618+Start.x*.274);
+float age=saturate(t+.21*(1.-u));
+float2 tc=float2(u*1.53+t*.40+seed,v*.55+seed*3.+t*.17);
+float grain=Texture2DSample(NoiseTex,NoiseTexSampler,frac(tc)).r;
+float tear=Texture2DSample(NoiseTex,NoiseTexSampler,frac(tc*float2(2.4,5.2)+float2(-t*.68,0.))).r;
+float tip=smoothstep(.0,.28,u)*(1.-smoothstep(.74,.999,u));
+float lifeSpan=life*(1.-smoothstep(.19,.97,age));
+float3 ivory=lerp(float3(3.1,1.53,4.8),float3(3.7,.9,.19),saturate((Color.r-Color.b)*4.));
+[branch] if(lane>=6.){
+    float f=saturate(1.-abs(u-.38-t*.34)*3.7-abs(v));
+    return float4(lerp(Color*1.4,ivory,seed),life*f*(.38+.70*seed));
+}
+float d=abs(v+.43*(grain-.5)+.11*(tear-.5));
+float fade=1.-smoothstep(.67,1.,abs(v));
+float n=.62*grain+.38*tear;
+float rough=.13*sin(28.*v-2.*u+3.*grain);
+float plume=smoothstep(.01,.42,n+.38-.74*d-.73*age+rough);
+float3 ink=float3(.004,.0006,.013)+Color*(.014+.14*n*n);
+float bristle=pow(saturate(n*.79+.24+.25*sin(v*54.+grain*8.+u*4.)),7.);
+float blaze=exp2(-d*8.)*smoothstep(.31,.84,n)*(1.-smoothstep(.12,.88,t));
+float3 glow=Color*(bristle*.73+blaze)+ivory*blaze*.44;
+return float4(ink+glow,fade*tip*lifeSpan*(.65*plume+.30*bristle));
+"""
+
+def wake():
+    # Broken tapered brush strokes. Each begins and ends within its actual
+    # travelled segment, with fine backward spatter along both shoulders.
+    mat=material('M_CombatWake',WAKE)
+    rng=random.Random(61274)
+    v,idx=[],[]
+    for i in range(46):
+        angle=i*2.39996
+        plume=i<6
+        length=rng.uniform(182.,334.) if plume else rng.uniform(34.,117.)
+        base=rng.uniform(length,360.)
+        width=rng.uniform(21.,49.) if plume else rng.uniform(1.6,4.9)
+        spread=rng.uniform(29.,93.) if plume else rng.uniform(26.,118.)
+        height=rng.uniform(-57.,51.)
+        steps=10 if plume else 2
+        for k in range(steps+1):
+            u0=k/steps
+            theta=angle+.25*u0
+            x=base-length*(1.-u0)
+            r=spread*(1.-.76*u0) if plume else spread+.19*length*(1.-u0)
+            j=len(v)
+            for side in (-1.,1.):
+                stretch=side*width*(.19+.81*(1.-u0)) if plume else side*width
+                y=r*math.cos(theta)+stretch*math.sin(theta)
+                z=height*(1.-.34*u0)+r*.27*math.sin(theta)-stretch*math.cos(theta)-10.
+                v.append((i+.875*u0,(side+1.)*.5,[x,y,z]))
+            if k:idx.extend((h,) for h in (j-2,j-1,j,j,j-1,j+1))
+    return art.save_mesh('SM_CombatWake',v,idx,mat,ROOT)
+
+
 def vortex(mat):
     verts,idx=[],[]
     # True helices in actor space. Alternate pitch, starting angle and radius
@@ -259,11 +326,14 @@ def fragments(mat):
         angle=i*2.39996
         dx,dy=math.cos(angle),math.sin(angle)
         r=rng.uniform(8.,59.)
-        size=rng.uniform(1.4,5.7)
-        j=len(verts)
-        for x,y,z in ((1.2,0.,.3),(-.64,.85,0.),(-.47,-.8,.09),(.12,0.,1.44)):
-            verts.append((i+.25,.5,[(r+x*size)*dx-y*size*dy,(r+x*size)*dy+y*size*dx,2.+z*size]))
-        idx.extend((j+k,) for k in (0,1,2,0,2,3,0,3,1,1,3,2))
+        size=rng.uniform(1.1,4.9)
+        stretch=.64+.80*((i*.313)%1.)
+        corners=[[(r+x*size)*dx-y*size*dy,(r+x*size)*dy+y*size*dx,2.+z*size*stretch]
+                 for x,y,z in ((1.2,0.,.3),(-.64,.85,0.),(-.47,-.8,.09),(.12,0.,1.44))]
+        for shade,face in ((.07,(0,1,2)),(.97,(0,2,3)),(.45,(0,3,1)),(.25,(1,3,2))):
+            for j in face:
+                idx.append((len(verts),))
+                verts.append((i+.25,shade,corners[j]))
     for i in range(21):
         a=i*2.39996
         r=rng.uniform(14.,73.)
@@ -280,12 +350,27 @@ def fragments(mat):
 
 def bind(name,cues,*,verify=False):
     from SpellbladeRoutes import MOVES,discharge
-    if name=='Finisher':
-        import SpellbladeCataclysm
-        return SpellbladeCataclysm.bind(cues,verify=verify)
+    from SpellbladeRoutes import STEPS
+    import SpellbladeCataclysm as quake
     move=next((v for v in MOVES if v.name==name),None)
-    changed=False
+    changed=name in quake.GROUND and quake.bind(name,cues,verify=verify)
     for c in cues:
+        if move and art.get(c,'sampled_blade_length_cm')>0:
+            # A donor profile can already have been rebuilt for another
+            # variant. Never import the donor's cosmetic style by accident.
+            from EclipseBrush import stroke
+            second=str(u.GameplayTagLibrary.get_tag_name(art.get(c,'cue_tag')))=='PresentationCue.Combat.FollowThrough'
+            desired,seconds=stroke(move.source,move.motif,second)
+            old=art.get(c,'world_burst_mesh')
+            assert old,(name,desired)
+            if old.get_name()!=desired or abs(art.get(c,'burst_seconds')-seconds)>.001:
+                assert not verify,(name,old.get_name(),desired)
+                mesh=art.existing(desired,'/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/Meshes')
+                assert mesh,(name,desired,'Refresh SpellbladeEclipse first')
+                text=c.export_text().replace(old.get_path_name(),mesh.get_path_name())
+                c.import_text(re.sub(r'BurstSeconds=[0-9.]+',f'BurstSeconds={seconds}',text))
+                assert art.get(c,'world_burst_mesh')==mesh
+                changed=True
         system=art.get(c,'niagara_system')
         if not system:continue
         key=system.get_name()
@@ -305,26 +390,42 @@ def bind(name,cues,*,verify=False):
                 c.import_text(raw.replace(previous,frame.export_text(),1))
                 assert (target-art.get(c,'relative_transform').scale3d).length()<.001,name
                 changed=True
-        spacing=radius=0.
+        if name in quake.GROUND and key=='NS_Eclipse'+quake.GROUND[name].shape:continue
+        spacing=radius=phase=0.
+        contact_only=directional=False
         if move and key=='NS_EclipseWake':
             length=math.hypot(move.forward,move.right)
-            spacing=min(285.,max(87.,length*.135))
+            spacing=min(280.,max(87.,length*.132))
+            directional=length>=700.
+            # Pure footwork phases earlier than a cutting dash. The cue player
+            # requires local high-detail echoes and restores visibility on stop.
+            if name in STEPS:phase=2450.
+            elif length>=1200.:phase=min(5900.,max(3650.,length*2.14))
         elif move and key=='NS_Eclipse'+discharge(move):
-            radius={'Break':337.,'Shear':264.,'Surge':0.}[discharge(move)]
+            from EclipseRelease import PROFILES
+            shape=discharge(move)
+            radius=PROFILES[shape].radius if shape in PROFILES else {
+                'Break':337.,'Shear':264.,'Surge':0.,'Cut':220.
+            }[shape]
+            contact_only=shape=='Cut' or shape in PROFILES
         elif (art.get(c,'ground_range_cm')>0.
                 and not art.get(c,'ground_path_length_cm') and key.startswith('NS_Free_Magic_Area')):
             radius=318. if name=='Nightfall' else 233.
         else:
             continue
         matches=(abs(art.get(c,'echo_spacing_cm')-spacing)<.01
-                 and abs(art.get(c,'energy_radius_cm')-radius)<.01)
+                 and abs(art.get(c,'energy_radius_cm')-radius)<.01
+                 and abs(art.get(c,'vanish_speed_cm_per_sec')-phase)<.01
+                 and art.get(c,'surface_only_release')==contact_only
+                 and art.get(c,'directional_wake')==directional)
         if verify:
             assert matches,(name,key,spacing,radius)
             continue
         if matches:continue
         text=c.export_text()
-        for field,val in [('EchoSpacingCm',spacing),('EnergyRadiusCm',radius)]:
-            text=re.sub(r','+field+r'=[0-9.]+','',text)
+        for field,val in [('EchoSpacingCm',spacing),('EnergyRadiusCm',radius),
+                          ('VanishSpeedCmPerSec',phase),('bSurfaceOnlyRelease',contact_only),('bDirectionalWake',directional)]:
+            text=re.sub(r','+field+r'=[^,)]+','',text)
             text=text[:-1]+f',{field}={val})'
         c.import_text(text)
         assert abs(art.get(c,'echo_spacing_cm')-spacing)<.01 and abs(art.get(c,'energy_radius_cm')-radius)<.01,name
@@ -332,12 +433,17 @@ def bind(name,cues,*,verify=False):
     return changed
 
 
+def ground_response():
+    surface.build()
+    return fragments(material('M_CombatScatter',SCATTER,scatter=True))
+
+
 def build():
     material('M_CombatTravel',TRAVEL,travel=True)
     echo=material('M_CombatEcho',ECHO,echo=True)
     energy=vortex(material('M_CombatVortex',VORTEX))
-    spray=fragments(material('M_CombatScatter',SCATTER,scatter=True))
-    surface.build()
+    spray=ground_response()
+    wake()
     u.log('ART_RESULT '+str([obj.get_path_name() for obj in (echo,energy,spray)]))
 
 

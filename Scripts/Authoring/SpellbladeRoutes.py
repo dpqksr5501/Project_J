@@ -3,25 +3,35 @@ No engine imports. Runtime consumes cooked CombatStyle assets, never this table.
 """
 from dataclasses import dataclass
 import math
+from SpellbladeMobility import MOTION, wire_additions
 
 @dataclass(frozen=True)
 class Move:
     name: str
     source: str
     keys: str
-    forward: int
-    right: int
     start: float
     stop: float
     rate: float
     window: float = 0
-    bend: int = 0
     motif: str = 'edge'
+
+    @property
+    def forward(self):
+        return MOTION[self.name].offset[0]
+
+    @property
+    def right(self):
+        return MOTION[self.name].offset[1]
 
 
 # Seconds on each donor. The fourth value is the peak pelvis offset in cm.
 # SprintAttack already leaves the ground. Phantom has two separate impulses.
 STRIDES = {
+    'Bash1': ((.235,.59,1.,8.),),
+    'Twin1': ((.105,.441,1.,10.),),
+    'ShortDash': ((.068,.307,1.,4.),),
+    'ChargeRelease': ((.24,.56,1.,13.),),
     'SprintAttack': ((.265, .607, 1., 0.),),
     'Light01': ((.125, .418, 1., 12.),),
     'Light02': ((.10, .405, 1., 11.),),
@@ -63,10 +73,19 @@ def stride(move, t):
 
 
 def discharge(move):
-    # The broad rupture is reserved for long gap closers. Ranged ground
+    from EclipseRelease import directional
+    front=directional(MOTION[move.name])
+    if front:return front
+    # The broad rupture is reserved for gap closers. Ranged ground
     # effects keep their own destination and receive only a short launch.
+    if move.name in LUNAR_NAMES and move.name not in STEPS and move.name!='Ward':
+        from EclipseImpact import GROUND
+        if move.name in GROUND:return GROUND[move.name].shape
+        if move.name in ('Rupture','BlackSun'):return 'Break'
+        if move.name in ('Crossing','Converge','WindL','WindR','Spiral','Still','Void','Zenith'):return 'Shear'
+        return 'Cut'
     if move.source=='SprintAttack':
-        return 'Break'
+        return 'Break' if move.forward>=1200 else 'Cut'
     if move.motif in ('orbit','cross') or move.source=='RightAttack':
         return 'Shear'
     return 'Surge'
@@ -86,11 +105,14 @@ def leg_fold(move, t, side):
     return 0.
 
 
-def passage_times(move):
+def passage_times(move, reserved=1, include_end=False):
     # Sample in distance space so the overlap follows even a short speed peak.
-    count=min(7,math.ceil(math.hypot(move.forward,move.right)/215.))
+    count=min(8-reserved,math.ceil(math.hypot(move.forward,move.right)/215.))
     for index in range(count):
-        fraction=(index+.5)/count
+        fraction=(index+1. if include_end else index+.5)/count
+        if fraction>=1.:
+            yield move.stop
+            continue
         low, high = move.start, move.stop
         for _ in range(18):
             middle = (low+high)*.5
@@ -103,84 +125,158 @@ def passage_times(move):
 # Ground attacks preserve the source notify-to-contact contract. Camera forward
 # is captured by the normal melee entry. No target snapping or position writes.
 MOVES = (
-    Move('Eclipse',   'SprintAttack','Shift.F', 1500, 0, .17,.84,1.20,.89,0,'cross'),
-    Move('Orbit',     'Light03',     'Shift.Q',  825, 0, .08,.56,1.12,.67,135,'orbit'),
-    Move('Phantom',   'Flurry_1',    'Shift.E',  1120, 0, .04,.93,1.12,0,180,'cross'),
-    Move('Rift',      'ChargeRelease','Shift.R', 170, 0, .40,.78,1.06,.98,0,'rift'),
-    Move('Nightfall', 'Finisher',    'Shift.T',  115, 0,1.29,1.88,1.14,0,0,'star'),
-    Move('Horizon',   'SprintAttack','Shift.G', 2850, 0, .08,.71,1.06,.91,0,'rift'),
-    Move('Flash',     'QuickSkill',  'Shift.LMB',725, 0, .05,.47,1.23,0,0,'edge'),
-    Move('Pierce',    'ChordLunge',  'W.F',      850, 0, .22,.67,1.20),
-    Move('Sever',     'RightAttack', 'S.F',     -760, 0, .11,.61,1.16,.72,0,'rift'),
-    Move('FlankL',    'Light01',     'A.F',      125,-720,.10,.57,1.18,0,-65,'cross'),
-    Move('FlankR',    'Light02',     'D.F',      125, 720,.08,.64,1.18,0,65,'cross'),
-    Move('Pursuit',   'QuickSkill',  'W.Q',      1075, 0, .07,.47,1.13),
-    Move('Reflux',    'QuickFollow', 'S.Q',     -710, 0, .08,.51,1.14,.66),
-    Move('VeilL',     'QuickSkill',  'A.Q',       25,-485,.06,.44,1.17,0,90),
-    Move('VeilR',     'QuickSkill',  'D.Q',       25, 485,.06,.44,1.17,0,-90),
-    Move('HalfMoon',  'Light03',     'S.RMB',   -475, 0, .07,.49,1.06,.71,0,'orbit'),
+    Move('Eclipse',       'SprintAttack',  'Shift.F',    0.170, 0.840, 1.24, 0.890, 'cross'),
+    Move('Orbit',         'Light03',       'Shift.Q',    0.080, 0.560, 1.18, 0.670, 'orbit'),
+    Move('Phantom',       'Flurry_1',      'Shift.E',    0.040, 0.930, 1.19, 0.000, 'cross'),
+    Move('Rift',          'ChargeRelease', 'Shift.R',    0.400, 0.780, 1.06, 0.980, 'rift'),
+    Move('Nightfall',     'Finisher',      'Shift.T',    1.290, 1.880, 1.14, 0.000, 'star'),
+    Move('Horizon',       'SprintAttack',  'Shift.G',    0.080, 0.710, 1.06, 0.910, 'rift'),
+    Move('Flash',         'QuickSkill',    'Shift.LMB',  0.050, 0.470, 1.23, 0.000, 'edge'),
+    Move('Pierce',        'ChordLunge',    'W.F',        0.220, 0.610, 1.20, 0.670, 'edge'),
+    Move('Sever',         'RightAttack',   'S.F',        0.110, 0.610, 1.16, 0.720, 'rift'),
+    Move('FlankL',        'Light01',       'A.F',        0.100, 0.570, 1.18, 0.000, 'cross'),
+    Move('FlankR',        'Light02',       'D.F',        0.080, 0.640, 1.18, 0.000, 'cross'),
+    Move('Pursuit',       'QuickSkill',    'W.Q',        0.070, 0.470, 1.13, 0.000, 'edge'),
+    Move('Reflux',        'QuickFollow',   'S.Q',        0.080, 0.510, 1.14, 0.540, 'edge'),
+    Move('VeilL',         'QuickSkill',    'A.Q',        0.060, 0.410, 1.17, 0.440, 'edge'),
+    Move('VeilR',         'QuickSkill',    'D.Q',        0.060, 0.410, 1.17, 0.440, 'edge'),
+    Move('HalfMoon',      'Light03',       'S.RMB',      0.070, 0.490, 1.06, 0.710, 'orbit'),
     # Branch-only moves have no idle binding. A finite second dash costs a
     # separate press. It cannot loop into itself via the same held button.
-    Move('Sweep',     'Light03',     '',         105, 0, .10,.53,1.09,.73,0,'orbit'),
-    Move('Reprise',   'ChargeRelease','',       -265, 0, .18,.65,1.14,.99,0,'rift'),
-    Move('Afterstep', 'SprintAttack','',         1250, 0, .14,.78,1.26,.91,0,'cross'),
-    Move('Turning',   'RightAttack', '',         280, 0, .10,.56,1.16,.77,95,'orbit'),
+    Move('Sweep',         'Light03',       '',           0.100, 0.530, 1.09, 0.730, 'orbit'),
+    Move('Reprise',       'ChargeRelease', '',           0.180, 0.650, 1.14, 0.990, 'rift'),
+    Move('Afterstep',     'SprintAttack',  '',           0.140, 0.780, 1.26, 0.910, 'cross'),
+    Move('Turning',       'RightAttack',   '',           0.100, 0.560, 1.16, 0.770, 'orbit'),
     # Directional attacks. Width, approach, strike time and exit are independent.
-    Move('StarRun',   'SprintAttack','W.E',    1500,   0,.14,.78,1.12,.91,0,'edge'),
-    Move('Ebb',       'RightAttack', 'S.E',    -800,   0,.12,.62,1.12,.76,0,'cross'),
-    Move('WeaveL',    'Flurry_1',    'A.E',     325,-690,.04,.93,1.09,0,185,'cross'),
-    Move('WeaveR',    'Flurry_1',    'D.E',     325, 690,.04,.93,1.09,0,-185,'cross'),
-    Move('SkyDivide', 'SprintAttack','W.R',    1875,   0,.12,.76,1.02,.96,0,'rift'),
-    Move('Dusk',      'Light03',     'S.R',    -985,   0,.08,.54,1.03,.81,0,'orbit'),
-    Move('HaloL',     'Light02',     'A.R',     270,-890,.07,.61,1.05,0,-142,'orbit'),
-    Move('HaloR',     'Light02',     'D.R',     270, 890,.07,.61,1.05,0,142,'orbit'),
+    Move('StarRun',       'SprintAttack',  'W.E',        0.140, 0.780, 1.12, 0.910, 'edge'),
+    Move('Ebb',           'RightAttack',   'S.E',        0.120, 0.620, 1.12, 0.760, 'cross'),
+    Move('WeaveL',        'Flurry_1',      'A.E',        0.040, 0.930, 1.09, 0.000, 'cross'),
+    Move('WeaveR',        'Flurry_1',      'D.E',        0.040, 0.930, 1.09, 0.000, 'cross'),
+    Move('SkyDivide',     'SprintAttack',  'W.R',        0.120, 0.760, 1.02, 0.960, 'rift'),
+    Move('Dusk',          'Light03',       'S.R',        0.080, 0.540, 1.03, 0.810, 'orbit'),
+    Move('HaloL',         'Light02',       'A.R',        0.070, 0.610, 1.05, 0.000, 'orbit'),
+    Move('HaloR',         'Light02',       'D.R',        0.070, 0.610, 1.05, 0.000, 'orbit'),
     # Chained only. Each entry below has an authored incoming command.
-    Move('Overtake',  'SprintAttack','',       1260,   0,.15,.79,1.18,.90,0,'cross'),
-    Move('Backlash',  'RightAttack', '',       -560,   0,.12,.60,1.14,.78,0,'cross'),
-    Move('Slipcut',   'QuickSkill',  '',        410, 215,.06,.45,1.16,0,-148,'cross'),
-    Move('Mirror',    'Light01',     '',        155,-640,.09,.55,1.10,0,116,'rift'),
-    Move('Skewer',    'ChordLunge',  '',        710,   0,.19,.64,1.18),
-    Move('KickMoon',  'Light03',     '',       -370,  85,.08,.51,1.11,.73,0,'orbit'),
-    Move('Undertow',  'Flurry_1',    '',        940,   0,.04,.93,1.12,0,-215,'orbit'),
-    Move('Scatter',   'Light02',     '',       -240, 505,.07,.52,1.14,0,88,'rift'),
-    Move('Breakout',  'Light03',     '',        650,   0,.08,.51,1.11,.74,125,'cross'),
-    Move('Revolve',   'RightAttack', '',        145, 570,.13,.59,1.14,.76,-96,'orbit'),
-    Move('Vault',     'Light01',     '',        730,   0,.09,.53,1.15,0,155,'edge'),
-    Move('FinalEdge', 'ChargeRelease','',      -198,   0,.28,.74,1.09,0,0,'rift'),
-    Move('Needle',    'QuickSkill',  '',        795,   0,.06,.47,1.21,0,0,'rift'),
-    Move('Split',     'Light02',     '',        360,-430,.07,.56,1.09,0,-134,'cross'),
-    Move('Gyre',      'Light03',     '',        850,   0,.08,.51,1.1,.74,-177,'orbit'),
-    Move('StarFall',  'RightAttack', '',        585,   0,.12,.62,1.12,.8,0,'rift'),
-    Move('Corona',    'ChargeRelease','',       142,   0,.38,.79,1.05,0,0,'orbit'),
+    Move('Overtake',      'SprintAttack',  '',           0.150, 0.790, 1.18, 0.900, 'cross'),
+    Move('Backlash',      'RightAttack',   '',           0.120, 0.600, 1.14, 0.780, 'cross'),
+    Move('Slipcut',       'QuickSkill',    '',           0.060, 0.450, 1.16, 0.000, 'cross'),
+    Move('Mirror',        'Light01',       '',           0.090, 0.550, 1.10, 0.000, 'rift'),
+    Move('Skewer',        'ChordLunge',    '',           0.190, 0.640, 1.18, 0.670, 'edge'),
+    Move('KickMoon',      'Light03',       '',           0.080, 0.510, 1.11, 0.730, 'orbit'),
+    Move('Undertow',      'Flurry_1',      '',           0.040, 0.930, 1.12, 0.000, 'orbit'),
+    Move('Scatter',       'Light02',       '',           0.070, 0.520, 1.14, 0.000, 'rift'),
+    Move('Breakout',      'Light03',       '',           0.080, 0.510, 1.11, 0.740, 'cross'),
+    Move('Revolve',       'RightAttack',   '',           0.130, 0.590, 1.14, 0.760, 'orbit'),
+    Move('Vault',         'Light01',       '',           0.090, 0.530, 1.15, 0.000, 'edge'),
+    Move('FinalEdge',     'ChargeRelease', '',           0.280, 0.740, 1.09, 0.000, 'rift'),
+    Move('Needle',        'QuickSkill',    '',           0.060, 0.470, 1.21, 0.000, 'rift'),
+    Move('Split',         'Light02',       '',           0.070, 0.560, 1.09, 0.000, 'cross'),
+    Move('Gyre',          'Light03',       '',           0.080, 0.510, 1.10, 0.740, 'orbit'),
+    Move('StarFall',      'RightAttack',   '',           0.120, 0.620, 1.12, 0.800, 'rift'),
+    Move('Corona',        'ChargeRelease', '',           0.380, 0.790, 1.05, 0.000, 'orbit'),
 )
 
-# ForkL is the left root track of Fork, never an additional unlock.
+# Internal node ids are persistent asset ids. V is now a body cut, never a projectile.
 LUNAR = (
-    Move('Crescent','Light03','V',0,0,.10,.55,1.09,.89,0,'orbit'),
-    Move('Fork','SprintAttack','Shift.V',1736,636,.12,.78,1.09,.89,0,'cross'),
-    Move('ForkL','SprintAttack','ShiftLeft.V',1736,-636,.12,.78,1.09,.89,0,'cross'),
-    Move('Ward','QuickSkill','S.G',-120,0,.02,.24,1.14,.50),
-    Move('Gate','RightAttack','Caps.R',0,0,.12,.60,1.08,.78,0,'rift'),
-    Move('Void','ChargeRelease','Caps.G',0,0,.35,.74,1.03,.99,0,'orbit'),
-    Move('Recall','Light02','',0,0,.09,.48,1.18,.79,0,'cross'),
-    Move('Refract','QuickSkill','',0,0,.06,.44,1.12,.74,0,'rift'),
-    Move('Reverse','QuickFollow','',900,0,.08,.51,1.13,.70),
-    Move('RearArc','Light03','',0,0,.08,.54,1.14,.68,0,'orbit'),
-    Move('Riposte','QuickSkill','',540,0,.06,.45,1.30,.68),
-    Move('WakeWave','RightAttack','',-85,0,.14,.61,1.15,.77,0,'rift'),
-    Move('Converge','Light01','',0,0,.10,.57,1.13,.76,0,'cross'),
-    Move('Traverse','SprintAttack','',1200,0,.15,.78,1.19,.89,0,'cross'),
-    Move('Collapse','Light03','',0,0,.11,.54,1.12,.76,0,'orbit'),
-    Move('Rupture','ChargeRelease','',0,0,.35,.75,1.06,1.02,0,'rift'),
-)
-MOVES += LUNAR
-LUNAR_NAMES = {move.name for move in LUNAR}
+    Move('Crescent',      'Light03',       'V',          0.075, 0.430, 1.19, 0.460, 'orbit'),
+    Move('Fork',          'SprintAttack',  'Shift.V',    0.120, 0.630, 1.18, 0.660, 'cross'),
 
+    Move('Ward',          'QuickSkill',    'S.G',        0.020, 0.240, 1.14, 0.440, 'edge'),
+    Move('Gate',          'RightAttack',   'Caps.R',     0.120, 0.570, 1.14, 0.610, 'cross'),
+    Move('Void',          'ChargeRelease', 'Caps.G',     0.150, 0.600, 1.12, 0.660, 'orbit'),
+    Move('Recall',        'Light02',       '',           0.070, 0.430, 1.18, 0.470, 'cross'),
+    Move('Refract',       'QuickSkill',    '',           0.060, 0.410, 1.16, 0.440, 'rift'),
+    Move('Reverse',       'QuickFollow',   '',           0.080, 0.460, 1.16, 0.500, 'edge'),
+    Move('RearArc',       'Light03',       '',           0.080, 0.440, 1.16, 0.490, 'orbit'),
+    Move('Riposte',       'QuickSkill',    '',           0.060, 0.410, 1.21, 0.450, 'edge'),
+    Move('WakeWave',      'RightAttack',   '',           0.140, 0.560, 1.15, 0.590, 'cross'),
+    Move('Converge',      'Light01',       '',           0.100, 0.450, 1.13, 0.510, 'cross'),
+    Move('Traverse',      'SprintAttack',  '',           0.150, 0.640, 1.21, 0.670, 'cross'),
+    Move('Collapse',      'Light03',       '',           0.110, 0.460, 1.12, 0.540, 'orbit'),
+    Move('Rupture',       'ChargeRelease', '',           0.180, 0.680, 1.10, 0.740, 'rift'),
+)
+# Four unarmed steps plus the independent Shift+RMB dodge. Steps are not invulnerability.
+EXTENDED = (
+    Move('MistIn',        'QuickSkill',    'W.G',        0.060, 0.405, 1.19, 0.430, 'edge'),
+    Move('MistOut',       'QuickFollow',   'S.V',        0.070, 0.460, 1.17, 0.490, 'edge'),
+    Move('DrawL',         'Light01',       'A.V',        0.080, 0.440, 1.20, 0.470, 'cross'),
+    Move('DrawR',         'Light02',       'D.V',        0.070, 0.430, 1.20, 0.460, 'cross'),
+    Move('Sundering',     'Light03',       'W.V',        0.060, 0.460, 1.09, 0.540, 'rift'),
+    Move('HookL',         'RightAttack',   'A.G',        0.130, 0.560, 1.16, 0.590, 'orbit'),
+    Move('HookR',         'RightAttack',   'D.G',        0.130, 0.560, 1.16, 0.590, 'orbit'),
+    Move('BlackSun',      'ChargeRelease', 'Caps.F',     0.200, 0.690, 1.06, 0.770, 'orbit'),
+    Move('CrossBack',     'Light03',       '',           0.075, 0.440, 1.19, 0.470, 'orbit'),
+    Move('HollowThrust',  'ChordLunge',    '',           0.160, 0.580, 1.19, 0.620, 'edge'),
+    Move('Sidewind',      'QuickFollow',   '',           0.080, 0.460, 1.17, 0.490, 'cross'),
+    Move('Emerge',        'Light01',       '',           0.080, 0.440, 1.16, 0.470, 'cross'),
+    Move('FallingStar',   'RightAttack',   '',           0.130, 0.560, 1.13, 0.610, 'rift'),
+    Move('Zenith',        'ChargeRelease', '',           0.180, 0.660, 1.09, 0.740, 'orbit'),
+    Move('ThirdFlash',    'QuickSkill',    '',           0.060, 0.400, 1.21, 0.430, 'cross'),
+    Move('Spiral',        'Light02',       '',           0.070, 0.430, 1.15, 0.490, 'orbit'),
+)
+# Replace travel in these seven starters without changing their public tags,
+# start conditions, transition order or the original motion used by other attacks.
+RECAST = (
+    Move('SprintAttack','SprintAttack','',.17,.65,1.13),
+    Move('QuickFollow','QuickFollow','',.08,.55,1.17,.71, 'rift'),
+    Move('ChordLunge','ChordLunge','',.19,.64,1.20,.73),
+    Move('ShortDash','ShortDash','',.03,.39,1.12),
+    Move('Bash1','Bash1','',.18,.65,1.11),
+    Move('Twin1','Twin1','',.07,.51,1.14,0,'cross'),
+    Move('GroundGush','ChargeRelease','',.15,.64,1.13,.74,'rift'),
+)
+RECAST_NAMES={m.name for m in RECAST}
+# Keep authored contact, exit and recovery points in source seconds. Lengths,
+# body axes and hit modes are shared with the four-way movement sheet.
+CARDINAL = (
+    Move('Dawn','SprintAttack','Shift.W.F',.14,.65,1.25,.69,'cross'),
+    Move('Fade','QuickFollow','Shift.S.F',.075,.46,1.15,.51),
+    Move('ShadeL','QuickSkill','Shift.A.Q',.05,.40,1.16,.45),
+    Move('ShadeR','QuickSkill','Shift.D.Q',.05,.40,1.16,.45),
+    Move('RailL','Light01','Shift.A.F',.07,.45,1.14,.50,'cross'),
+    Move('RailR','Light02','Shift.D.F',.055,.44,1.12,.49,'cross'),
+    Move('FootL','Light01','',.07,.43,1.14,.49),
+    Move('FootR','Light02','',.055,.42,1.13,.48),
+    Move('NeedleRain','ChordLunge','',.17,.58,1.22,.63),
+    Move('RakeL','Light02','',.06,.43,1.16,.48,'cross'),
+    Move('RakeR','Light01','',.07,.44,1.18,.49,'cross'),
+    Move('Vacate','RightAttack','',.14,.55,1.21,.61),
+    Move('Skip','SprintAttack','',.19,.63,1.25,.68),
+    Move('Glide','QuickSkill','',.05,.40,1.23,.43),
+    Move('BreakL','Light01','',.08,.44,1.19,.49,'cross'),
+    Move('BreakR','Light02','',.065,.43,1.17,.48,'cross'),
+    Move('Fold','QuickFollow','',.08,.46,1.19,.50),
+    Move('Stitch','ChordLunge','',.19,.57,1.20,.63,'cross'),
+    Move('Sheath','QuickSkill','',.05,.43,1.15,.49),
+    Move('WindL','Light03','',.07,.44,1.12,.51,'orbit'),
+    Move('WindR','Light03','',.07,.44,1.12,.51,'orbit'),
+    Move('ScatterStep','RightAttack','',.13,.57,1.16,.62,'rift'),
+    Move('Chase','SprintAttack','',.15,.65,1.23,.70),
+    Move('Crossing','Light03','',.075,.45,1.13,.51,'cross'),
+    Move('Downstroke','RightAttack','',.15,.57,1.13,.62,'rift'),
+    Move('Quiet','Light02','',.06,.42,1.17,.46),
+    Move('Flashpoint','QuickSkill','',.05,.41,1.12,.47),
+    Move('Hammer','ChargeRelease','',.19,.62,1.14,.72,'rift'),
+    Move('Wake','SprintAttack','',.14,.65,1.18,.71,'rift'),
+    Move('LongNight','SprintAttack','',.14,.66,1.14,.73,'cross'),
+    Move('Moonset','QuickFollow','',.08,.46,1.18,.50),
+    Move('Still','Light03','',.11,.48,1.06,0,'cross'),
+)
+SHORT_STEPS={'MistIn','MistOut','VeilL','VeilR'}
+STEPS=SHORT_STEPS | {'ShadeL','ShadeR','Glide'}
+MOVES += LUNAR + EXTENDED + CARDINAL + RECAST
+LUNAR_NAMES = {move.name for move in LUNAR + EXTENDED + CARDINAL} | STEPS | {
+    'QuickFollow','ChordLunge','GroundGush','Pierce','Reflux','Skewer'}
+# Approach skills retain normal collision. Crossings are explicit, never inferred from speed.
+CROSSINGS={'Crescent','Fork','Gate','Recall','Refract','Reverse','RearArc','Traverse',
+           'Rupture','DrawL','DrawR','Sundering','FallingStar','ThirdFlash','Eclipse','Afterstep',
+           'StarRun','Overtake','Horizon','Phantom','Orbit','SkyDivide','Gyre','Vault','Split'}
+
+CROSSINGS.update(('Dawn','Fade','RailL','RailR','NeedleRain','RakeL','RakeR','Skip',
+                  'BreakL','BreakR','Fold','Stitch','Chase','Crossing','Flashpoint','Wake',
+                  'LongNight','GroundGush','QuickFollow','ChordLunge','WindL','WindR'))
 def translation(move,a):
-    if move.name in ('Fork','ForkL'):
-        leg=max(0.,(a-.55)/.45)
-        return min(1100.,2000*a)+636*leg, move.right*leg
-    return move.forward*a, move.right*a + move.bend*math.sin(math.pi*a)
+    return move.forward*a, move.right*a
 
 # A donor window is kept if one already exists. Every edge is a fresh input,
 # never a timer. Existing light/quick/bash chains keep their original priorities.
@@ -264,9 +360,12 @@ def transition_delay(target, start, duration, last_contact):
         raise ValueError(f'{target} needs a later or longer transition window')
     return delay
 
-# Only long through-cuts carry body contacts during travel. Other movements
-# choose an endpoint hit, or leave a line for a deliberately separate attack.
-PASS_THROUGH={'Eclipse','Afterstep','StarRun','Overtake'}
+# Donor-based cuts keep their original weapon trajectory in addition to swept contacts.
+BASE_RATES={'Light01':1.16,'Light02':1.19,'Light03':1.15,'ShortDash':1.12,
+            'QuickSkill':1.19,'QuickFollow':1.17,'Kick':1.09,'RightAttack':1.08,
+            'Flurry_1':1.21,'Flurry_2':1.22,'Flurry_3':1.18,'Flurry_4':1.09,
+            'Bash1':1.11,'Bash2':1.16,'Bash3':1.16,'Twin1':1.14,'SprintAttack':1.13}
+PASS_THROUGH={m.name for m in MOVES if MOTION[m.name].passage and m.name not in LUNAR_NAMES}
 SEAMS={
     'PASSAGE': {'Eclipse','Afterstep','Horizon','Orbit','StarRun','Ebb','WeaveL','WeaveR',
                 'SkyDivide','HaloL','HaloR','Overtake','Mirror','Breakout','Revolve','Vault',
@@ -275,9 +374,13 @@ SEAMS={
     'DETONATE': {'Light03','RightAttack','ChargeRelease','Flurry_4','Bash4','Rift','Reprise','Sweep',
                  'Turning','Dusk','StarFall','Backlash','KickMoon','Scatter','FinalEdge','Corona'},
 }
-SEAMS['PASSAGE'].update(('Fork','ForkL','Traverse','Reverse','Riposte'))
+SEAMS['PASSAGE'].update(('Fork','Traverse','Reverse','Riposte','Crescent','Gate','Sundering','DrawL','DrawR','HollowThrust','Sidewind','Spiral','FallingStar'))
 SEAMS['CROSSCUT'].update(('Refract','Converge','WakeWave'))
-SEAMS['DETONATE'].update(('RearArc','Recall','Rupture','Collapse'))
+SEAMS['DETONATE'].update(('RearArc','Recall','Rupture','Collapse','Zenith','CrossBack','BlackSun','ThirdFlash','Emerge'))
+SEAMS['PASSAGE'].update(('Dawn','Fade','RailL','RailR','BreakL','BreakR','Skip','RakeL','RakeR',
+                         'LongNight','Crossing','NeedleRain','Chase','Flashpoint','GroundGush','Wake'))
+SEAMS['CROSSCUT'].update(('Stitch','WindL','WindR','QuickFollow','ChordLunge'))
+SEAMS['DETONATE'].update(('Hammer','Still','Fold','Downstroke','Moonset','Sheath'))
 def seam_action(name):
     return next((role for role,nodes in SEAMS.items() if name in nodes),'NONE')
 
@@ -338,7 +441,7 @@ LUNAR_LINKS = {
     'Ebb':dict(Secondary='WakeWave',Crescent='Crescent'),
     'HalfMoon':dict(Secondary='WakeWave'),
     'Light01':dict(Crescent='Crescent',Ward='Ward'),
-    'Light02':dict(Gate='Gate',Fork='Fork',ForkL='ForkL'),
+    'Light02':dict(Gate='Gate',Fork='Fork'),
     'Light03':dict(Void='Void',Crescent='Crescent'),
     'Orbit':dict(Void='Void',Ward='Ward'),
     'Fork':dict(Quick='Reverse',ElbowRush='RearArc',Eclipse='Eclipse',Flurry='Flurry_1'),
@@ -350,17 +453,53 @@ LUNAR_LINKS = {
     'Reverse':dict(Eclipse='Eclipse',Secondary='RightAttack',Ward='Ward'),
     'RearArc':dict(Primary='Light01',Flurry='Flurry_1',Void='Void'),
     'Riposte':dict(Flurry='Flurry_1',Release='ChargeRelease',Eclipse='Eclipse'),
-    'WakeWave':dict(Crescent='Crescent',Fork='Fork',ForkL='ForkL',Horizon='Horizon'),
+    'WakeWave':dict(Crescent='Crescent',Fork='Fork',Horizon='Horizon'),
     'Converge':dict(Flurry='Traverse',Release='ChargeRelease',Void='Void'),
     'Traverse':dict(Primary='Converge',ElbowRush='RearArc',Orbit='Orbit'),
     'Collapse':dict(Orbit='Orbit',Finisher='Finisher',Phantom='Phantom'),
     'Rupture':dict(Finisher='Finisher',Eclipse='Eclipse'),
 }
-LUNAR_LINKS['ForkL']=LUNAR_LINKS['Fork'].copy()
 for name,extensions in LUNAR_LINKS.items():
     routes=LINKS.setdefault(name,{})
     assert not routes.keys() & extensions.keys(),name
     routes.update(extensions)
+# Explicit follow-up vocabulary. No idle mapping for branch-only moves.
+def extend(source, **options):
+    row=LINKS.setdefault(source,{})
+    assert not row.keys() & options.keys(), (source,row.keys() & options.keys())
+    row.update(options)
+
+for step in sorted(SHORT_STEPS):
+    extend(step,Crescent='Emerge',Secondary='CrossBack',Flurry='Flurry_1',
+           FlankL='FlankL',FlankR='FlankR',Gate='Gate')
+for step in ('MistIn','MistOut'):
+    extend(step,Primary='Emerge',Kick='Pierce',Eclipse='Eclipse')
+for cut in ('DrawL','DrawR'):
+    extend(cut,Primary='Turning',Secondary='CrossBack',Quick='Refract',Kick='HollowThrust')
+for hook in ('HookL','HookR'):
+    extend(hook,Primary='Emerge',Secondary='RearArc',Crescent='Sundering',Quick='Spiral')
+extend('Sundering',Secondary='CrossBack',Primary='Sweep',Kick='FallingStar',Quick='Sidewind')
+extend('BlackSun',Primary='Spiral',Release='Zenith',ElbowRush='FallingStar')
+extend('Refract',Quick='ThirdFlash',Primary='ThirdFlash',Secondary='CrossBack')
+extend('ThirdFlash',Flurry='Flurry_1',Orbit='Orbit',Eclipse='Eclipse')
+extend('CrossBack',Crescent='Crescent',Horizon='Horizon',Quick='Sidewind')
+extend('Sidewind',Primary='Emerge',Kick='HollowThrust',Orbit='Orbit')
+extend('Emerge',Primary='Light02',Quick='QuickSkill',Eclipse='Eclipse')
+extend('HollowThrust',Primary='Sweep',Secondary='CrossBack',Flurry='Flurry_1')
+extend('FallingStar',Release='Zenith',Finisher='Finisher',Primary='Turning')
+extend('Zenith',Finisher='Finisher',Horizon='Horizon')
+extend('Spiral',Flurry='Flurry_1',Secondary='RightAttack',Release='ChargeRelease')
+extend('Rupture',Nightfall='Nightfall')
+extend('Riposte',Phantom='Phantom')
+extend('Crescent',Crescent='Refract',DrawL='DrawL',DrawR='DrawR')
+extend('Converge',BlackSun='BlackSun')
+extend('Sweep',Rift='Rift')
+extend('Flurry_1',Rift='Rift')
+extend('Flurry_2',Dusk='Dusk')
+extend('Dusk',Fork='Fork')
+for source in ('Light01','Light02','Light03','QuickFollow','Flurry_1','Flurry_2','SprintAttack',
+               'Eclipse','StarRun','Turning','Sweep','Afterstep','Overtake','Gate','Fork'):
+    extend(source,MistIn='MistIn',MistOut='MistOut',DrawL='DrawL',DrawR='DrawR')
 # Holding the initiating chord must not prevent deliberate mouse follow-ups.
 for routes in LINKS.values():
     if 'Primary' in routes and 'Flash' not in routes:
@@ -368,3 +507,7 @@ for routes in LINKS.values():
     if 'Quick' in routes:
         for action in ('Pursuit','VeilL','VeilR'):
             routes.setdefault(action,action)
+
+wire_additions(LINKS,MOVES)
+assert all(m.name in MOTION and (m.name in RECAST_NAMES or MOTION[m.name].keys==m.keys) for m in MOVES)
+assert all((m.name in STEPS)==(MOTION[m.name].contact=='이동') for m in MOVES)

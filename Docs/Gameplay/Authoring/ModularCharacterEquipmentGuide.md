@@ -1,54 +1,67 @@
-# 모듈러 캐릭터 및 의상 파이프라인 가이드 (Modular Character & Equipment Guide)
+# 캐릭터와 장비의 포즈 공유 및 의상 제작
 
-이 문서는 캐릭터/장비의 포즈 공유·독립 변형·물리 소유권을 정하고, 기존 GreatSword 의상 임포트 사례를 참고하는 제작 가이드다. 원본 리깅·임포트 검수는 [리깅·UE5 후처리 가이드](../../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md)의 원인 분리·통과 조건을 따른다.
+장비를 바꿀 때 몸체가 계산하는 포즈, 장비가 독립적으로 변형할 부분, 게임플레이 장착 상태를 구분한다. 상속과 프로필은 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md), 원본의 본 축·가중치·임포트 문제는 [리깅과 UE5 후처리](../../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md)를 참고한다.
 
-현재 캐릭터 제작 계층은 `BP_Player_Master → BP_Spellblade`, 공통 모션은 `ABP_Player_Master`다. 시험 브랜치의 UE5 Complete 몸체는 직접 재생하고, 보존한 비호환 Bip01 몸체는 별도 Family 리타깃을 사용한다. 상속·프로필·native 의상 연결의 기준은 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md)를 따릅니다. 아래 머티리얼·임포트 수치는 해당 에셋의 제작 기록이며 모든 신규 몸체의 공통 설정값을 뜻하지 않습니다.
+## 1. 현재 스펠블레이드
 
----
+`BP_Player_Master → BP_Spellblade`의 기본 외형은 [칼리스타](../../Animation/Authoring/Spellblade_Calista.md)다. 의상까지 포함한 한 메시와 별도 장비 액터가 각자의 역할을 맡는다.
 
-## 1. 아키텍처 개요 (Architecture Overview)
-
-### 1.1. 현재 연결과 신규 파츠 승인
-
-| 구성 | 포즈/물리 소유권 |
+| 구성 | 경로와 소유권 |
 | --- | --- |
-| 현재 UE5 GreatSword | 숨은 Complete에서 공통 master + 몸체 Post Process. Body/Head/의상 8개가 최종 포즈 공유 |
-| 헤어·치마 | 현재 몸체의 RigidBody 2개. 같은 가지를 의상에서 다시 계산하지 않음 |
-| 현재 망토 | 파츠 vertex Chaos Cloth 3개 데이터/2,534 물리 정점. 필요한 파츠 Tick 유지, 망토 bone RigidBody와 중복 적용하지 않음 |
-| 일반 LeaderPose 장비 | producer에 존재하는 공유 본의 pose 사용. 자체 추가 본의 독립 평가를 기대하지 않음 |
-| 독립 추가 본 장비 | 명시적 CopyPose + 해당 장비 처리. source 선행 평가·계층/공간·초기 pose·물리 책임 검수 |
+| 몸체·얼굴·머리카락·갑옷·망토 | 보이는 `CharacterMesh0` 하나에 `/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader`를 지정한다. 이름에 `Leader`가 있어도 이 몸체 자체의 Leader Pose 연결은 비어 있다. |
+| 골격과 포즈 | `SK_Spellblade_Character`에서 `ABP_Player_Master`를 직접 재생하고 `ABP_Spellblade_Body`가 손 접촉과 보조 움직임을 처리한다. 숨은 포즈 소스, 런타임 리타깃, 두 번째 몸체가 필요 없다. |
+| 머리카락·망토 | 몸체 후처리의 `PA_Spellblade_Hair`와 `PA_Spellblade_Skirt`를 쓴다. 두 번째 에셋은 `cloak_*` 망토 본을 구동한다. 전 LOD에서 별도 천 바인딩과 원격 망토 파츠가 없다. |
+| 검·검집·보석 | `DA_Spellblade_Equip`이 `DA_Spellblade_Presentation`을 참조하고 `BP_Spellblade_Weapon`이 발도형과 납도형 메시를 바꾼다. 몸체에 장비 리그를 병합하지 않는다. |
 
-같은 Skeleton asset을 지정한 사실만으로 파츠를 승인하지 않는다. 공유 본의 이름/부모·실제 bind와 장비 fit·원점/scale·seam을 검수한다. static/socket 부착 장비에 불필요한 Skeleton 공유나 CopyPose를 강제하지 않는다. reference에서 이미 잘못된 피부/장비 fit이나 weight는 DCC에서 고치며, collision 두께·damping·숨김으로 리깅 결함을 가리지 않는다. 의도적으로 옷에 가려지는 피부의 coverage 처리는 별도 표현 계약으로 기록하고 탈착 때 복원한다.
+장착된 외형의 실제 경로는 [포즈 경로 검사](../../../Scripts/Validation/Validate-SpellbladePoseRoutes.py)의 `SingleBody` 기준과 맞춘다. 이 검사는 200체 비교용 CSV를 읽는다. `--archived-modular`는 이전 분리형 캡처를 해석할 때만 쓴다. 현재 구성을 복원할 때 구형 의상 슬롯을 다시 추가하면 몸과 장비가 겹치고 평가 비용도 달라진다.
 
-### 1.2. 이전 Bip01 에셋의 참고 계층
+### 착용·해제·교체
 
-다음은 `Spellblade_Woman`/`Clothes`를 사용하던 이전 계층 기록이다. 신규 파츠의 본 이름/개수나 현재 UE5 Complete의 필수 구조가 아니다.
+스펠블레이드의 무기와 방어구는 같은 가방에서 관리한다. 신규 스펠블레이드의 초기 상태는 다음과 같다. 장착된 장비도 가방에서 한 칸을 차지한다. 기존 프로필에 없던 장비를 복원 시 새로 만들어 넣지 않는다.
 
+| 장비 정의 | 아이템 ID | 최초 상태 | 외형 |
+| --- | --- | --- | --- |
+| `DA_Spellblade_Equip` | `Spellblade.Starter` | 장착 | 별도 장검, 검집과 장식 |
+| `DA_Calista_Chest` | `Spellblade.Calista.Chest` | 장착 | 흉갑·어깨, 상체와 기본 상의 가림 |
+| `DA_Calista_Hands` | `Spellblade.Calista.Hands` | 장착 | 좌우 완갑, 팔뚝 가림 |
+| `DA_Calista_Legs` | `Spellblade.Calista.Legs` | 장착 | 벨트·하의·무릎, 다리와 기본 하의 가림 |
+| `DA_Calista_Feet` | `Spellblade.Calista.Feet` | 장착 | 발목·장화, 종아리와 발 가림 |
+| `DA_Calista_Back` | `Spellblade.Calista.Back` | 장착 | 좌우 망토 |
+| `DA_Calista_HalfMantle` | `Spellblade.Calista.HalfMantle` | 미착용 | 같은 등 슬롯에 오른쪽 망토만 표시 |
 
-```text
-[Spellblade_Woman (SkeletalMesh: Head + Body)]
-  └── Skeleton: Spellblade_Woman_Skeleton
-        ├── Bip01 Body Hierarchy (Pelvis -> Spine -> Neck -> Head / Limbs)
-        ├── phy_anchor_Hair_*  -> phy_cloth_Hair_* (헤어 물리 뼈대 체인)
-        ├── phy_anchor_cape_*  -> phy_cloth_cape_* (망토 물리 뼈대 체인)
-        └── phy_anchor_Skirt_* -> phy_cloth_Skirt_* (치마/하의 물리 뼈대 체인)
-              ▲
-              │ SetLeaderPoseComponent(MainMesh)
-              │
-[Modular Equipment Components (Clothes/)]
-  ├── upper (상의) / lower (하의) / sho (어깨)
-  ├── hand (장갑)  / foot (신발)  / cloak (망토)
-  └── hel (투구)   / inner (속옷)
-```
+기본 키는 `I`가 가방, `K`가 장비 창이다. 가방에서 예비 반망토를 우클릭하거나 더블클릭하면 기존 망토와 교체한다. 장비 창의 해당 슬롯에서 같은 조작으로 해제한다. 가방의 초록색 `E`는 착용 중, `L`은 일반 잠금이다. 착용 중인 항목도 가방에서는 잠겨 있어 합치거나 옮길 수 없다. 드래그는 현재 항목의 인스턴스 ID로 요청한다. 서버가 소유권·슬롯·잠금 상태를 확인하며, 예전 망토를 집어 든 뒤 교체가 먼저 완료됐다면 그 요청으로 새 망토를 해제할 수 없다. 그림은 비동기로 불러오며 로딩 중에는 부위명을 표시한다. 방어구에는 새로운 스탯, 스킬, 직업 제한을 추가하지 않았다. 거래나 보상에 연결할 때에는 대상 직업의 표시 슬롯과 서버의 착용 조건을 함께 결정한다.
 
-1. **이전 자산의 Skeleton 공유**: 아래 예시의 Bip01 의상은 `Spellblade_Woman_Skeleton`을 사용했다. 신규 자산은 실제 producer와 검증한 골격/pose 계약을 사용하고, 모든 장비를 이 Skeleton으로 강제 변환하지 않는다.
-2. **리더 포즈 컴포넌트 (`SetLeaderPoseComponent`)**:
-   * 의상 파츠 컴포넌트들은 메인 캐릭터 메시를 Leader(부모)로 설정하여 애니메이션 본 트랜스폼을 실시간 동기화합니다.
-   * 대검의 authored 의상 8개는 `UProject_JModularMeshComponent`의 **Follow Attach Parent Pose**를 켜고 실제 최종 pose producer의 자식으로 배치합니다(현재 UE5 구성에서는 숨은 Complete 포함). 등록·재등록·부모 교체 때 native 연결이 적용되므로 Construction Script에서 `Attach and Set Leader`를 반복 호출하지 않습니다. 런타임 장비는 기존 EquipmentRuntime이 명시적으로 연결합니다.
-3. **런타임 물리 시뮬레이션 합성 (`RigidBody`)**:
-   * LeaderPose 파츠는 자신의 애니메이션 그래프를 평가하지 않습니다. 표시 몸체가 평가한 보조 뼈는 공유할 수 있지만 파츠만의 추가 뼈를 독립 시뮬레이션하려면 자동 LeaderPose를 끄고 기존 CopyPose + 해당 Post Process 경로를 사용합니다.
+- 로컬 신규 지급은 [장비 관리자](../../../Source/Project_JCharacter/Private/Components/Project_JEquipmentManagerComponent.cpp)의 `InitializeStartingEquipment`가 맡는다. 시작 무기·장착 방어구·예비 장비를 하나의 가방과 슬롯 묶음으로 검증한다. 잘못된 정의, 중복 ID, 중복 착용 슬롯, 가방 초과를 먼저 거른다. 저장 프로필, 리스폰, 전직 시에는 기존 상태가 우선이다. 세트를 정의하지 않은 직업은 기존 시작 무기 경로를 사용한다.
+- 온라인 지급은 신뢰된 서버의 [캐릭터 생성 절차](../../../Infra/character-creation.md)에서만 수행한다. `037`을 배포하고 생성 서비스가 `pj_create_character_with_starter_kit`을 호출할 때 동작한다. 로그인·리스폰·마이그레이션을 기존 캐릭터 보상 수단으로 사용하지 않는다. 서버 카탈로그의 ID·버전·슬롯을 확인하고, 기존 유저의 장비 보상은 별도 정책으로 다룬다.
+- 소유자는 PlayerState의 비공개 장비와 가방을 받는다. 다른 플레이어에게는 Pawn의 공개 장비 목록에 슬롯과 정의만 보낸다. [장비 런타임](../../../Source/Project_JCharacter/Private/Components/Project_JEquipmentRuntimeComponent.cpp)이 양쪽을 같은 표시 상태로 수렴시킨다. 몸체 부위, 가려진 재질, 관절 위치를 추가로 복제하지 않는다. 전용 서버는 외형 계산과 로딩을 건너뛴다.
 
----
+### 일체형 장비와 다른 직업
+
+[외형 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JAvatarAppearanceComponent.cpp)는 캐릭터당 하나만 둔다. 같은 본과 재질을 공유하는 장비는 `IntegratedAppearance`와 `Regions`를 연결한다. `Part=Body`는 현재 포즈를 만드는 메시를 가리킨다. 봉합 부위를 포함한 14개 영역은 [제작 표](../../../Scripts/Authoring/CalistaOutfit.py)에서 관리한다.
+
+1. `RequiredEquipment`와 일치하는 장비의 재질 슬롯이 실제로 존재할 때만 그 장비를 표시한다. `CoveredAppearanceRegions`의 합집합으로 가릴 부위를 결정한다. 장비가 없거나 표시할 수 없으면 기본 속옷과 해당 피부가 남는다.
+2. 허리와 종아리의 경계는 `HideWhenAllCovered`에 양옆의 영역을 명시한다. 두 조건을 모두 충족할 때만 숨긴다. 다른 경계 판정의 출력에 재귀적으로 의존하지 않는다. 전체 표시 결과를 먼저 계산하고 LOD별로 달라진 부분만 바꾼다.
+3. 별도 장비 메시의 경우 `EquipmentMesh`를 사용한다. `IntegratedAppearance`와 혼용하지 않는다. 슬롯이 바뀌거나 비동기 로드가 취소된 경우 이전 결과를 설치하지 않는다. 실제로 등록한 이후에만 기본 외형을 가린다. 모듈러 장비, 소켓 장비, 독립 본 물리는 아래 기준을 따른다.
+4. 공격 잔상은 생성 순간의 부위 표시 상태를 복사한다. 풀 재사용 시 이전 캐릭터의 장비나 가려진 피부가 남지 않아야 한다. 상·하의 모두 해제 시 기본 속옷이 유지되는지, 장비 전환 중 원본과 잔상이 일치하는지 확인한다.
+
+[실제 장착·복제 검사](../../../Scripts/Validation/Verify-CalistaEquipmentPIE.py)는 리슨 서버와 클라이언트 둘에서 기본 5부위의 32가지 조합, 반망토 교체, 늦은 해제 요청과 가방 비공개, 애니메이션 인스턴스 유지, 망토 물리, LOD 네 단계의 표시 상태를 검사한다. 월드별로 복제가 도착하기까지 기다린다. `-ComboLag=65 -ComboLoss=2`를 넣으면 왕복이 필요한 요청과 공개 복제를 지연·손실 환경에서 확인할 수 있다. 이는 대규모 접속 부하 시험과 목적이 다르다.
+
+### 1.1. 새 의상과 장비를 나눌 기준
+
+| 장비의 요구 | 연결 방법 | 확인할 항목 |
+| --- | --- | --- |
+| 기본 외형과 본·가중치를 공유하는 복장 | 하나의 스킨 메시와 독립적으로 숨길 수 있는 재질 슬롯으로 제작 | 형상·가중치, 가려진 면, 전체 LOD에서 실루엣 유지 |
+| 손이나 등에 고정되는 장비 | 소켓 부착과 장비 표현 프로필 | 발도와 납도 시 좌표, 상대 변환, 자체 LOD와 장착 해제 |
+| 몸체가 계산한 본을 공유하는 교체형 의상 | `UProject_JModularMeshComponent`와 Leader Pose | 공유 본의 이름·부모·기준 자세, 몸체와의 경계, 부모 교체와 재등록 |
+| 새 본이 독립적으로 움직이는 파츠 | Copy Pose와 장비별 후처리 | 원본 포즈의 선행 평가, 추가 본의 초기 자세·물리, 숨김·재표시와 부모 해제 |
+| 천 표면이 연속적으로 변형되는 의상 | 필요한 섹션에 Chaos Cloth 바인딩 | 고정 영역, 몸체 충돌, 표시 LOD와 시뮬레이션 LOD, 원격 예산 |
+
+### 1.2. 파츠를 추가할 때
+
+1. 캐릭터의 기준 자세와 움직이는 자세에서 공유 본의 축·길이·스케일, 피부와 의상의 맞물림, 목·손목·발목의 경계를 확인한다. 같은 스켈레톤 이름만으로 승인하지 않는다.
+2. [모듈러 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JModularMeshComponent.cpp)의 `Follow Attach Parent Pose`를 켠 파츠는 최종 포즈를 만드는 부모의 자식으로 배치한다. 등록·재등록·부모 교체 때 기본 연결을 사용한다. Construction Script에서 부착을 반복하지 않는다.
+3. 독립 본이나 장비 자체의 후처리가 필요하면 자동 Leader Pose를 끄고 원본을 먼저 평가한다. 같은 장식 본이나 천 표면을 두 곳에서 시뮬레이션하지 않는다.
+4. 의상을 교체하려면 기존 일체형 의상의 어떤 면을 대체할지 먼저 정한다. 가려지는 피부와 장비 범위를 기록하고 탈착·장비 로드 실패·다른 외형으로 교체할 때 복원한다. 잘못된 가중치나 기준 자세는 원본에서 고친다.
 
 ### 1.3. 장착 상태와 표현 생성
 
@@ -67,127 +80,36 @@ flowchart LR
 
 구현은 [표현 예산 Subsystem](../../../Source/Project_JCharacter/Private/System/Project_JPresentationBudgetSubsystem.cpp)을 따른다. 제작 원본·파생 메시·텍스처의 공개 조건은 [에셋 문서](../../../THIRD_PARTY_ASSETS.md)에서 별도로 확인한다.
 
-## 2. 텍스처 임포트 파이프라인 (DDS to PNG Batch Conversion)
+## 2. 재질과 텍스처
 
-### 2.1. 이전 파일에서 관측한 임포트 문제
-* 검은사막(BDO) 등 원본 소스에서 추출된 DDS 텍스처는 블록 압축 포맷인 **BC1 (DXGI 71)** 및 **BC3 (DXGI 77)**을 사용합니다.
-* 당시 제공 DDS 파일의 Interchange 임포트가 실패해 PNG 변환을 사용했다. 이 기록만으로 UE5.8의 해당 압축 포맷 전체 지원 여부를 단정하지 않는다. 새 파일은 실제 엔진/translator와 header·압축·채널을 확인한다.
+`SK_Spellblade_Leader`의 슬롯과 실제 재질 인스턴스를 함께 확인한다. `MAT_CALISTA_BODY`, `MAT_CALISTA_HEAD`, `MAT_CALISTA_HAIR`, `MAT_CALISTA_LASHES`, `MAT_CALISTA_CLOTHES`, `MAT_CALISTA_CLOTHES_sim` 등은 구매본에서 이어진 슬롯 이름이다. `_sim` 이름만으로 현재 천 바인딩이 켜져 있다고 판단하지 않는다. LOD가 달라지면 렌더 섹션이 합쳐지거나 사라질 수 있으므로 슬롯 번호를 다른 메시나 단계에 그대로 적용하지 않는다.
 
-### 2.2. 해결 워크플로
-* 원본 DDS 파일을 무손실 PNG 포맷으로 일괄 변환하여 언리얼 엔진에 임포트합니다.
-* 변환 완료 목록: `characters/textures` (14개), `armor/textures` (45개), `weapons/textures` (4개) 총 63개 파일 무손실 100% 변환.
+- 피부·눈·속눈썹은 근접 얼굴에서 가려지는 면과 투명도 정렬을 확인한다. 헤어 카드는 정면과 역광에서 숱과 가장자리를 살피고, 망토는 앞뒤와 원거리에서 뒷면 누락을 살핀다.
+- 새 텍스처는 UV, 색 공간, 채널별 마스크와 원본 재질 명세를 확인한다. 이전 몸체의 투명도 임계값과 아틀라스 대응표는 다른 자산의 제작값으로 옮기지 않는다.
+- 장검과 검집은 [별도 제작 원본](../../../SourceArt/Weapons/Calista/README.md)을 사용한다. `M_CalistaSteel`의 기본색은 sRGB이고 선형 `T_CalistaSteel_MRE`의 R/G/B는 금속성·거칠기·발광량이다.
 
----
+## 3. 무기와 접촉
 
-## 3. 이전 `Spellblade_Woman`의 머티리얼 제작 기록
+`/Game/Weapons/Spellblade/`의 `SK_Spellblade_longblade`와 `SK_Spellblade_aiguillette`가 한 쌍이다. 납도할 때는 두 메시 모두 `_in` 변형을 쓴다. 같은 액터와 컴포넌트를 유지하며 검집과 보석이 함께 교체되는지 확인한다.
 
-이 절의 슬롯·alpha 수치와 텍스처 이름은 이전 자산 사례다. 새로운 메시의 슬롯/UV·alpha·의도한 shading과 실제 화면으로 결정하며 아래 수치를 승인 체크리스트로 복사하지 않는다.
+- 발도 시 `hand_r`에 부착하고 `PalmGrip_R`과 `WeaponGrip_R_Aligned`를 맞춘다. 왼손은 양손 파지와 전투 대기 자세의 보조 접촉 조건에 따라 `WeaponGrip_L`을 따른다.
+- 납도 시 `spine_05`에 있는 `weapon_stow_r` 소켓에 부착한다. 급회전·달리기·납도 직후 검집이 머리카락과 망토를 가르는지 확인한다.
+- 재장착, 연계 중 취소, 한손 복귀는 [무기 파지와 손 접촉](../../Animation/Authoring/Weapon_Hand_Contact_System.md)을 따른다. 장비 외형 갱신이 공격 판정이나 스킬 상태를 새로 시작하지 않게 한다.
 
-`Spellblade_Woman.uasset` (헤드 + 바디 통합 스켈레탈 메시)은 총 **6개의 머티리얼 슬롯**으로 구성됩니다.
+## 4. LOD와 보조 움직임
 
-| 슬롯 인덱스 | 머티리얼 이름 | 원본 텍스처 | 권장 블렌드 모드 | 핵심 역할 및 설정 |
-| :--- | :--- | :--- | :--- | :--- |
-| **엘리먼트 0** | `MT_Body` | `pdw_00_nude_0001` 계열 | `Opaque` | 몸통 기본 피부 |
-| **엘리먼트 1** | `MT_Eye` | `pdw_00_eye_0001_shadow` | `Opaque` | 동그란 안구 본체 (흰자위 + 홍채) |
-| **엘리먼트 2** | `MT_Hair` | `pdw_00_hair_0007_shadow_hair` | `Masked` (Two-Sided) | 머리카락 (숱 복원 설정 필수) |
-| **엘리먼트 3** | `MT_Eyeline` | `phw_00_eyeline_0001_dec` 계열 | `Masked` (Two-Sided) | 눈매 아이라인 & 속눈썹 |
-| **엘리먼트 4** | `MT_Head` | `pdw_00_head_0003_shadow` 계열 | `Opaque` | 얼굴 및 두피 피부 |
-| **엘리먼트 5** | `MT_Eyedeco` | `phw_00_eyedeco_0001_shadow_hair` | `Translucent` | 각막 반사광 & 눈꺼풀 그림자 (안구 덮개) |
+몸체는 LOD0–3, 검과 검집은 LOD0–2, 보석은 단일 LOD다. [메시 LOD 제작](../../Animation/Authoring/Mesh_LOD_Authoring.md)의 몸체 강제 전환 검사와 무기 자동 전환 검사를 나눠 실행한다. 보조 움직임은 [머리카락·망토 제작](../../Animation/Authoring/Secondary_Motion_Authoring.md)에서 실제 본, 앵커, 충돌 조합과 원격 거리별 재진입을 검수한다. 새로운 의상의 원격 경량 메시를 쓰면 소유권이 로컬로 변경될 때 원본 복원도 확인한다.
 
-### 3.1. 헤어 머티리얼 (`MT_Hair`) 숱 복원 및 쉐이딩 세팅
-* **탈모 현상 원인**: 언리얼의 `Masked` 모드 기본 클립값(`Opacity Mask Clip Value = 0.3333`)이 헤어 텍스처의 섬세한 알파 그라디언트를 86.9%나 잘라내어 발생.
-* **해결 세팅**:
-  1. `Blend Mode`: `Masked`
-  2. `Two Sided`: **`True (체크)`** (폴리곤 뒷면 렌더링)
-  3. `Opacity Mask Clip Value`: `0.3333` ➔ **`0.05` ~ `0.08`**로 하향 조정
-  4. 그래프 보강: 텍스처 Alpha 핀 ➔ `Multiply(2.5 ~ 3.0)` ➔ `Opacity Mask`
-  5. `Shading Model`: `Default Lit` ➔ **`Hair`** (머리카락 특유의 빛 반사 하이라이트 링 구현)
-  6. 헤어 컬러 염색: 무채색 베이스 텍스처 RGB에 `Multiply`로 원하는 색상(`Constant3Vector`)을 곱해 `Base Color`에 연결.
+## 5. 이전 자료를 읽을 때
 
-### 3.2. 안구 및 눈매 레이어 세팅 (`MT_Eye`, `MT_Eyeline`, `MT_Eyedeco`)
-* **검은 선글라스 / 너구리 눈 현상 방지**:
-  * `MT_Eyedeco`가 `Opaque`이면 눈알 앞을 덮는 얇은 껍질 메시에 검은색이 칠해져 뒤쪽 안구를 완전히 가립니다.
-  * **`MT_Eyedeco`는 반드시 `Translucent`**로 설정하고, 텍스처의 Alpha 핀을 `Opacity`에 연결해야 부드러운 눈꺼풀 그림자와 맑은 눈알이 비쳐 보입니다.
-  * **`MT_Eyeline`은 `Masked`**로 설정하고 텍스처 Alpha 핀을 `Opacity Mask`에 연결하여 속눈썹 외곽 여백을 투명하게 뚫어줍니다.
+2026년 10~11월의 분리형 외형, 파츠별 리더 포즈와 원격 망토 Cloth 수치는 [당시 비교 기록](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)에 한정한다. 지금 설치한 칼리스타의 품질과 비용을 평가할 때는 일체형 몸체로 다시 측정한다.
 
-### 3.3. 바디 특수 채널 마스크 (`_w` 텍스처) 활용법
-`pdw_00_nude_0001_w`의 다음 채널 용도는 이전 제작의 해석/활용 예시이며, 원본 패킹 명세를 검증한 보편 규칙은 아니다. 새 자산은 채널을 각각 표시하고 명세/외형과 대조한 뒤 연결한다:
-* **`R` (Red)**: 상처 / 흉터 / 핏자국 (Wound / Scratch) ➔ 피격 시 `Lerp`로 붉은 상처 연출.
-* **`G` (Green)**: 근육 음영 및 깊이감 (Cavity / AO) ➔ **머티리얼의 `Ambient Occlusion`에 연결 권장** (복근/쇄골 윤곽선 강화).
-* **`B` (Blue)**: 땀방울 / 흘러내리는 물줄기 (Sweat / Wetness) ➔ `Roughness`를 0으로 깎아 젖은 피부 연출.
-* **`A` (Alpha)**: 피부 표면 미세 굴곡 음영.
-
----
-
-## 4. 모듈러 의상 에셋 (`Clothes/`) 머티리얼 및 아틀라스 매핑
-
-검은사막 에셋 아키텍처는 UV 아틀라스를 여러 파츠 간에 공유합니다. 파츠 이름과 일치하지 않는 텍스처가 매핑되는 규칙은 다음과 같습니다:
-
-| 파츠 FBX | 슬롯 번호 | 매핑할 텍스처 접두사 | 비고 및 아틀라스 공유 원리 |
-| :--- | :--- | :--- | :--- |
-| **`upper`** (상의) | 엘리먼트 0<br>엘리먼트 1 | `pdw_00_hand_0001`<br>`pdw_00_ub_0001` | **소매 부위는 장갑 텍스처 공유**<br>상의 본체 |
-| **`sho`** (어깨) | 엘리먼트 0<br>엘리먼트 1<br>엘리먼트 2 | `pdw_00_hand_0001`<br>`pdw_00_lb_0001_hair`<br>`pdw_00_sho_0001` | **소매 부위는 장갑 텍스처 공유 (회색 방지)**<br>어깨 뒤편 깃털/장식 자락<br>어깨 본체 철갑 |
-| **`lower`** (하의) | 엘리먼트 0<br>엘리먼트 1 | `pdw_00_lb_0001`<br>`pdw_00_lb_0001_dec` | 하의 본체<br>하의 금속/가죽 장식 |
-| **`cloak`** (망토) | 엘리먼트 0<br>엘리먼트 1<br>엘리먼트 2 | `pdw_00_sho_0001`<br>`pdw_00_cloak_0001_hair`<br>`pdw_00_cloak_0001` | 어깨 연결 고정부 (어깨 텍스처 공유)<br>망토 깃털/털 장식<br>망토 본체 천 |
-| **`hel`** (투구/머리장식) | 엘리먼트 0<br>엘리먼트 1 | `pdw_00_hel_0001_hair`<br>`pdw_00_hel_0001` | 투구 깃장식<br>투구 본체 |
-| **`hand`** (장갑) | 엘리먼트 0 | `pdw_00_hand_0001` | 손 및 팔목 장갑 본체 |
-| **`foot`** (신발) | 엘리먼트 0 | `pdw_00_foot_0001` | 부츠 |
-| **`inner`** (속옷) | 엘리먼트 0<br>엘리먼트 1 | `phw_99_ub_0001_02`<br>`pdw_00_uw_0001_dec` | 속옷 상의<br>속옷 하의 |
-
-> **중요 (백페이스 컬링 해결)**: 망토(`MT_Cloak`), 치마(`MT_Lower`), 어깨 깃털(`MT_Sho_Hair`) 등 두께가 없는 한 겹짜리 천/가죽 에셋은 머티리얼 디테일에서 **`Two Sided (양면)`를 반드시 활성화**해야 펄럭일 때 뒷면이 투명해지지 않습니다.
-
----
-
-## 5. 본 기반 2차 물리 시뮬레이션 (`RigidBody` / Physics Asset)
-
-현재 UE5 몸체의 구성은 1.1절을 따른다. **이전 Bip01 경로**는 `ABP_Spellblade_Woman_RunTIme`의 RigidBody 3개(망토 24·헤어 4·치마 2 dynamic bone)로 검수한 이력이 있다. 당시 실험 Cloth 3개를 백업 후 제거한 기록은 현재 UE5 망토 Cloth를 삭제하라는 지침이 아니다. Physics Asset, bone RigidBody와 vertex Cloth는 서로 다른 자원/소유권이다.
-
-향후 독립 Chaos Cloth 장비는 bone 평가를 공유해도 component Tick을 유지합니다. 기존 modular component가 활성 cloth metadata/resources로 구분합니다. 추가 본을 가진 장비의 CopyPose/Post Process 물리는 별도 그래프가 필요합니다. 등록 전 source 연결, 같은 source의 강제 재연결 금지, 교체·비동기 취소·해제에 대한 계약은 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md)를 따릅니다.
-
-이전 자산에는 다음 이름의 물리 가지가 있었다. 새 장비는 이름 대신 실제 역할·가중치·기준 축을 매핑한다:
-* **망토**: `phy_anchor_cape_00~40` (고정점) ➔ `phy_cloth_cape_01~05` (5단계 체인)
-* **머리카락**: `phy_anchor_Hair_00~60` (고정점) ➔ `phy_cloth_Hair_01~64`
-* **치마/하의 자락**: `phy_anchor_Skirt_00~50` (고정점) ➔ `phy_cloth_Skirt_01~53`
-
-### 5.1. 피직스 에셋 생성의 시작값과 검수
-다음은 이전의 짧은 장식 체인을 생성할 때 사용한 시작값이며 신규 리그의 필수값이 아니다. 먼저 단위·축·anchor/skin·체인 길이를 검수하고 생성된 shape/constraint를 확인한다:
-* **최소 본 크기 (Minimum Bone Size)**: **`3.0` ~ `5.0`** (기본값 20.0 사용 시 짧은 마디 본들이 누락됨)
-* **작은 본 지나치기 (Skip Small Bones)**: **`OFF (체크 해제)`**
-* **디폴트로 콜리전 비활성화 (Disable Collision by Default)**: **`ON (체크)`** (체인 본끼리 비벼지며 지터링/폭발하는 현상 방지)
-* **컨스트레인트 생성 & 각도 모드**: **`Limited`**
-
-### 5.2. 2차 물리 가지의 역할 설정
-이 절은 장식용 2차 물리의 예시이며 gameplay body/ragdoll의 전체 body mode 규칙이 아니다.
-
-* **고정 지지대 (Kinematic)**:
-  * 캐릭터 몸통 본 (`Bip01-Pelvis`, `Bip01-Spine*`, `Bip01-Neck`, `Bip01-Head`, `Bip01-Clavicle` 등)
-  * 물리 앵커 본 (`phy_anchor_...` 계열)
-  * *이유: 애니메이션 키프레임을 단단히 따라가며 흔들림의 기준점이 되어야 함.*
-* **물리 시뮬레이션 (Simulated)**:
-  * 실제 흔들릴 체인 마디들 (`phy_cloth_cape_01~05`, `phy_cloth_Hair_01~64` 등)
-  * *이유: 중력, 관성, 원심력에 의해 실시간으로 펄럭여야 함.*
-
-### 5.3. 몸체 관통 방지 콜리전 (Body Collision)
-
-다음은 이전 Bip01 자산의 선택 예시다. 먼저 원래 mesh/장비 fit·weight와 초기 관통을 확인하고, 현재 자산의 실제 collider/constraint와 필요한 pair만 검사한다.
-1. 피직스 에셋 뷰포트에서 등 캡슐(`Bip01-Spine2`) 또는 머리 캡슐(`Bip01-Head`)을 클릭합니다.
-2. `Ctrl` 키를 누른 채 망토(`phy_cloth_cape_...`) 또는 머리카락 캡슐들을 다중 선택합니다.
-3. 상단 툴바의 **`콜리전` ➔ `선택 간 콜리전 켜기 (Enable Collision Between Selected)`**를 실행합니다.
-4. 실제 이동·급회전·착지·몽타주에서 collider 크기/위치, constraint 범위, 체인 길이와 skin weight를 함께 확인합니다. 충돌 pair 활성화만으로 모든 관통이 해결되지는 않습니다. 불필요한 체인 전체 상호 충돌은 추가하지 않습니다.
-
-### 5.4. 런타임 애님 그래프 (`RigidBody` 노드)
-* Bip01 의상 물리는 해당 표시 몸체의 ABP/Post Process에서 구성합니다. 공통 Manny `ABP_Player_Master`에 몸체 전용 뼈나 피직스 에셋을 추가하지 않습니다.
-* CopyPose 파츠가 독립 물리를 평가하면 source 선행 평가·충돌·LOD·숨김/재표시·부모 해제를 확인합니다. 피직스 에셋 지정만으로 모든 체인의 품질을 보장하지 않습니다.
-* **damping 조정**: 이전 `1.5 ~ 3.0` 예시는 보편적인 무게감 처방이 아니다. damping은 운동 감쇄 값이며 잘못된 축/constraint·초기 관통·질량·skin 문제를 해결하지 않는다. 원인을 고친 뒤 해당 solver·scale·동작에서 잔떨림과 과도한 정지를 비교해 필요한 값만 사용한다.
-
----
-
-## 6. 점검 체크리스트 (Authoring Checklist)
+## 6. 점검 체크리스트
 
 1. [ ] 리깅·왕복·raw clip 검수를 통과했는가? 남은 문제가 처음 생긴 단계가 기록돼 있는가?
 2. [ ] 파츠 역할에 맞게 socket/LeaderPose/CopyPose/Cloth를 선택했으며 같은 변형을 중복 평가하지 않는가?
 3. [ ] 실제 공유 본·bind/scale·장비 fit·seam이 맞는가? 같은 Skeleton 이름만으로 승인하지 않았는가?
-4. [ ] 파츠별 실제 슬롯/UV·텍스처 채널·투명/양면/shading이 맞는가? 과거 6슬롯/clip 값의 일괄 적용을 피했는가?
+4. [ ] 파츠별 실제 슬롯·UV·텍스처 채널·투명도·양면 표시와 셰이딩이 현재 원본에 맞는가?
 5. [ ] 추가 본을 producer가 계산하는지 파츠가 독립 계산하는지 정했으며, 필요한 source 선행 평가·Tick이 유지되는가?
 6. [ ] 물리 anchor·body mode·shape/constraint frame·초기 충돌과 skin을 검수했는가? 두께/damping으로 원본 결함을 감추지 않았는가?
 7. [ ] 움직임·착지·공격·교체/해제·숨김/재표시·LOD 전환에서 실제 완료 포즈·표면을 확인했는가?

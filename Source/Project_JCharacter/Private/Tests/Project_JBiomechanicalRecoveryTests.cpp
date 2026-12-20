@@ -106,6 +106,55 @@ bool FProjectJRecoveryBlendTest::RunTest(const FString&)
 	const FVector Velocity(1, -2, 3);
 	const auto Blend = [&](float Age) { return DeadBlendRotationStaged(Start, Velocity, -Target, Age, .15f, .8f, .11f); };
 	TestTrue(TEXT("Frame zero retains the capture"), Blend(0.f).Equals(Start));
+	const FQuat Initial = GuardReturnRotation(Start, -Target, Velocity, .001f, 0.f);
+	TestTrue(TEXT("The blade departs with the measured component-space velocity"),
+		(ComputeClampedAngularVelocity(Start, Initial, .001f) - Velocity).Size() < .08);
+	TestTrue(TEXT("The planted return terminates on guard even with outstanding velocity"),
+		GuardReturnRotation(Start, -Target, Velocity, .1f, 1.f).Equals(Target));
+	for (int32 Hz : { 30, 60, 120 })
+	{
+		const FQuat End(FVector::RightVector, FMath::DegreesToRadians(179.));
+		FQuat Last = Start;
+		for (int32 Frame = 1; Frame <= Hz; ++Frame)
+		{
+			const float Time = float(Frame) / Hz;
+			const float Phase = SmoothStep(0.f, 1.f, Time);
+			const FQuat Rot = GuardReturnRotation(Start, -End, -FVector::RightVector * 32., Time, Phase);
+			TestTrue(TEXT("A fast reverse cut cannot choose the other guard arc"),
+				Rot.IsNormalized() && Rot.AngularDistance(Last) <= 10. / Hz &&
+				Rot.AngularDistance(FQuat::Slerp(Start, End, Phase)) < FMath::DegreesToRadians(13.));
+			Last = Rot;
+		}
+	}
+	// Both the residual turn and the idle pose cross the half-turn. Preserve
+	// the captured winding even if a target sample arrives as -Q.
+	for (const int32 Hz : { 30, 60, 120 })
+	{
+		for (const double Sign : { -1., 1. })
+		{
+			const FVector Axis = FVector::UpVector * Sign;
+			const FVector Momentum = Axis * .65;
+			const FQuat Predicted = ExtrapolateRecoveryRotation(Start, Momentum, 1.f, .11f, 4.5);
+			FQuat Tracked = EnsureSameHemisphere(FQuat(Axis, FMath::DegreesToRadians(183.)), Predicted);
+			FQuat Previous = Start;
+			for (int32 Tick = 1; Tick <= Hz; ++Tick)
+			{
+				const float Age = float(Tick) / Hz;
+				const FQuat Goal(Axis, FMath::DegreesToRadians(183. - 5. * Age));
+				Tracked = EnsureSameHemisphere(Tick % 2 ? -Goal : Goal, Tracked);
+				const FQuat Solved = DeadBlendRotationStaged(Start, Momentum, Tracked, Age, 0.f, 1.f, .11f, 4.5,
+					ERotationPath::ContinuousTarget);
+				const FVector Turn = ComputeClampedAngularVelocity(Previous, Solved, 1.f / Hz);
+				TestTrue(TEXT("A returning pelvis keeps the selected arc through a moving half-turn"),
+					Solved.IsNormalized() && Solved.AngularDistance(Previous) < 6. / Hz &&
+					FVector::DotProduct(Turn, Axis) > -.12);
+				Previous = Solved;
+			}
+			TestTrue(TEXT("A tracked pivot reaches the live stance"), Previous.Equals(FQuat(Axis, FMath::DegreesToRadians(178.)), 1.e-5));
+		}
+	}
+	TestTrue(TEXT("Coincident endpoints cannot cause an antipodal spin"),
+		DeadBlendRotationStaged(Start, FVector::ZeroVector, -Start, .5f, 0.f, 1.f, .11f, 4.5, ERotationPath::ContinuousTarget).Equals(Start));
 	TestTrue(TEXT("End reaches the target across quaternion hemispheres"), Blend(.8f).Equals(Target));
 	for (float Boundary : { .15f, .8f })
 	{
@@ -121,6 +170,68 @@ bool FProjectJRecoveryBlendTest::RunTest(const FString&)
 	TestEqual(TEXT("Descending smoother step is smooth halfway"), SmootherStep(.85f, .05f, .45f), 0.5f, 0.00001f);
 	TestEqual(TEXT("Descending smoother step ends at one"), SmootherStep(.85f, .05f, .05f), 1.f);
 
+	for (double Sign : {-1., 1.})
+	{
+		const FVector Outward = Sign * FVector::RightVector;
+		const FVector EndPole = (FVector::ForwardVector + 0.25 * Outward).GetSafeNormal();
+		for (const FVector& First : {(Outward - .12 * FVector::ForwardVector).GetSafeNormal(), -EndPole})
+		{
+			FVector Previous = First;
+			for (int32 I = 0; I <= 60; ++I)
+			{
+				const FVector Knee = RecoveryKneePole(First, EndPole, FVector::DownVector, Outward, I / 60.f);
+				TestTrue(TEXT("Side-facing support does not flip as the hips turn"),
+					Knee.IsNormalized() && FMath::Abs(Knee.Z) < 1.e-5 && FVector::DotProduct(Knee, Previous) > .998);
+				Previous = Knee;
+			}
+			TestTrue(TEXT("Knee arrives at the ready angle"), Previous.Equals(EndPole, 1.e-5));
+		}
+
+		// A deep pivot where a direct 3D interpolation crosses the leg axis.
+		const FVector StartAxis = FVector(-0.6, 0.08 * Sign, -0.8).GetSafeNormal();
+		const FVector ThighToKnee(-44., -6. * Sign, -7.);
+		const FVector Bend = FVector::VectorPlaneProject(ThighToKnee, StartAxis).GetSafeNormal();
+		const FVector Flat = ReferenceKneePole(ThighToKnee, StartAxis, EndPole);
+		FVector Previous = Bend;
+		for (int32 I = 0; I <= 60; ++I)
+		{
+			const float T = I / 60.f;
+			const FVector Axis = FMath::Lerp(StartAxis, FVector::DownVector, T).GetSafeNormal();
+			const FVector Solved = RecoveryKneePole(Flat, EndPole, Axis, Outward, T);
+			TestTrue(TEXT("Changing leg pitch preserves bend length and turn continuity"),
+				Solved.IsNormalized() && FMath::Abs(Solved | Axis) < 1.e-6 && (Solved | Previous) > .997);
+			if (I == 0) TestTrue(TEXT("Reference transfer preserves the captured knee"), Solved.Equals(Bend, 1.e-6));
+			Previous = Solved;
+		}
+		TestTrue(TEXT("A straight departing leg has a stable pole"),
+			ReferenceKneePole(51. * StartAxis, StartAxis, EndPole).Equals(EndPole));
+	}
+
+	const FVector CrossL(-3., 14., 12.), CrossR(-8., -32., 12.);
+	const FVector HomeL(22., -20., 8.), HomeR(-16., 20., 8.);
+	TestEqual(TEXT("Avoid stepping through the other forefoot on a crossed exit"),
+		SelectRecoveryLead(CrossL, CrossR, HomeL, HomeR, 20., 1), 0);
+	TestEqual(TEXT("Reversing sides reverses the preferred support"),
+		SelectRecoveryLead(CrossR, CrossL, HomeR, HomeL, 20., 0), 1);
+	TestEqual(TEXT("A clear or stationary path respects the planned lead"),
+		SelectRecoveryLead(HomeL, HomeR, HomeL, HomeR, 20., 0), 0);
+	const FVector AxisLocal = FVector::ForwardVector;
+	const FQuat LowCut(FVector::RightVector, .48);
+	const FQuat Raised = LimitBladeDip(LowCut, AxisLocal, 157., 68.);
+	TestTrue(TEXT("A falling blade keeps sole clearance without reversing the slash"),
+		68. + Raised.RotateVector(AxisLocal).Z * 157. >= 1.499
+		&& Raised.AngularDistance(LowCut) < FMath::DegreesToRadians(4.));
+	TestTrue(TEXT("The rest of the arc is unchanged"),
+		LimitBladeDip(LowCut, AxisLocal, 157., 94.).Equals(LowCut));
+
+	const FVector DroppingFoot(80., 300., -490.);
+	TestTrue(TEXT("A planted foot never inherits swing momentum"),
+		RecoveryFootDrift(DroppingFoot, 4.f, .2f).IsZero());
+	TestTrue(TEXT("A descending foot preserves its initial velocity"),
+		(RecoveryFootDrift(DroppingFoot, 18.f, 0.0001f) / 0.0001).Equals(DroppingFoot, 1.));
+	const FVector Drift = RecoveryFootDrift(DroppingFoot, 18.f, .4f);
+	TestTrue(TEXT("Carried motion cannot drive the foot below its support"),
+		Drift.Y > 0. && Drift.Z < 0. && Drift.Z > -9.);
 	const FVector L(-15, 0, 0), R(15, 15, 12), LHip(-10, 0, 0), RHip(10, 0, 0);
 	const auto Clamp = [&](double Z, double Length) {
 		return ApplySoftIKPelvisClamp(FVector(0, 0, Z), LHip, RHip, L, R, Length, 91., FVector::UpVector, .97);
@@ -243,13 +354,17 @@ bool FProjectJAttackRecoveryTransitionsTest::RunTest(const FString&)
 	TestEqual(TEXT("Missed capture sample starts with zero progress"), Node.UpperProgress, 0.f);
 	Evaluate(.22f);
 	TestTrue(TEXT("Hitch retains recovery and bounds progress"), Node.UpperProgress > 0.f && Node.UpperProgress < .1f);
-	TestTrue(TEXT("Published catch phase describes the evaluated pose"),
-		Node.PoseOwnership.Matches(Node.Frame) && Node.PoseOwnership.UpperPhase < Node.UpperProgress);
+	TestTrue(TEXT("The captured pose was already emitted. Advance by one bounded sample before publishing the catch"),
+		Node.PoseOwnership.Matches(Node.Frame)
+		&& FMath::IsNearlyEqual(Node.PoseOwnership.UpperPhase, MaxRecoveryEvaluationDelta / Node.UpperDuration)
+		&& FMath::IsNearlyEqual(Node.PoseOwnership.UpperPhase, Node.UpperProgress));
 	const auto* PosePhase = Output.CustomAttributes.Find<FNonBlendableFloatAnimationAttribute>(
 		UE::Anim::FAttributeId(RecoveryUpperPhaseAttribute, FCompactPoseBoneIndex(0)));
 	TestTrue(TEXT("The direct body receives the same phase on its input pose"), PosePhase
 		&& FMath::IsNearlyEqual(PosePhase->Value, Proxy.GetEvaluatedAttackRecovery().UpperPhase));
 
+	TestEqual(TEXT("Only the evaluated planted visit can request clean locomotion"),
+		Proxy.GetEvaluatedAttackRecovery().PlantedVisit, Node.Frame.Visit);
 	const float PhaseBeforeRebind = Node.UpperProgress;
 	Node.CacheBones_AnyThread(FAnimationCacheBonesContext(&Proxy));
 	TestEqual(TEXT("Rebuilding the same recovery bone layout retains the current phase"), Node.UpperProgress, PhaseBeforeRebind);
@@ -258,7 +373,9 @@ bool FProjectJAttackRecoveryTransitionsTest::RunTest(const FString&)
 	Evaluate(.03f);
 	TestTrue(TEXT("Movement releases the legs while the passive grip follows the evaluated upper phase"),
 		Node.bLowerBodyReleased && Node.PoseOwnership.Matches(Node.Frame)
-		&& FMath::IsNearlyEqual(Node.PoseOwnership.UpperPhase, PhaseBeforeRebind));
+		&& Proxy.GetEvaluatedAttackRecovery().PlantedVisit == INDEX_NONE
+		&& Node.UpperProgress > PhaseBeforeRebind
+		&& FMath::IsNearlyEqual(Node.PoseOwnership.UpperPhase, Node.UpperProgress));
 	// Exercise evaluated poses with a large wrist discontinuity. A guard whose
 	// history is reset by the stationary path would accept the entire turn.
 	const FQuat BeforeTurn = Node.PreviousWristCS;

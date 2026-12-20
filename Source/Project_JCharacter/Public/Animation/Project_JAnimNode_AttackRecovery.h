@@ -45,13 +45,15 @@ private:
 	void ResetPresentationState();
 	void CaptureAnchor(const FPoseContext& Output);
 	void EvaluateRecovery(FPoseContext& Output);
+	void ApplyGroundedReturn(FCompactPose& OutPose, FCSPose<FCompactPose>& LiveTargetCS,
+		const FVector& TargetHip, const FQuat& TargetHipRot, const TStaticArray<FTransform, 2>& TargetFeetCS);
 	void EvaluateCastStanceBrace(FPoseContext& Output);
 	void ApplyArmContinuity(FCompactPose& Pose, FCSPose<FCompactPose>& ComponentPose);
 	bool ApplyBiomechanicalArms(FCSPose<FCompactPose>& ComponentPose, FCompactPose& OutPose,
 		const FTransform& GoalHandL, const FTransform& GoalHandR,
 		float EffectiveUpperAge, float HoldDuration, float TotalDuration,
 		float UpperPhase, float ArmPhase, float UpperAlpha,
-		float CleanLiveTargetWeight, float PivotTurnWeight,
+		float CleanLiveTargetWeight, float PivotTurnWeight, float MoveShare,
 		bool bUseOuterArc, bool bSkipOuterIK);
 
 	const struct FProject_JCharacterAnimInstanceProxy* RecoveryProxy = nullptr;
@@ -76,6 +78,7 @@ private:
 	TStaticArray<double, 2> RefLegLength;
 	FVector RefPelvisLocal = FVector::ZeroVector;
 	TStaticArray<FVector, 2> RefFeetPos;
+	TStaticArray<FVector, 2> FootCenterLocal;
 	FVector RefForwardAxis = FVector(0.0, 1.0, 0.0);
 	FVector RefRightAxis = FVector(-1.0, 0.0, 0.0);
 	FVector RefUpAxis = FVector(0.0, 0.0, 1.0);
@@ -108,7 +111,10 @@ private:
 	bool bHasAnchorTorsoForward = false;
 
 	TStaticArray<FTransform, 2> AnchorFeetCS;
+	TStaticArray<FVector, 2> AnchorFootVelocity;
+	double InitialLegReach = 1.;
 	TStaticArray<FVector, 2> AnchorKneePole;
+	TStaticArray<FQuat, 4> StanceLegRot; // last solved thigh/calf locals before movement
 	TStaticArray<FTransform, 2> AnchorHandsCS;
 	Project_J::Animation::FGuidedArmBendState PrimaryArmBendState;
 
@@ -126,13 +132,16 @@ private:
 	float LowerBodyWeight = 0.f;
 	float DeepCrouchFactor = 0.f;
 	int32 SwingFootIndex = 0;
-	bool bRaisedAtDeparture[2] = {};
+	int32 ReleaseFootIndex = 0;
+	float StepTransferPhase = 0.55f;
+	float DepartureLift[2] = {};
 
 	bool bArmDepartCaptured = false;
 	bool bTwoHandedGuard = false;
 	FVector PrimaryArmDepartRelTorso = FVector::ZeroVector;
 	FVector SmoothedHandRelTorso = FVector::ZeroVector;
 	FQuat SmoothedHandRotRelTorso = FQuat::Identity;
+	FVector AnchorWristAngularVelocity = FVector::ZeroVector;
 	FQuat PreviousWristCS = FQuat::Identity;
 	FQuat PreviousChestCS = FQuat::Identity;
 	bool bArmsNeedCatchup = false;

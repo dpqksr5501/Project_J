@@ -83,7 +83,7 @@ public:
 	/** Optional animation-only offscreen workload. Gameplay notifies are protected separately. */
 	UPROPERTY(EditAnywhere, Category="Budgeting|ProjectJ")
 	bool bBudgetTickWhenNotRendered = true;
-	/** Opt in only on a visible modular pose owner. Dense remote locomotion has a
+	/** Opt in only on a visible direct or modular pose owner. Dense remote locomotion has a
 	 * staggered clock. Purely visual remote attacks can share the preset's pose budget.
 	 * Leave disabled on authored profiles with early physics or custom socket consumers. */
 	UPROPERTY(EditDefaultsOnly, Category="Budgeting|ProjectJ")

@@ -9,6 +9,13 @@ EDataValidationResult UProject_JEquipmentItemDefinition::IsDataValid(FDataValida
 {
 	EDataValidationResult Result = Super::IsDataValid(Context);
 	bool bHasError = Result == EDataValidationResult::Invalid;
+	if (!IntegratedAppearance.IsNone() && (!EquipmentMesh.IsNull() || !AttachSocketName.IsNone() ||
+		PoseMode != EProject_JEquipmentPoseMode::LeaderPose || EquipmentSlot == EProject_JEquipmentSlot::Weapon ||
+		EquipmentSlot == EProject_JEquipmentSlot::Mount))
+	{
+		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJEquipmentItemDefinition",
+			"ConflictingAppearance", "Integrated clothing uses avatar sections. Do not assign a second mesh, socket, weapon, mount or Copy Pose driver."));
+	}
 	if(PoseMode == EProject_JEquipmentPoseMode::CopyPose && !AttachSocketName.IsNone())
 	{
 		Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJEquipmentItemDefinition","CopyPoseSocket","CopyPose equipment follows a body mesh and must not specify AttachSocketName."));

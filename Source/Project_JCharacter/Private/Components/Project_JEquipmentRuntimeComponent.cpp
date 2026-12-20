@@ -253,9 +253,18 @@ void UProject_JEquipmentRuntimeComponent::OnEquipmentEquipped(EProject_JEquipmen
 
 	RuntimeItems.Add(Slot, NewRuntimeItem);
 	PublishPublicSlot(Slot, ItemDef);
-	RefreshCurrentWeaponConfiguration();
+	if (Slot == EProject_JEquipmentSlot::Weapon) RefreshCurrentWeaponConfiguration();
+	if (RequestedBindingRevision != BindingRevision || GetPresentedItemInSlot(Slot) != ItemDef) return;
 
-	StartLocalSpawnEquipment(Slot, ItemDef); // Visual admission never owns gameplay grants or public state.
+	// Both the owner and simulated proxies use the same slot projection. Fitted
+	// sections are already resident on the avatar and never request a follower.
+	if (ItemDef->EquipmentMesh.IsNull() && !ItemDef->IntegratedAppearance.IsNone())
+	{
+		if (CanCreateEquipmentVisuals())
+			if (auto* Appearance = GetOwner()->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
+				Appearance->RefreshEquipment();
+	}
+	else StartLocalSpawnEquipment(Slot, ItemDef);
 }
 
 void UProject_JEquipmentRuntimeComponent::OnEquipmentUnequipped(EProject_JEquipmentSlot Slot, UProject_JEquipmentItemDefinition* ItemDef)
@@ -271,7 +280,7 @@ void UProject_JEquipmentRuntimeComponent::OnEquipmentUnequipped(EProject_JEquipm
 	DestroyEquipmentVisual(RuntimeItem);
 
 	ScheduleVisualRetry();
-	RefreshCurrentWeaponConfiguration();
+	if (Slot == EProject_JEquipmentSlot::Weapon) RefreshCurrentWeaponConfiguration();
 }
 
 void UProject_JEquipmentRuntimeComponent::ApplyEquipmentGameplay(APawn& OwnerCharacter, const UProject_JEquipmentItemDefinition& ItemDef, FProject_JEquipmentRuntimeItem& RuntimeItem) const
@@ -634,14 +643,17 @@ void UProject_JEquipmentRuntimeComponent::ScheduleVisualRetry()
 void UProject_JEquipmentRuntimeComponent::DestroyEquipmentVisual(FProject_JEquipmentRuntimeItem& RuntimeItem) const
 {
 	CancelEquipmentMeshLoad(RuntimeItem);
+	const bool bUpdateCoverage = RuntimeItem.SpawnedMesh ||
+		(IsValid(RuntimeItem.ItemDef) && !RuntimeItem.ItemDef->IntegratedAppearance.IsNone());
 	if (RuntimeItem.SpawnedMesh)
 	{
 		RuntimeItem.SpawnedMesh->DestroyComponent();
 		RuntimeItem.SpawnedMesh = nullptr;
-		if (IsValid(GetOwner()) && !GetOwner()->IsActorBeingDestroyed())
-			if (auto* Appearance = GetOwner()->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
-				Appearance->RefreshEquipment();
 	}
+	// The runtime can be removed before its avatar. Return any coverage it owned.
+	if (bUpdateCoverage && IsValid(GetOwner()) && !GetOwner()->IsActorBeingDestroyed())
+		if (auto* Appearance = GetOwner()->FindComponentByClass<UProject_JAvatarAppearanceComponent>())
+			Appearance->RefreshEquipment();
 }
 
 void UProject_JEquipmentRuntimeComponent::RefreshCurrentWeaponConfiguration()

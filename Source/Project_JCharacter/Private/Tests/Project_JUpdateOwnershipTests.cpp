@@ -269,17 +269,7 @@ bool FProjectJBodyMontageTimingTest::RunTest(const FString&)
 		Body->bEnableSecondaryMotion = bOriginalMotion;
 	}
 	const ETickingGroup InitialTickGroup = Mesh->PrimaryComponentTick.TickGroup.GetValue();
-	UProject_JModularMeshComponent* Follower = nullptr;
-	for (auto* Component : Player->GetComponents())
-	{
-		auto* Part = Cast<UProject_JModularMeshComponent>(Component);
-		if (Part && Part->LeaderPoseComponent.Get() == Mesh && Part->IsVisible() && !Part->bHiddenInGame && Part->GetSkinnedAsset())
-		{
-			Follower = Part;
-			break;
-		}
-	}
-	if (!TestNotNull(TEXT("An authored modular part follows the body"), Follower)
+	if (!TestTrue(TEXT("The saved avatar starts without pose followers"), Mesh->GetFollowerPoseComponents().IsEmpty())
 		|| !TestTrue(TEXT("A real attack starts"), Anim->Montage_Play(Attack) > 0.f)) return false;
 	TestEqual(TEXT("An unresolved remote identity keeps its original tick group"), Mesh->PrimaryComponentTick.TickGroup.GetValue(), InitialTickGroup);
 
@@ -302,6 +292,29 @@ bool FProjectJBodyMontageTimingTest::RunTest(const FString&)
 
 	Step(false, false);
 	TestEqual(TEXT("Missing view keeps full pose"), Mesh->VisibilityBasedAnimTickOption, AlwaysTickPoseAndRefreshBones);
+	TestTrue(TEXT("A direct body owns visual montage timing without a follower"), Mesh->HasRemoteVisualPoseDemand());
+	TestFalse(TEXT("The direct body did not request gameplay sockets"), Mesh->HasGameplayPoseDemand());
+	{
+		TGuardValue<bool> OptOut(Mesh->bUseVisibleLeaderBudget, false);
+		Budget->Refresh();
+		TestTrue(TEXT("Opting out keeps a direct body on full gameplay pose"), Mesh->HasGameplayPoseDemand());
+	}
+	Budget->Refresh();
+	TestTrue(TEXT("Opting back in restores direct visual ownership"), Mesh->HasRemoteVisualPoseDemand());
+
+	// Add an independent visible consumer only after exercising the saved body
+	// by itself. The reader must follow the live pose without evaluating a second graph.
+	auto* Follower = NewObject<UProject_JModularMeshComponent>(Player, NAME_None, RF_Transient);
+	Player->AddInstanceComponent(Follower);
+	Follower->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Follower->SetAllowClothActors(false);
+	Follower->SetDisablePostProcessBlueprint(true);
+	Follower->SetSkeletalMeshAsset(Mesh->GetSkeletalMeshAsset());
+	Follower->AttachAndSetLeader(Mesh);
+	Follower->RegisterComponent();
+	if (!TestTrue(TEXT("Temporary equipment is a visible pose consumer"),
+		Follower->IsRegistered() && Follower->LeaderPoseComponent.Get() == Mesh && Follower->GetSkinnedAsset() &&
+		Follower->IsVisible() && !Follower->bHiddenInGame && !Follower->IsComponentTickEnabled())) return false;
 	if (!FApp::CanEverRender())
 	{
 		// Exercise the game-only visibility decision without ticking a PIE

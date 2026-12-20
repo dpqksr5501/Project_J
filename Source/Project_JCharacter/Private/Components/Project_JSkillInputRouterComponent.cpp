@@ -75,6 +75,10 @@ EDataValidationResult UProject_JSkillInputMappingData::IsDataValid(FDataValidati
 				FText::AsNumber(BindingIndex), FText::FromName(Binding.RequiredHeldKey.GetFName())));
 		}
 
+		if (Binding.Direction == EProject_JSkillDirection::Cancelled)
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJSkillInputMappingData", "CancelledDirection", "Opposing inputs cannot be assigned to a skill."));
+		}
 		TSet<int32>& PrioritiesForAction = DirectActionPriorities.FindOrAdd(Binding.InputAction);
 		if (PrioritiesForAction.Contains(Binding.Priority))
 		{
@@ -153,7 +157,7 @@ void UProject_JSkillInputRouterComponent::CancelMouseInput()
 	bLMBHeld = bRMBHeld = bHasPendingChordButton = false;
 	++LMBInputRevision;
 	++RMBInputRevision;
-	ActiveLMBInputTag = ActiveRMBInputTag = ActiveCombinedInputTag = FGameplayTag();
+	ActiveLMBInputTag = ActiveRMBInputTag = ActiveCombinedInputTag = PendingSingleInputTag = FGameplayTag();
 	// Clear before dispatch so a release callback cannot observe stale held state.
 	if (PreviousPlayer.IsValid())
 	{
@@ -250,6 +254,7 @@ void UProject_JSkillInputRouterComponent::HandleButtonPressed(EProject_JSkillInp
 					World->GetTimerManager().ClearTimer(PendingChordTimerHandle);
 				}
 				bHasPendingChordButton = false;
+				PendingSingleInputTag = {};
 				ActiveCombinedInputTag = CombinedInputTag;
 				BoundPlayerCharacter->HandleSkillInputTagPressedFromSource(CombinedInputTag, this, 3);
 				return;
@@ -283,7 +288,7 @@ void UProject_JSkillInputRouterComponent::HandleButtonReleased(EProject_JSkillIn
 	// Resolve a pending press while its button is still held. Release state must
 	// be published before dispatch, but must not invalidate that press's chord.
 	const bool bFlushTap = bHasPendingChordButton && PendingChordButton == Button;
-	const FGameplayTag TapTag = bFlushTap ? ResolveInputTagForButton(Button, false) : FGameplayTag();
+	const FGameplayTag TapTag = bFlushTap ? PendingSingleInputTag : FGameplayTag();
 	const uint64 ReleasedRevision = Button == EProject_JSkillInputButton::LMB ? LMBInputRevision : RMBInputRevision;
 	if (Button == EProject_JSkillInputButton::LMB)
 	{
@@ -307,6 +312,7 @@ void UProject_JSkillInputRouterComponent::HandleButtonReleased(EProject_JSkillIn
 			World->GetTimerManager().ClearTimer(PendingChordTimerHandle);
 		}
 		bHasPendingChordButton = false;
+		PendingSingleInputTag = {};
 		// A quick tap should not pay the full grace-period delay.
 		DispatchButtonInputTag(Button, TapTag);
 		// Activation can synchronously cancel input or start another press. The
@@ -440,6 +446,9 @@ bool UProject_JSkillInputRouterComponent::HasCombinedChordForButton(const EProje
 
 void UProject_JSkillInputRouterComponent::StartChordGracePeriod(const EProject_JSkillInputButton Button)
 {
+	// Freeze the single-button candidate before a same-frame sprint release
+	// or a different modifier can change it during the two-button grace period.
+	PendingSingleInputTag = ResolveInputTagForButton(Button, false);
 	bHasPendingChordButton = true;
 	PendingChordButton = Button;
 	if (UWorld* World = GetWorld())
@@ -462,7 +471,9 @@ void UProject_JSkillInputRouterComponent::FlushPendingChordButton()
 
 	const EProject_JSkillInputButton ButtonToDispatch = PendingChordButton;
 	bHasPendingChordButton = false;
-	DispatchResolvedButtonInput(ButtonToDispatch, false);
+	const FGameplayTag Input = PendingSingleInputTag;
+	PendingSingleInputTag = {};
+	DispatchButtonInputTag(ButtonToDispatch, Input);
 }
 
 void UProject_JSkillInputRouterComponent::DispatchResolvedButtonInput(const EProject_JSkillInputButton Button, const bool bIncludeCombinedChords)

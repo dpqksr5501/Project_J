@@ -5,6 +5,7 @@
 #include "Project_JCombatIntroComponent.generated.h"
 
 class APawn;
+class UAnimInstance;
 class UAnimMontage;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FProject_JCombatIntroEndedSignature, UAnimMontage*, Montage, bool, bInterrupted);
@@ -38,6 +39,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Combat|Intro")
 	bool IsPlayingOutro() const { return Phase == EProject_JCombatTransitionPhase::Sheathing; }
 	bool IsBlendingIntoOutro() const { return IsPlayingOutro() && bOutroNeedsSourcePose; }
+	static float GetIncomingPoseWeight(const UAnimInstance* Anim, const UAnimMontage* Montage);
 	float GetOutgoingPoseWeight() const;
 
 	UFUNCTION(BlueprintPure, Category = "Combat|Intro")

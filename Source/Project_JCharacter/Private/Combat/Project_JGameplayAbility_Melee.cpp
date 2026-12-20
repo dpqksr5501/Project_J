@@ -3,10 +3,12 @@
 #include "Abilities/Tasks/AbilityTask_PlayMontageAndWait.h"
 #include "Abilities/Tasks/AbilityTask_WaitGameplayEvent.h"
 #include "AbilitySystemComponent.h"
+#include "Project_JAbilitySystemComponent.h"
 #include "Animation/ActiveMontageInstanceScope.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Combat/Project_JComboDefinition.h"
 #include "Combat/Project_JCombatInputTags.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
@@ -72,21 +74,26 @@ bool UProject_JGameplayAbility_Melee::RequiresEquippedWeapon(const FGameplayAbil
 
 bool UProject_JGameplayAbility_Melee::CanExecuteAttackNode(
 	const UProject_JAttackDefinition& AttackDefinition, const FGameplayTagContainer& OwnerTags,
-	UAbilitySystemComponent* ASC, float AbilityLevel)
+	UAbilitySystemComponent* ASC, float AbilityLevel, bool bPredictedReservation)
 {
+	// An owner can receive the cost or shared lockout of its own reserved
+	// strike before the local montage ticks through the opening. Price the
+	// reservation once locally. Authority always checks again before commit.
+	const bool bCheckSpend = !bPredictedReservation || !ASC || ASC->IsOwnerActorAuthoritative();
 	if (!OwnerTags.HasAll(AttackDefinition.RequiredOwnerTags)
 		|| OwnerTags.HasAny(AttackDefinition.BlockedOwnerTags)
-		|| OwnerTags.HasAny(AttackDefinition.CooldownBlockedTags))
+		|| (bCheckSpend && OwnerTags.HasAny(AttackDefinition.CooldownBlockedTags)))
 	{
 		return false;
 	}
-	if (!AttackDefinition.UseOrigin.IsNone())
+	if (!AttackDefinition.UseOrigin.IsNone() || AttackDefinition.HasAuthoredTravel())
 	{
 		auto* Avatar = ASC ? ASC->GetAvatarActor() : nullptr;
 		const auto* Hit = Avatar ? Avatar->FindComponentByClass<UProject_JCombatHitValidationComponent>() : nullptr;
-		if (!Hit || !Hit->CanUseComboOrigin(AttackDefinition)) return false;
+		if (!Hit || (!AttackDefinition.UseOrigin.IsNone() && !Hit->CanUseComboOrigin(AttackDefinition)) ||
+			(AttackDefinition.HasAuthoredTravel() && !Hit->CanStartTravel(AttackDefinition))) return false;
 	}
-	if (AttackDefinition.NodeCostEffect)
+	if (bCheckSpend && AttackDefinition.NodeCostEffect)
 	{
 		const UGameplayEffect* CostGE = AttackDefinition.NodeCostEffect->GetDefaultObject<UGameplayEffect>();
 		if (!ASC || !CostGE || !ASC->CanApplyAttributeModifiers(CostGE, FMath::Max(1.0f, AbilityLevel), ASC->MakeEffectContext()))
@@ -228,6 +235,7 @@ void UProject_JGameplayAbility_Melee::EndAbility(const FGameplayAbilitySpecHandl
 		UE_LOG(LogProjectJCombatCombo, Log, TEXT("End Owner=%s Ability=%s Cancelled=%d"),
 			*GetNameSafe(GetAvatarActorFromActorInfo()), *GetName(), bWasCancelled);
 	}
+	EndPassage();
 	ReleaseNodeDefense();
 	RestoreAttackMovementMode(bWasCancelled);
 	if (AActor* AvatarActor = GetAvatarActorFromActorInfo())
@@ -269,6 +277,55 @@ void UProject_JGameplayAbility_Melee::OnWeaponRevoked()
 	// End directly: equipment validity is a hard lifetime boundary, including
 	// class-granted abilities and locally predicted instances on replication removal.
 	EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
+}
+
+void UProject_JGameplayAbility_Melee::EndPassage()
+{
+	if (UCapsuleComponent* Body = PassageBody.Get())
+		for (const auto& Pawn : PassageActors)
+			if (Pawn.IsValid()) Body->IgnoreActorWhenMoving(Pawn.Get(), false);
+	PassageBody.Reset();
+	PassageActors.Reset();
+}
+
+void UProject_JGameplayAbility_Melee::BeginPassage(const UProject_JAttackDefinition& Attack, const FQuat& Facing, float Distance)
+{
+	if (Attack.PassageEndCm.IsNearlyZero()) return;
+	AActor* Owner = GetAvatarActorFromActorInfo();
+	auto* Body = Owner ? Cast<UCapsuleComponent>(Owner->GetRootComponent()) : nullptr;
+	if (!Body || !Owner->GetWorld()) return;
+
+	// Only the moving capsule ignores crossed bodies. Melee queries, terrain,
+	// mounts with large hulls and actors at the intended landing stay solid.
+	const FVector Start = Body->GetComponentLocation();
+	const auto WorldPoint = [Facing,Start](const FVector2D& XY)
+	{
+		return Start + Facing.RotateVector(FVector(XY.X, XY.Y, 0.));
+	};
+	const FVector End = WorldPoint(Attack.HasAuthoredTravel() ? Attack.PassageEndCm.GetSafeNormal() * Distance : Attack.PassageEndCm);
+	const FVector Corner = WorldPoint(Attack.PassageCornerCm);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CombatPassage), false, Owner);
+	const auto Sweep = [&](const FVector& From, const FVector& To)
+	{
+		TArray<FHitResult> Hits;
+		Owner->GetWorld()->SweepMultiByObjectType(Hits, From, To, FQuat::Identity,
+			FCollisionObjectQueryParams(ECC_Pawn), Body->GetCollisionShape(12.f), Params);
+		for (const auto& Hit : Hits)
+		{
+			if (PassageActors.Num() >= 32) break;
+			APawn* Pawn = Cast<APawn>(Hit.GetActor());
+			const auto* Hull = Pawn ? Cast<UCapsuleComponent>(Pawn->GetRootComponent()) : nullptr;
+			if (!Hull || Hull != Hit.GetComponent() || Hull->GetScaledCapsuleRadius() > 85.f ||
+				Body->GetMoveIgnoreActors().Contains(Pawn) ||
+				FVector::DistSquared2D(End, Hull->GetComponentLocation()) <
+					FMath::Square(Body->GetScaledCapsuleRadius() + Hull->GetScaledCapsuleRadius() + 10.f)) continue;
+			Body->IgnoreActorWhenMoving(Pawn, true);
+			PassageActors.Add(Pawn);
+		}
+	};
+	PassageBody = Body;
+	if (!Attack.PassageCornerCm.IsNearlyZero()) Sweep(Start, Corner);
+	Sweep(Corner, End);
 }
 
 void UProject_JGameplayAbility_Melee::ApplyAttackMovementPolicy(const UProject_JAttackDefinition& AttackDefinition)
@@ -375,9 +432,24 @@ const FAnimMontageInstance* UProject_JGameplayAbility_Melee::GetComboInstance() 
 	return Instance && Instance->Montage == ActiveComboMontage ? Instance : nullptr;
 }
 
+UProject_JGameplayAbility_Melee::FTimedInput UProject_JGameplayAbility_Melee::GetTimedInput() const
+{
+	const int16 Key = CurrentActivationInfo.GetActivationPredictionKey().Current;
+	if (!OwnsInputSource(CurrentComboNodeTag, Key)) return {};
+	return {CurrentComboNodeTag, QueuedTargetNode, Key};
+}
+
+bool UProject_JGameplayAbility_Melee::OwnsInputSource(FGameplayTag Node, int16 ActivationKey) const
+{
+	return ActivationKey > 0 && Node.IsValid() && IsActive() && !bEndingAttack && !bCommittingNode
+		&& ActiveComboDefinition && ActiveComboDefinition->bUseTimedTransitions && CurrentComboNodeTag == Node
+		&& CurrentActivationInfo.GetActivationPredictionKey().Current == ActivationKey;
+}
+
 void UProject_JGameplayAbility_Melee::ClearBufferedInput()
 {
 	QueuedInputTag = FGameplayTag();
+	QueuedTargetNode = FGameplayTag();
 	bHasNextComboQueued = false;
 	QueuedOpenPosition = QueuedClosePosition = 0.f;
 	QueuedDeadline = 0.;
@@ -403,8 +475,9 @@ void UProject_JGameplayAbility_Melee::ConsumeBufferedInput()
 	}
 	// Clear before calling GAS. A commit may synchronously cancel or start another node.
 	const FGameplayTag BufferedInput = QueuedInputTag;
+	const FGameplayTag Target = QueuedTargetNode;
 	ClearBufferedInput();
-	TryQueueOrConsumeComboInput(BufferedInput, true);
+	if (Target.IsValid()) TryQueueOrConsumeComboInput(BufferedInput, Target);
 }
 
 void UProject_JGameplayAbility_Melee::BindComboInputEvents()
@@ -466,8 +539,9 @@ FGameplayTagContainer UProject_JGameplayAbility_Melee::GetOwnerGameplayTags() co
 		Cast<AProject_JPlayerCharacter>(GetAvatarActorFromActorInfo()));
 }
 
-bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGameplayTag InputTag, bool bFromQueue)
+bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGameplayTag InputTag, FGameplayTag ReservedTarget)
 {
+	const bool bFromQueue = ReservedTarget.IsValid();
 	if (!IsActive() || bEndingAttack || bCommittingNode) { return false; }
 	const FProject_JComboNode* CurrentNode = GetCurrentComboNode();
 	if (!CurrentNode || !ActiveComboDefinition)
@@ -491,7 +565,7 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 	}
 
 	const FProject_JComboNode* NextNode = ActiveComboDefinition->FindNode(Transition->TargetNodeTag);
-	if (!NextNode || !NextNode->AttackDefinition || !OwnerTags.HasAll(NextNode->RequiredOwnerTags)
+	if (!NextNode || (bFromQueue && ReservedTarget != NextNode->NodeTag) || !NextNode->AttackDefinition || !OwnerTags.HasAll(NextNode->RequiredOwnerTags)
 		|| OwnerTags.HasAny(NextNode->BlockedOwnerTags))
 	{
 		if (IsComboDebugEnabled())
@@ -502,7 +576,12 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 	}
 	// Reject transitions blocked by per-node cooldown, resource cost, or owner tags BEFORE buffering,
 	// so pressing an unusable skill does not overwrite a valid buffered combo input.
-	if (!CanExecuteAttackNode(*NextNode->AttackDefinition, OwnerTags, GetAbilitySystemComponentFromActorInfo(), GetAbilityLevel()))
+	const bool bPredictedReservation = bFromQueue && CurrentActorInfo && !CurrentActorInfo->IsNetAuthority() && CurrentActorInfo->IsLocallyControlled();
+	if (bPredictedReservation && IsComboDebugEnabled() && OwnerTags.HasAny(NextNode->AttackDefinition->CooldownBlockedTags))
+	{
+		UE_LOG(LogProjectJCombatCombo, Log, TEXT("Owner reservation received lockout before local consume Target=%s"), *NextNode->NodeTag.ToString());
+	}
+	if (!CanExecuteAttackNode(*NextNode->AttackDefinition, OwnerTags, GetAbilitySystemComponentFromActorInfo(), GetAbilityLevel(), bPredictedReservation))
 	{
 		if (IsComboDebugEnabled())
 		{
@@ -542,6 +621,7 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 				QueuedDeadline = Now + CurrentNode->BufferSeconds + .05;
 			}
 			QueuedInputTag = InputTag;
+			QueuedTargetNode = NextNode->NodeTag;
 			bHasNextComboQueued = true;
 			if (IsComboDebugEnabled())
 			{
@@ -556,11 +636,11 @@ bool UProject_JGameplayAbility_Melee::TryQueueOrConsumeComboInput(const FGamepla
 	{
 		UE_LOG(LogProjectJCombatCombo, Log, TEXT("Transition Consumed From=%s Input=%s Target=%s"), *CurrentNode->NodeTag.ToString(), *InputTag.ToString(), *NextNode->NodeTag.ToString());
 	}
-	StartComboNode(*NextNode);
+	StartComboNode(*NextNode, bPredictedReservation);
 	return true;
 }
 
-void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& Node)
+void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& Node, bool bPredictedReservation)
 {
 	if (bCommittingNode) { return; }
 	if (!IsActive() || bEndingAttack || !HasActiveWeapon()) { OnWeaponRevoked(); return; }
@@ -568,7 +648,7 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	if (AttackDefinition)
 	{
 		const FGameplayTagContainer OwnerTags = GetOwnerGameplayTags();
-		if (!CanExecuteAttackNode(*AttackDefinition, OwnerTags, GetAbilitySystemComponentFromActorInfo(), GetAbilityLevel()))
+		if (!CanExecuteAttackNode(*AttackDefinition, OwnerTags, GetAbilitySystemComponentFromActorInfo(), GetAbilityLevel(), bPredictedReservation))
 		{
 			// Only cancel the ability when no combo node is playing yet; if a transition
 			// becomes unusable mid-combo (e.g. mana drained after buffering), let the current swing finish.
@@ -661,6 +741,7 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	}
 	if (bRootMotionForcedFlying && !AttackDefinition->bUseFlyingMovementModeForRootMotion)
 		RestoreAttackMovementMode(false);
+	EndPassage();
 	ApplyAttackMovementPolicy(*AttackDefinition);
 	if (IsComboDebugEnabled())
 	{
@@ -673,21 +754,50 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 	}
 
 	auto* Player = Cast<AProject_JPlayerCharacter>(GetAvatarActorFromActorInfo());
-	if (Player && AttackDefinition->ReturnDistanceCm > 0.f)
+	const auto* TravelHistory = Player ? Player->FindComponentByClass<UProject_JCombatHitValidationComponent>() : nullptr;
+	auto* TravelMover = Player && TravelHistory && AttackDefinition->HasAuthoredTravel()
+		? Cast<UProject_JMoverComponent>(Player->GetMover()) : nullptr;
+	FVector Facing = GetAvatarActorFromActorInfo()->GetActorForwardVector();
+	FVector TravelAxis = FVector::ZeroVector;
+	float TravelLength = 0.f;
+	if (TravelMover)
 	{
-		if (const auto* Hit = Player->FindComponentByClass<UProject_JCombatHitValidationComponent>())
-			Player->FaceGameplayDirection(Hit->GetComboReturnDirection().Rotation());
+		Facing = TravelHistory->ResolveTravelFacing(*AttackDefinition, GetAttackCameraRotation().Vector());
+		TravelLength = TravelHistory->ResolveTravelLength(*AttackDefinition);
+		TravelAxis = Facing.ToOrientationQuat().RotateVector(FVector(AttackDefinition->TravelCm, 0.)).GetSafeNormal2D();
+		Player->FaceGameplayDirection(Facing.Rotation());
+	}
+	else if (Player && AttackDefinition->ReturnDistanceCm > 0.f && TravelHistory)
+	{
+		Facing = TravelHistory->GetComboReturnDirection();
+		Player->FaceGameplayDirection(Facing.Rotation());
 	}
 	else if (!AttackDefinition->bUseLocomotionFacing && !(AttackDefinition->bPreserveEntryHeading && CurrentComboNodeTag.IsValid()))
 	{
 		const FVector MoveDirection = AttackDefinition->bFaceMoveInput && Player ? Player->GetGameplayMoveDirection() : FVector::ZeroVector;
-		if (!MoveDirection.IsNearlyZero())
+		Facing = MoveDirection.IsNearlyZero() ? GetAttackCameraRotation().Vector() : MoveDirection;
+		if (Player) Player->FaceGameplayDirection(Facing.Rotation());
+	}
+	BeginPassage(*AttackDefinition, Facing.ToOrientationQuat(), TravelLength);
+	if (TravelMover && TravelLength > 0.f)
+	{
+		// One conservative horizontal probe above step height. Normal walking
+		// still resolves the floor, slopes and anything entering during travel.
+		const auto* Body = Cast<UCapsuleComponent>(Player->GetRootComponent());
+		if (Body)
 		{
-			Player->FaceGameplayDirection(MoveDirection.Rotation());
-		}
-		else
-		{
-			ApplyCameraDirectionRotation();
+			const FVector From = Body->GetComponentLocation() + FVector::UpVector * 21.;
+			const float Radius = Body->GetScaledCapsuleRadius();
+			const float Height = FMath::Max(Radius, Body->GetScaledCapsuleHalfHeight() - 21.f);
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(CombatTravelLimit),false,Player);
+			for (const auto& Ignored : Body->GetMoveIgnoreActors()) if (Ignored) Params.AddIgnoredActor(Ignored);
+			FHitResult Hit;
+			if (Player->GetWorld()->SweepSingleByChannel(Hit, From, From + TravelAxis * TravelLength, FQuat::Identity,
+				Body->GetCollisionObjectType(), FCollisionShape::MakeCapsule(Radius, Height), Params,
+				FCollisionResponseParams(Body->GetCollisionResponseToChannels())) && !Project_J::Movement::IsWalkable(Player,Hit))
+			{
+				TravelLength = FMath::Max(0.f, Hit.Distance - 1.f);
+			}
 		}
 	}
 	ResetComboWindows();
@@ -702,7 +812,7 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		}
 		if (UProject_JCombatHitValidationComponent* HitValidation = AvatarActor->FindComponentByClass<UProject_JCombatHitValidationComponent>())
 		{
-			HitValidation->BeginAttackNode(CurrentComboNodeTag, AttackDefinition, CurrentActivationInfo.GetActivationPredictionKey().Current);
+			HitValidation->BeginAttackNode(CurrentComboNodeTag, AttackDefinition, CurrentActivationInfo.GetActivationPredictionKey().Current, Facing, TravelMover ? TravelLength : -1.f);
 		}
 		if (UProject_JCombatPresentationComponent* Presentation = AvatarActor->FindComponentByClass<UProject_JCombatPresentationComponent>())
 		{
@@ -747,7 +857,12 @@ void UProject_JGameplayAbility_Melee::StartComboNode(const FProject_JComboNode& 
 		MontageTask->OnInterrupted.AddDynamic(this, &UProject_JGameplayAbility_Melee::OnMontageInterrupted);
 		MontageTask->OnCancelled.AddDynamic(this, &UProject_JGameplayAbility_Melee::OnMontageInterrupted);
 		const auto* StartingTask = MontageTask;
-		MontageTask->ReadyForActivation();
+		if (TravelMover)
+		{
+			TravelMover->StartGameplayDashMontage(NodeMontage, TravelAxis, AttackDefinition->TravelEndPosition,
+				[this] { MontageTask->ReadyForActivation(); }, TravelLength, float(Facing.Rotation().Yaw));
+		}
+		else MontageTask->ReadyForActivation();
 		if (IsActive() && MontageTask == StartingTask)
 		{
 			const auto* ActorInfo = GetCurrentActorInfo();
@@ -1011,7 +1126,7 @@ void UProject_JGameplayAbility_Melee::OnMeleeHitReceived(FGameplayEventData Payl
 	}
 }
 
-void UProject_JGameplayAbility_Melee::ApplyCameraDirectionRotation()
+FRotator UProject_JGameplayAbility_Melee::GetAttackCameraRotation() const
 {
 	if (AProject_JMoverPawn* Character = Cast<AProject_JMoverPawn>(GetAvatarActorFromActorInfo()))
 	{
@@ -1026,7 +1141,9 @@ void UProject_JGameplayAbility_Melee::ApplyCameraDirectionRotation()
 			}
 			ControlRot.Pitch = 0.0f;
 			ControlRot.Roll = 0.0f;
-			Character->FaceGameplayDirection(ControlRot);
+			return ControlRot;
 		}
 	}
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	return Avatar ? Avatar->GetActorRotation() : FRotator::ZeroRotator;
 }

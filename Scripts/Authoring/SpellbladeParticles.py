@@ -57,14 +57,14 @@ float front=.25+.51*expand+.26*(n-.5)+.11*(noise-.5);
 float d=r-front;
 float rim=exp2(-47.*abs(d));
 float inner=exp2(-12.*abs(d+.056));
-float spokes=pow(saturate(.5+.5*cos(57.*a+n*19.)),13.);
+float spokes=pow(saturate(.44+.47*cos(53.*a+n*24.)+.17*noise),15.)*smoothstep(.26,.74,n+.15*noise);
 float lift=abs(p.y+p.x*(Seed-.5)*.44);
 float flare=exp2(-52.*lift-3.5*abs(p.x))*(1.-smoothstep(.0,.62,t));
 float mask=1.-smoothstep(.77,.975,r);
 float cut=1.-smoothstep(-.14,.12,d-.12*spokes);
 float spark=spokes*exp2(-9.*abs(d-.048));
 float core=exp2(-6.7*r)*(1.-smoothstep(.04,.47,t));
-float3 light=float3(.41,.024,1.15)*(inner+cut*noise*.45)+float3(1.14,.12,3.6)*rim;
+float3 light=float3(.41,.024,1.15)*(inner*.65+cut*noise*.61)+float3(.83,.09,2.3)*rim*noise;
 light+=float3(4.4,2.7,6.8)*(spark+flare*2.7+core);
 float alpha=saturate(.68*cut+rim+spark+flare*3.+core);
 return float4(light,alpha*mask*(1.-smoothstep(.15,.97,t)));
@@ -120,8 +120,18 @@ def owned(name, kind, factory):
     return obj,True
 
 
-def material(name, code, grain=False, *, mesh=False):
+def material(name, code, grain=False, *, mesh=False, ground_motion=None):
     m, fresh = owned(name,u.Material,u.MaterialFactoryNew)
+    # Own only this family of graphs. Rebuild their pin layout when adding
+    # the ground deformation pass, leaving imported pack materials intact.
+    assert not ground_motion or mesh
+    layout='Terrain' if ground_motion else 'Emitter'
+    previous=assets.get_metadata_tag(m,'ProjectJ.ParticleLayout') or 'Emitter'
+    if not fresh and previous!=layout:
+        m.modify()
+        editor.delete_all_material_expressions(m)
+        fresh=True
+
     if fresh:
         put(m,'blend_mode',u.BlendMode.BLEND_TRANSLUCENT)
         put(m,'shading_model',u.MaterialShadingModel.MSM_UNLIT)
@@ -130,8 +140,23 @@ def material(name, code, grain=False, *, mesh=False):
             put(m,'used_with_niagara_mesh_particles',True)
         else:
             editor.set_material_usage(m,u.MaterialUsage.MATUSAGE_NIAGARA_SPRITES)
+
         def node(cls,y):
             return editor.create_material_expression(m,cls,-990,y)
+        def custom(label,pins,kind,y):
+            item=editor.create_material_expression(m,u.MaterialExpressionCustom,-650,y)
+            put(item,'output_type',kind)
+            put(item,'desc',label)
+            args=[]
+            for key in pins:
+                arg=u.CustomInput()
+                put(arg,'input_name',key)
+                args.append(arg)
+            put(item,'inputs',args)
+            for key,src in pins.items():
+                assert editor.connect_material_expressions(src,'',item,key)
+            return item
+
         sources = dict(UV=node(u.MaterialExpressionTextureCoordinate,-190),
                        Age=node(u.MaterialExpressionParticleRelativeTime,60),
                        Seed=node(u.MaterialExpressionParticleRandom,210))
@@ -140,33 +165,47 @@ def material(name, code, grain=False, *, mesh=False):
             put(tex,'texture',u.load_asset(wake['WAKE_MASK']))
             put(tex,'sampler_type',u.MaterialSamplerType.SAMPLERTYPE_MASKS)
             sources['Grain']=tex
-        shader=editor.create_material_expression(m,u.MaterialExpressionCustom,-650,0)
-        put(shader,'output_type',u.CustomMaterialOutputType.CMOT_FLOAT4)
-        args=[]
-        for key in sources:
-            arg=u.CustomInput()
-            put(arg,'input_name',key)
-            args.append(arg)
-        put(shader,'inputs',args)
-        for key,src in sources.items():
-            assert editor.connect_material_expressions(src,'',shader,key)
+        if ground_motion:
+            pigment=node(u.MaterialExpressionVectorParameter,533)
+            put(pigment,'parameter_name','SurfacePigment')
+            put(pigment,'use_custom_primitive_data',True)
+            put(pigment,'primitive_data_index',12)
+            sources['Pigment']=pigment
+            motion=custom('Ballistics',{k:sources[k] for k in ('UV','Age')},u.CustomMaterialOutputType.CMOT_FLOAT3,670)
+            assert editor.connect_material_property(motion,'',u.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+            put(m,'max_world_position_offset_displacement',528.)
+        shader=custom('Shading',sources,u.CustomMaterialOutputType.CMOT_FLOAT4,0)
         art.connect_material_output(m,shader)
+        assets.set_metadata_tag(m,'ProjectJ.ParticleLayout',layout)
     else:
-        shader,=[n for n in editor.get_material_expressions(m) if isinstance(n,u.MaterialExpressionCustom)]
-        if art.get(shader,'code').strip()==code.strip():
-            return m
+        custom_nodes=[n for n in editor.get_material_expressions(m) if isinstance(n,u.MaterialExpressionCustom)]
+        shader,=[n for n in custom_nodes if not ground_motion or art.get(n,'desc')=='Shading']
+        if ground_motion:
+            motion,=[n for n in custom_nodes if art.get(n,'desc')=='Ballistics']
+    changed=fresh or art.get(shader,'code').strip()!=code.strip()
+    if ground_motion and (fresh or art.get(motion,'code').strip()!=ground_motion.strip()):
+        motion.modify()
+        put(motion,'code',ground_motion)
+        changed=True
+    if changed:
         m.modify()
         shader.modify()
-    put(shader,'code',code)
-    errors=list(editor.recompile_material(m))
-    assert not errors,errors
-    art.save(m)
+        put(shader,'code',code)
+        errors=list(editor.recompile_material(m))
+        assert not errors,errors
+        art.save(m)
+    if ground_motion:
+        import GroundLineMaterials
+        GroundLineMaterials.fit_material(m)
     return m
 
 
-def system(name, layers):
+def system(name, layers, *, detail=None):
     ns,fresh=owned(name,u.NiagaraSystem,u.NiagaraSystemFactoryNew)
     spec=[(emitter,mat.get_path_name(),life,size,opts) for emitter,mat,life,size,opts in layers]
+    if detail:
+        emitter,mesh,seconds=detail
+        spec.append((emitter,mesh.get_path_name(),seconds))
     stamp=hashlib.sha256(json.dumps(spec,sort_keys=True).encode()).hexdigest()
     def layout():
         return {str(i.emitter_name):tuple(i.used_renderer_materials) if i.is_enabled else ()
@@ -175,8 +214,15 @@ def system(name, layers):
         for emitter,mat,life,size,opts in layers:
             sprite(context,emitter,mat,life,size,**opts)
     expected={layer[0]:(layer[1],) for layer in layers}
+    def sprites():
+        active=layout()
+        if detail:
+            # Niagara may omit material slots for a static mesh renderer.
+            assert detail[0] in active,(name,active)
+            active.pop(detail[0])
+        return active
     if not fresh:
-        actual=layout()
+        actual=sprites()
         # Accept the original three-layer discharge when adding the flash.
         original={k:v for k,v in expected.items() if k!='ImpactFlash'}
         assert actual in (expected,original),(name,actual)
@@ -185,16 +231,125 @@ def system(name, layers):
         tools=u.load_class(None,'/Script/NiagaraToolsets.NiagaraToolset_System')
         assert tools,'Run with -EnablePlugins=CascadeToNiagaraConverter,NiagaraToolsets'
         ns.modify()
-        for emitter in actual:
+        for emitter in layout():
             ref=u.NiagaraExt_StackItemReference()
             put(ref,'system',ns)
             put(ref,'emitter_name',emitter)
             u.get_default_object(tools).call_method('RemoveEmitter',(ref,))
         assert not layout(),name
-    wake['edit_particle_system'](ns,emit)
-    assert layout()==expected,(name,layout())
+    if layers:wake['edit_particle_system'](ns,emit)
+    if detail:
+        from SkillGlintAssets import add_detail
+        add_detail(ns,detail[1],detail[2],detail[0])
+    assert sprites()==expected,(name,layout())
     assets.set_metadata_tag(ns,'ProjectJ.ParticleRecipe',stamp)
     art.save(ns)
+
+
+# Single translucent section. Leading edge is geometric. Texture breaks
+# the ink behind it, never the path of the blade itself.
+FRONT="""
+float lane=floor(UV.x);
+float u=frac(UV.x)/.875;
+float v=UV.y*2.-1.;
+float seed=frac(lane*.61803+.23);
+float tip=smoothstep(.01,.18,u)*(1.-smoothstep(.69,1.,u));
+float t=Age-.09*seed;
+float3 snow=float3(7.4,4.24,9.2);
+float3 ice=float3(2.04,.38,4.35);
+float3 indigo=float3(.27,.03,1.47);
+float3 soot=float3(.004,.0005,.017);
+float aa=clamp(fwidth(v)*.57,.011,.16);
+[branch] if(lane>=20.){
+    float travel=saturate((t-.064*seed)*(1.08+seed*.84));
+    float head=.09+.89*travel*(2.-travel);
+    float len=abs(u-head)*(5.4+seed*5.);
+    float blade=1.-smoothstep(.65,1.,abs(v)+len);
+    float ridge=exp2(-abs(v-.24)*7.-len*3.);
+    float alpha=smoothstep(.01,.19,travel)*(1.-smoothstep(.42,.99,travel));
+    float sheen=.16+.67*seed;
+    return float4(lerp(soot,ice,step(v,.12)*.59)+snow*ridge*sheen,blade*alpha*tip);
+}
+float2 f=float2(u*2.48-.45*t+seed,.32*v+.34*seed);
+float n=Texture2DSample(Grain,GrainSampler,frac(f)).r;
+float sand=Texture2DSample(Grain,GrainSampler,frac(float2(f.x*3.9+t,f.y*4.))).r;
+float grain=n*.62+sand*.38;
+float curl=sin(u*7.+v*27.+n*6.+sand*9.+lane);
+float w=abs(v-.54);
+float ridge=1.-smoothstep(.014,.043+aa,w);
+float corona=exp2(-w*10.);
+float glint=exp2(-abs(u-t*2.87-.04*seed)*9.);
+float drag=lane<4.?.28:lane<6.?.18:.34;
+float dt=t-drag*u;
+float wake=smoothstep(-.06,.067,dt)*(1.-smoothstep(.18,.70,dt));
+float tail=1.-smoothstep(.51,.97,t);
+float flakes=smoothstep(.14,.72,grain+.16*curl-.16*dt);
+float edge=1.-smoothstep(.61,.99,abs(v));
+[branch] if(lane<6.){
+    float wash=smoothstep(.15,.73,grain*.77+.37+.21*curl+.24*v-.67*dt);
+    float scratch=pow(saturate(.39+.33*curl+.35*sand),6.);
+    float flay=smoothstep(.04,.54,grain+.4*ridge-.47*dt);
+    float mask=saturate(wash+.24*flakes+ridge)*edge*flay;
+    float under=1.-smoothstep(.04,.41,abs(v+.41-.16*grain));
+    float3 brush=soot+indigo*(.052*flakes+.13*scratch+.37*under*scratch);
+    float3 c=brush+ice*(.08*scratch+corona*(.29+.43*flakes))+snow*ridge*(.31+glint*1.42);
+    return float4(c,mask*wake*tail*tip*(lane<2.?1.:.79));
+}
+float split=exp2(-abs(.15+v+.09*grain)*14.);
+float loc=abs(.62-v);
+float trace=1.-smoothstep(.015,.114+aa,loc);
+float mask=saturate(split*.73+flakes*.61+trace+.25*corona);
+float life=smoothstep(-.02,.12,dt)*(1.-smoothstep(.14,.56,dt));
+float tear=smoothstep(.16,.68,grain+.36*glint+.14*curl-.41*dt);
+float3 rgb=soot+ice*(split*.31+flakes*.081+.75*corona)+snow*trace*(.28+glint*.76);
+return float4(rgb,mask*tear*edge*life*tail*tip*.74);
+"""
+
+
+def directional_fronts(ink,needle,glass,flash):
+    from EclipseRelease import PROFILES,geometry
+    from CombatEffectLOD import bake,screens
+    shader=material('M_EclipseFront',FRONT,True,mesh=True)
+    for shape,r in PROFILES.items():
+        mesh=art.save_mesh('SM_Eclipse'+shape,*geometry(shape),shader,folder)
+        bake(mesh,[geometry(shape,lod) for lod in (1,2)],screens(mesh.get_bounds().sphere_radius))
+        tight=shape=='Pierce'
+        z=69 if shape=='Dive' else 41
+        wing={'SweepLeft':-1.,'SweepRight':1.}.get(shape,0.)
+        side=68 if tight else 135 if wing else 154
+        spark=(.56,wing,.27) if wing else (1,0,.21) if shape=='Backcut' else (1,0,.08) if tight else (.19,0,1)
+        chip=(.41,wing,.67) if wing else (1,0,.27) if tight else (.72,0,.48) if shape=='Backcut' else (0,0,1)
+        system('NS_Eclipse'+shape,[
+            ('Spall',glass,.385,(12,39),dict(duration=.1,count=25,lifetime_min=.17,
+                velocity=chip,cone=(r.cone,.55*r.speed),
+                size_min=(2,8),spread=((-83,-side,-19),(55,side,z)))),
+            ('Sparks',needle,.277,(5,91),dict(duration=.1,count=r.sparks,lifetime_min=.105,
+                velocity=spark,cone=(r.cone,r.speed),
+                size_min=(1,16),spread=((-71,-side,-20),(104,side,z)))),
+            ('Flare',flash,.17,(r.width,r.height),dict(duration=.1,count=1,
+                velocity=(0,0,1),align_velocity=False,spread=((34,-5,1),(56,5,27)))),
+            ('Veil',ink,.37,(166,113),dict(duration=.1,count=10,lifetime_min=.15,
+                velocity=(0,0,1),cone=(r.cone,367.),size_min=(68,38),align_velocity=False,
+                spread=((-152,-side,-12),(107,side,35)))),
+        ],detail=('PressureFront',mesh,r.seconds))
+        u.log(f'ART_RESULT {shape}: {r.sparks+36} sprites and one directional section')
+
+
+def crossing():
+    # A single world-space burst, replacing the facing-camera crescent.
+    ink,needle,glass=[art.existing('M_Eclipse'+n,folder) for n in ('Ink','Needle','Splinter')]
+    assert all((ink,needle,glass))
+    system('NS_EclipseCut',[
+        ('Drag',ink,.37,(134,76),dict(duration=.1,count=15,lifetime_min=.19,
+            velocity=(0,0,1),cone=(145.,251.),size_min=(46,28),align_velocity=False,
+            spread=((-142,-230,-18),(52,230,43)))),
+        ('Filings',needle,.31,(4,71),dict(duration=.1,count=56,lifetime_min=.105,
+            velocity=(0,0,1),cone=(162.,1180.),size_min=(1,12),
+            spread=((-55,-174,-27),(82,174,38)))),
+        ('Cinders',glass,.45,(10,32),dict(duration=.1,count=32,lifetime_min=.20,
+            velocity=(0,0,1),cone=(138.,528.),size_min=(2,8),
+            spread=((-55,-185,-18),(37,185,38)))),
+    ])
 
 
 def seam_break():
@@ -223,25 +378,25 @@ def build():
     flash=material('M_EclipseFlash',FLASH,True)
     shear=material('M_EclipseShear',SHEAR,True)
     glass=material('M_EclipseSplinter',SPLINTER)
-    # SpawnPerUnit gates on owner velocity in this Niagara module. The 24 m
-    # travel peaks near 10,900 cm/s. Keep headroom for the sampled root curve.
-    travel=dict(duration=1., max_step=14000.)
+    # SpawnPerUnit gates on owner velocity in this Niagara module. Leave headroom
+    # for the fastest 30-34 m cuts, without emitting across teleport corrections.
+    travel=dict(duration=1., max_step=20000.)
     system('NS_EclipseWake',[
-        ('InkEcho',ink,.25,(146,206),dict(**travel,spacing=58.,lifetime_min=.17,
-            velocity=(0,-115,34),size_min=(112,154),align_velocity=False,
-            spread=((-18,-25,-17),(18,0,12)))),
-        ('BladeRays',needle,.255,(9,197),dict(**travel,spacing=31.,lifetime_min=.12,
-            velocity=(0,-1,.035),cone=(23.,690.),size_min=(2,46),
+        ('InkEcho',ink,.216,(185,144),dict(**travel,spacing=51.,lifetime_min=.105,
+            velocity=(0,-115,34),size_min=(63,44),align_velocity=False,
+            spread=((-57,-25,-42),(57,0,19)))),
+        ('BladeRays',needle,.22,(4.5,94),dict(**travel,spacing=34.,lifetime_min=.10,
+            velocity=(0,-1,.035),cone=(23.,690.),size_min=(1,19),
             spread=((-75,-24,-68),(75,8,80)))),
         ('Kickup',glass,.33,(12,42),dict(**travel,spacing=48.,lifetime_min=.17,
             velocity=(0,-.6,.8),cone=(52.,360.),size_min=(4,17),
             spread=((-46,-18,-75),(46,5,-50)))),
     ])
     system('NS_EclipseBreak',[
-        ('Fracture',glass,.41,(15,48),dict(duration=.1,count=23,lifetime_min=.21,
+        ('Fracture',glass,.41,(12,43),dict(duration=.1,count=35,lifetime_min=.21,
             velocity=(0,0,1),cone=(156.,851.),size_min=(4,12),
             spread=((-41,-50,-34),(71,50,35)))),
-        ('Snap',needle,.29,(8,116),dict(duration=.1,count=42,lifetime_min=.12,
+        ('Snap',needle,.29,(6,97),dict(duration=.1,count=60,lifetime_min=.12,
             velocity=(0,0,1),cone=(166.,1350.),size_min=(2,18),
             spread=((-42,-74,-39),(80,74,24)))),
         ('ImpactFlash',flash,.23,(512,215),dict(duration=.1,count=1,
@@ -269,8 +424,9 @@ def build():
             velocity=(.84,0,.55),cone=(110.,586.),size_min=(3,14),
             spread=((-8,-56,-45),(29,56,32)))),
     ])
+    crossing()
     seam_break()
-    u.log('ART_RESULT Eclipse particles 5 systems, 15 emitters, 5 materials')
+    directional_fronts(ink,needle,glass,flash)
 
 
 if __name__=='__main__':

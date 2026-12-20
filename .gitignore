@@ -28,6 +28,11 @@ Saved/
 # Vendor StoneGolem demo actor depends on the local-only demo input and animation packages.
 /Content/StoneGolem/Blueprint/BP_StoneGolem.uasset
 
+# Keep vendor archives and source exports out of the runtime package tree.
+/Content/IdaFaber/**/*.zip
+/Content/IdaFaber/**/*.fbx
+/Content/IdaFaber/**/*.blend
+
 # Logs and Autosaves
 *.log
 *.bak

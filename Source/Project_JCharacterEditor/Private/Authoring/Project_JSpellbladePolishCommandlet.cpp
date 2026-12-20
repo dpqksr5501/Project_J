@@ -18,12 +18,16 @@
 #include "Animation/Project_JAnimGraphNode_AttackRecovery.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
+#include "Animation/Project_JPlayerLocomotionLibrary.h"
 #include "Animation/Project_JHandContact.h"
 #include "Animation/Project_JHandGripProfile.h"
 #include "Animation/Project_JBodyAnimInstance.h"
 #include "Animation/Project_JWeaponAnimProfile.h"
 #include "AnimationBlueprintLibrary.h"
 #include "AnimationRuntime.h"
+#include "AnimGraphNode_ApplyAdditive.h"
+#include "AnimGraphNode_LinkedInputPose.h"
+#include "AnimGraphNode_SequenceEvaluator.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
 #include "AnimGraphNode_Base.h"
 #include "AnimGraphNode_Root.h"
@@ -34,7 +38,6 @@
 #include "AnimGraphNode_UseCachedPose.h"
 #include "AnimPose.h"
 #include "AnimPreviewInstance.h"
-#include "AssetImportTask.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
 #include "Authoring/Project_JAssetMigrationLibrary.h"
@@ -53,8 +56,6 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraph/EdGraphSchema.h"
 #include "Factories/AnimMontageFactory.h"
-#include "Factories/FbxFactory.h"
-#include "Factories/FbxImportUI.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -79,19 +80,9 @@
 #include "Animation/Project_JAnimNotify_WeaponPresentation.h"
 #include "../Animation/Project_JUAFPresentationAuthoring.h"
 #include "NiagaraSystem.h"
-#include "PhysicsAssetUtils.h"
-#include "PhysicsEngine/PhysicsAsset.h"
-#include "PhysicsEngine/PhysicsConstraintTemplate.h"
-#include "PhysicsEngine/SkeletalBodySetup.h"
 #include "PreviewScene.h"
-#include "RetargetEditor/IKRetargetBatchOperation.h"
-#include "RetargetEditor/IKRetargeterController.h"
-#include "Retargeter/IKRetargeter.h"
-#include "Retargeter/RetargetOps/FKChainsOp.h"
-#include "Rig/IKRigDefinition.h"
 #include "Rendering/SkeletalMeshModel.h"
 #include "Serialization/JsonWriter.h"
-#include "SkeletalMeshAttributes.h"
 #include "SkinnedAssetCompiler.h"
 #include "UObject/SavePackage.h"
 #include "UObject/MetaData.h"
@@ -134,6 +125,12 @@ T* Duplicate(T* Source, const FString& Destination)
 	if (Copy)
 	{
 		Copy->SetFlags(RF_Public | RF_Standalone);
+		// Unreal stores asset metadata on the package, outside DuplicateObject.
+		if (Copy->IsA(UAnimSequence::StaticClass()))
+		{
+			const FString& Origin = Source->GetOutermost()->GetMetaData().GetValue(Source, TEXT("ProjectJMotionSource"));
+			if (!Origin.IsEmpty()) Package->GetMetaData().SetValue(Copy, TEXT("ProjectJMotionSource"), *Origin);
+		}
 		FAssetRegistryModule::AssetCreated(Copy);
 	}
 	return Copy;
@@ -244,99 +241,6 @@ bool RemoveUnlinkedSpellbladeUpperBodySequence()
 	UE_LOG(LogTemp, Display, TEXT("PROJECT_J_ABP_CLEANUP guid=%s compiled_nodes=%d same_runtime_nodes=%d errors=%d warnings=%d"),
 		*RemovedGuid.ToString(), Before.Num(), bSameRuntimeNodes, Results.NumErrors, Results.NumWarnings);
 	return bSameRuntimeNodes && Results.NumErrors == 0 && Results.NumWarnings == 0 && Save(Blueprint);
-}
-
-bool BuildHairCollisionTrial()
-{
-	const FString SourcePath = TEXT("/Game/Characters/Spellblade/Physics/PA_Spellblade_Hair");
-	const FString TrialPath = TEXT("/Game/Tests/Physics/PA_Spellblade_Hair_CollisionTrial");
-	UPhysicsAsset* Source = Asset<UPhysicsAsset>(SourcePath);
-	if (!Source) return false;
-	UE_LOG(LogTemp, Display, TEXT("PROJECT_J_HAIR_TRIAL_SOURCE bodies=%d editor_flags=%d constraints=%d"),
-		Source->SkeletalBodySetups.Num(), Source->EditorBodyFlags.Num(), Source->ConstraintSetup.Num());
-
-	TArray<int32> Simulated;
-	for (int32 Index = 0; Index < Source->SkeletalBodySetups.Num(); ++Index)
-	{
-		const USkeletalBodySetup* Body = Source->SkeletalBodySetups[Index];
-		if (!Body) return false;
-		if (Body->PhysicsType == PhysType_Simulated) Simulated.Add(Index);
-	}
-	if (Simulated.Num() != 4) return false;
-	TSet<FName> SimulatedJointBones;
-	TArray<const UPhysicsConstraintTemplate*> SimulatedJoints;
-	for (const UPhysicsConstraintTemplate* Constraint : Source->ConstraintSetup)
-	{
-		if (!Constraint) return false;
-		const FName Child = Constraint->DefaultInstance.GetChildBoneName();
-		const FName Parent = Constraint->DefaultInstance.GetParentBoneName();
-		const int32 ChildIndex = Source->FindBodyIndex(Child);
-		const int32 ParentIndex = Source->FindBodyIndex(Parent);
-		if (ChildIndex == INDEX_NONE || ParentIndex == INDEX_NONE) return false;
-		// RigidBody only creates a solver joint if at least one endpoint is
-		// simulated. Kinematic-only ragdoll joints do not constrain the hair.
-		if (Simulated.Contains(ChildIndex) || Simulated.Contains(ParentIndex))
-		{
-			SimulatedJoints.Add(Constraint);
-			SimulatedJointBones.Add(Child);
-			SimulatedJointBones.Add(Parent);
-		}
-	}
-
-	TArray<int32> Remove;
-	for (int32 Index = 0; Index < Source->SkeletalBodySetups.Num(); ++Index)
-	{
-		const USkeletalBodySetup* Body = Source->SkeletalBodySetups[Index];
-		if (Body->PhysicsType == PhysType_Simulated || SimulatedJointBones.Contains(Body->BoneName) ||
-			Body->AggGeom.GetElementCount() != 1 || Body->AggGeom.SphylElems.Num() != 1) continue;
-		const bool bCanContactHair = Body->CollisionReponse != EBodyCollisionResponse::BodyCollision_Disabled &&
-			Simulated.ContainsByPredicate([Source, Index](int32 Other)
-			{
-				return Source->SkeletalBodySetups[Other]->CollisionReponse != EBodyCollisionResponse::BodyCollision_Disabled &&
-					Source->IsCollisionEnabled(Index, Other);
-			});
-		if (bCanContactHair) continue;
-		Remove.Add(Index);
-		UE_LOG(LogTemp, Display, TEXT("PROJECT_J_HAIR_TRIAL_REMOVE bone=%s reason=no_enabled_dynamic_pair"),
-			*Body->BoneName.ToString());
-	}
-	if (Remove.IsEmpty())
-	{
-		UE_LOG(LogTemp, Error, TEXT("Hair collision trial found no removable capsule."));
-		return false;
-	}
-	UPhysicsAsset* Copy = Duplicate(Source, TrialPath);
-	if (!Copy) return false;
-	// Match PhysicsAssetEditor initialization. An unopened asset may have a
-	// shorter or stale editor-only center-of-mass display flag array.
-	Copy->EditorBodyFlags.SetNum(Copy->SkeletalBodySetups.Num());
-	for (int32 Slot = Remove.Num() - 1; Slot >= 0; --Slot)
-	{
-		const int32 Index = Remove[Slot];
-		Copy->EditorBodyFlags.RemoveAt(Index);
-		FPhysicsAssetUtils::DestroyBody(Copy, Index);
-	}
-	for (const UPhysicsConstraintTemplate* Joint : SimulatedJoints)
-	{
-		const auto& Original = Joint->DefaultInstance;
-		if (!Copy->ConstraintSetup.ContainsByPredicate([&Original](const UPhysicsConstraintTemplate* Candidate)
-		{
-			return Candidate && Candidate->DefaultInstance.JointName == Original.JointName &&
-				Candidate->DefaultInstance.GetChildBoneName() == Original.GetChildBoneName() &&
-				Candidate->DefaultInstance.GetParentBoneName() == Original.GetParentBoneName();
-		})) return false;
-	}
-	for (int32 I = 0; I < Copy->SkeletalBodySetups.Num(); ++I)
-		for (int32 J = 0; J < I; ++J)
-		{
-			const int32 OldI = Source->FindBodyIndex(Copy->SkeletalBodySetups[I]->BoneName);
-			const int32 OldJ = Source->FindBodyIndex(Copy->SkeletalBodySetups[J]->BoneName);
-			if (OldI == INDEX_NONE || OldJ == INDEX_NONE ||
-				Copy->IsCollisionEnabled(I, J) != Source->IsCollisionEnabled(OldI, OldJ)) return false;
-		}
-	UE_LOG(LogTemp, Display, TEXT("PROJECT_J_HAIR_TRIAL_AUTHORED original=%d candidate=%d preserved_simulated_joints=%d stored_joints=%d"),
-		Source->SkeletalBodySetups.Num(), Copy->SkeletalBodySetups.Num(), SimulatedJoints.Num(), Copy->ConstraintSetup.Num());
-	return Save(Copy);
 }
 
 bool SetTrack(UAnimSequence& Clip, FName Bone, const TArray<FTransform>& Transforms)
@@ -1333,6 +1237,20 @@ bool PrepareAttackRecoveryPoseGraph(bool bApply)
 
 int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 {
+	// These retired one-off imports and costume fits must not accidentally
+	// fall through to the default validation or a combined -Apply operation.
+	for (const TCHAR* Retired : {TEXT("ImportExpansion"), TEXT("BuildHairCollisionTrial"),
+		TEXT("TrialSleeveSurface"), TEXT("ApplySleeveSurface"), TEXT("TrialArmJointMapping"), TEXT("TrialResetArmAlignment"),
+		TEXT("TrialLongbladeSourceDrive"), TEXT("ApplyLongbladeSourceDrive"), TEXT("VerifyLongbladeSourceDrive"),
+		TEXT("TrialLongbladePauldronFit"), TEXT("ApplyLongbladePauldronFit"), TEXT("TrialLongbladeCollarFit"), TEXT("ApplyLongbladeCollarFit"),
+		TEXT("TrialCastShoulderDeformation"), TEXT("ApplyCastShoulderDeformation"), TEXT("TrialLongbladeActionDeformation"), TEXT("ApplyLongbladeActionDeformation")})
+	{
+		if (FParse::Param(*Params, Retired))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Retired Spellblade authoring option -%s. Use the production body and motion source pipeline."), Retired);
+			return 83;
+		}
+	}
 	// Mesh duplication can materialize repeated socket pointers as distinct
 	// subobjects. Only consolidate byte-equivalent authored transforms.
 	if (FParse::Param(*Params, TEXT("ValidateBodySockets")))
@@ -1404,7 +1322,6 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	}
 	if (FParse::Param(*Params, TEXT("AuditAnimationGraphs"))) return AuditSpellbladeAnimationGraphs() ? 0 : 67;
 	if (FParse::Param(*Params, TEXT("RemoveUnlinkedUpperBodySequence"))) return RemoveUnlinkedSpellbladeUpperBodySequence() ? 0 : 68;
-	if (FParse::Param(*Params, TEXT("BuildHairCollisionTrial"))) return BuildHairCollisionTrial() ? 0 : 66;
 	if (FParse::Param(*Params, TEXT("ApplyBasicCut03Trail")))
 	{
 		return ApplyBasicCut03Trail() ? 0 : 66;
@@ -1412,10 +1329,6 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	if (FParse::Param(*Params, TEXT("PolishSwingTrailsAndCastFacing")))
 	{
 		return PolishSwingTrailsAndCastFacing(FParse::Param(*Params, TEXT("Apply"))) ? 0 : 65;
-	}
-	if (FParse::Param(*Params, TEXT("ImportExpansion")))
-	{
-		return ImportExpansion(Params) ? 0 : 17;
 	}
 	if (FParse::Param(*Params, TEXT("InspectReserve")))
 	{
@@ -1441,10 +1354,12 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 		}
 		return 0;
 	}
-	if (FParse::Param(*Params, TEXT("AuditShoulderSurface"))) { return ExportShoulderSurface() ? 0 : 48; }
-	if (FParse::Param(*Params, TEXT("AuditClothingSurface"))) { return ExportClothingSurface() ? 0 : 62; }
-	if (FParse::Param(*Params, TEXT("TrialSleeveSurface"))) { return FitSleeveSurface(false) ? 0 : 64; }
-	if (FParse::Param(*Params, TEXT("ApplySleeveSurface"))) { return FitSleeveSurface(true) ? 0 : 64; }
+	if (FParse::Param(*Params, TEXT("AuditShoulderSurface")) || FParse::Param(*Params, TEXT("AuditClothingSurface")))
+	{
+		const bool bFull = FParse::Param(*Params, TEXT("AuditClothingSurface"));
+		const auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
+		return ExportShoulderSurface(Body, bFull ? TEXT("IntegratedOutfit") : TEXT("Current"), nullptr, bFull) ? 0 : 48;
+	}
 	if (FParse::Param(*Params, TEXT("VerifySpellbladeAssetPreviews"))) { return VerifySpellbladeAssetPreviews() ? 0 : 57; }
 	if (FParse::Param(*Params, TEXT("TrialReadyGuard"))) { return TrialReadyGuard(FParse::Param(*Params, TEXT("SaveReadyGuardReview"))) ? 0 : 60; }
 	if (FParse::Param(*Params, TEXT("InstallReadyGuardReview"))) { return InstallReadyGuardReview() ? 0 : 61; }
@@ -1453,12 +1368,9 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 		auto* Blend = Asset<UBlendSpace>(BlendPath);
 		return Blend && AuditSpellbladeArmPreview(*Blend) ? 0 : 58;
 	}
-	if (FParse::Param(*Params, TEXT("AuditLongbladeGripFrames"))) { return AuditLongbladeGripFrames(Params) ? 0 : 50; }
-	if (FParse::Param(*Params, TEXT("AuditCastShoulderStages")) || FParse::Param(*Params, TEXT("TrialCastShoulderDeformation"))
-		|| FParse::Param(*Params, TEXT("ApplyCastShoulderDeformation")) || FParse::Param(*Params, TEXT("TrialLongbladeActionDeformation"))
-		|| FParse::Param(*Params, TEXT("AuditLongbladeActionShoulderStages")) || FParse::Param(*Params, TEXT("ApplyLongbladeActionDeformation")))
+	if (FParse::Param(*Params, TEXT("AuditCastShoulderStages")) || FParse::Param(*Params, TEXT("AuditLongbladeActionShoulderStages")))
 	{
-		return AuditCastShoulderStages(Params) ? 0 : 49;
+		return AuditCastShoulderStages(FParse::Param(*Params, TEXT("AuditLongbladeActionShoulderStages"))) ? 0 : 49;
 	}
 	auto* Style = Asset<UProject_JCombatStyleDefinition>(StylePath);
 	auto* Blend = Asset<UBlendSpace>(BlendPath);
@@ -1480,18 +1392,14 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	{
 		return PrepareActionHandoffGraph(FParse::Param(*Params, TEXT("ApplyActionHandoffGraph"))) ? 0 : 66;
 	}
-	if (FParse::Param(*Params, TEXT("TrialLongbladeSourceDrive")) || FParse::Param(*Params, TEXT("ApplyLongbladeSourceDrive"))
-		|| FParse::Param(*Params, TEXT("VerifyLongbladeSourceDrive")))
-	{
-		return ConfigureLongbladeSourceDrive(Params, *Style) ? 0 : 51;
-	}
+	if (FParse::Param(*Params, TEXT("AuditLongbladeGripFrames"))) { return AuditLongbladeGripFrames(*Style, *Blend) ? 0 : 50; }
 	if (FParse::Param(*Params, TEXT("AuditLongbladeWeaponArc")) || FParse::Param(*Params, TEXT("TrialLongbladeWeaponArc"))
 		|| FParse::Param(*Params, TEXT("ApplyLongbladeWeaponArc"))) { return AuditLongbladeWeaponArc(Params, *Style) ? 0 : 50; }
-	if (FParse::Param(*Params, TEXT("AuditStance"))) { return PrepareStance(Params, *Blend, false) ? 0 : 27; }
-	if (FParse::Param(*Params, TEXT("AuditSharedArmRetarget"))) { return AuditSharedArmRetarget(Params) ? 0 : 37; }
+	if (FParse::Param(*Params, TEXT("AuditStance"))) { return PrepareStance(*Blend, false) ? 0 : 27; }
+	if (FParse::Param(*Params, TEXT("AuditSharedArmRetarget"))) { return AuditSharedArmRetarget(Params, *Style, *Blend) ? 0 : 37; }
 	if (FParse::Param(*Params, TEXT("TrialCarryWrist"))) { return RefitCarryWrist(false) ? 0 : 65; }
 	if (FParse::Param(*Params, TEXT("ApplyCarryWrist"))) { return RefitCarryWrist(true) ? 0 : 65; }
-	if (FParse::Param(*Params, TEXT("ApplyStance"))) { return PrepareStance(Params, *Blend, true) ? 0 : 28; }
+	if (FParse::Param(*Params, TEXT("ApplyStance"))) { return PrepareStance(*Blend, true) ? 0 : 28; }
 	if (FParse::Param(*Params, TEXT("VerifyStance"))) { return VerifyStance(*Blend) && VerifyGuardBlendArmEnvelope() ? 0 : 29; }
 	if (FParse::Param(*Params, TEXT("VerifyGuard"))) { return VerifyGuardPose(*Style, *Blend) ? 0 : 31; }
 	if (FParse::Param(*Params, TEXT("InspectGuardGraph"))) { return InspectGuardGraph() ? 0 : 32; }
@@ -1524,16 +1432,8 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 	{
 		return PrepareWeaponCarryLayerBlend(FParse::Param(*Params, TEXT("ApplyWeaponCarryLayerBlend"))) ? 0 : 53;
 	}
-	if (FParse::Param(*Params, TEXT("TrialLongbladePauldronFit")) || FParse::Param(*Params, TEXT("ApplyLongbladePauldronFit")))
-	{
-		return FitLongbladeArmor(FParse::Param(*Params, TEXT("ApplyLongbladePauldronFit")), false) ? 0 : 52;
-	}
-	if (FParse::Param(*Params, TEXT("TrialLongbladeCollarFit")) || FParse::Param(*Params, TEXT("ApplyLongbladeCollarFit")))
-	{
-		return FitLongbladeArmor(FParse::Param(*Params, TEXT("ApplyLongbladeCollarFit")), true) ? 0 : 54;
-	}
-	if (FParse::Param(*Params, TEXT("ApplyDirectBodyUpperMontages"))) { return PrepareDirectBodyUpperMontages(Params, *Style, true) ? 0 : 38; }
-	if (FParse::Param(*Params, TEXT("VerifyDirectBodyUpperMontages"))) { return PrepareDirectBodyUpperMontages(Params, *Style, false) ? 0 : 39; }
+	if (FParse::Param(*Params, TEXT("ApplyDirectBodyUpperMontages"))) { return PrepareDirectBodyUpperMontages(*Style, true) ? 0 : 38; }
+	if (FParse::Param(*Params, TEXT("VerifyDirectBodyUpperMontages"))) { return PrepareDirectBodyUpperMontages(*Style, false) ? 0 : 39; }
 	if (FParse::Param(*Params, TEXT("ApplyDowncutTravel"))) { return ApplyDowncutTravel(*Style) ? 0 : 25; }
 	if (FParse::Param(*Params, TEXT("VerifyDowncutTravel"))) { return VerifyDowncutTravel(*Style) ? 0 : 26; }
 	if (FParse::Param(*Params, TEXT("ApplyAttackTravel")))
@@ -1621,7 +1521,7 @@ int32 UProject_JSpellbladePolishCommandlet::Main(const FString& Params)
 		Assets.Add(Action);
 
 		if (!SetDashDistance(*Dash)) { UE_LOG(LogTemp, Error, TEXT("Could not scale the saved 350 cm dash")); return 4; }
-		if (!PrepareStance(Params, *Blend, true)) { UE_LOG(LogTemp, Error, TEXT("Could not author the combat guard samples")); return 5; }
+		if (!PrepareStance(*Blend, true)) { UE_LOG(LogTemp, Error, TEXT("Could not author the combat guard samples")); return 5; }
 		if (!AuthorStrikes(*Style, Assets)) { UE_LOG(LogTemp, Error, TEXT("Could not author the kick and flurry")); return 6; }
 		ExtendExistingReturns(*Style->ComboDefinition, Assets);
 		Assets.Append({Dash, Style->CombatPresentationSet.Get(), Style->ComboDefinition.Get(), Style->CommandSet.Get(), Style, Mapping, Input});

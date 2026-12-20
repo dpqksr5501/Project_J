@@ -488,9 +488,13 @@ bool FProjectJCombatTransitionOwnershipTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Existing mesh fixture"), Mesh) || !TestNotNull(TEXT("Existing montage fixture"), Montage)) { return false; }
 	Owner->GetMesh()->SetSkeletalMesh(Mesh); Owner->GetMesh()->SetAnimInstanceClass(UAnimInstance::StaticClass());
 	TestTrue(TEXT("Real montage starts a draw transition"), Transition->PlayIntro(*Owner, Montage, 1));
+	TestEqual(TEXT("A draw starts over the current unarmed base"),
+		Transition->GetIncomingPoseWeight(Owner->GetMesh()->GetAnimInstance(), Montage), 0.f);
 	const uint64 OldRevision = Transition->TransitionRevision;
 	TestFalse(TEXT("Draw and sheathe cannot overlap"), Transition->PlayOutro(*Owner, Montage, 1));
 	Transition->CancelIntro(*Owner, Montage);
+	TestEqual(TEXT("A canceled draw cannot hold back a future weapon layer"),
+		Transition->GetIncomingPoseWeight(Owner->GetMesh()->GetAnimInstance(), Montage), 1.f);
 	TestFalse(TEXT("Cancel clears pending combat before callbacks"), Transition->IsPendingCombatMode());
 	TestTrue(TEXT("Sheathe can start after cancellation"), Transition->PlayOutro(*Owner, Montage, 1));
 	Transition->HandleMontageEnded(Montage, false, OldRevision);

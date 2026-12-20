@@ -96,6 +96,7 @@ class PROJECT_J_API UProject_JLocalProfileSubsystem : public UGameInstanceSubsys
 	friend struct FProjectJQuestRewardProfileTestAccess;
 	friend class FProjectJLocalProfileLifecycleTest;
 	friend class FProjectJJobProfileRestoreTest;
+	friend class FProjectJStarterLoadoutTest;
 	friend class FProjectJProfileUnknownShapeTest;
 	friend class FProjectJProfileProgressCapacityTest;
 	friend class FProjectJProfileProgressAdmissionTest;

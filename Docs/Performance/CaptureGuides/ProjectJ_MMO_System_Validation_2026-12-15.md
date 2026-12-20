@@ -1,5 +1,7 @@
 # 200인 혼합 전투·네트워크·서비스 검증안 · 2026-12-15
 
+> 2026-12-20에 [칼리스타 장검 200체 검증](#칼리스타-장검-200체-검증)을 추가했다. 로컬 지상 공격, 대검 비교, 실제 접속을 포함한 혼합 전투는 장비와 부하 조건이 다르므로 각각 집계한다.
+
 최종 게임 정책을 다시 비교할 때는 [밀집 전환 실측](../Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md)의 무추적 200인 혼합 실행에서 `-RenderedEvaluationPriority`만 Engine, Dense, Dense, Engine 순으로 바꾼다. Dense는 시작 시 엔진 우선순위 조회, 실제 게임의 활성·복원 로그와 모든 혼합 프레임의 CSV 상태를 [비교 도구](../../../Scripts/Validation/Compare-MixedClient.py)로 대조한다. `--axis renderedEvaluationPriority`에 실행 디렉터리 네 개를 실행 순서대로 준다. 두 옵션을 함께 바꾸는 과거 실험은 `--axis renderedAnimationPair`로만 대조한다.
 
 [Unreal Insights 태스크 추적과 교차 비교](../Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md)에는 짧은 추적, 작업별 소유자 검증, 워커 대기 내보내기와 성능 비교 절차가 있다. 원인 추적 실행은 성능 A/B에서 제외한다. 바운드 비교는 화질과 공중 입력도 고정하고 `-RenderedBoundsReuse`만 바꾼다.
@@ -8,7 +10,7 @@
 
 [종합 계획과 우선순위](../Planning/ProjectJ_MMO_System_Plan_2026-12-15.md) · [근거와 참고 구현](../Planning/ProjectJ_MMO_Research_2026-12-15.md) · [기존 공통 검증 기준](../Planning/ProjectJ_MMO_Validation_2026-12-12.md)
 
-이 문서의 1~2절은 **기존 자료의 재집계**다. 3절부터는 향후 실험 설계다. 이번에 UE 실행, 새 부하 발생, 빌드·Cook·패키징을 하지 않았다. 원본의 경로는 측정 PC 기준이며 저장소에 대용량 복사본을 추가하지 않았다.
+이 문서의 1~2절은 **기존 자료의 재집계**다. 3~5절은 2026-12-15에 정리한 실험 설계다. 당시 재집계에는 새 UE 실행·빌드·Cook·패키징이 없었다. 경로는 측정 PC 기준이며 저장소에 대용량 복사본을 추가하지 않았다.
 
 ## 1. 원본과 재현 조건
 
@@ -144,10 +146,61 @@
 
 ## 부록 · 이전 자료와 현재 검증기의 경계
 
+### 칼리스타 장검 200체 검증
+
+[장비 선택 코드](../../../Source/Project_J/Testing/Project_JAuthoredAnimationFixture.h)는 두 경우 모두 `BP_Spellblade`를 생성한다. [렌더 군중 장면](../../../Source/Project_J/Testing/Project_JRenderedCrowdFixture.cpp)의 기본값은 `ComparisonGreatsword`다. 이때 `DA_Greatsword_Equip`으로 교체하므로 몸체 이름만으로 장검을 사용했다고 판단할 수 없다. `-AvatarLoadout`을 지정하면 `AvatarDefault`를 선택해 시작 장비의 전투 스타일과 무기 표현 프로필을 확인한다.
+
+프로젝트 루트의 PowerShell에서 [렌더 군중 러너](../../../Scripts/Validation/Measure-RenderedCrowd.ps1)를 실행한다. 아래는 2026-12-20 `CalistaCrowdArm1`과 같은 조건으로 새 실행명을 만드는 예다.
+
+```powershell
+$runName = 'CalistaGround_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
+./Scripts/Validation/Measure-RenderedCrowd.ps1 -RunName $runName -Count 200 `
+    -Movement -LocalPlayer -CrowdLayout Dense -CrowdDistance Near -CrowdLocomotion Strafe `
+    -GroundCombat -AvatarLoadout -PlayerPoseReadiness -ResolutionX 1280 -ResolutionY 720
+$runDir = Join-Path $PWD "Saved/Validation/WholeProjectAudit_20261013/$runName"
+python -B ./Scripts/Validation/Validate-SpellbladePoseRoutes.py "$runDir/pose_routes.csv"
+if ($LASTEXITCODE -ne 0) { throw 'Pose route validation failed.' }
+Select-String -LiteralPath "$runDir/Run.log" -Pattern 'PROJECT_J_(AVATAR_LOADOUT|RENDERED_ATTACK|CLOAK_GROUND_ATTACK)'
+```
+
+`-GroundCombat`은 로컬 소유자와 전원 동시 입력이 필요하다. `-AvatarLoadout`은 명시적인 플레이어 배치에서 사용한다. 이 검증에는 `-WeaponVisibility`, `-ExpectedWeaponMesh`, `-RemoteVariants`, NPC·혼합 FX나 공격 분산을 추가하지 않는다. `-RemoteVariants`는 원격 의상 교체가 가능한 별도 장면의 옵션이다. 러너가 허용하는 50·100체 시험과 아래 포즈 검사기의 200체 조건도 구분한다.
+
+| 근거 | `CalistaAvatarLoadoutB`에서 확인한 결과 |
+| --- | --- |
+| `manifest.json`, `viewport-output.json` | `poseTopology=SingleBody`, `avatarLoadout=true`, `groundCombat=true`. 로컬 소유자 1명 포함 200체, 네트워크 연결 0개, NPC 0기. 2·3단계 PNG는 각각 1280×720이었다. |
+| `process.json`, `verification.json` | 종료 코드 0, `success=true`, 전체 4,428프레임. |
+| `Run.log`의 `PROJECT_J_AVATAR_LOADOUT` | `actors=200 drawn=0` 이후 `actors=200 drawn=1`. 장면은 각 무기 소유자, 부모 소켓, 전투 모드와 발도 여부, 유효하고 표시 상태인 무기 파츠를 검사한다. |
+| `PROJECT_J_RENDERED_ATTACK`, `PROJECT_J_CLOAK_GROUND_ATTACK` | `inputs=200 observed=200 spread_ms=0`, `all_grounded_frames=35 airborne_frames=0`. 로그 이름의 `CLOAK`은 기존 지상 판정 표식이다. |
+| `frames.csv` | 5단계에서 `attack_inputs`, `rendered_actors`, `montages`가 모두 200인 35프레임. 이때 직접 재생 몸체 200개, LOD0 1개와 LOD2 199개, 리타깃·모듈 파츠·Cloth 파츠·Cloth 틱 0개였다. |
+| `player-pose-readiness.json` | 플레이어 200명, 후보 데이터베이스 6개, `readiness_success=true`, `measurement_admitted=true`. 입력 후보의 준비를 확인했다. 각 프레임에서 실제로 선택한 포즈나 모든 애니메이션 소비자의 준비 여부는 이 파일로 확정할 수 없다. |
+
+실제로 장비를 붙이는 데 걸리는 시간과 발도 전환을 구분한다. 이전 검사는 준비 8초에 무기가 아직 없을 때도 곧바로 실패했다. `-AvatarLoadout`은 유효한 프로필에 생성 전인 무기만 시각 에셋 요청 수명 이내에서 기다린다. `PROJECT_J_AVATAR_WARMUP`에는 미생성 수, 그중 클래스 미준비 수, 진행 중인 로드와 생성 대기 수를 따로 남긴다. 잘못된 소켓, 숨은 파츠나 발도 실패는 기다리지 않는다. 모두 장착한 뒤에만 전원 발도를 시작하며 측정에는 두 준비 단계를 포함하지 않는다.
+
+장비와 연출은 같은 대기열을 쓴다. `CalistaAvatarLoadoutA`에서 첫 8.188초에는 200명 모두 클래스 대기, 8.906초에는 클래스 미준비 0명·미생성 144명, 9.283초에 전원 장착을 확인했다. 장비 클래스 요청을 선택적 이펙트·사운드보다 앞에 둔 `CalistaAvatarLoadoutB`에서는 첫 검사인 8.001초에 이미 전원이 장착했다. 8초 이전의 정확한 완료 시각이나 캐시 차이에 따른 성능 이득은 이 기록으로 산출하지 않는다. 실제 장비 교체는 여전히 기존 이펙트 정리 뒤에 진행한다. 서버의 판정 시각이나 프레임별 로드·적용·생성 한도는 바꾸지 않았다.
+
+이 장면의 `weapon_meshes`, `weapon_visible`, `weapon_rendered` 열은 0이다. 해당 집계는 `WeaponVisibility >= 0` 또는 네트워크 관찰 모드에서만 수행한다. 장검 전환은 위의 장비 로그로 확인하고 개별 메시의 실제 렌더 LOD는 [장검 전환 검사](../../../Scripts/Validation/Validate-SpellbladeBladeLOD.py)에서 확인한다.
+
+한 로컬 프로세스의 기능 검증이므로 200명 실접속, 보스 피해, 서버 교전 지연, 60fps 유지나 교체 전후 성능 개선은 별도 시험이 필요하다. 1~2절에서 사용한 NPC 32기·혼합 FX 필터를 이 표본에 적용하지 않는다.
+
+#### 칼리스타 일체형 장비 확인
+
+2026-12-20에 `-Count 200 -Movement -LocalPlayer -GroundCombat -CrowdLayout Dense -PlayerPoseReadiness -AvatarLoadout`을 유지했다. 비쿠킹 로컬 장면이며 `Saved/Validation/WholeProjectAudit_20261013/CalistaAvatarLoadout` 뒤에 아래 실행 문자가 붙는다. `frames.csv`에서 `capture_requested=1`인 다섯 행씩을 빼고 정렬한 값의 `floor((표본 수-1)×p)` 위치를 사용했다. 시간 단위는 ms, 각 쌍은 중앙값 / 95백분위다.
+
+| 실행 및 대상 | 프레임 | 프레임 간격 | 게임 스레드 | 렌더 스레드 | GPU | 33.3ms 초과 | 5단계 200체 동시 공격 |
+| --- | ---: | --- | --- | --- | --- | ---: | ---: |
+| B · 장비 구역 분리 전 | 4,423 | 10.89 / 22.26 | 10.88 / 22.18 | 3.49 / 4.70 | 4.00 / 4.58 | 23 | 35프레임 |
+| C · 장비 통합 직후 | 4,515 | 10.75 / 20.93 | 10.71 / 20.92 | 3.36 / 5.22 | 4.30 / 4.99 | 24 | 37프레임 |
+| D · 의상 축소 후 | 4,176 | 11.55 / 23.70 | 11.48 / 23.20 | 3.64 / 6.54 | 4.08 / 4.87 | 32 | 37프레임 |
+| E · 축소 후 재실행 | 3,912 | 12.50 / 26.47 | 12.46 / 25.25 | 3.89 / 7.49 | 4.09 / 4.88 | 42 | 29프레임 |
+| F · 최종 빌드 | 4,242 | 11.39 / 23.33 | 11.37 / 22.74 | 3.64 / 7.30 | 4.06 / 4.77 | 29 | 34프레임 |
+
+다섯 실행의 동시 공격 구간 모두 `direct_bodies=200`, `retarget_bodies=0`, 몸체 LOD2 199개였다. E와 F는 200개 입력에 200체 반응, 공중 프레임 0으로 마쳤다. F의 5단계 606프레임 중 34프레임에서 200체가 동시에 지상 공격을 재생했다. 해당 구간의 표시 수는 200, 몸체 LOD0은 1개였다. [포즈 경로 검사](../../../Scripts/Validation/Validate-SpellbladePoseRoutes.py)로 캐릭터마다 보이는 몸체가 하나인지 확인했다. C에 비해 D와 E에서 GPU 중앙값이 낮았지만 게임 스레드가 길어진 구간과 긴 프레임도 늘었다. 1·5단계에 33.3ms를 넘긴 프레임이 집중됐다. E에서 42건 중 37건, F에서 29건 중 24건이었다. **장비 변경에 따른 순수 비용과 원격 200인 성능은 미확정**이다. 같은 메시에서 의상 표시만 달리한 교차 측정 없이 LOD 변경의 속도 개선이나 부하 원인을 단정하지 않는다. 군중 품질과 전송 한도 기본값은 유지한다.
+
 ### 기본 몸체와 과거 실험
 
-- [현재 기본 장비 장면 검사](../../../Scripts/Validation/Validate-SpellbladePoseRoutes.py)는 병합하지 않은 Spellblade 시험 장면에 한정된다. 플레이어 0~199에 대해 각자 보이는 `CharacterMesh0` 하나, 주 ABP·몸체 후처리, 장비 9부위의 실제 포즈 연결과 메시 존재, 리타깃 노드 0개를 검사한다. 구형 별도 `Body`나 중복 부위는 거부한다. 1,800은 이 장면의 부품 합계다. 다른 직업의 장비 슬롯 수를 제한하는 게임 규칙으로 쓰지 않는다.
-- [네트워크 시험](../../../Scripts/Validation/Measure-Network.ps1)과 [독립 장면 요약](../../../Scripts/Validation/Summarize-RigCrowd.py)이 같은 연결 검사를 사용한다. 독립 장면의 전원 Cloth tick과 LOD0 조건은 해당 비교의 별도 전제다. 네트워크의 원격 천 생략 결과를 독립 장면의 대조군으로 사용하지 않는다.
+- [현재 포즈 검사](../../../Scripts/Validation/Validate-SpellbladePoseRoutes.py)는 플레이어 0~199에 대해 보이는 `CharacterMesh0` 하나, `SK_Spellblade_Leader`, `ABP_Player_Master`와 `ABP_Spellblade_Body`, 자체 Physics Asset, 렌더 LOD 4단계를 확인한다. 리더 연결과 리타깃 노드, 두 번째 몸체, 모듈 의상, Cloth 바인딩을 허용하지 않는다. 머리카락·망토는 [몸체의 본 기반 후처리](../../Animation/Authoring/Secondary_Motion_Authoring.md)로 평가한다.
+- [네트워크 시험](../../../Scripts/Validation/Measure-Network.ps1)은 일반 렌더 지상 전투에서 의상 병합·재질 생략·GPU 의상 실험을 제외하고 이 포즈 검사를 호출한다. [독립 장면 요약](../../../Scripts/Validation/Summarize-RigCrowd.py)은 무기 표시 비교와 200체 전원 LOD0인 반복 실행을 요구한다. `CalistaAvatarLoadoutB`는 거리별 LOD를 쓰므로 이 요약기의 대상에서 제외한다.
+- `--archived-modular`는 이전 모듈러 의상 자료를 읽을 때만 지정한다. 이때의 캐릭터당 9부위, 총 1,800개와 캐릭터당 망토 Cloth 1개는 과거 비교의 조건이다. 자동 요약에서 `poseTopology`가 없는 과거 명세는 `Modular`로 읽으므로 현재 실행에서는 `SingleBody` 명시를 확인한다.
 - [기존 실행 비교](../../../Scripts/Validation/Compare-PoseOwners.py)에서는 기록된 초기 Body 실험 메시와 과거 숨김 리더 시험을 읽을 수 있다. 이력 판독은 게임의 재생 경로를 활성화하지 않는다. 새 실행을 과거 구조로 판정해 통과시키지 않는다.
 - 2026-12-15 보관본 재검사에서 Body 방식 44건의 기본 연결을 확인했다. 이전 162차·전환 195차·204차·205차를 비교기로 다시 읽었다. 전환 전 2,000개와 이후 1,800개를 구분했다. 검증기에는 숨김, 중복 소유자·부위, 잘못된 연결, 본체·후처리 누락, 리타깃 노드 재등장을 포함한 잘못된 입력 13개를 넣었고 모두 거부했다. 이 결과는 에셋 전수 검증이나 새로운 플레이 시험을 대신하지 않는다.
 

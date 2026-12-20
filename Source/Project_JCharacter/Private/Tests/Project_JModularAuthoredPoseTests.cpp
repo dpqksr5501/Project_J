@@ -13,6 +13,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/ScopeExit.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "SkinnedAssetCompiler.h"
 #include "UObject/Package.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJServerPartBounds,
@@ -20,9 +21,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJServerPartBounds,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJServerPartBounds::RunTest(const FString&)
 {
-    auto* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
-    auto* Lower = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_lower.SK_Spellblade_lower"));
-    if (!TestNotNull(TEXT("Leader"), Body) || !TestNotNull(TEXT("Cosmetic part"), Lower)) return false;
+    auto* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+    auto* TemplateMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
+    if (!TestNotNull(TEXT("Leader"), Body) || !TestNotNull(TEXT("Part template"), TemplateMesh)) return false;
+    // NoCollision still exposes Quinn's default physics asset to CalcBounds.
+    // Keep it for the exclusion case and strip only a private cosmetic mesh.
+    TStrongObjectPtr<USkeletalMesh> Cosmetic(DuplicateObject<USkeletalMesh>(TemplateMesh, GetTransientPackage()));
+    if (!TestNotNull(TEXT("Private cosmetic part"), Cosmetic.Get())) return false;
+    USkinnedAsset* Pending[] = {Cosmetic.Get()};
+    FSkinnedAssetCompilingManager::Get().FinishCompilation(Pending);
+    auto* OriginalPhysics = TemplateMesh->GetPhysicsAsset();
+    if (!TestNotNull(TEXT("Physics exclusion fixture"), OriginalPhysics)) return false;
+    Cosmetic->SetPhysicsAsset(nullptr);
     auto* World = UWorld::CreateWorld(EWorldType::PIE, false);
     GEngine->CreateNewWorldContext(EWorldType::PIE).SetCurrentWorld(World);
     ON_SCOPE_EXIT { World->DestroyWorld(false); GEngine->DestroyWorldContext(World); };
@@ -35,17 +45,28 @@ bool FProjectJServerPartBounds::RunTest(const FString&)
     auto* Part = NewObject<UProject_JModularMeshComponent>(Owner);
     Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Part->bFollowAttachParentPose = true;
-    Part->SetSkeletalMeshAsset(Lower);
+    Part->SetSkeletalMeshAsset(Cosmetic.Get());
     Part->SetupAttachment(Source);
     Part->RegisterComponent();
+    if (!TestNull(TEXT("Cosmetic leaf has no physics"), Part->GetPhysicsAsset()) ||
+        !TestTrue(TEXT("Dedicated leaf shares the current pose"), Part->LeaderPoseComponent.Get() == Source)) return false;
     // Distinguish reuse from two coincident native bounds.
     const FVector Sentinel(9000., 8000., 7000.);
-    Source->Bounds = FBoxSphereBounds(Sentinel, FVector(10.), 18.);
+    const FBoxSphereBounds ParentBounds(Sentinel, FVector(10.), 18.);
+    Source->Bounds = ParentBounds;
     Part->UpdateBounds();
     TestTrue(TEXT("Dedicated visual leaf uses the current parent"), Part->Bounds.Origin.Equals(Sentinel));
     TestFalse(TEXT("The authored bounds flag stays untouched"), !!Part->bUseAttachParentBound);
     TestFalse(TEXT("A different space still computes native bounds"),
         Part->CalcBounds(FTransform(FVector(500., 0., 0.))).Origin.Equals(Sentinel));
+    Part->SetPhysicsAsset(OriginalPhysics);
+    Source->Bounds = ParentBounds;
+    Part->UpdateBounds();
+    TestFalse(TEXT("Even without collision an assigned physics asset requires native bounds"), Part->Bounds.Origin.Equals(Sentinel));
+    Part->SetPhysicsAsset(nullptr);
+    Source->Bounds = ParentBounds;
+    Part->UpdateBounds();
+    TestTrue(TEXT("Releasing the physics override restores parent bounds"), Part->Bounds.Origin.Equals(Sentinel));
     Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     Part->UpdateBounds();
     TestFalse(TEXT("Collision restores independent bounds"), Part->Bounds.Origin.Equals(Sentinel));
@@ -53,6 +74,7 @@ bool FProjectJServerPartBounds::RunTest(const FString&)
     Part->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
     Part->UpdateBounds();
     TestFalse(TEXT("Detached part never retains the source bounds"), Part->Bounds.Origin.Equals(Sentinel));
+    TestTrue(TEXT("The original mesh keeps its physics asset"), TemplateMesh->GetPhysicsAsset() == OriginalPhysics);
     return true;
 }
 
@@ -109,7 +131,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJModularClothTick,
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FProjectJModularClothTick::RunTest(const FString&)
 {
-	auto* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Spellblade_Woman.Spellblade_Woman"));
+	auto* Body = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
 	if (!TestNotNull(TEXT("Body fixture"), Body)) return false;
 	// Policy fixture only: exercise admission before streamed simulation resources
 	// exist, without depending on retired production cloth or Saved backups.
@@ -198,20 +220,30 @@ bool FProjectJModularSharedPhysicsBounds::RunTest(const FString&)
         TestEqual(TEXT("Shared opt-in value is restored"),Shared->GetInt(),SavedShared);
         TestTrue(TEXT("Shared opt-in SetBy priority is preserved"),EConsoleVariableFlags(Shared->GetFlags() & ECVF_SetByMask)==SavedSetBy);
     };
-    auto* LeaderAsset=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
-    auto* Lower=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_lower.SK_Spellblade_lower"));
-    auto* Shoulder=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_sho.SK_Spellblade_sho"));
+    // Two different skinned resources sharing a skeleton, with collision owned only by the leader.
+    // Never write the physics override to a production mesh or require the avatar to ship in parts.
+    auto* LeaderAsset=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+    auto* Alternate=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
     auto* PA=LoadObject<UPhysicsAsset>(nullptr,TEXT("/Game/Characters/Mannequins/Rigs/PA_Mannequin.PA_Mannequin"));
-    if(!TestNotNull(TEXT("Actual hidden source asset"),LeaderAsset) || !TestNotNull(TEXT("Actual lower part"),Lower) ||
-       !TestNotNull(TEXT("Different actual shoulder part"),Shoulder) || !TestNotNull(TEXT("Actual shared physics asset"),PA)) return false;
+    if(!TestNotNull(TEXT("Hidden source asset"),LeaderAsset) || !TestNotNull(TEXT("Second skinned resource"),Alternate) ||
+       !TestNotNull(TEXT("Shared physics asset"),PA)) return false;
     TArray<TPair<UPackage*,bool>> Packages;
-    for(UObject* Asset : TArray<UObject*>{LeaderAsset,Lower,Shoulder,PA})
+    for(UObject* Asset : TArray<UObject*>{LeaderAsset,Alternate,PA})
     {
         auto* Package=Asset->GetOutermost();bool bFound=false;for(const auto& Entry:Packages) bFound |= Entry.Key==Package;
         if(!bFound) Packages.Emplace(Package,Package->IsDirty());
         if(!TestFalse(TEXT("Loaded fixture definitions must already be clean"),Package->IsDirty())) return false;
     }
     ON_SCOPE_EXIT {for(const auto& Entry:Packages) TestEqual(TEXT("Bounds/pose fixture preserves definition dirty state"),Entry.Key->IsDirty(),Entry.Value);};
+    TStrongObjectPtr<USkeletalMesh> FirstMesh(DuplicateObject<USkeletalMesh>(LeaderAsset,GetTransientPackage()));
+    TStrongObjectPtr<USkeletalMesh> SecondMesh(DuplicateObject<USkeletalMesh>(Alternate,GetTransientPackage()));
+    auto* Lower=FirstMesh.Get();
+    auto* Shoulder=SecondMesh.Get();
+    if(!TestNotNull(TEXT("First private mesh"),Lower) || !TestNotNull(TEXT("Second private mesh"),Shoulder)) return false;
+    USkinnedAsset* Pending[] = {Lower,Shoulder};
+    FSkinnedAssetCompilingManager::Get().FinishCompilation(Pending);
+    Lower->SetPhysicsAsset(nullptr);
+    Shoulder->SetPhysicsAsset(nullptr);
     auto* World=UWorld::CreateWorld(EWorldType::Game,false);
     GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
     ON_SCOPE_EXIT {World->DestroyWorld(false);GEngine->DestroyWorldContext(World);};

@@ -6,6 +6,12 @@
 
 [전투 문서의 자료실 안내](../Combat/README.md)에서 제작 방향과 기존 구현을 대조한다. 비공개 자료실은 Project_J와 나란히 둔다. 최신 요청, 참고 장면에서 관찰한 사실, 구현 제안을 구분하며 게임의 실제 입력·판정·비용과 검증 상태는 이 저장소의 현재 데이터와 실행 기록을 따른다.
 
+## 2026-12-20 · 칼리스타 스펠블레이드
+
+[제작과 검증](../Animation/Authoring/Spellblade_Calista.md), [전투 세트](../Animation/Authoring/Spellblade_CombatKit.md)와 [현재 스킬 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md)가 현행 기준이다. `BP_Spellblade`는 새 외형의 일체형 메시 하나에서 공통 Motion Matching과 전용 전투 레이어, 머리·망토 후처리를 실행한다. 장검과 검집은 프로젝트 제작 자원이다. 장비 교차 비교용 대검도 부착할 수 있다. 이전 의상 아홉 부품, 이전 손 리그, 과거 제작용 복제본과 성능 수치는 교체 전 기록이다.
+
+197개 시퀀스의 자세를 교체했고 150개 몽타주의 시간 계약은 보존했다. 활성 그래프는 시작 가능한 62개를 포함한 137개 노드와 877개 전이다. 출시·출품 전에 [콘텐츠 이용 조건](../../THIRD_PARTY_ASSETS.md)을 확인한다. 유료 원본·편집 파생본을 공개 저장소에 올리지 않는다.
+
 ## 2026-12-17 · 대규모 전투 최적화 기준
 
 [최적화 옵션과 200인 회귀 검증](../Performance/Reports/ProjectJ_Optimization_2026-12-17.md)에 유지한 비교 명령, 품질 비트, 실효값 확인 방법을 정리했다. 이동 샘플 재사용·정확한 평형 판정·결정적 회전 커브 선택은 기존 1, 조기 평가 실험은 0을 유지한다. 평균과 P95가 좋아져도 긴 프레임이 늘거나 정확도가 달라진 변경은 원인과 영향이 확인될 때까지 채택하지 않는다.
@@ -526,7 +532,7 @@ Editor214의 타입 추론 오류 한 곳을 수정한 뒤 Editor215와 Game75�
 
 새 캐릭터·장비·의상·기타 리그의 Blender 제작과 실제 UE 기준 비교, 후처리의 책임·실패 사례·예외 검수는 [리깅·UE5 후처리 제작 가이드](../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md)를 진입점으로 사용한다. 기존 에셋 일괄 교체를 뜻하지 않으며, 새 자산은 제작 단계에서 UE5 골격과 직접 재생·부착·물리 계약을 검증한다.
 
-2026-10-25 `codex/greatsword-ue5-rig-test`의 당시에는 두 경로를 비교했다. 이후 기본 몸체 직접 재생을 채택하고 비호환 리그의 실시간 변환을 퇴역했다. 대검 318본 리그는 첫 경로로 연결했으며, 몸체 Post Process의 손·헤어·치마 최종 포즈를 Body·Head·의상 8개가 공유한다. 이동·전투·장비와 시각 예산은 기존 소유권을 유지한다. 신발의 선택적 지지 표면 데이터와 몸체 후처리 보완도 검수했으며, 새 에셋의 리깅 결함은 DCC에서 먼저 해결하는 제작 원칙을 유지한다. 망토 표면 Cloth, 두 경로의 배타적 연결과 검증 범위는 [플레이어 마스터](../Architecture/Runtime/Player_Character_Master.md)를 따른다. UE에서 실제 FBX를 익스포트해 Blender로 가져온 [직접 비교와 수정 제작 원본](../../SourceArt/Characters/Spellblade/UE5/README.md)을 보존했다. 기존 Nanite 성능 결과를 새 리그의 성능 승인으로 재사용하지 않는다.
+2026-10-25 `codex/greatsword-ue5-rig-test`의 당시에는 두 경로를 비교했다. 이후 기본 몸체 직접 재생을 채택하고 비호환 리그의 실시간 변환을 퇴역했다. 대검 318본 리그는 첫 경로로 연결했으며, 몸체 Post Process의 손·헤어·치마 최종 포즈를 Body·Head·의상 8개가 공유한다. 이동·전투·장비와 시각 예산은 기존 소유권을 유지한다. 신발의 선택적 지지 표면 데이터와 몸체 후처리 보완도 검수했으며, 새 에셋의 리깅 결함은 DCC에서 먼저 해결하는 제작 원칙을 유지한다. 망토 표면 Cloth, 두 경로의 배타적 연결과 검증 범위는 [플레이어 마스터](../Architecture/Runtime/Player_Character_Master.md)를 따른다. 당시 스펠블레이드 비교용 FBX와 Blender 작업본은 2026-12-20에 퇴역했다. 현재 [칼리스타 제작과 검증](../Animation/Authoring/Spellblade_Calista.md)에서 바인드와 후처리를 확인한다. 기존 Nanite 성능 결과를 새 리그의 성능 승인으로 재사용하지 않는다.
 
 2026-10-24 전신 액션이 가린 Start·Stop·강제 Flying 뒤 Land를 늦게 재생하던 복귀를 보완했다. 기존 GASP State Controller/Chooser/BlendStack을 유지하고, montage·Mover의 표현 소유권과 실제 Falling을 구분해 기존 루프로 복귀한다. 정상 새 출발·정지·실제 낙하 착지와 최근 지상 이력의 TIP는 유지한다. 현재 계약은 [로코모션 아키텍처](../Animation/Architecture/Player_Locomotion_Architecture.md), 재현·실패 구분과 최종 검증은 [애니메이션 라이브러리 기록](../Animation/Authoring/Player_Animation_Library.md)을 따른다.
 
@@ -705,13 +711,13 @@ ABP_Player_Master
   + ABP_Greatsword_Basic
 ```
 
-- Spellblade와 Basic 대검은 각자 시작 무기, 입력·커맨드, 공격 데이터와 전투 레이어를 선택한다. Basic 대검은 Manny 외형을 사용한다. 공통 Mover와 GAS 실행부를 재사용한다. 실제 에셋 경로, 복귀 롤백 범위, 버프 방향 제어 및 로컬 카메라 튜닝은 [Spellblade 스킬 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md)를 따른다.
+- Spellblade와 Basic 대검은 각자 시작 무기, 입력·커맨드, 공격 데이터와 전투 레이어를 선택한다. 대검은 마네킹 호환 골격을 사용하며 외형은 해당 BP에서 확인한다. 공통 Mover와 GAS 실행부를 재사용한다. 실제 에셋 경로, 복귀 롤백 범위, 버프 방향 제어 및 로컬 카메라 튜닝은 [Spellblade 스킬 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md)를 따른다.
 - 새 플레이어 직업은 `BP_Player_Master` 자식 + 기존 직업 layer/DA로 확장한다. 값 차이만 있는 직업마다 native 클래스를 추가하지 않는다. `AProject_JGreatswordCharacter`는 기존 native 테스트 fixture용으로 유지한다. 사람형 NPC는 입력/PlayerState 계약까지 플레이어 부모에서 상속하지 않는다.
 - 공통 입력, GAS 소유권, 장비 시스템, SSR, locomotion graph를 직업 Blueprint에 복사하지 않는다.
 - `ABP_Player_Master`는 지상 상태 선택·재생/보정, Project_J 점프 재선택·원본 일반 추락, 슬롯·Aim·접지·Pose History·Mount 선택을 소유한다. 실제 BP_Player/GreatSword/NPC 연결을 저장했다. 직업/몸체 DA의 역할은 유지한다.
 - State Controller/Chooser는 gameplay 권위를 갖지 않는다. 물리 입력과 lifecycle은 Mover, 전투·장비 상태는 기존 GAS/장비 컴포넌트가 소유한다.
 - 직업 layer는 무기 자세/상체 오버레이/직업 고유 전투 이동 등 **차이가 실제로 필요한 부분만** 구현한다.
-- 현재 대검의 망토/헤어/치마는 표시 몸체의 세 RigidBody 노드가 계산하고 의상은 LeaderPose를 공유한다. 실험용 embedded Chaos Cloth 3개는 mesh 원본 백업 후 제거했다. 공통 본 파츠의 Tick은 꺼지지만, 향후 독립 vertex cloth 장비에는 기존 modular component가 Tick 예외를 적용한다. 구성과 검증 범위는 [플레이어 마스터](../Architecture/Runtime/Player_Character_Master.md)를 따른다.
+- 현재 스펠블레이드의 머리카락과 망토는 일체형 몸체의 후처리가 맡는다. 다른 직업의 분리 의상은 해당 포즈·물리 소유권을 유지한다.
 
 ### 태그와 데이터의 역할
 

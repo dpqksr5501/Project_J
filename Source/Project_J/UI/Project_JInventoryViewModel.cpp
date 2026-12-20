@@ -517,15 +517,22 @@ FText UProject_JInventoryViewModel::BuildTooltip(const UProject_JInventoryEntry 
 			Lines.Add(FText::Format(NSLOCTEXT("ProjectJUI", "CompareTooltip", "현재 장비: {0} (아이템 레벨 {1})"),
 									Current.ItemDef->ItemName, FText::AsNumber(Current.ItemLevel)));
 	}
-	if (Entry->Item.bIsLocked)
-		Lines.Add(NSLOCTEXT("ProjectJUI", "LockedTooltip", "잠김 · 장착·사용·이동 불가"));
 	if (Entry->Item.bIsEquipped)
-		Lines.Add(NSLOCTEXT("ProjectJUI", "EquippedTooltip", "현재 장착 중"));
+	{
+		Lines.Add(Entry->bEquipmentEntry
+			? NSLOCTEXT("ProjectJUI", "EquipmentSlotTooltip", "현재 장착 중 · 우클릭 또는 더블클릭으로 해제")
+			: NSLOCTEXT("ProjectJUI", "WornBagTooltip", "현재 장착 중 · 장비 창에서 해제할 수 있습니다."));
+	}
+	else if (Entry->Item.bIsLocked)
+		Lines.Add(NSLOCTEXT("ProjectJUI", "LockedTooltip", "잠김 · 장착·사용·이동 불가"));
+	else
+	{
+		Lines.Add(NSLOCTEXT("ProjectJUI", "ItemControlsTooltip",
+							"우클릭/더블클릭: 장착·해제·사용\nShift+클릭: 수량 분할\n가방 드래그: 위치 교환 · Ctrl+드래그: "
+							"합치기\n장비 슬롯 또는 잠금 해제한 퀵슬롯으로 드래그"));
+	}
 	if (bPending)
 		Lines.Add(NSLOCTEXT("ProjectJUI", "PendingTooltip", "서버 확인 중 · 응답 후 조작 가능"));
-	Lines.Add(NSLOCTEXT("ProjectJUI", "ItemControlsTooltip",
-						"우클릭/더블클릭: 장착·해제·사용\nShift+클릭: 수량 분할\n가방 드래그: 위치 교환 · Ctrl+드래그: "
-						"합치기\n장비 슬롯 또는 잠금 해제한 퀵슬롯으로 드래그"));
 	return FText::Join(FText::FromString(TEXT("\n")), Lines);
 }
 

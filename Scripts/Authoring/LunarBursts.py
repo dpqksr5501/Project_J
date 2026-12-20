@@ -1,56 +1,67 @@
-"""One budgeted, animated mesh per release. Units are centimetres."""
-import math
+"""Open cuts and pressure fronts. One UV-animated section, no spawned trail actors."""
+import re
 import unreal as u
 import ForwardSlashAssets as art
-from LunarGeometry import RINGS
+from LunarStroke import CONTACT_SIZE, geometry, impact_geometry
+from SpellbladeMobility import MOTION
+
 FOLDER='/Game/Effects/ProjectJ/Combat/Spellblade/Lunar'
-SHADER="""
-float t=Timing.g>0?saturate((Clock-Timing.r)/Timing.g):.35;
+# One moving ink wash, two crossing edges and a few independently moving
+# glints. The detached attacks use the same stable edge as the sword strokes.
+from EclipseBrush import BODY
+
+SHADER=art.GLINT_DERIVATIVES+"""
+float age=Timing.g>0?saturate((Clock-Timing.r)/max(Timing.g,.01)):.24;
 float lane=floor(UV.x);
-float x=frac(UV.x)/.875;
-float y=UV.y;
-float2 p=float2(x*6.8-t*.55,y*1.72+lane*.195);
-float4 haze=Texture2DSample(HazeTex,HazeTexSampler,frac(p));
-float4 grit=Texture2DSample(PlumeTex,PlumeTexSampler,frac(p*float2(3.4,5.1)+haze.r*.3));
-float a=dot(haze.rgb,float3(.3,.5,.2));
-float b=grit.r;
-float teeth=frac(sin(floor(x*113.+lane)*15.21)*8914.);
-float brush=.5+.25*sin(147.*x+3.*a)+.25*sin(x*68.-t*4.+b);
-float age=saturate((t-.034*fmod(lane,3.))*1.35);
-float taper=saturate(min(x,1.-x)*11.);
-float d=lane<3.?y-age:lane<6.?y-.5:y-.55;
-float tail=lane<3.?.29:.48;
-float thin=lane>=6.?.44:.95;
-float life=smoothstep(.0,.09,t)*(1.-smoothstep(.49,1.,t));
-float mask=saturate(1.-abs(d)/tail);
-float cut=abs(d+.103*(b-.5)+.085*(brush-.5)+.035*teeth);
-float edge=exp2(-89.*cut)*thin*smoothstep(.24,.88,brush+.24*a);
-float flame=saturate(mask*(.49+1.6*a+.92*b+.38*brush));
-float3 ink=float3(.008,.001,.027);
-float3 violet=float3(.69,.035,2.5);
-float3 hot=float3(7.,4.6,9.);
-float3 color=ink+violet*(.12*flame+.62*pow(mask,5.)*(brush+b)+.26*b)+hot*edge;
-float alpha=saturate(flame*.92+edge);
-if(lane<.5){
-   // A torn shadow across the entire floor band, including behind the advancing front.
-   float pool=smoothstep(.0,.24,y)*(1.-smoothstep(.66,1.,y))*smoothstep(.0,.24,min(x,1.-x));
-   alpha=pool*saturate(.23+.8*brush+1.7*a+1.1*b)*smoothstep(-.22,.12,age-y);
-   color=ink+violet*(.14*b+.065*brush)+hot*edge*.25;
-}else if(lane>=24.){
-   float seed=frac(lane*.618);
-   float h=saturate(t*3.5-.5*seed);
-   float axis=2.*x-1.+(seed-.5)*(y-.45);
-   float spine=abs(axis)+y*.63+.055*b;
-   float shade=step(.0,axis-.32*(y-.4));
-   float rim=exp2(-59.*abs(spine-.62));
-   color=ink+violet*(.015+.18*shade+.23*a+.36*b)+hot*rim*(.12+seed*.27);
-   alpha=(1.-smoothstep(.61,.74,spine))*(1.-smoothstep(h-.19,h,y))*smoothstep(.01,.20,y);
-}else if(lane>=6.){
-   float shard=saturate(1.-abs(y-.48)*2.-abs(x-age)*3.7);
-   color=lerp(ink,hot,step(.56,shard))+.44*violet;
-   alpha=shard*2.;
+float s=saturate(frac(UV.x)/.875);
+float seed=frac(lane*.618034+.13);
+float start=smoothstep(.0,.115,s)*(1.-smoothstep(.79,1.,s));
+float gate=Timing.g>0?Timing.b:1.;
+float3 violet=float3(.49,.048,1.92);
+float3 iris=float3(1.33,.31,3.54);
+float3 white=float3(5.9,3.48,8.4);
+float aaY=clamp(fwidth(UV.y),.005,.083);
+[branch] if(lane<1.5){
+    float opacity=gate*start*(lane<.5?1.:.73)*smoothstep(-.03,.13,age*5.4+.2-s-.14*lane);
+""" + BODY.replace('float x=UV.x;', 'float x=s;').replace('Tint.rgb','float3(.57,.056,2.35)') + """
 }
-return float4(color,saturate(alpha)*life*taper*(Timing.g>0?Timing.b:1.));
+float y=UV.y;
+float t=saturate(age-.03*seed);
+float head=saturate(1.-pow(1.-saturate(t*(1.12+seed*.5)),2.));
+float2 uv=float2(s*3.-t*.62+seed,y*.95+.75*seed);
+float4 ink=Texture2DSampleGrad(HazeTex,HazeTexSampler,frac(uv),sparkDx*float2(3.,.95),sparkDy*float2(3.,.95));
+float density=saturate(max(ink.r,max(ink.g,ink.b))*ink.a);
+float f=abs(y-.5);
+float3 col=0.;
+float a=0.;
+[branch] if(lane<7.5){
+    float d=abs(y-.65);
+    float core=1.-smoothstep(.015,.051+aaY,d);
+    float halo=exp2(-9.*d);
+    float tooth=smoothstep(.2,.94,.48+.22*sin(y*57.+s*12.+density*6.)+.63*density);
+    float breakage=smoothstep(.08,.58,density+.24*sin(12.*s+lane*4.+3.*density)+.14);
+    float curl=smoothstep(.025,.59,y)*(1.-smoothstep(.48,.85,y));
+    float tail=tooth*curl;
+    float flare=exp2(-10.*abs(s-2.8*t-.14*seed));
+    col=white*core*(.23+.76*flare)+iris*halo*.42+violet*tail*.57;
+    float torn=smoothstep(.15,.72,density+.22*sin(22.*s+lane*2.+6.*density)+.2);
+    a=saturate(.55*halo+core+.83*tail)*breakage*torn*smoothstep(-.01,.15,4.7*t+.23-s);
+}
+else if(lane<31.5){
+    float peel=smoothstep(.09,.65,y+density*.23)*(1.-smoothstep(.41,.98,y));
+    float broken=smoothstep(.13,.8,density+.38*sin(s*22.+y*13.+density*8.));
+    col=float3(.009,.001,.029)+violet*(.05+.61*broken)*density;
+    a=peel*broken*(1.-smoothstep(.19,.86,t-.2*s))*.86;
+}
+else{
+    float center=.16+head*.88;
+    float l=saturate(1.-abs(s-center)*(3.+seed*3.7));
+    float tip=1.-smoothstep(.008,.028+aaY+.31*l,f);
+    float light=exp2(-19.*abs(s-center));
+    col=lerp(iris,white,light)*(.5+seed*.61);
+    a=tip*l*smoothstep(.0,.05,t)*(1.-smoothstep(.58,.99,head));
+}
+return float4(col,start*a*(1.-smoothstep(.34,.95,t))*gate);
 """
 
 def material():
@@ -62,83 +73,102 @@ def material():
     node,=[x for x in art.editor.get_material_expressions(mat) if isinstance(x,u.MaterialExpressionCustom)]
     if art.get(node,'code').strip()!=SHADER.strip():
         mat.modify()
+        node.modify()
         art.put(node,'code',SHADER)
-        art.editor.recompile_material(mat)
+        assert not list(art.editor.recompile_material(mat))
         art.save(mat)
     return mat
 
-def build(name):
-    v,idx=[],[]
-    def strip(lane,segments,frame):
-        for i in range(segments+1):
-            t=i/segments
-            j=len(v)
-            for side in (0,1):
-                v.append((lane+.875*t,side,frame(t,side)))
-            if i:idx.extend([(j-2,j-1,j),(j,j-1,j+1)])
-    ring=name in RINGS
-    pair=name in ('Gate','Converge')
-    wave=name in ('Crescent','Recall','Refract','WakeWave')
-    if ring:
-        lo,hi=RINGS[name]
-        for j in range(2):
-            def sector(t,s):
-                a=math.tau*t+j*.68
-                r=lo+(hi-lo)*(1-s if name=='Collapse' else s)
-                if j:r*=.94+.055*math.cos(7*a+j)
-                z=-86+5*math.sin(a*6)+j*(23+22*s)*(1+.65*math.cos(a*5))
-                return r*math.cos(a),r*math.sin(a),z
-            strip(j,37,sector)
-    elif pair:
-        for j in range(2):
-            sign=1-2*j
-            for k in range(2):
-                def edge(t,s):
-                    y=sign*(250 if name=='Gate' else 250-500*t)
-                    return 1210*t,y+(s-.5)*(222-95*k),-87+s*(124+92*k)+25*math.sin(t*7+j)
-                strip(3+j,18,edge)
-    elif wave:
-        length,width={'Crescent':(1600,535),'Refract':(1220,431),'WakeWave':(940,390),'Recall':(1000,370)}[name]
-        for j in range(3):
-            def front(t,s):
-                w=t*2.-1.
-                # The trailing sheet stays above the floor on both wings. Banking
-                # it with the blade cuts one side off at the depth intersection.
-                z=-58+11*w*w if j==0 else -17+72*w*w+(j-1)*(111*w+35)+17*math.sin(6*t+3*j)
-                return s*length-w*w*205-40*j,width*w,z
-            strip(j,24,front)
+def _bake(name, surface, *, verify=False):
+    from CombatEffectLOD import bake, screens
+    mat = art.existing('M_LunarFront', FOLDER) if verify else material()
+    mesh = art.save_mesh('SM_Lunar_'+name, *surface(0), mat, FOLDER, verify=verify)
+    bake(mesh, [surface(i) for i in (1,2)], screens(mesh.get_bounds().sphere_radius), verify=verify)
+    return mesh
+
+
+def build(m, *, verify=False):
+    return _bake(m.name, lambda lod: geometry(m, lod), verify=verify)
+
+
+# Companion to the existing Niagara contact. Derived from an accent or
+# the first pulse, never a second combat event or a sampled weapon arc.
+BODY_LIFE = {'발차기': .30, '어깨': .34}
+
+
+def impact(name, attack, cues, fx, *, verify=False):
+    form = MOTION[name].shape
+    if form in BODY_LIFE:
+        life = BODY_LIFE[form]
+    elif name == 'Twin2':
+        form, life = 'whorl', .49
     else:
-        rear=name=='RearArc'
-        for j in range(3):
-            def edge(t,s):
-                a=(t-.5)*(3.45 if rear else 2.7)+math.pi*rear
-                r=(265 if rear else 180)+(s-.5)*242+35*j
-                return r*math.cos(a),r*math.sin(a),-64+s*142+(j-1)*math.sin(a)*148
-            strip(3+j,19,edge)
-    if ring or pair:
-        for j in range(18):
-            a=math.tau*(j+.39*math.sin(23*j))/18
-            h=87+189*math.sin(51*j)**4
-            def tooth(t,s):
-                w=(t-.5)*(95+106*math.sin(j*12)**2)+s*126*math.cos(17*j)
-                if ring:
-                    r=lo+(hi-lo)*(.49+.19*math.cos(j*48))+s*97
-                    return r*math.cos(a)-w*math.sin(a),r*math.sin(a)+w*math.cos(a),-102+h*s
-                x=95+j*57+s*155
-                y=250 if name=='Gate' else 250-500*x/1240
-                return x,y*(1-2*(j%2))+w,-102+h*s
-            strip(24+j,2,tooth)
-    # Tangential splinters have different heights and never span the whole footprint.
-    for j in range(18):
-        a=j*2.39996
-        r=(sum(RINGS[name])*.5 if ring else 232)+60*math.cos(j*5)
-        x,y=r*math.cos(a),r*math.sin(a)
-        if pair or wave:
-            x=1060*(j+.5)/18.
-            y=(250 if pair else 360)*(1-2*(j%2))
-        if name=='RearArc':x=-abs(x)
-        def fleck(t,s):
-            return x+193*t*math.cos(a),y+170*t*math.sin(a)+14*s,-89+(120+141*math.sin(j*7)**2)*t+10*s
-        strip(6+j,2,fleck)
-    assert len(idx)<300
-    return art.save_mesh('SM_Lunar_'+name,v,[(i,) for tri in idx for i in tri],material(),FOLDER)
+        return False
+    get = art.get
+    montage = get(attack, 'montage')
+    follow = 'PresentationCue.Combat.FollowThrough'
+    tag = fx['tag'](follow).export_text()
+    accent = fx['tag'](fx['accent']).export_text()
+    def key(c):
+        return get(c, 'cue_tag').export_text()
+    events = fx['events'](montage, u.Project_JAnimNotifyState_CombatPresentationCue)
+    contact, = [c for c in cues if key(c)==accent]
+    system = get(contact, 'niagara_system')
+    assert system, name
+    changed = False
+    if form in BODY_LIFE:
+        kind = system.get_name().removeprefix('NS_Free_Magic_')
+        params = {str(k): v for k,v in get(contact, 'float_overrides').items()}
+        desired = {'User.'+k: v for k,v in fx['CONTACT_SHAPING'][kind].items()}
+        if not desired.items() <= params.items():
+            assert not verify, (name, 'Stale body impact', params)
+            # EditDefaultsOnly. Round-trip this field on the profile copy
+            # without resetting the artist's tint, placement or lifetime.
+            expected = {**params, **desired}
+            values = ','.join(f'("{k}",{v})' for k,v in expected.items())
+            payload = 'FloatOverrides=(' + values + ')'
+            raw = contact.export_text()
+            updated, count = re.subn(r'FloatOverrides=\(.*?\)(?=,\w+=|\)$)', payload, raw)
+            if not count:
+                assert 'FloatOverrides=' not in raw and raw.endswith(')'), name
+                updated = raw[:-1] + ',' + payload + ')'
+            contact.import_text(updated)
+            assert {str(k):v for k,v in get(contact,'float_overrides').items()} == expected, name
+            changed = True
+    start, = [t for t,d,n in events if key(n)==accent]
+    origin = get(contact, 'relative_transform').translation
+    if form=='whorl':
+        start = fx['twin_beats'][0]
+        radius = get(attack, 'pulse_radius_cm')
+        assert abs(origin.x-get(attack,'pulse_forward_offset_cm'))<.01, name
+    else:
+        radius = CONTACT_SIZE[form]
+        if form == '발차기':
+            # Project the leading foot onto the actor's forward/right axes.
+            path = get(attack, 'melee_trajectory')
+            toe = get(get(path,'keys')[0], 'mesh_position')
+            origin = u.Vector(toe.y, -toe.x, 0.)
+    previous = [c for c in cues if key(c)==tag]
+    if previous:
+        prior, = previous
+        assert not get(prior,'sampled_blade_length_cm') and get(prior,'world_burst_mesh'), name
+    if verify:
+        cue, = previous
+        t, = [t for t,d,n in events if key(n)==tag]
+        mesh = get(cue,'world_burst_mesh')
+        assert mesh == _bake(name, lambda lod: impact_geometry(form, radius, lod), verify=True), name
+        assert abs(t-start)<.002 and abs(get(cue,'burst_seconds')-life)<.001, name
+        assert get(cue,'use_remote_spawn_budget') and not get(cue,'looping'), name
+        assert (get(cue,'relative_transform').translation-origin).length()<.02, name
+        return False
+    mesh = _bake(name, lambda lod: impact_geometry(form, radius, lod))
+    fx['sweep_window'](montage, start, follow)
+    transform = u.Transform(location=origin)
+    cue = u.Project_JCombatVFXCueDefinition()
+    cue.import_text(f'(CueTag={tag},WorldBurstMesh="{mesh.get_path_name()}",'
+                    f'BurstSeconds={life},AttachmentTarget=World,RelativeTransform={transform.export_text()})')
+    assert get(cue,'world_burst_mesh')==mesh, name
+    if previous and previous[0].export_text()==cue.export_text():
+        return changed
+    cues[:] = [c for c in cues if key(c)!=tag]+[cue]
+    return True

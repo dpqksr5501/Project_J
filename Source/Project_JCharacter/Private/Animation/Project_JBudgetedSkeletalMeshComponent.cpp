@@ -855,9 +855,10 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 		const bool bNoDisplay = bRemoteProxy && Service.IsValid() && Service->HasNoRenderViews() &&
 			!GetFollowerPoseComponents().IsEmpty();
 		const bool bVisualSource = IsVisible() && !bHiddenInGame && !bNoDisplay;
-		const bool bBudgetVisibleSource = bUseVisibleLeaderBudget && bRemoteProxy && bVisualSource && !GetFollowerPoseComponents().IsEmpty();
+		// A visible body opts in independently of optional LeaderPose equipment.
+		const bool bBudgetVisibleSource = bUseVisibleLeaderBudget && bRemoteProxy && bVisualSource;
 		const auto* Coordinator = bRemoteProxy && (!bVisualSource || bBudgetVisibleSource) ? GetCachedAnimationUpdateCoordinator() : nullptr;
-		const bool bModularSource = Coordinator && !IsSimulatingPhysics() && !LeaderPoseComponent.IsValid()
+		const bool bPoseSource = Coordinator && !IsSimulatingPhysics() && !LeaderPoseComponent.IsValid()
 			&& Anim->RootMotionMode != ERootMotionMode::RootMotionFromEverything
 			&& Baseline == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 		// A recent follower already vetoes montage-only ticking in
@@ -867,14 +868,14 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 		// Stagger dispatch through the original visibility owner. Keep one
 		// stable cohort at the authored group while the others use the late
 		// camera test. Use a different hash bit from the alternating hold.
-		const bool bSplit = bModularSource && RemoteEvaluationGrant == GFrameCounter &&
+		const bool bSplit = bPoseSource && RemoteEvaluationGrant == GFrameCounter &&
 			Service.IsValid() && (Service->GetCrowdWork() & ProjectJ::CrowdWork::OverlapRemoteCombat) && (GetTypeHash(FObjectKey(this)) & 2u) &&
 			!bManaged && bAllowProjectBudget && HasRemoteVisualPoseDemand() && UpdateRequirements.Num() == 1 &&
 			UpdateRequirements.Contains(this) && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
 			!ComponentTags.Contains(TEXT("NoVisualBudget")) && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 			Coordinator->IsVisualBudgetEnabled() && !ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer);
 		bool bKnownVisible = bBudgetVisibleSource;
-		if (!bKnownVisible && bModularSource && (bSplit || Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
+		if (!bKnownVisible && bPoseSource && (bSplit || Project_J::Anim::CVarEarlyRenderedLeaders.GetValueOnGameThread() != 0 ||
 			(UProject_JPlayerGPUOutfitSubsystem::CoordinatesRemotePoses() && RemoteEvaluationGrant == GFrameCounter)))
 		{
 			for (const auto& Follower : GetFollowerPoseComponents())
@@ -888,18 +889,18 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 				}
 			}
 		}
-		bool bNeedsLateView = bModularSource && !bKnownVisible;
+		bool bNeedsLateView = bPoseSource && !bKnownVisible;
 		// Keep on-screen demand at full visibility. Split visible remote combat
 		// sources 50/50 between TG_PrePhysics and TG_PostUpdateWork so worker
 		// evaluation overlaps with physics and actor ticks instead of stalling
 		// all 199 completions at EndOfFrameUpdates.
-		const bool bEarlyVisibleCombatCohort = bBudgetVisibleSource && bModularSource && !bCombatCritical &&
+		const bool bEarlyVisibleCombatCohort = bBudgetVisibleSource && bPoseSource && !bCombatCritical &&
 			!HasGameplayPoseDemand() && !EndPhysicsTickFunction.IsTickFunctionRegistered() &&
 			Coordinator->IsVisualBudgetEnabled() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 			!ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer) && !ComponentTags.Contains(TEXT("NoVisualBudget")) &&
 			Service.IsValid() && (Service->GetCrowdWork() & ProjectJ::CrowdWork::OverlapRemoteCombat) &&
 			((GetTypeHash(FObjectKey(this)) & 2u) != 0);
-		if (bBudgetVisibleSource && bModularSource && !bSplit && !bEarlyVisibleCombatCohort &&
+		if (bBudgetVisibleSource && bPoseSource && !bSplit && !bEarlyVisibleCombatCohort &&
 			!bCombatCritical && !HasGameplayPoseDemand() &&
 			!EndPhysicsTickFunction.IsTickFunctionRegistered() && !Coordinator->HasUrgentRemoteAnimationUpdate() &&
 			Coordinator->IsVisualBudgetEnabled() && !ProjectJ::Animation::IsClothExecutionProtected(RemotePlayer) &&
@@ -918,7 +919,7 @@ void UProject_JBudgetedSkeletalMeshComponent::RefreshMontageUpdateRequirement()
 		const EProject_JAnimationUpdateRequirement Requirement =
 			((World && World->GetNetMode() == NM_DedicatedServer) || bVisibleSourceTiming || bMontageOffscreen)
 				? EProject_JAnimationUpdateRequirement::MontageTiming
-				: (bModularSource || bRemoteClientNPC) ? EProject_JAnimationUpdateRequirement::RemoteVisualPose
+				: (bPoseSource || bRemoteClientNPC) ? EProject_JAnimationUpdateRequirement::RemoteVisualPose
 				: EProject_JAnimationUpdateRequirement::GameplayPose;
 		if (!bMontageUpdateRequirement || UpdateRequirements.FindRef(this) != Requirement)
 		{

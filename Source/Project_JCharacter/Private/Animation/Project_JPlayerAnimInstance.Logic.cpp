@@ -290,8 +290,20 @@ FVector UProject_JPlayerAnimInstance::EvaluateStrafeWarpDirection()
 {
 	return FMath::Lerp(PlayerLastNonZeroVelocity,PlayerTrajectoryNearFutureVelocity,Map(FMath::Abs(PlayerTrajectoryCurrentAngularVelocity.Z),20.,100.,0.,1.));
 }
-bool UProject_JPlayerAnimInstance::EvaluateFootPinning() { return (PlayerMovementMode == EProject_JPlayerMovementMode::OnGround); }
-bool UProject_JPlayerAnimInstance::EvaluateSlopeWarping() { return EvaluateFootPinning() || (PlayerMovementMode == EProject_JPlayerMovementMode::Sliding); }
+bool UProject_JPlayerAnimInstance::EvaluateFootPinning()
+{
+	if (PlayerMovementMode != EProject_JPlayerMovementMode::OnGround) return false;
+
+	// The locomotion pose can keep evaluating underneath DefaultSlot. Its idle
+	// contacts belong to the old ground position while the action moves the pawn.
+	const auto& Frame = GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData();
+	return !Frame.Movement.bHasGameplayRootMotion && !Frame.Movement.bMovementDashTravel
+		&& !(Frame.Montage.bFullBodyMontageActive && !Frame.Montage.bReleasedLocomotion);
+}
+bool UProject_JPlayerAnimInstance::EvaluateSlopeWarping()
+{
+	return PlayerMovementMode == EProject_JPlayerMovementMode::OnGround || PlayerMovementMode == EProject_JPlayerMovementMode::Sliding;
+}
 EOffsetRootBoneMode UProject_JPlayerAnimInstance::EvaluateRootRotationMode()
 {
 	const auto& Frame = GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData();
@@ -305,7 +317,8 @@ EOffsetRootBoneMode UProject_JPlayerAnimInstance::EvaluateRootTranslationMode()
 {
 	const auto& Frame = GetProxyOnAnyThread<FProject_JCharacterAnimInstanceProxy>().GetThreadSafeData();
 	const bool bSlotOwnsRoot = !Frame.Montage.bReleasedLocomotion && Frame.Montage.bDefaultSlotActive;
-	return !bSlotOwnsRoot && EvaluateFootPinning() && EvaluateIsMoving()?EOffsetRootBoneMode::Interpolate:EOffsetRootBoneMode::Release;
+	return !bSlotOwnsRoot && PlayerMovementMode == EProject_JPlayerMovementMode::OnGround && EvaluateIsMoving()
+		? EOffsetRootBoneMode::Interpolate : EOffsetRootBoneMode::Release;
 }
 double UProject_JPlayerAnimInstance::EvaluateRootTranslationHalfLife() { return (PlayerMovementState == EProject_JPlayerMovementState::Idle)?.1:.3; }
 double UProject_JPlayerAnimInstance::EvaluateRootTranslationRadius() { return PlayerOffsetRootTranslationRadius; }

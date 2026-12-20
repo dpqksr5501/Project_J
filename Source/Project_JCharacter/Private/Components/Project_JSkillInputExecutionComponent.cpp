@@ -16,6 +16,8 @@
 #include "Project_JPlayerCharacter.h"
 #include "UObject/StrongObjectPtr.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogProjectJCombatInput, Log, All);
+
 void UProject_JSkillInputExecutionComponent::BeginPlay()
 {
 	bEnding = false;
@@ -54,8 +56,16 @@ void UProject_JSkillInputExecutionComponent::RefreshInputAbilitySystem()
 	}
 }
 
+void UProject_JSkillInputExecutionComponent::ClearPendingInputCopy()
+{
+	if (!PendingInputCopy.IsValid()) return;
+	if (UWorld* World = GetWorld()) World->OnPostTickDispatch().Remove(PendingInputCopy);
+	PendingInputCopy.Reset();
+}
+
 void UProject_JSkillInputExecutionComponent::ReleaseAllDispatchedInputs()
 {
+	ClearPendingInputCopy();
 	const TStrongObjectPtr<UProject_JAbilitySystemComponent> PreviousASC(InputAbilitySystem.Get());
 	const TWeakObjectPtr<AProject_JPlayerCharacter> PreviousAvatar(BoundPlayerCharacter);
 	const auto Released = MoveTemp(ActiveDispatchTags);
@@ -108,9 +118,17 @@ void UProject_JSkillInputExecutionComponent::HandleInputTagPressedFromSource(FGa
 	if (!InputAbilitySystem.IsValid()) { return; }
 	const TWeakObjectPtr<AProject_JPlayerCharacter> InputAvatar = BoundPlayerCharacter;
 	const TWeakObjectPtr<UProject_JAbilitySystemComponent> DispatchASC = InputAbilitySystem;
+	// Only a transition inside an already predicted activation can have a
+	// second transport opportunity. Starts and idle input use reliable GAS.
+	using FTimedInput = UProject_JGameplayAbility_Melee::FTimedInput;
+	const auto* Previous = !InputAvatar->HasAuthority()
+		? Cast<UProject_JGameplayAbility_Melee>(DispatchASC->GetAnimatingAbility()) : nullptr;
+	const FTimedInput Before = Previous ? Previous->GetTimedInput() : FTimedInput{};
 	const double InputTimestamp = GetSynchronizedInputTimestamp();
 	bool bConsumeRawInput = false;
 	const FGameplayTag DispatchTag = ResolveDispatchInputTag(InputTag, InputTimestamp, bConsumeRawInput);
+	UE_LOG(LogProjectJCombatInput, Verbose, TEXT("Local press %s -> %s source %s"),
+		*InputTag.ToString(), *DispatchTag.ToString(), *Before.Node.ToString());
 	if (DispatchTag.IsValid())
 	{
 		// Capture ground aim generically for any skill whose AttackDefinition uses LockedCameraCenter
@@ -167,11 +185,43 @@ void UProject_JSkillInputExecutionComponent::HandleInputTagPressedFromSource(FGa
 		// Send raw input rather than the resolved result. The server replays the
 		// same command table, so a client cannot claim an arbitrary command tag.
 		if (auto* ASC = InputAbilitySystem.Get())
-		{ ASC->ServerSendCombatInputEvent(BoundPlayerCharacter, InputTag, InputTimestamp, ++LocalInputSequence); }
+		{
+			const uint32 Sequence = ++LocalInputSequence;
+			ASC->ServerSendCombatInputEvent(BoundPlayerCharacter, InputTag, InputTimestamp, Sequence);
+			if (Before.Key <= 0 || PendingInputCopy.IsValid() || !GetWorld()) return;
+			const auto* Combo = Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility());
+			if (!Combo || Combo != Previous) return;
+			const FTimedInput After = Combo->GetTimedInput();
+			if (!After.AcceptedAfter(Before)) return;
+
+			// A direct press inside an open window has no later consume callback.
+			// Copy either type of accepted follow-up in the next network frame,
+			// in a different packet from the original. One pending copy at most.
+			const FGameplayTag Target = Before.Node == After.Node ? After.Reservation : After.Node;
+			PendingInputCopy = GetWorld()->OnPostTickDispatch().AddUObject(this,
+				&ThisClass::SendInputCopy, FInputCopy{InputTag, Before.Node, Target, InputTimestamp, Sequence, Before.Key});
+		}
 	}
 }
 
-void UProject_JSkillInputExecutionComponent::ReceiveAuthorityCombatInput(const FGameplayTag InputTag, const double ClientTimestamp, const uint32 InputSequence)
+void UProject_JSkillInputExecutionComponent::SendInputCopy(FInputCopy Copy)
+{
+	// Rebinding the avatar, replacing its ASC, or retiring input removes the hook.
+	ClearPendingInputCopy();
+	auto* ASC = InputAbilitySystem.Get();
+	if (bEnding || !IsValid(BoundPlayerCharacter) || BoundPlayerCharacter->IsActorBeingDestroyed() ||
+		!BoundPlayerCharacter->IsLocallyControlled() || BoundPlayerCharacter->HasAuthority() ||
+		!ASC || ASC->GetAvatarActor() != BoundPlayerCharacter) return;
+	const auto* Active = Cast<UProject_JGameplayAbility_Melee>(ASC->GetAnimatingAbility());
+	if (!Active) return;
+	const auto Live = Active->GetTimedInput();
+	if (Live.Key != Copy.ActivationKey || (Live.Node != Copy.Target &&
+		(Live.Node != Copy.SourceNode || Live.Reservation != Copy.Target))) return;
+	ASC->ServerRepeatCombatTransition(BoundPlayerCharacter, Copy.Raw, Copy.Timestamp, Copy.Sequence, Copy.SourceNode, Copy.ActivationKey);
+}
+
+void UProject_JSkillInputExecutionComponent::ReceiveAuthorityCombatInput(const FGameplayTag InputTag, const double ClientTimestamp, const uint32 InputSequence,
+	const FGameplayTag SourceNode, const int16 ActivationKey)
 {
 	// This RPC carries raw player intent only. Montage events and resolved Command
 	// aliases must originate on the server, never from a client-supplied event tag.
@@ -188,6 +238,17 @@ void UProject_JSkillInputExecutionComponent::ReceiveAuthorityCombatInput(const F
 	const TWeakObjectPtr<UProject_JAbilitySystemComponent> DispatchASC = InputAbilitySystem;
 
 	const double ServerNow = GetSynchronizedInputTimestamp();
+	if (SourceNode.IsValid())
+	{
+		// An unordered copy can only fill the very next gap in a live ability.
+		// A reordered copy must not replace an earlier press or alter command history.
+		const auto* Combo = Cast<UProject_JGameplayAbility_Melee>(DispatchASC->GetAnimatingAbility());
+		if (SequenceDelta != 1 || !Combo || !Combo->OwnsInputSource(SourceNode, ActivationKey)
+			|| !FMath::IsFinite(ClientTimestamp) || ClientTimestamp < ServerNow - MaxAcceptedInputAge || ClientTimestamp > ServerNow + .05)
+		{
+			return;
+		}
+	}
 	if (ServerNow - ServerRateWindowStart >= 1.0)
 	{
 		ServerRateWindowStart = ServerNow;
@@ -198,6 +259,10 @@ void UProject_JSkillInputExecutionComponent::ReceiveAuthorityCombatInput(const F
 		return;
 	}
 	LastServerInputSequence = InputSequence;
+	if (SourceNode.IsValid())
+	{
+		UE_LOG(LogProjectJCombatInput, Verbose, TEXT("Combat input gap filled on %s at sequence %u"), *SourceNode.ToString(), InputSequence);
+	}
 
 	const double Timestamp = FMath::IsFinite(ClientTimestamp)
 		? FMath::Clamp(ClientTimestamp, ServerNow - MaxAcceptedInputAge, ServerNow + 0.05)

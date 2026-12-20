@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/Project_JCombatHitValidation.h"
+#include "Combat/Project_JCombatTravel.h"
 #include "Combat/Project_JCombatQueryTypes.h"
 #include "Combat/Project_JGroundStrikeTypes.h"
 #include "Project_JCCResistanceComponent.h"
@@ -68,12 +69,15 @@ public:
 	UProject_JCombatHitValidationComponent();
 
 	/** Called by the authoritative/predicted melee ability when a new combo node starts. */
-	void BeginAttackNode(FGameplayTag AttackNodeTag, UProject_JAttackDefinition* AttackDefinition, int32 PredictionKey = 0);
+	void BeginAttackNode(FGameplayTag AttackNodeTag, UProject_JAttackDefinition* AttackDefinition, int32 PredictionKey = 0, FVector EntryFacing = FVector::ZeroVector, float TravelLimit = -1.f);
 	void EndAttack();
 	void CaptureGroundAim(const UProject_JAttackDefinition& Attack);
 	FProject_JCombatCueGroundContact GetGroundContact();
 	bool CanUseComboOrigin(const UProject_JAttackDefinition& Attack) const;
 	FVector GetComboReturnDirection() const;
+	bool CanStartTravel(const UProject_JAttackDefinition& Attack) const;
+	FVector ResolveTravelFacing(const UProject_JAttackDefinition& Attack, FVector Camera) const;
+	float ResolveTravelLength(const UProject_JAttackDefinition& Attack) const;
 	FTransform GetContactFrame() const;
 	const ProjectJGroundPath::FSurfacePath* GetGroundPath();
 	void ReleaseGroundStrike();
@@ -209,6 +213,8 @@ private:
 		uint64 AbilityRevision, WeaponRevision;
 	};
 	TOptional<FCombatSeam> LastSeam;
+	FProject_JCombatTravel Travel;
+	bool bPassageInterrupted = false;
 	FVector SeamOrigin = FVector::ZeroVector;
 	FVector PreviousPassage = FVector::ZeroVector;
 	void ResolveSeam(TFunctionRef<bool()> IsCurrent);

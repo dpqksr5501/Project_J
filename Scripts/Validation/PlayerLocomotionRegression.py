@@ -23,6 +23,15 @@ def evaluated_body(pawn):
     return body
 
 
+def starting_weapon_ready(pawn, seconds, required_socket):
+    """The grant can precede its asynchronously loaded visual and sockets."""
+    gear = pawn.get_component_by_class(unreal.Project_JWeaponPresentationComponent)
+    if gear and gear.get_spawned_weapon() and gear.get_weapon_socket_transform(required_socket):
+        return True
+    assert seconds < 15., f'Starting weapon socket {required_socket} never became available'
+    return False
+
+
 def local_inputs(world):
     """Resolve inputs in the tested PIE world, never another client's subsystem."""
     pawn = unreal.GameplayStatics.get_player_pawn(world, 0)

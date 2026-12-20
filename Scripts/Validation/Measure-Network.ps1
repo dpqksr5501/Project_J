@@ -331,7 +331,7 @@ $provenance=Get-ProjectJSourceProvenance -ProjectRoot $projectRoot -RuntimePaths
     serverCombatPriority=$ServerCombatPriority
     serverEngagementPriority=$ServerEngagementPriority
     renderedCloseOwners=[bool]$RenderedCloseOwners
-    poseOwnerTrial='Body'; visibleLeaderPolicy=[bool]$visibleLeaderPolicy; attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
+    poseOwnerTrial='Body'; poseTopology='SingleBody'; visibleLeaderPolicy=[bool]$visibleLeaderPolicy; attackers=$NetworkAttackers;budgetStateChangeThrottleInFrames=$InitialBudgetDelay
     diagnosticOmittedRemoteMaterial=$RenderedOmitMaterial
     renderedFallPrediction=$RenderedFallPrediction;renderedHeight=$RenderedHeight;renderedCompact=$RenderedCompact;renderedMotion=$RenderedMotion;renderedCrowdWork=$RenderedCrowdWork;
     renderedSkipSharedPlayerStream=[bool]$RenderedSkipSharedPlayerStream;

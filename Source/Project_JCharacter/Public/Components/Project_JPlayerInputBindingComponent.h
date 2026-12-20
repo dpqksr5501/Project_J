@@ -100,10 +100,9 @@ private:
 	void HandleSkillModifierPressed();
 	void HandleSkillModifierReleased();
 	void HandleMappedSkillModifierPressed(FGameplayTag ModifierTag, FKey BlockedHeldKey, const UInputAction* InputAction);
-	bool WasSkillKeyHeldAtPress(const FKey& Key, const UInputAction* InputAction) const;
 	void HandleDirectSkillActionPressed(UInputAction* InputAction);
 	void HandleDirectSkillActionReleased(UInputAction* InputAction);
-	FGameplayTag ResolveDirectSkillInput(const UInputAction* InputAction) const;
+	FGameplayTag ResolveDirectSkillInput(const UInputAction* InputAction, bool* bRejected = nullptr) const;
 	void HandleInteract(UInputAction* InputAction);
 
 	UPROPERTY(Transient)

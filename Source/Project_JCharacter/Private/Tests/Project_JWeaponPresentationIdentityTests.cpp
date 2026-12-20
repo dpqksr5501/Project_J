@@ -95,6 +95,7 @@ bool FProjectJWeaponPresentationIdentityTest::RunTest(const FString&)
   const auto* PoseMesh = Cast<AProject_JNPCCharacter>(Scene.Target->GetOwner())->GetMesh();
   const auto* PoseAsset = PoseMesh->GetSkeletalMeshAsset();
   const uint64 Accepted = Scene.Assets->GetStats().Accepted;
+  Scene.Target->PreloadEquippedClass();
   for (int32 Index = 0; Index < 8; ++Index)
   { Scene.Target->AttachWeaponToDrawnSocket(); Scene.Target->AttachWeaponToSheathedSocket(); Scene.Target->RefreshPresentation(); }
   Scene.Assets->Tick(0); Scene.Budget->Tick(0);
@@ -124,6 +125,7 @@ bool FProjectJWeaponPresentationIdentityTest::RunTest(const FString&)
    TStrongObjectPtr<UProject_JWeaponPresentationComponent> ServerWeapon(Server.Create(Server.Path));
    if (!TestNotNull(TEXT("Dedicated fixture component"), ServerWeapon.Get())) { return false; }
    TestEqual(TEXT("Actual dedicated world role"), Server.World->GetNetMode(), NM_DedicatedServer);
+   ServerWeapon->PreloadEquippedClass();
    ServerWeapon->AttachWeaponToDrawnSocket(); ServerWeapon->RefreshPresentation();
    TestEqual(TEXT("Dedicated equipment requests no visual payload"), Server.Assets->GetStats().Accepted, uint64(0));
    TestEqual(TEXT("Dedicated equipment owns no class lease"), ServerWeapon->WeaponClassLease, uint64(0));
@@ -155,7 +157,13 @@ bool FProjectJWeaponPresentationIdentityTest::RunTest(const FString&)
   TestEqual(TEXT("Latest socket intent is latched while cold"), State->Target->CurrentPresentationSocket, EProject_JWeaponPresentationSocket::Drawn);
   State->Stale.Reset(State->Create(State->Path));
   if (!TestNotNull(TEXT("Stale selection consumer"), State->Stale.Get())) { return false; }
+  State->Stale->PreloadEquippedClass();
+  TestTrue(TEXT("Cold weapon joins the existing load before optional cues"), State->Stale->WeaponClassLease != 0);
+  TestNull(TEXT("Admission cannot attach an actor synchronously"), State->Stale->GetSpawnedWeapon());
+  const uint64 AdmissionCount = State->Assets->GetStats().Accepted;
+  State->Stale->PreloadEquippedClass();
   State->Stale->RefreshPresentation();
+  TestEqual(TEXT("Repeated preload and refresh share the same lease"), State->Assets->GetStats().Accepted, AdmissionCount);
   State->Stale->OwnerPresentationProfile->WeaponActorClass = ACameraActor::StaticClass();
   State->Stale->RefreshPresentation(); State->StaleWeapon.Reset(State->Stale->GetSpawnedWeapon());
   TestNotNull(TEXT("New warm selection stays immediate"), State->StaleWeapon.Get());

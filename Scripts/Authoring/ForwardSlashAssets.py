@@ -15,6 +15,7 @@ assets = u.EditorAssetLibrary
 editor = u.MaterialEditingLibrary
 tools = u.AssetToolsHelpers.get_asset_tools()
 STROKE_SCALE = 2.42
+STROKE_SECTIONS = 36
 FORWARD_OFFSET_CM = 24.0
 EXTRA_HOLD = .20
 MASKS = "/Game/SlashTrail_SoftTofu/Resource/Texture/"
@@ -73,12 +74,18 @@ def duration(shape):
     return round(styles[shape][1]+EXTRA_HOLD,3)
 
 
+def cutting_strips(shape, guide, bands, *, breadth=1.):
+    """Only the primary bands. Keep authoring, calibration and screen probes identical."""
+    width = styles[shape][0] * STROKE_SCALE * breadth
+    return list(crescent_vertices(guide, width, STROKE_SCALE, 8.+FORWARD_OFFSET_CM,
+                                  STROKE_SECTIONS, bands, breadth=breadth))
+
+
 def geometry(name, shape, guide, palette, bands=1, progressive=False, *,
              ornament=None, material_override=None, destination=folder, breadth=1.):
-    width = styles[shape][0] * STROKE_SCALE * breadth
     indices = []
-    section_count = 36
-    vertices = list(crescent_vertices(guide, width, STROKE_SCALE, 8.+FORWARD_OFFSET_CM, section_count, bands, breadth=breadth))
+    section_count = STROKE_SECTIONS
+    vertices = cutting_strips(shape, guide, bands, breadth=breadth)
     for band in range(bands):
         start = 3 * (section_count + 1) * band
         for index in range(section_count):
@@ -120,11 +127,10 @@ def mesh_source(name, vertices, indices):
         data.extend(raw)
     doc["buffers"]=[dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode())]
     source=work/(name+".gltf")
-    work.mkdir(exist_ok=True)
     return source, doc, data
 
 
-def save_mesh(name, vertices, indices, material, target_folder=folder):
+def save_mesh(name, vertices, indices, material, target_folder=folder, *, verify=False):
     assert material, name
     if not target_folder.endswith("/Meshes"):
         target_folder += "/Meshes"
@@ -133,6 +139,9 @@ def save_mesh(name, vertices, indices, material, target_folder=folder):
     digest=hashlib.sha256(data+material.get_path_name().encode()).hexdigest()
     if mesh and assets.get_metadata_tag(mesh,"ProjectJArcShape")==digest and mesh.get_material(0)==material:
         return mesh
+    if verify:
+        raise ValueError(f"Missing or stale combat geometry: {name}")
+    source.parent.mkdir(exist_ok=True)
     source.write_text(json.dumps(doc))
     mesh=imported(source,target_folder,bool(mesh))
     assert mesh.get_path_name().split('.')[0]==target_folder+'/'+name,mesh

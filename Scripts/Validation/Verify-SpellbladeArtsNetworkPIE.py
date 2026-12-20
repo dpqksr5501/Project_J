@@ -78,7 +78,7 @@ def run(server,client,host,hpc,body,replica):
     assert pose_peaks[1]==0 and pose_peaks[0]<=22,pose_peaks
     assert not phasing[1] and not has_phase(pawn),phasing
     assert report['server']==report['client']==[1,1,0]
-    assert report['final_error']<15. and abs(report['server_cm'][0]-1500)<45.
+    assert report['final_error']<15. and abs(report['server_cm'][0]-2100)<45.
     def seam_count(world):
         return sum(c.get_world()==world and c.is_visible() and c.component_has_tag('CombatSeamMark')
                    for c in u.ObjectIterator(u.DecalComponent))
@@ -115,9 +115,9 @@ def run(server,client,host,hpc,body,replica):
                        'client':[hits(min(peers,key=lambda p:(p.get_actor_location()-t.get_actor_location()).length())) for t in targets]}
         out.write_text(json.dumps(report,indent=2))
     report['seams_before']=[seam_count(w) for w in (client,server)]
-    # Four short ground projections for a local 15m dash. Remote viewers
+    # At most five short ground projections for a local 21m dash. Remote viewers
     # can cull the effect or spend at most two projections.
-    assert report['seams_before'][0]==4 and report['seams_before'][1]<=2,report
+    assert report['seams_before'][0]==5 and report['seams_before'][1]<=2,report
     yield from detonate('reactivation')
     assert report['reactivation']['server']==report['reactivation']['client']==[2,2,0],report
     yield from detonate('spent')
@@ -140,20 +140,28 @@ def run(server,client,host,hpc,body,replica):
         return report[case]['server'][0]
     # Keep the two physical capsules apart. The dummy body still intersects
     # the seam's 96 cm half width, without deflecting the free-distance run.
-    expired=dummy(2740,96)
-    assert abs((yield from dash('G','horizon'))-2850)<45.
+    origin=auth.get_actor_location()
+    across=[dummy(x,96) for x in (310,1580,3100)]
+    assert abs((yield from dash('G','horizon'))-3400)<45.
+    report['horizon_contacts']=[hits(t) for t in across]
+    assert report['horizon_contacts']==[1,1,1],report
+    assert seam_count(client)>0
+    # Enter after the blade passed, while the seam is live. Only an
+    # erroneous post-expiry detonation can damage this fourth body.
+    expired=dummy(1910,92)
     yield from wait(2.)
     assert not seam_count(client)
     yield from detonate('expired')
     report['expired_hits']=hits(expired)
     assert not report['expired_hits']
+    assert [hits(t) for t in across]==report['horizon_contacts']
     if '-CheckReplacement' in u.SystemLibrary.get_command_line().split():
         # A second writer must retire a previous long passage, including its
         # damage. Retreat before the explosion so the sword cannot reach either.
         origin=auth.get_actor_location()
         retired=dummy(205,90)
-        assert abs((yield from dash('F','original'))-1500)<45.
-        assert hits(retired)==1 and seam_count(client)==4
+        assert abs((yield from dash('F','original'))-2100)<45.
+        assert hits(retired)==1 and seam_count(client)==5
         origin=auth.get_actor_location()
         cross=dummy(153,204)
         key('F',True)
@@ -170,7 +178,7 @@ def run(server,client,host,hpc,body,replica):
         yield from wait(2.1)
         report['replacement']=dict(retired=hits(retired),cross=hits(cross),marks=seam_count(client),
             retreat=(auth.get_actor_location()-origin).x)
-        assert -1050 < report['replacement']['retreat'] < -910
+        assert -1680 < report['replacement']['retreat'] < -1520
         assert hits(retired)==1 and hits(cross)==1 and seam_count(client)==0
     origin=auth.get_actor_location()
     for world in (server,client):

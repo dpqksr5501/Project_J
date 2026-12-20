@@ -576,27 +576,27 @@ void AProject_JPlayerCharacter::RefreshRemotePresentationParts()
 
 void AProject_JPlayerCharacter::ApplyPrototypeStartingEquipment()
 {
-	if (!HasAuthority() || !PrototypeStartingWeapon || !GetPlayerState())
+	if (!HasAuthority() || !GetPlayerState())
 	{
 		return;
 	}
 
 	UProject_JEquipmentManagerComponent* ResolvedEquipmentManager = ResolveEquipmentManagerForRuntime();
-	if (!ResolvedEquipmentManager)
+	const bool bInventoryBacked = !PrototypeStartingArmor.IsEmpty() || !PrototypeStartingSpareEquipment.IsEmpty();
+	if (!ResolvedEquipmentManager || (bInventoryBacked && ResolvedEquipmentManager->GetOwner() != GetPlayerState()))
 	{
-		UE_LOG(LogProjectJPlayer, Warning, TEXT("Prototype starting weapon was not equipped: no EquipmentManager is available. Owner=%s Weapon=%s"),
+		if (!PrototypeStartingWeapon && !bInventoryBacked) return;
+		UE_LOG(LogProjectJPlayer, Warning, TEXT("No EquipmentManager for starting equipment. Owner=%s Weapon=%s"),
 			*GetName(), *GetNameSafe(PrototypeStartingWeapon));
 		return;
 	}
 
-	if (ResolvedEquipmentManager->bPersistentProfileBound || ResolvedEquipmentManager->GetEquippedItemInSlot(EProject_JEquipmentSlot::Weapon))
+	if (!ResolvedEquipmentManager->InitializeStartingEquipment(PrototypeStartingWeapon, PrototypeStartingArmor,
+		PrototypeStartingSpareEquipment))
 	{
-		return;
+		UE_LOG(LogProjectJPlayer, Warning, TEXT("Starting equipment rejected. Owner=%s Weapon=%s Armor=%d Spares=%d"),
+			*GetName(), *GetNameSafe(PrototypeStartingWeapon), PrototypeStartingArmor.Num(), PrototypeStartingSpareEquipment.Num());
 	}
-
-	ResolvedEquipmentManager->EquipItem(PrototypeStartingWeapon);
-	UE_LOG(LogProjectJPlayer, Log, TEXT("Prototype starting weapon equipped. Owner=%s Weapon=%s"),
-		*GetName(), *GetNameSafe(PrototypeStartingWeapon));
 }
 
 void AProject_JPlayerCharacter::Tick(float DeltaTime)
@@ -703,12 +703,21 @@ void AProject_JPlayerCharacter::SampleServerMovementIntegrity()
 		Integrity->ClaimActorState(CharId, this);
 	}
 	const FVector CurrentLoc = GetActorLocation();
+	// Drain once per sample, including a baseline after teleport or possession.
+	// Compare the residual to normal gait. Never exempt an entire skill window.
+	auto* PlayerMover = Cast<UProject_JMoverComponent>(GetMover());
+	const FVector Strike = PlayerMover ? PlayerMover->ConsumeServerStrikeDisplacement() : FVector::ZeroVector;
 	if (bHasServerIntegrityLocation && Elapsed > 0.)
 	{
-		const float MaxSpeed = FMath::Max3(GetMoverMaxSpeed(true), 900.f, static_cast<float>(GetVelocity().Size2D()));
+		const float MaxSpeed = FMath::Max3(GetMoverMaxSpeed(true), 900.f, Strike.IsNearlyZero() ? static_cast<float>(GetVelocity().Size2D()) : 0.f);
 		// The Mover authority owns corrections. A sampled audit heuristic has
 		// insufficient context to roll back accepted physics or gameplay moves.
-		Integrity->ValidateMovementStep(CharId, LastServerIntegrityLocation, CurrentLoc, MaxSpeed, Elapsed, Now);
+		const auto Verdict = Integrity->ValidateMovementStep(CharId, LastServerIntegrityLocation + Strike, CurrentLoc, MaxSpeed, Elapsed, Now);
+		if (Verdict != EProject_JIntegrityAction::Accept)
+		{
+			UE_LOG(LogProjectJPlayer, Verbose, TEXT("Movement audit delta=%s strike=%s dt=%.3f max=%.1f"),
+				*(CurrentLoc-LastServerIntegrityLocation).ToCompactString(), *Strike.ToCompactString(), Elapsed, MaxSpeed);
+		}
 	}
 	LastServerIntegrityLocation = CurrentLoc;
 	LastServerIntegritySampleTime = Now;
@@ -1751,8 +1760,18 @@ bool AProject_JPlayerCharacter::IsCombatOutroBlendingIn() const
 
 float AProject_JPlayerCharacter::GetCombatWeaponLayerWeight() const
 {
-	return CombatIntroComponent && CombatIntroComponent->IsPlayingOutro()
-		? CombatIntroComponent->GetOutgoingPoseWeight() : 1.f;
+	if (CombatIntroComponent && CombatIntroComponent->IsPlayingOutro())
+	{
+		return CombatIntroComponent->GetOutgoingPoseWeight();
+	}
+	// Local transitions and remote cosmetic montages share the same pose source.
+	// A late replicated state can start a cosmetic draw without an intro flag.
+	const auto* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (IsCombatIntroPlaying() || (bReplicatedCombatModePresentation && Anim && Anim->GetCurrentActiveMontage()))
+	{
+		return UProject_JCombatIntroComponent::GetIncomingPoseWeight(Anim, GetEffectiveCombatIntroMontage());
+	}
+	return 1.f;
 }
 
 bool AProject_JPlayerCharacter::CanToggleCombatMode() const
@@ -2023,10 +2042,11 @@ void AProject_JPlayerCharacter::HandleSkillInputTagPressed(FGameplayTag InputTag
 	}
 }
 
-void AProject_JPlayerCharacter::ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence)
+void AProject_JPlayerCharacter::ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence,
+	FGameplayTag SourceNode, int16 ActivationKey)
 {
 	if (SkillInputExecutionComponent)
-	{ SkillInputExecutionComponent->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence); }
+	{ SkillInputExecutionComponent->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence, SourceNode, ActivationKey); }
 }
 
 void AProject_JPlayerCharacter::HandleSkillInputTagReleased(FGameplayTag InputTag)

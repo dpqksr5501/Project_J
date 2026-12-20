@@ -355,6 +355,7 @@ struct FProject_JLocalProfileBinding
 	TFunction<void(bool)> OnReady;
 	FDelegateHandle ProgressionChanged, QuestChanged, IdentityChanged;
 	bool bLoaded = false, bLoadSucceeded = false, bReady = false, bRetired = false;
+	bool bApplyingPawnDefaults = false;
 	bool bCommandPending = false, bCommandObserved = false;
 	int64 AppliedRevision = 0;
 	uint32 NextRequest = 0;
@@ -808,14 +809,36 @@ void UProject_JLocalProfileSubsystem::CompleteOpen(
 	auto Callback = MoveTemp(B->OnReady);
 	if (!Success && IsCurrent(B))
 		BindPersistentCommands(B);
-	B->LoadedPayload.Reset();
-	B->LoadedValues.Reset();
-	Callback(Success);
-	if (Success && IsCurrent(B))
-		Player->GetEquipmentManagerComponent()->bPersistentProfileBound = true;
-	if (Success && IsCurrent(B))
-		BindPersistentCommands(B);
-	if (Success && IsCurrent(B))
+	// OnReady may detach the owner, including when B originally referred to a map slot.
+	const auto Opening = B;
+	const bool bNewProfile = Success && !Opening->LoadedValues;
+	Opening->LoadedPayload.Reset();
+	Opening->LoadedValues.Reset();
+	{
+		// Progression can notify during possession, before the avatar has installed its
+		// starting items. Capture the first checkpoint after the entire spawn callback.
+		TGuardValue<bool> ApplyingDefaults(Opening->bApplyingPawnDefaults, bNewProfile);
+		Callback(Success);
+	}
+	if (!Success || !IsCurrent(Opening)) return;
+	if (!KeepEquipment.IsValid() || !KeepInventory.IsValid() || !KeepEquipment->IsAcceptingRequests() ||
+		!KeepInventory->IsAcceptingRequests() || Player->GetEquipmentManagerComponent() != KeepEquipment.Get() ||
+		Player->GetInventoryComponent() != KeepInventory.Get())
+	{
+		Opening->bReady = false;
+		Opening->Work->Seal();
+		return;
+	}
+	if (bNewProfile && KeepEquipment->HasRejectedStartingEquipment())
+	{
+		Opening->bReady = false;
+		Opening->LastAdmissionReason = TEXT("초기 장비 구성 오류로 신규 프로필 저장을 중단했습니다.");
+		Opening->Work->Seal();
+		UE_LOG(LogProjectJLocalProfile, Error, TEXT("Starting equipment rejected. No partial new profile was saved."));
+	}
+	Player->GetEquipmentManagerComponent()->bPersistentProfileBound = true;
+	BindPersistentCommands(Opening);
+	if (IsCurrent(Opening))
 		RequestCheckpoint(Player);
 }
 void UProject_JLocalProfileSubsystem::RequestCheckpoint(AProject_JPlayerState *Player)
@@ -823,7 +846,7 @@ void UProject_JLocalProfileSubsystem::RequestCheckpoint(AProject_JPlayerState *P
 	check(IsInGameThread());
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_ProfileCheckpointCapture);
 	auto *Found = Bindings.Find(Player);
-	if (!Found || !IsCurrent(*Found) || !(*Found)->bReady || (*Found)->bCommandPending ||
+	if (!Found || !IsCurrent(*Found) || !(*Found)->bReady || (*Found)->bApplyingPawnDefaults || (*Found)->bCommandPending ||
 		(*Found)->Work->Revision() != (*Found)->AppliedRevision) return;
 	auto B = *Found;
 	auto *P = Player->FindComponentByClass<UProject_JProgressionComponent>();

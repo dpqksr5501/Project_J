@@ -177,7 +177,7 @@ UProject_JCombatHitValidationComponent::UProject_JCombatHitValidationComponent()
 	SetIsReplicatedByDefault(true);
 }
 
-void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag AttackNodeTag, UProject_JAttackDefinition* AttackDefinition, const int32 PredictionKey)
+void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag AttackNodeTag, UProject_JAttackDefinition* AttackDefinition, const int32 PredictionKey, FVector EntryFacing, float TravelLimit)
 {
 	// Retain only the last key/ordinal through End; repeated visits to the same
 	// node or a same-key restart must not accept a previous visit's clock.
@@ -211,6 +211,14 @@ void UProject_JCombatHitValidationComponent::BeginAttackNode(const FGameplayTag 
 	ActivePredictionKey = PredictionKey;
 	ActiveAttackNodeTag = AttackNodeTag;
 	ActiveAttackDefinition = AttackDefinition;
+	bPassageInterrupted = false;
+	if (AttackDefinition && GetOwner() && AttackDefinition->HasAuthoredTravel())
+	{
+		Travel.Begin(GetOwner()->GetActorLocation(), EntryFacing.IsNearlyZero() ? GetOwner()->GetActorForwardVector() : EntryFacing,
+			AttackDefinition->TravelCm, AttackDefinition->TravelGroup, TravelLimit,
+			PlayerOwner && !PlayerOwner->HasAuthority() && PlayerOwner->IsLocallyControlled());
+	}
+	else Travel = {};
 	if (AttackDefinition && GetOwner()) EnterContactFrame(*AttackDefinition);
 	ActiveGroundPath.Reset();
 	ActiveGroundContact = {};
@@ -260,6 +268,7 @@ void UProject_JCombatHitValidationComponent::EndAttack()
 	bNodeClockRetired = false;
 	ActiveAttackNodeTag = FGameplayTag();
 	ActiveAttackDefinition = nullptr;
+	Travel = {};
 	ChainOrigin.Reset();
 	ActiveGroundPath.Reset();
 	bHasAuthoritativeTrace = false;
@@ -271,6 +280,8 @@ void UProject_JCombatHitValidationComponent::ResetSpatialHistory()
 {
 	check(IsInGameThread());
 	++SpatialRevision;
+	Travel = {};
+	bPassageInterrupted = true;
 	ChainOrigin.Reset();
 	LastSeam.Reset();
 	ConsumedPulseMask = MAX_uint8;

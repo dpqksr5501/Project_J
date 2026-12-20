@@ -19,6 +19,12 @@ namespace
 	constexpr float GoalFilterTauSeconds = 0.036f;
 	constexpr float TargetFilterTauSeconds = 0.075f;
 	constexpr float LowerReleaseBlendTime = 0.22f;
+	constexpr float StanceFadeStart = 0.84f;
+
+	double HipExtrapolationDegrees(float DeepCrouch)
+	{
+		return FMath::Lerp(4.5, 2.0, static_cast<double>(DeepCrouch));
+	}
 
 	using FLimb = TStaticArray<FCompactPoseBoneIndex, 3>;
 
@@ -30,7 +36,7 @@ namespace
 
 	void SolveLegIK(FCompactPose& Pose, const FTransform& HipCS, const FLimb& Leg,
 		const FVector& GoalPos, const FQuat& GoalRot, const FVector& ForwardAxis, const FVector& RightAxis,
-		const FVector* BlendFromPole, float PoleBlendAlpha, bool bIsRightLeg, float BlendWeight)
+		const FVector* BlendFromPole, float PoleBlendAlpha, bool bIsRightLeg, float BlendWeight, const FQuat& StanceYaw = FQuat::Identity)
 	{
 		if (BlendWeight <= UE_SMALL_NUMBER) { return; }
 		const FTransform OrigThigh = Pose[Leg[0]] * HipCS;
@@ -42,27 +48,29 @@ namespace
 		FTransform Foot = OrigFoot;
 
 		const FVector ThighPos = Thigh.GetLocation();
-		const FVector CalfPos = Calf.GetLocation();
-		const FVector FootPos = Foot.GetLocation();
-
-		const FVector Axis = (FootPos - ThighPos).GetSafeNormal();
-		FVector RawBend = (CalfPos - ThighPos) - Axis * FVector::DotProduct(CalfPos - ThighPos, Axis);
 		const double OutSign = bIsRightLeg ? 1.0 : -1.0;
 		const FVector AnatomicalKneePole = (ForwardAxis * 0.92 + RightAxis * (OutSign * 0.24)).GetSafeNormal();
-		FVector StartPole = RawBend.Normalize() ? RawBend : AnatomicalKneePole;
-		if (BlendFromPole && !BlendFromPole->IsNearlyZero())
+		// A stance brace uses the live bend. Recovery owns a captured direction
+		// independent of the outgoing slot's leg orientation.
+		const FVector StartPole = BlendFromPole ? *BlendFromPole : ReferenceKneePole(
+			Calf.GetLocation() - ThighPos, (Foot.GetLocation() - ThighPos).GetSafeNormal(), AnatomicalKneePole);
+		const FVector GoalAxis = (GoalPos - ThighPos).GetSafeNormal();
+		// Component-space foot goals already include the locomotion share.
+		// Blend the bend direction, then solve once at the true leg lengths.
+		const bool bRelease = BlendFromPole && BlendWeight < 1.f - UE_SMALL_NUMBER;
+		const FVector Outward = RightAxis * OutSign;
+		FVector Pole = RecoveryKneePole(StartPole, AnatomicalKneePole,
+			bRelease ? FVector::DownVector : GoalAxis, Outward, PoleBlendAlpha);
+		if (bRelease)
 		{
-			StartPole = BlendFromPole->GetSafeNormal();
+			const FVector LivePole = ReferenceKneePole(Calf.GetLocation() - ThighPos,
+				(Foot.GetLocation() - ThighPos).GetSafeNormal(), AnatomicalKneePole);
+			Pole = RecoveryKneePole(LivePole, StanceYaw.RotateVector(Pole), GoalAxis, Outward, BlendWeight);
 		}
-		FVector Pole = FMath::Lerp(StartPole, AnatomicalKneePole, FMath::Clamp(PoleBlendAlpha, 0.f, 1.f)).GetSafeNormal();
-		if (Pole.IsNearlyZero() || FVector::DotProduct(Pole, ForwardAxis) < 0.05)
-		{
-			Pole = AnatomicalKneePole;
-		}
-		AnimationCore::SolveTwoBoneIK(Thigh, Calf, Foot, CalfPos + Pole * 100.0, GoalPos, false, 1.0, 1.0);
+		AnimationCore::SolveTwoBoneIK(Thigh, Calf, Foot, ThighPos + Pole * 100.0, GoalPos, false, 1.0, 1.0);
 		Foot.SetRotation(EnsureSameHemisphere(GoalRot.GetNormalized(), OrigFoot.GetRotation()));
 
-		if (BlendWeight < 1.f - UE_SMALL_NUMBER)
+		if (!BlendFromPole && BlendWeight < 1.f - UE_SMALL_NUMBER)
 		{
 			Thigh.Blend(OrigThigh, Thigh, BlendWeight);
 			Calf.Blend(OrigCalf, Calf, BlendWeight);
@@ -241,8 +249,13 @@ void FProject_JAnimNode_AttackRecovery::CacheBones_AnyThread(const FAnimationCac
 		{
 			const FVector ThighPos = RefCS.GetComponentSpaceTransform(Legs[Side][0]).GetLocation();
 			const FVector CalfPos = RefCS.GetComponentSpaceTransform(Legs[Side][1]).GetLocation();
-			const FVector FootPos = RefCS.GetComponentSpaceTransform(Legs[Side][2]).GetLocation();
+			const FTransform& FootCS = RefCS.GetComponentSpaceTransform(Legs[Side][2]);
+			const FVector FootPos = FootCS.GetLocation();
 			RefFeetPos[Side] = FootPos;
+			const auto Ball = Resolve(Side == 0 ? TEXT("ball_l") : TEXT("ball_r"));
+			FootCenterLocal[Side] = Ball != INDEX_NONE
+				? 0.5 * FootCS.InverseTransformPosition(RefCS.GetComponentSpaceTransform(Ball).GetLocation())
+				: FVector::ZeroVector;
 			RefLegLength[Side] = FVector::Distance(ThighPos, CalfPos) + FVector::Distance(CalfPos, FootPos);
 		}
 	}
@@ -272,7 +285,7 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	const FTransform& GoalHandL, const FTransform& GoalHandR,
 	float EffectiveUpperAge, float HoldDuration, float TotalDuration,
 	float UpperPhase, float ArmPhase, float UpperAlpha,
-	float CleanLiveTargetWeight, float PivotTurnWeight,
+	float CleanLiveTargetWeight, float PivotTurnWeight, float MoveShare,
 	bool bUseOuterArc, bool bSkipOuterIK)
 {
 	if (!bHaveArms || UpperAlpha <= UE_SMALL_NUMBER) { return false; }
@@ -304,8 +317,7 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	const bool bPrimaryIsRight = (PrimarySide == 1);
 	const double PrimarySideSign = bPrimaryIsRight ? 1.0 : -1.0;
 
-	// 2H delayed off-hand FK ONLY while standing still; when moving/pivoting, immediately release the off-hand
-	// into GASP's live running arm pose so it never sticks out backward behind a turning torso!
+	// A moving handoff releases the gesture without reopening the passive grip gate.
 	const EProject_JOffHandReadyStyle ReadyStyle = Frame.OffHandReachability.RecoveryReadyStyle;
 	if (!bArmDepartCaptured)
 	{
@@ -313,12 +325,11 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 		const FVector GuardR = bHasCachedIdle ? CachedIdleHandsCS[1].GetLocation() : GoalHandR.GetLocation();
 		bTwoHandedGuard = Frame.bHasSecondaryGrip && FVector::DistSquared(GuardL, GuardR) < FMath::Square(24.0);
 	}
-	// Moving releases the stationary FK gesture, not the passive grip gate.
 	const bool bGatePassiveGrip = bTwoHandedGuard
 		&& ReadyStyle != EProject_JOffHandReadyStyle::CounterBalanceSide
 		&& ReadyStyle != EProject_JOffHandReadyStyle::KeepOwnIdle
 		&& !bSkipOuterIK;
-	const bool bUseTwoHandedDelayedFK = bGatePassiveGrip && !bMovingRecovery;
+	const bool bUseTwoHandedDelayedFK = bGatePassiveGrip && MoveShare < 1.f;
 
 	const float RejoinStart = FMath::Clamp(Frame.OffHandReachability.RecoveryOffHandRejoinStartPhase, 0.10f, 0.90f);
 	const float RejoinStartTime = FMath::Max(HoldDuration + 0.06f, TotalDuration * RejoinStart);
@@ -332,42 +343,36 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	const float ArmHalfLife = DefaultDeadBlendHalfLife * 0.85f;
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
-		const bool bDelayed2HOffHand = (Side == OffSide && bUseTwoHandedDelayedFK);
+		// Keep one continuously changing arm clock across the stance release.
+		// Switching end times in one sample can skip the entire reach.
+		const bool bOff = Side == OffSide;
+		const float MoveEnd = bOff ? FMath::Lerp(.56f, .42f, PivotTurnWeight)
+			: FMath::Lerp(.86f, .62f, PivotTurnWeight);
+		const float MoveDecay = bOff ? .65f : FMath::Lerp(.85f, .55f, PivotTurnWeight);
+		const double MoveLimit = bOff ? 3.5 : FMath::Lerp(5., 2.5, double(PivotTurnWeight));
+		const bool bDelayed2HOffHand = bOff && bUseTwoHandedDelayedFK;
 		const int32 Idx[3] = { UpperArmStartIdx + Side, LowerArmStartIdx + Side, HandStartIdx + Side };
 		for (int32 K = 0; K < 3; ++K)
 		{
 			const int32 J = Idx[K];
 			if (Joints[J] == INDEX_NONE) { continue; }
 			const FQuat TargetQ = PreIKLocalRot[Side * 3 + K];
-			FQuat DeadQ;
+			FQuat DeadQ = TargetQ;
+			if (!bDelayed2HOffHand || MoveShare > 0.f)
+			{
+				DeadQ = DeadBlendRotationStaged(AnchorLocalRot[J], AnchorLocalAngVel[J], TargetQ,
+					EffectiveUpperAge, HoldDuration * (1.f - MoveShare), TotalDuration * FMath::Lerp(1.f, MoveEnd, MoveShare),
+					ArmHalfLife * FMath::Lerp(1.f, MoveDecay, MoveShare), FMath::Lerp(6.5, MoveLimit, double(MoveShare)));
+			}
 			if (bDelayed2HOffHand)
 			{
-				// Stationary 2H Off-Hand: 100% pure FK (zero synthetic IK -> chicken-wing impossible!)
 				const FQuat SafeRef = RefLocalRot[J].GetNormalized();
-				const FQuat ReadyQ = FQuat::Slerp(SafeRef, EnsureSameHemisphere(TargetQ, SafeRef), ReadyRatios[K]).GetNormalized();
+				const FQuat ReadyQ = FQuat::Slerp(SafeRef, TargetQ, ReadyRatios[K]).GetNormalized();
 				const FQuat Stage1Q = DeadBlendRotationStaged(AnchorLocalRot[J], AnchorLocalAngVel[J], ReadyQ,
 					EffectiveUpperAge, HoldDuration * 0.5f, RejoinStartTime, ArmHalfLife, 6.5);
 				const float RejoinAlpha = SmootherStep(RejoinStart, 0.96f, UpperPhase);
-				DeadQ = FQuat::Slerp(Stage1Q, EnsureSameHemisphere(TargetQ, Stage1Q), RejoinAlpha).GetNormalized();
-			}
-			else if (Side == OffSide && bMovingRecovery)
-			{
-				// Moving/Pivoting Off-Hand: release briskly into GASP's running arm stride to counterbalance the pivot!
-				DeadQ = DeadBlendRotationStaged(AnchorLocalRot[J], AnchorLocalAngVel[J], TargetQ,
-					EffectiveUpperAge, 0.f, TotalDuration * FMath::Lerp(0.56f, 0.42f, PivotTurnWeight), ArmHalfLife * 0.65f, 3.5);
-			}
-			else if (bMovingRecovery)
-			{
-				// Moving/Pivoting Primary Weapon Arm: accelerate catch-up during sharp turns so the weapon never lags behind!
-				const float PrimaryMoveEnd = TotalDuration * FMath::Lerp(0.86f, 0.62f, PivotTurnWeight);
-				DeadQ = DeadBlendRotationStaged(AnchorLocalRot[J], AnchorLocalAngVel[J], TargetQ,
-					EffectiveUpperAge, 0.f, PrimaryMoveEnd, ArmHalfLife * FMath::Lerp(0.85f, 0.55f, PivotTurnWeight),
-					FMath::Lerp(5.0, 2.5, static_cast<double>(PivotTurnWeight)));
-			}
-			else
-			{
-				DeadQ = DeadBlendRotationStaged(AnchorLocalRot[J], AnchorLocalAngVel[J], TargetQ,
-					EffectiveUpperAge, HoldDuration, TotalDuration, ArmHalfLife, 6.5);
+				const FQuat StanceQ = FQuat::Slerp(Stage1Q, TargetQ, RejoinAlpha).GetNormalized();
+				DeadQ = MoveShare > 0.f ? FQuat::Slerp(StanceQ, DeadQ, MoveShare).GetNormalized() : StanceQ;
 			}
 			const FQuat BlendedFK = FQuat::Slerp(TargetQ, EnsureSameHemisphere(DeadQ, TargetQ), UpperAlpha).GetNormalized();
 			const FQuat FinalQ = EnsureSameHemisphere(BlendedFK, PrevSolvedLocalRot[J]);
@@ -381,7 +386,7 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	const FTransform PrimaryParent = GetParentComponent(ComponentPose, Arms[PrimarySide][0]);
 	const FTransform InUpper = OutPose[Arms[PrimarySide][0]] * PrimaryParent;
 	const FTransform InLower = OutPose[Arms[PrimarySide][1]] * InUpper;
-	const FTransform InHand = OutPose[Arms[PrimarySide][2]] * InLower;
+	FTransform InHand = OutPose[Arms[PrimarySide][2]] * InLower;
 
 	// Pure-FK Off-Hand Torso Clearance Guard: if a wide slash ended with the off-hand crossed over the chest,
 	// apply a gentle single-bone outward/forward swing on upperarm_off (<= 26 deg) ONLY when elbow/hand enters
@@ -450,6 +455,25 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	};
 
 	const FTransform& GoalPrimaryHand = bPrimaryIsRight ? GoalHandR : GoalHandL;
+	const float EntryRamp = SmoothStep(0.0f, 0.08f, UpperPhase);
+	FQuat RawHandRot = InHand.GetRotation().GetNormalized();
+	if (bUseOuterArc && bHasCachedIdle)
+	{
+		RawHandRot = GuardReturnRotation(AnchorHandsCS[PrimarySide].GetRotation(),
+			CachedIdleHandsCS[PrimarySide].GetRotation(), AnchorWristAngularVelocity, EffectiveUpperAge, ArmPhase);
+		if (Frame.bHasWeaponBladeAxis)
+		{
+			RawHandRot = LimitBladeDip(RawHandRot, Frame.WeaponBladeAxisInHandLocal,
+				Frame.WeaponBladeLengthCm, InHand.GetLocation().Z);
+		}
+		// Seed FK and the entering IK from the same blade motion. Summing the
+		// independently braked shoulder, elbow and wrist overshoots a fast cut.
+		if (EntryRamp < 1.f)
+		{
+			InHand.SetRotation(RawHandRot);
+			OutPose[Arms[PrimarySide][2]].SetRotation((InLower.GetRotation().Inverse() * RawHandRot).GetNormalized());
+		}
+	}
 	if (!bArmDepartCaptured || ArmPhase <= UE_SMALL_NUMBER)
 	{
 		const FTransform& LiveFKPrimary = InHand;
@@ -462,11 +486,13 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	// Engage Primary Weapon Arm Outer-Arc + Forearm-Chord + Real 3D Blade Clearance cleanly.
 	// Drive exit fades from LINEAR UpperPhase (not S-curved ArmPhase, which compressed 0.84..1.0 into ~1 frame!)
 	// so SmoothedHand converges smoothly onto BaseFKPrimary well before recovery ends even during 180-deg pivot turns!
-	const float EntryRamp = SmoothStep(0.0f, 0.08f, UpperPhase);
 	const float TargetExitFade = 1.f - SmootherStep(FMath::Lerp(0.54f, 0.36f, PivotTurnWeight), FMath::Lerp(0.94f, 0.76f, PivotTurnWeight), UpperPhase);
 	const float JointExitFade = 1.f - SmootherStep(FMath::Lerp(0.76f, 0.56f, PivotTurnWeight), FMath::Lerp(1.0f, 0.88f, PivotTurnWeight), UpperPhase);
-	const float PrimaryIKEnv = bSkipOuterIK ? 0.f : (EntryRamp * TargetExitFade * UpperAlpha);
-	const float IKApplyWeight = bSkipOuterIK ? 0.f : (JointExitFade * UpperAlpha);
+	// Let the extrapolated arm brake before handing it to the filtered arc.
+	// Applying full IK to an interpolated target on entry filters the moving
+	// FK chain as well, causing a discontinuous drop in blade velocity.
+	const float PrimaryIKEnv = bSkipOuterIK ? 0.f : (TargetExitFade * UpperAlpha);
+	const float IKApplyWeight = bSkipOuterIK ? 0.f : (EntryRamp * JointExitFade * UpperAlpha);
 	if (IKApplyWeight <= UE_SMALL_NUMBER)
 	{
 		return bGatePassiveGrip;
@@ -480,17 +506,6 @@ bool FProject_JAnimNode_AttackRecovery::ApplyBiomechanicalArms(FCSPose<FCompactP
 	};
 
 	const FVector DepartPosCS = FromTorsoPos(PrimaryArmDepartRelTorso);
-
-	// During a planted return, plan blade orientation between two fixed poses.
-	// Recomputing the shortest path from the advancing FK chain can reverse it.
-	// Live FK still owns locomotion, the uncached case and the exit fade.
-	FQuat RawHandRot = InHand.GetRotation().GetNormalized();
-	if (bUseOuterArc && bHasCachedIdle)
-	{
-		const FQuat Depart = AnchorHandsCS[PrimarySide].GetRotation();
-		const FQuat Guard = CachedIdleHandsCS[PrimarySide].GetRotation();
-		RawHandRot = FQuat::Slerp(Depart, Guard, ArmPhase).GetNormalized();
-	}
 
 	const FVector* BladeAxisPtr = Frame.bHasWeaponBladeAxis ? &Frame.WeaponBladeAxisInHandLocal : nullptr;
 	const float BladeLenCm = Frame.bHasWeaponBladeAxis ? Frame.WeaponBladeLengthCm : 0.f;
@@ -581,6 +596,18 @@ void FProject_JAnimNode_AttackRecovery::ApplyArmContinuity(FCompactPose& Pose, F
 	};
 
 	const int32 Primary = Frame.bPrimaryHandIsLeft ? 0 : 1;
+	const auto& Arm = Arms[Primary];
+	const auto Clav = Joints[ClavicleStartIdx + Primary];
+	const bool bDirectClavicle = Clav != INDEX_NONE && Pose.GetParentBoneIndex(Arm[0]) == Clav;
+	const FQuat ShoulderBase = GetParentComponent(ComponentPose, bDirectClavicle ? Clav : Arm[0]).GetRotation();
+	const auto ForearmRotation = [&]()
+	{
+		const FQuat Shoulder = bDirectClavicle ? ShoulderBase * Pose[Clav].GetRotation() : ShoulderBase;
+		return (Shoulder * Pose[Arm[0]].GetRotation() * Pose[Arm[1]].GetRotation()).GetNormalized();
+	};
+	// Capture the solved blade orientation before limiting the shoulder and
+	// elbow. Their catch-up must not send the blade back through the same arc.
+	const FQuat Desired = (ForearmRotation() * Pose[Arm[2]].GetRotation()).GetNormalized();
 	const double JointStep = FMath::DegreesToRadians(540. * Dt);
 	const double JointDot = FMath::Cos(JointStep * .5);
 	// A fast slot fade can rotate the clavicle and upper arm in the same
@@ -599,25 +626,194 @@ void FProject_JAnimNode_AttackRecovery::ApplyArmContinuity(FCompactPose& Pose, F
 
 	// Transport the previous output with the chest on movement. Releasing
 	// movement input cannot reset the wrist or reacquire a planted stance.
-	const auto& Arm = Arms[Primary];
 	const FQuat Chest = TopSpineBone != INDEX_NONE
 		? ComponentPose.GetComponentSpaceTransform(TopSpineBone).GetRotation() : FQuat::Identity;
 	const FQuat Start = bMovingRecovery
 		? (Chest * PreviousChestCS.Inverse() * PreviousWristCS).GetNormalized() : PreviousWristCS;
-	// ComponentPose was sampled before the clavicle correction.
-	const auto Clav = Joints[ClavicleStartIdx + Primary];
-	const FQuat ShoulderParent = Clav != INDEX_NONE && Pose.GetParentBoneIndex(Arm[0]) == Clav
-		? GetParentComponent(ComponentPose, Clav).GetRotation() * Pose[Clav].GetRotation()
-		: GetParentComponent(ComponentPose, Arm[0]).GetRotation();
-	const FQuat Parent = (ShoulderParent
-		* Pose[Arm[0]].GetRotation() * Pose[Arm[1]].GetRotation()).GetNormalized();
-	const FQuat Desired = (Parent * Pose[Arm[2]].GetRotation()).GetNormalized();
+	const FQuat Parent = ForearmRotation();
 	const double WristStep = FMath::DegreesToRadians((bMovingRecovery ? 420. : 298.5) * Dt);
 	PreviousWristCS = Advance(Start, Desired, WristStep, FMath::Cos(WristStep * .5));
 	PreviousChestCS = Chest;
 	FQuat& Local = PrevSolvedLocalRot[HandStartIdx + Primary];
 	Local = EnsureSameHemisphere((Parent.Inverse() * PreviousWristCS).GetNormalized(), Local);
 	Pose[Arm[2]].SetRotation(Local);
+}
+
+void FProject_JAnimNode_AttackRecovery::ApplyGroundedReturn(FCompactPose& OutPose, FCSPose<FCompactPose>& LiveTargetCS,
+	const FVector& TargetHip, const FQuat& TargetHipRot, const TStaticArray<FTransform, 2>& TargetFeetCS)
+{
+	const float PhaseLower = LowerProgress;
+	const float LowerAge = PhaseLower * Duration;
+	const FVector LiveHipPos = OutPose[Hip].GetLocation();
+	const FQuat LiveHipRot = OutPose[Hip].GetRotation().GetNormalized();
+	const int32 SupportIdx = 1 - SwingFootIndex;
+	const float EffectiveLegWeight = LowerBodyWeight * (1.f - SmootherStep(StanceFadeStart, 1.0f, PhaseLower));
+
+	// From a deep kneel/crouch, add a brief pelvis lead-in so the chest begins unfolding first without
+	// creating a visible stall/freeze at recovery entry!
+	const float HipRiseHold = Duration * (0.04f * DeepCrouchFactor);
+	const float HipRiseEnd  = Duration * FMath::Lerp(0.86f, 0.94f, DeepCrouchFactor);
+	FVector DesiredHip = DeadBlendPositionStaged(AnchorHipPos, AnchorHipVel, TargetHip, LowerAge, HipRiseHold, HipRiseEnd, DefaultDeadBlendHalfLife);
+	const float DipBell = FMath::Sin(PI * SmootherStep(0.0f, 0.18f, PhaseLower));
+	DesiredHip -= RefUpAxis * (Frame.bAuthoredUpperReturn ? 0.7 : 1.4) * static_cast<double>(DipBell);
+
+	const double SupportSign = (SupportIdx == 1) ? 1.0 : -1.0;
+	const float ShiftBell = FMath::Sin(PI * SmootherStep(0.04f, StepTransferPhase + 0.03f, PhaseLower));
+	DesiredHip += RefRightAxis * (SupportSign * 4.8 * static_cast<double>(ShiftBell));
+
+	const FTransform HipParentCS = GetParentComponent(LiveTargetCS, Hip);
+	const float HipRotHold = Duration * (0.03f * DeepCrouchFactor);
+	const float HipRotEnd  = Duration * FMath::Lerp(0.82f, 0.90f, DeepCrouchFactor);
+	const FQuat DesiredHipRot = DeadBlendRotationStaged(AnchorHipRot, AnchorHipAngVel, TargetHipRot, LowerAge,
+		HipRotHold, HipRotEnd, DefaultDeadBlendHalfLife, HipExtrapolationDegrees(DeepCrouchFactor), ERotationPath::ContinuousTarget);
+	const FQuat FinalHipRot = EnsureSameHemisphere(
+		FQuat::Slerp(LiveHipRot, EnsureSameHemisphere(DesiredHipRot, LiveHipRot), EffectiveLegWeight).GetNormalized(),
+		PrevSolvedHipRot);
+	OutPose[Hip].SetRotation(FinalHipRot);
+	PrevSolvedHipRot = FinalHipRot;
+
+	// Large pivots can take the pelvis and an independently interpolated
+	// foot around opposite sides of 180 degrees. Express both endpoints
+	// at the current pelvis heading, leaving pitch and roll to the step.
+	const FQuat Parent = HipParentCS.GetRotation();
+	const auto TurnAngle = [&](const FQuat& From, const FQuat& To)
+	{
+		return (Parent * To * From.Inverse() * Parent.Inverse()).GetTwistAngle(RefUpAxis);
+	};
+	const double Arc = FMath::Abs(TurnAngle(AnchorHipRot, TargetHipRot));
+	const double PivotWeight = SmootherStep(65.f, 135.f, float(FMath::RadiansToDegrees(Arc)));
+	const bool bPivotStep = PivotWeight > UE_SMALL_NUMBER;
+	FQuat PlantYaw = FQuat::Identity, RestYaw = FQuat::Identity;
+	if (bPivotStep)
+	{
+		PlantYaw = FQuat(RefUpAxis, PivotWeight * TurnAngle(AnchorHipRot, DesiredHipRot));
+		RestYaw = FQuat(RefUpAxis, PivotWeight * TurnAngle(TargetHipRot, DesiredHipRot));
+	}
+	FQuat StanceYaw = FQuat::Identity, MoveYaw = FQuat::Identity;
+	if (bLowerBodyReleased)
+	{
+		StanceYaw = FQuat(RefUpAxis, TurnAngle(DesiredHipRot, FinalHipRot));
+		MoveYaw = FQuat(RefUpAxis, TurnAngle(LiveHipRot, FinalHipRot));
+	}
+	const FVector StanceOrigin = HipParentCS.TransformPosition(DesiredHip);
+	const FVector MoveOrigin = HipParentCS.TransformPosition(LiveHipPos);
+
+	TStaticArray<FVector, 2> FootGoalPos;
+	TStaticArray<FQuat, 2> FootGoalRot;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const bool bIsSwing = (Side == SwingFootIndex);
+		const FVector StartFoot = AnchorFeetCS[Side].GetLocation();
+		const FVector EndFoot = TargetFeetCS[Side].GetLocation();
+		const float Span = static_cast<float>(FVector::Dist2D(StartFoot, EndFoot));
+		const float Lift = DepartureLift[Side];
+		const bool bRaised = Lift >= 12.f;
+		// A raised support foot first takes weight under its current position.
+		// Its lateral adjustment still gets the full second step.
+		const float Landing = !bIsSwing && bRaised ? SmootherStep(0.f, 0.18f, PhaseLower) : 0.f;
+		const float StepStart = bIsSwing ? (bRaised ? 0.02f : 0.04f) : StepTransferPhase - 0.01f;
+		const float StepEnd = bIsSwing ? StepTransferPhase + 0.01f : 0.90f;
+		const float StepP = SmootherStep(StepStart, StepEnd, PhaseLower);
+		const float StepWeight = SmootherStep(2.f, bIsSwing ? 8.f : 10.f, Span)
+			* (bIsSwing ? 1.f - SmootherStep(8.f, 32.f, Lift) : 1.f);
+		const float MaxArc = bIsSwing ? 12.2f : 8.2f;
+		const float MinArc = bIsSwing ? (bRaised ? 3.5f : 6.5f) : 4.5f;
+		const float LiftCurve = StepWeight * FMath::Max(0.f, FMath::Sin(UE_PI * StepP));
+		const float ArcHeight = LiftCurve * FMath::Clamp(Span * (bIsSwing ? 0.28f : 0.22f), MinArc, MaxArc);
+
+		const double OutSign = (Side == 1) ? 1.0 : -1.0;
+		const float LatClear = bIsSwing ? 5.5f * LiftCurve * SmootherStep(5.f, 15.f, Span) : 0.f;
+
+		const FVector Departing = StartFoot + RecoveryFootDrift(AnchorFootVelocity[Side], Lift, LowerAge);
+		const FVector PlantedFoot = Departing + RefUpAxis * (Landing * FVector::DotProduct(EndFoot - Departing, RefUpAxis));
+		FVector DesiredFoot = FMath::Lerp(PlantedFoot, EndFoot, StepP)
+			+ RefUpAxis * static_cast<double>(ArcHeight)
+			+ RefRightAxis * (OutSign * static_cast<double>(LatClear));
+
+		const FQuat StartRot = AnchorFeetCS[Side].GetRotation();
+		const FQuat EndRot = TargetFeetCS[Side].GetRotation();
+		const float StepTurn = FMath::Max(Landing, StepP);
+		FQuat BaseFootRot = FQuat::Slerp(PlantYaw * StartRot, RestYaw * EndRot, StepTurn).GetNormalized();
+		if (LiftCurve > UE_SMALL_NUMBER)
+		{
+			const float PitchDeg = FMath::Lerp(12.f, -4.f, StepP) * LiftCurve;
+			BaseFootRot = (FQuat(RefRightAxis, FMath::DegreesToRadians(PitchDeg)) * BaseFootRot).GetNormalized();
+		}
+		if (bPivotStep)
+		{
+			// Pivot about the sole, not the ankle behind it. Preserve authored
+			// heights and release the contact as the foot lifts.
+			const FVector Offset = FootCenterLocal[Side];
+			const FVector Shift = FMath::Lerp(StartRot.RotateVector(Offset), EndRot.RotateVector(Offset), StepTurn)
+				- BaseFootRot.RotateVector(Offset);
+			DesiredFoot += FVector::VectorPlaneProject(Shift, RefUpAxis) * (PivotWeight * (1. - LiftCurve));
+		}
+
+		// Solve once between the original component-space foot and the
+		// recovering stance. FK from the lowered hip would sink the foot.
+		const FTransform& LiveFoot = LiveTargetCS.GetComponentSpaceTransform(Legs[Side][2]);
+		FVector MovePoint = LiveFoot.GetLocation();
+		if (bLowerBodyReleased)
+		{
+			DesiredFoot = StanceOrigin + StanceYaw.RotateVector(DesiredFoot - StanceOrigin);
+			MovePoint = MoveOrigin + MoveYaw.RotateVector(MovePoint - MoveOrigin);
+		}
+		FootGoalPos[Side] = FMath::Lerp(MovePoint, DesiredFoot, EffectiveLegWeight);
+		FootGoalRot[Side] = FQuat::Slerp(MoveYaw * LiveFoot.GetRotation(),
+			StanceYaw * BaseFootRot, EffectiveLegWeight).GetNormalized();
+	}
+
+	// A walk request can redirect a half-finished step across its support.
+	// Lift only the foot that was transferring, fading to the unmodified
+	// stance and moving contacts at the two ends of the handoff.
+	if (bLowerBodyReleased && bPivotStep)
+	{
+		const int32 Other = 1 - ReleaseFootIndex;
+		const auto Sole = [&](int32 I) { return FootGoalPos[I] + FootGoalRot[I].RotateVector(FootCenterLocal[I]); };
+		const FVector Gap = Sole(ReleaseFootIndex) - Sole(Other);
+		const double Length = FMath::Min(RefLegLength[0], RefLegLength[1]);
+		const float Span = float(FVector::VectorPlaneProject(Gap, RefUpAxis).Size());
+		const float Proximity = 1.f - SmoothStep(float(Length * .10), float(Length * .34), Span);
+		const float Release = SmoothStep(0.f, .28f, 1.f - EffectiveLegWeight) * SmoothStep(0.f, .28f, EffectiveLegWeight);
+		const double Height = FMath::Max(0., FVector::DotProduct(Gap, RefUpAxis));
+		const double Lift = FMath::Max(0., Length * .16 * Proximity - Height);
+		FootGoalPos[ReleaseFootIndex] += RefUpAxis * (Lift * PivotWeight * Release);
+	}
+
+	// Evaluate reach with the pelvis rotation actually used by the solver.
+	// During a pivot the fading slot may face the opposite direction.
+	const FTransform SolvedPelvis = OutPose[Hip] * HipParentCS;
+	const FVector LeftOffset = SolvedPelvis.TransformVector(OutPose[Legs[0][0]].GetLocation());
+	const FVector RightOffset = SolvedPelvis.TransformVector(OutPose[Legs[1][0]].GetLocation());
+	const double Reach = FMath::Lerp(InitialLegReach, 0.972, double(SmootherStep(0.f, 0.20f, PhaseLower)));
+	DesiredHip = HipParentCS.InverseTransformPosition(ApplySoftIKPelvisClamp(HipParentCS.TransformPosition(DesiredHip),
+		LeftOffset, RightOffset, FootGoalPos[0], FootGoalPos[1], RefLegLength[0], RefLegLength[1], RefUpAxis, Reach));
+	OutPose[Hip].SetLocation(FMath::Lerp(LiveHipPos, DesiredHip, EffectiveLegWeight));
+
+	const float KneePoleBlend = SmootherStep(0.04f, 0.66f, PhaseLower);
+	const FTransform HipCS = OutPose[Hip] * HipParentCS;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const auto& Leg = Legs[Side];
+		// Two-bone IK preserves axial twist from its input. Carry the last
+		// solved twist when the incoming branch switches to clean locomotion.
+		if (bLowerBodyReleased)
+		{
+			for (int32 Bone = 0; Bone < 2; ++Bone)
+			{
+				auto& Local = OutPose[Leg[Bone]];
+				Local.SetRotation(FQuat::Slerp(Local.GetRotation(), StanceLegRot[2 * Side + Bone],
+					EffectiveLegWeight).GetNormalized());
+			}
+		}
+		SolveLegIK(OutPose, HipCS, Leg, FootGoalPos[Side], FootGoalRot[Side], RefForwardAxis, RefRightAxis,
+			&AnchorKneePole[Side], KneePoleBlend, Side == 1, EffectiveLegWeight, StanceYaw);
+		if (!bLowerBodyReleased)
+		{
+			StanceLegRot[2 * Side] = OutPose[Leg[0]].GetRotation();
+			StanceLegRot[2 * Side + 1] = OutPose[Leg[1]].GetRotation();
+		}
+	}
 }
 
 void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
@@ -663,10 +859,26 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			const double CostR = SpanR + (AnchorFeetCS[1].GetLocation().Z - IdealFootR.Z) * 1.5
 				+ 0.25 * FVector::Dist2D(AnchorFeetCS[1].GetLocation(), UprightHipRef);
 			SwingFootIndex = (CostL >= CostR) ? 0 : 1;
+			if (bHasCachedIdle && Frame.bGroundedStance)
+			{
+				SwingFootIndex = SelectRecoveryLead(
+					AnchorFeetCS[0].TransformPosition(FootCenterLocal[0]), AnchorFeetCS[1].TransformPosition(FootCenterLocal[1]),
+					CachedIdleFeetCS[0].TransformPosition(FootCenterLocal[0]), CachedIdleFeetCS[1].TransformPosition(FootCenterLocal[1]),
+					0.22 * FMath::Min(RefLegLength[0], RefLegLength[1]), SwingFootIndex);
+			}
+			// Divide the available stride time once, before live targets drift.
+			// A short adjustment still needs time to lift and set the foot down.
+			const float LeadSpan = SwingFootIndex == 0 ? SpanL : SpanR;
+			const float LeadShare = (LeadSpan + 24.f) / (SpanL + SpanR + 48.f);
+			StepTransferPhase = FMath::Lerp(0.55f, FMath::Clamp(0.04f + 0.86f * LeadShare, 0.40f, 0.66f),
+				SmootherStep(22.f, 58.f, MaxFootSpan));
 			// A moving target must not switch the support foot between the early
 			// landing and late adjustment schedules partway through a step.
-			bRaisedAtDeparture[0] = AnchorFeetCS[0].GetLocation().Z - IdealFootL.Z >= 12.;
-			bRaisedAtDeparture[1] = AnchorFeetCS[1].GetLocation().Z - IdealFootR.Z >= 12.;
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				const double RestZ = bHasCachedIdle ? CachedIdleFeetCS[Side].GetLocation().Z : RefFeetPos[Side].Z;
+				DepartureLift[Side] = static_cast<float>(AnchorFeetCS[Side].GetLocation().Z - RestZ);
+			}
 			Effort = FMath::Max(Effort, FMath::GetMappedRangeValueClamped(FVector2f(4.f, 28.f), FVector2f(0.f, 1.f), HipDrop));
 			Effort = FMath::Max(Effort, FMath::GetMappedRangeValueClamped(FVector2f(8.f, 38.f), FVector2f(0.f, 1.f), MaxFootSpan));
 		}
@@ -715,8 +927,9 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 	bMovingRecovery |= Frame.bIsMoving;
 
 	// Latch lower-body release as soon as the player moves or leaves ground (never snaps back into a crouch!).
-	if (Frame.bIsMoving || !Frame.bGroundedStance)
+	if (!bLowerBodyReleased && (Frame.bIsMoving || !Frame.bGroundedStance))
 	{
+		ReleaseFootIndex = LowerProgress < StepTransferPhase ? SwingFootIndex : 1 - SwingFootIndex;
 		bLowerBodyReleased = true;
 	}
 	if (bLowerBodyReleased)
@@ -748,31 +961,35 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 
 	// Monotonic phase integration: brisk 0.28..0.42s catch-up during sharp 90..180 deg pivot turns
 	// so the weapon arm tracks the rotating torso tightly without lagging behind or snapping!
-	const float PivotTurnWeight = bMovingRecovery
-		? SmootherStep(18.f, 95.f, MaxTurnDeg)
-		: 0.f;
+	const float MoveShare = bMovingRecovery ? SmoothStep(0.f, 1.f, 1.f - LowerBodyWeight) : 0.f;
+	const float PivotTurnWeight = MoveShare * SmootherStep(18.f, 95.f, MaxTurnDeg);
 	const float TurnScale = FMath::Lerp(1.0f, 0.42f, PivotTurnWeight);
 	const float MinMoveUpperDur = FMath::Lerp(0.42f, 0.28f, PivotTurnWeight);
 	const float EffectiveUpperDur = bMovingRecovery
 		? FMath::Max(MinMoveUpperDur, FMath::Min(UpperDuration, MovingUpperDuration) * TurnScale)
 		: UpperDuration;
 
+	// CaptureAnchor already emitted the time-zero pose. The current evaluation
+	// is one sample later, including when a budgeted mesh skipped an evaluation.
+	LowerProgress = FMath::Min(1.f, LowerProgress + Delta / FMath::Max(0.05f, Duration));
+	UpperProgress = FMath::Min(1.f, UpperProgress + Delta / FMath::Max(0.05f, EffectiveUpperDur));
 	const float PhaseLower = LowerProgress;
 	const float PhaseUpper = UpperProgress;
-	if (PhaseLower >= 1.f && PhaseUpper >= 1.f) { return; }
+	if (PhaseLower >= 1.f && PhaseUpper >= 1.f)
+	{
+		if (bArmsNeedCatchup) ApplyArmContinuity(Output.Pose, LiveTargetCS);
+		return;
+	}
 
-	const float LowerAge = PhaseLower * Duration;
 	const float EffectiveUpperAge = PhaseUpper * UpperDuration;
 
 	const bool bAuthoredUpper = Frame.bAuthoredUpperReturn;
 	const float HoldArm = bAuthoredUpper ? 0.01f : 0.f;
 
-	// Mask early sped-up montage tail (when DefaultSlot MontageSlotWeight > 0) with CachedIdle so the sword NEVER jumps!
-	const float CleanLiveWeight = !bHasCachedIdle
-		? 1.f
-		: (bMovingRecovery
-			? SmootherStep(0.85f, 0.05f, Frame.MontageSlotWeight)
-			: (1.f - FMath::Clamp(Frame.MontageSlotWeight, 0.f, 1.f)));
+	// Live already contains a slot fade. Do not accelerate that fade a second
+	// time as the legs return to locomotion while the attack is still visible.
+	const float BaseWeight = 1.f - FMath::Clamp(Frame.MontageSlotWeight, 0.f, 1.f);
+	const float CleanLiveWeight = !bHasCachedIdle ? 1.f : FMath::Lerp(BaseWeight, FMath::Square(BaseWeight), MoveShare);
 
 	const FVector LiveHipPos = bHaveFeet ? Output.Pose[Hip].GetLocation() : FVector::ZeroVector;
 	const FQuat LiveHipRot = bHaveFeet ? Output.Pose[Hip].GetRotation().GetNormalized() : FQuat::Identity;
@@ -792,7 +1009,10 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			const FTransform LiveF = LiveTargetCS.GetComponentSpaceTransform(Legs[Side][2]);
 			if (bHasCachedIdle && CleanLiveWeight < 1.f - UE_SMALL_NUMBER)
 			{
-				RawTargetFeetCS[Side].Blend(CachedIdleFeetCS[Side], LiveF, CleanLiveWeight);
+				// A blended pivot can put the transient ankle on the other side
+				// of the planted foot. Take stance targets from clean poses only.
+				const float FootWeight = bMovingRecovery ? CleanLiveWeight : SmootherStep(.80f, 1.f, BaseWeight);
+				RawTargetFeetCS[Side].Blend(CachedIdleFeetCS[Side], LiveF, FootWeight);
 			}
 			else
 			{
@@ -820,7 +1040,12 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 	if (!bHasFilteredLiveTargets)
 	{
 		FilteredTargetHipPos = RawTargetHip;
-		FilteredTargetHipRot = RawTargetHipRot;
+		// Resolve the turn once against the end of the captured momentum.
+		// Later filter samples follow that sign even if the idle pose rocks
+		// across the half-turn, or a source quaternion changes sign.
+		const FQuat Predicted = ExtrapolateRecoveryRotation(AnchorHipRot, AnchorHipAngVel, Duration,
+			DefaultDeadBlendHalfLife, HipExtrapolationDegrees(DeepCrouchFactor));
+		FilteredTargetHipRot = EnsureSameHemisphere(RawTargetHipRot, Predicted);
 		FilteredTargetFeetCS[0] = RawTargetFeetCS[0];
 		FilteredTargetFeetCS[1] = RawTargetFeetCS[1];
 		FilteredTargetHandsCS[0] = RawTargetHandsCS[0];
@@ -857,8 +1082,8 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 		const float SpineEndFrac[SpineJointCount]  = { 0.80f, 0.84f, 0.88f, 0.91f, 0.94f, 0.48f };
 		// Biomechanical stand-up coordination ("Chest-Up Lead"): when rising from a deep kneel or low lunge,
 		// unfold the spine upright AHEAD of the pelvis rising so the hips never shoot up underneath a folded torso!
-		const float CrouchSpineLead = bMovingRecovery ? 0.f : (0.18f * DeepCrouchFactor);
-		const float TurnSpineBoost = bMovingRecovery ? (0.48f * PivotTurnWeight) : 0.f;
+		const float CrouchSpineLead = (1.f - MoveShare) * (0.18f * DeepCrouchFactor);
+		const float TurnSpineBoost = 0.48f * PivotTurnWeight;
 		const float RunningSpineCoupling = bMovingRecovery
 			? FMath::Clamp((MovingLowerSpineCoupling + TurnSpineBoost) * (1.f - LowerBodyWeight), 0.f, 0.92f)
 			: 0.f;
@@ -947,7 +1172,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			const FQuat TargetRot = (bHasCachedIdle && CleanLiveWeight < 1.f - UE_SMALL_NUMBER)
 				? FQuat::Slerp(CachedIdleLocalRot[ClavIdx], EnsureSameHemisphere(LiveQ, CachedIdleLocalRot[ClavIdx]), CleanLiveWeight).GetNormalized()
 				: LiveQ;
-			const float ClavEndT = bMovingRecovery ? (UpperDuration * FMath::Lerp(0.84f, 0.58f, PivotTurnWeight)) : (UpperDuration * 0.92f);
+			const float ClavEndT = UpperDuration * FMath::Lerp(.92f, FMath::Lerp(.84f, .58f, PivotTurnWeight), MoveShare);
 			FQuat Solved = DeadBlendRotationStaged(AnchorLocalRot[ClavIdx], AnchorLocalAngVel[ClavIdx], TargetRot,
 				EffectiveUpperAge, HoldArm * 0.85f, ClavEndT, DefaultDeadBlendHalfLife * 0.9f, 7.5);
 			if (TurnSpineBoost > UE_SMALL_NUMBER)
@@ -959,100 +1184,9 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 		}
 	}
 
-	// 2. Lower Body (Stationary Continuous Flow: Crisp Absorption -> CoM Shift + Swing 1-Step -> Support Adjust + Soft-IK Stand-Up)
 	if (bHaveFeet && LowerBodyWeight > UE_SMALL_NUMBER && PhaseLower < 1.f)
 	{
-		const int32 SupportIdx = 1 - SwingFootIndex;
-
-		TStaticArray<FVector, 2> FootGoalPos;
-		TStaticArray<FQuat, 2> FootGoalRot;
-		for (int32 Side = 0; Side < 2; ++Side)
-		{
-			const bool bIsSwing = (Side == SwingFootIndex);
-			const FVector StartFoot = AnchorFeetCS[Side].GetLocation();
-			const FVector EndFoot = TargetFeetCS[Side].GetLocation();
-			const float Span = static_cast<float>(FVector::Dist2D(StartFoot, EndFoot));
-			const bool bRaised = bRaisedAtDeparture[Side];
-			const bool bLandSupport = !bIsSwing && bRaised;
-
-			// Catch an elevated support foot before the swing transfers weight. Holding
-			// it until the later stance adjustment can suspend both feet above the floor.
-			const float StepStart = bLandSupport ? 0.f : (bIsSwing ? (bRaised ? 0.03f : 0.08f) : 0.54f);
-			const float StepEnd = bLandSupport ? 0.18f : (bIsSwing ? (bRaised ? 0.46f : 0.56f) : 0.88f);
-			const float StepP = SmootherStep(StepStart, StepEnd, PhaseLower);
-
-			const bool bNeedsStep = bIsSwing ? ((Span > 7.0f) || bRaised) : (!bLandSupport && Span > 8.5f);
-			const float MaxArc = bIsSwing ? 12.2f : 8.2f;
-			const float MinArc = bIsSwing ? (bRaised ? 3.5f : 6.5f) : 4.5f;
-			const float ArcHeight = bNeedsStep
-				? FMath::Clamp(Span * (bIsSwing ? 0.28f : 0.22f), MinArc, MaxArc) * FMath::Max(0.f, static_cast<float>(FMath::Sin(PI * StepP)))
-				: 0.f;
-
-			const double OutSign = (Side == 1) ? 1.0 : -1.0;
-			const float LatClear = (bIsSwing && Span > 9.f) ? (5.5f * FMath::Sin(PI * StepP)) : 0.f;
-
-			FVector DesiredFoot = FMath::Lerp(StartFoot, EndFoot, StepP)
-				+ RefUpAxis * static_cast<double>(ArcHeight)
-				+ RefRightAxis * (OutSign * static_cast<double>(LatClear));
-
-			// Authored ankle interpolation in component space. Downstream foot placement
-			// owns terrain height and orientation.
-			FootGoalPos[Side] = FMath::Lerp(EndFoot, DesiredFoot, LowerBodyWeight);
-
-			FQuat BaseFootRot = FQuat::Slerp(
-				AnchorFeetCS[Side].GetRotation(),
-				EnsureSameHemisphere(TargetFeetCS[Side].GetRotation(), AnchorFeetCS[Side].GetRotation()),
-				StepP).GetNormalized();
-			if (ArcHeight > 1.5f)
-			{
-				const float LiftCurve = FMath::Sin(PI * StepP);
-				const float PitchDeg = FMath::Lerp(12.f, -4.f, StepP) * LiftCurve;
-				BaseFootRot = (FQuat(RefRightAxis, FMath::DegreesToRadians(PitchDeg)) * BaseFootRot).GetNormalized();
-			}
-			FootGoalRot[Side] = FQuat::Slerp(TargetFeetCS[Side].GetRotation(),
-				EnsureSameHemisphere(BaseFootRot, TargetFeetCS[Side].GetRotation()), LowerBodyWeight).GetNormalized();
-		}
-
-		// From a deep kneel/crouch, add a brief pelvis lead-in so the chest begins unfolding first without
-		// creating a visible stall/freeze at recovery entry!
-		const float HipRiseHold = Duration * (0.04f * DeepCrouchFactor);
-		const float HipRiseEnd  = Duration * FMath::Lerp(0.86f, 0.94f, DeepCrouchFactor);
-		FVector DesiredHip = DeadBlendPositionStaged(AnchorHipPos, AnchorHipVel, TargetHip, LowerAge, HipRiseHold, HipRiseEnd, DefaultDeadBlendHalfLife);
-		const float DipBell = FMath::Sin(PI * SmootherStep(0.0f, 0.18f, PhaseLower));
-		DesiredHip -= RefUpAxis * (bAuthoredUpper ? 0.7 : 1.4) * static_cast<double>(DipBell);
-
-		const double SupportSign = (SupportIdx == 1) ? 1.0 : -1.0;
-		const float ShiftBell = FMath::Sin(PI * SmootherStep(0.04f, 0.58f, PhaseLower));
-		DesiredHip += RefRightAxis * (SupportSign * 4.8 * static_cast<double>(ShiftBell));
-
-		const FTransform HipParentCS = GetParentComponent(LiveTargetCS, Hip);
-		const FVector LiveHipCS = LiveTargetCS.GetComponentSpaceTransform(Hip).GetLocation();
-		const FVector LiveHipToThighL = LiveTargetCS.GetComponentSpaceTransform(Legs[0][0]).GetLocation() - LiveHipCS;
-		const FVector LiveHipToThighR = LiveTargetCS.GetComponentSpaceTransform(Legs[1][0]).GetLocation() - LiveHipCS;
-		DesiredHip = HipParentCS.InverseTransformPosition(ApplySoftIKPelvisClamp(HipParentCS.TransformPosition(DesiredHip),
-			LiveHipToThighL, LiveHipToThighR, FootGoalPos[0], FootGoalPos[1],
-			RefLegLength[0], RefLegLength[1], RefUpAxis, 0.972));
-
-		const float LowerEndFade = 1.f - SmootherStep(0.84f, 1.0f, PhaseLower);
-		const float EffectiveLegWeight = LowerBodyWeight * LowerEndFade;
-		Output.Pose[Hip].SetLocation(FMath::Lerp(LiveHipPos, DesiredHip, EffectiveLegWeight));
-
-		const float HipRotHold = Duration * (0.03f * DeepCrouchFactor);
-		const float HipRotEnd  = Duration * FMath::Lerp(0.82f, 0.90f, DeepCrouchFactor);
-		const double HipRotExtrap = FMath::Lerp(4.5, 2.0, static_cast<double>(DeepCrouchFactor));
-		const FQuat DesiredHipRot = DeadBlendRotationStaged(AnchorHipRot, AnchorHipAngVel, TargetHipRot, LowerAge, HipRotHold, HipRotEnd, DefaultDeadBlendHalfLife, HipRotExtrap);
-		const FQuat FinalHipRot = EnsureSameHemisphere(
-			FQuat::Slerp(LiveHipRot, EnsureSameHemisphere(DesiredHipRot, LiveHipRot), EffectiveLegWeight).GetNormalized(),
-			PrevSolvedHipRot);
-		Output.Pose[Hip].SetRotation(FinalHipRot);
-		PrevSolvedHipRot = FinalHipRot;
-
-		const float KneePoleBlend = SmootherStep(0.10f, 0.55f, PhaseLower);
-		const FTransform HipCS = Output.Pose[Hip] * HipParentCS;
-		SolveLegIK(Output.Pose, HipCS, Legs[0], FootGoalPos[0], FootGoalRot[0], RefForwardAxis, RefRightAxis,
-			&AnchorKneePole[0], KneePoleBlend, false, EffectiveLegWeight);
-		SolveLegIK(Output.Pose, HipCS, Legs[1], FootGoalPos[1], FootGoalRot[1], RefForwardAxis, RefRightAxis,
-			&AnchorKneePole[1], KneePoleBlend, true, EffectiveLegWeight);
+		ApplyGroundedReturn(Output.Pose, LiveTargetCS, TargetHip, TargetHipRot, TargetFeetCS);
 	}
 
 	// 3. Head/Neck Vestibulo-Ocular Gaze Stabilization + Arms
@@ -1112,7 +1246,7 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			TargetHandsCS[0], TargetHandsCS[1],
 			EffectiveUpperAge, HoldArm, UpperDuration * 0.98f,
 			PhaseUpper, ArmPhase, UpperAlpha,
-			CleanLiveWeight, PivotTurnWeight,
+			CleanLiveWeight, PivotTurnWeight, MoveShare,
 			!bAuthoredUpper && !bMovingRecovery, bAuthoredUpper);
 		ApplyArmContinuity(Output.Pose, ArmCS);
 		if (bGatePassiveGrip)
@@ -1120,10 +1254,6 @@ void FProject_JAnimNode_AttackRecovery::EvaluateRecovery(FPoseContext& Output)
 			PoseOwnership = {Frame.Visit, Frame.StyleCacheKey, PhaseUpper};
 		}
 	}
-
-	// Advance monotonic progress cleanly for the next frame
-	LowerProgress = FMath::Min(1.f, LowerProgress + Delta / FMath::Max(0.05f, Duration));
-	UpperProgress = FMath::Min(1.f, UpperProgress + Delta / FMath::Max(0.05f, EffectiveUpperDur));
 }
 
 void FProject_JAnimNode_AttackRecovery::EvaluateCastStanceBrace(FPoseContext& Output)
@@ -1224,7 +1354,8 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 	{
 		ResetRecoveryState();
 	}
-	// Capture pose & exponentially smoothed velocities (Dead Blending foundation)
+	// Sample in seconds. A fast swing may already be braking at handoff.
+	const float VelocityWeight = 1.f - FMath::Exp(-SampleDelta / 0.012f);
 	FCSPose<FCompactPose> Comp;
 	Comp.InitPose(Output.Pose);
 
@@ -1235,7 +1366,7 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 		if (!bNewVisit && bHasVelocitySample && SampleDelta > UE_SMALL_NUMBER)
 		{
 			const FVector InstantVel = ComputeClampedAngularVelocity(PrevCapturedLocalRot[I], Rot, SampleDelta, 10.0);
-			AnchorLocalAngVel[I] = FMath::Lerp(AnchorLocalAngVel[I], InstantVel, 0.45f);
+			AnchorLocalAngVel[I] = FMath::Lerp(AnchorLocalAngVel[I], InstantVel, VelocityWeight);
 		}
 		else
 		{
@@ -1255,9 +1386,9 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 		if (!bNewVisit && bHasVelocitySample && SampleDelta > UE_SMALL_NUMBER)
 		{
 			const FVector InstHipVel = ((HipPos - PrevCapturedHipPos) / SampleDelta).GetClampedToMaxSize(350.0);
-			AnchorHipVel = FMath::Lerp(AnchorHipVel, InstHipVel, 0.45f);
+			AnchorHipVel = FMath::Lerp(AnchorHipVel, InstHipVel, VelocityWeight);
 			const FVector InstHipAngVel = ComputeClampedAngularVelocity(PrevCapturedHipRot, HipRot, SampleDelta, 8.0);
-			AnchorHipAngVel = FMath::Lerp(AnchorHipAngVel, InstHipAngVel, 0.45f);
+			AnchorHipAngVel = FMath::Lerp(AnchorHipAngVel, InstHipAngVel, VelocityWeight);
 		}
 		else
 		{
@@ -1267,9 +1398,13 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 		AnchorHipPos = PrevCapturedHipPos = HipPos;
 		AnchorHipRot = PrevCapturedHipRot = PrevSolvedHipRot = HipRot;
 
+		InitialLegReach = 0.972;
 		for (int32 Side = 0; Side < 2; ++Side)
 		{
 			const FTransform FootCS = Comp.GetComponentSpaceTransform(Legs[Side][2]);
+			AnchorFootVelocity[Side] = !bNewVisit && bHasVelocitySample && SampleDelta > UE_SMALL_NUMBER
+				? ((FootCS.GetLocation() - AnchorFeetCS[Side].GetLocation()) / SampleDelta).GetClampedToMaxSize(650.)
+				: FVector::ZeroVector;
 			AnchorFeetCS[Side] = FootCS;
 
 			// Capture exact live knee bend direction so Frame 0 of recovery has 0.0 deg knee pop
@@ -1277,8 +1412,11 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 			const FVector CfP = Comp.GetComponentSpaceTransform(Legs[Side][1]).GetLocation();
 			const FVector FtP = FootCS.GetLocation();
 			const FVector LegAx = (FtP - ThP).GetSafeNormal();
-			FVector KneeBend = (CfP - ThP) - LegAx * FVector::DotProduct(CfP - ThP, LegAx);
-			AnchorKneePole[Side] = KneeBend.Normalize() ? KneeBend : RefForwardAxis;
+			// Keep a nearly straight leg's captured extension on entry. An
+			// immediate full extension changes its knee angle disproportionately.
+			const double Ratio = FVector::Distance(FtP, ThP) / FMath::Max(1., RefLegLength[Side]);
+			InitialLegReach = FMath::Max(InitialLegReach, FMath::Min(1., Ratio));
+			AnchorKneePole[Side] = ReferenceKneePole(CfP - ThP, LegAx, RefForwardAxis);
 		}
 	}
 
@@ -1288,7 +1426,10 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 		{
 			AnchorHandsCS[Side] = Comp.GetComponentSpaceTransform(Arms[Side][2]);
 		}
-		PreviousWristCS = AnchorHandsCS[Frame.bPrimaryHandIsLeft ? 0 : 1].GetRotation();
+		const FQuat Wrist = AnchorHandsCS[Frame.bPrimaryHandIsLeft ? 0 : 1].GetRotation();
+		AnchorWristAngularVelocity = !bNewVisit && bHasVelocitySample
+			? ComputeClampedAngularVelocity(PreviousWristCS, Wrist, SampleDelta, 9.) : FVector::ZeroVector;
+		PreviousWristCS = Wrist;
 		PreviousChestCS = TopSpineBone != INDEX_NONE ? Comp.GetComponentSpaceTransform(TopSpineBone).GetRotation() : FQuat::Identity;
 		const FVector PelvisP = Hip != INDEX_NONE ? Comp.GetComponentSpaceTransform(Hip).GetLocation() : FVector::ZeroVector;
 		const FVector SpineTopP = TopSpineBone != INDEX_NONE ? Comp.GetComponentSpaceTransform(TopSpineBone).GetLocation() : (PelvisP + RefUpAxis * 52.0);
@@ -1426,7 +1567,7 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 		ComponentPose.InitPose(Output.Pose);
 		ApplyArmContinuity(Output.Pose, ComponentPose);
 	}
-	if ((bAlreadyFinished && !bArmsNeedCatchup) || bRecoveryBypassedAlreadyIdle)
+	if ((LowerProgress >= 1.f && UpperProgress >= 1.f && !bArmsNeedCatchup) || bRecoveryBypassedAlreadyIdle)
 	{
 		PoseOwnership = {Frame.Visit, Frame.StyleCacheKey, 1.f, true};
 	}
@@ -1434,6 +1575,11 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 	{
 		const UE::Anim::FAttributeId Id(RecoveryUpperPhaseAttribute, FCompactPoseBoneIndex(0));
 		Output.CustomAttributes.FindOrAdd<FNonBlendableFloatAnimationAttribute>(Id)->Value = PoseOwnership.UpperPhase;
+	}
+	if (!bLowerBodyReleased && LowerBodyWeight >= 1.f && LowerProgress < StanceFadeStart)
+	{
+		PoseOwnership.PlantedVisit = Frame.Visit;
+		PoseOwnership.StyleCacheKey = Frame.StyleCacheKey;
 	}
 	if (RecoveryProxy && Output.AnimInstanceProxy == RecoveryProxy)
 	{

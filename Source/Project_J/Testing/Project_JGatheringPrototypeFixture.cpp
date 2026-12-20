@@ -1,4 +1,5 @@
 #include "Testing/Project_JGatheringPrototypeFixture.h"
+#include "Testing/Project_JStartingInventoryFixture.h"
 #include "Gathering/Project_JGatheringNode.h"
 #include "Movement/Project_JMoverComponent.h"
 #include "Game/Project_JQuestComponent.h"
@@ -70,6 +71,9 @@ void AProject_JGatheringPrototypeFixture::Tick(float DeltaSeconds)
 	if (!PC || !PC->IsLocalPlayerController() || !PS || !Avatar || PS->GetPawn() != Avatar || !Profiles ||
 		!Profiles->IsReady(PS) || Profiles->IsCheckpointPending(PS)) return;
 	auto* Inventory = PS->GetInventoryComponent();
+	TArray<FProject_JItemInstanceData> Materials;
+	if (!FProjectJStartingInventoryFixture::ReadMaterials(*Avatar, *PS, Materials))
+	{ Finish(false, TEXT("Gathering starter equipment does not match the owned inventory")); return; }
 	auto* Data = GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
 	auto* UI = PC->FindComponentByClass<UProject_JPlayerUIComponent>();
 	auto* Model = UI ? UI->GetInventoryModel() : nullptr;
@@ -85,7 +89,7 @@ void AProject_JGatheringPrototypeFixture::Tick(float DeltaSeconds)
         const auto* State = Snapshot.States.FindByPredicate([QuestId](const auto& S) { return S.QuestId == QuestId; });
         if (Phase == 0)
         {
-            if (!Inventory->GetItemInstances().IsEmpty() || State || !Quests->Accept(QuestId) || !Profiles->IsCheckpointPending(PS))
+            if (!Materials.IsEmpty() || State || !Quests->Accept(QuestId) || !Profiles->IsCheckpointPending(PS))
             { Finish(false, TEXT("Isolated compound acceptance must wait for the existing durable profile command")); return; }
             Phase = 10; return;
         }
@@ -111,7 +115,7 @@ void AProject_JGatheringPrototypeFixture::Tick(float DeltaSeconds)
             Phase = 11; return;
         }
         int32 Health = 0, Mana = 0;
-        for (const auto& Item : Inventory->GetItemInstances())
+        for (const auto& Item : Materials)
         {
             if (Item.ItemDef == Yield) Health += Item.StackCount;
             else if (Item.ItemDef == QuestMana) Mana += Item.StackCount;
@@ -209,7 +213,7 @@ void AProject_JGatheringPrototypeFixture::Tick(float DeltaSeconds)
     }
 	if (Phase == 0)
 	{
-		if (!Inventory->GetItemInstances().IsEmpty()) { Finish(false, TEXT("Prototype requires an empty isolated profile")); return; }
+		if (!Materials.IsEmpty()) { Finish(false, TEXT("Unexpected initial items in isolated gathering profile")); return; }
 		int32 Count = 0;
 		for (TActorIterator<AProject_JGatheringNode> It(GetWorld()); It; ++It)
 			if (It->NodeId == TEXT("Prototype.Gathering.HealthPotion.01")) { Node = *It; ++Count; }
@@ -224,7 +228,7 @@ void AProject_JGatheringPrototypeFixture::Tick(float DeltaSeconds)
 		Phase = 1; return;
 	}
 	int32 Quantity = 0, CompanionQuantity = 0;
-	for (const auto& Item : Inventory->GetItemInstances())
+	for (const auto& Item : Materials)
 	{
 		if (Item.ItemDef == Yield) Quantity += Item.StackCount;
 		else if (Item.ItemDef == CompanionDefinition)

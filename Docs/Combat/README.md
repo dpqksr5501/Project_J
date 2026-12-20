@@ -1,13 +1,15 @@
 # 전투
 
+[스펠블레이드 기동 전투와 VFX](Authoring/SpellbladeMobility.md)에서 네 방향 이동, 근접 보스전과 장거리 횡단 예시를 확인한다. [모든 기술의 입력과 후속](Authoring/SpellbladeChainGuide.md)은 저장본 검사 결과를 사용한다.
+
 ## 2026-12-20 저장본
 
 | 직업 | 시작 / 후속 전용 | 기술 수 | 전투 노드 | 입력 연결 |
 | --- | ---: | ---: | ---: | ---: |
 | [대검](Authoring/GreatswordArts.md) | 34 / 56 | 90 | 93 | 473 |
-| [스펠블레이드](Authoring/SpellbladeArts.md) | 48 / 41 | 89 | 90 | 404 |
+| [스펠블레이드](Authoring/SpellbladeArts.md) | 62 / 75 | 137 | 137 | 877 |
 
-대검 14·15·62와 스펠블레이드 뇌광절은 좌우 동작을 별도 노드로 저장한다. 입력 연결에는 보조키 유지 등 같은 기술을 여는 다른 입력도 포함한다. 대검은 F → E 폭쇄 추진, Shift+우클릭 지반 뒤집기부터 확인할 수 있다. 스펠블레이드의 [공간 연계 15종](Authoring/SpellbladeArts.md#공간-연계-15종)은 V·Shift+V·S+G·Caps+R·Caps+G에서 시작한다.
+대검 14·15·62는 좌우 동작을 별도 노드로 저장한다. 스펠블레이드 뇌광절은 전진 하나로 통합했다. 입력 연결에는 보조키 유지 등 같은 기술을 여는 다른 입력도 포함한다. 대검은 F → E 폭쇄 추진, Shift+우클릭 지반 뒤집기부터 확인할 수 있다. 스펠블레이드의 [발도와 이동 연계](Authoring/SpellbladeArts.md#발도와-이동-연계)는 V·Shift+V·S+G·Caps+R·Caps+G로 시작할 수 있다.
 
 [전투 이펙트 폴더](Authoring/CombatEffectScalability.md#콘텐츠-브라우저에서-찾기)는 `Greatsword`, `Spellblade`, `Shared`로 나눈다. [공통 전투 이펙트 최적화](Authoring/CombatEffectScalability.md)에서 직업별 제작과 공통 재생 예산, 메시 단계와 나이아가라 검사 방법을 확인한다.
 

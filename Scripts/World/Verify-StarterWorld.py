@@ -70,7 +70,14 @@ def verify(dt):
         starts=[a for a in refreshed if isinstance(a,unreal.PlayerStart)]
         assert len(starts)==1,'Unexpected duplicate PlayerStart'
         x,y,z=next(p for p in plan['places'] if p['id']=='S00')['center_m']
-        assert (starts[0].get_actor_location()-unreal.Vector((x-4032)*100,(y-4032)*100,(z+1.3)*100)).length()<1
+        # The first pawn can be created before the landscape cell is available.
+        # Author the centre in the Mover standing band, independent of the marker capsule.
+        capsule=unreal.get_default_object(unreal.Project_JPlayerCharacter).get_component_by_class(unreal.CapsuleComponent)
+        grid=manifest['world_grid']
+        ground=unreal.Vector(*grid['unreal_origin_cm'])+unreal.Vector(x,y,z)*grid['centimetres_per_source_metre']
+        expected=ground+unreal.Vector(0,0,capsule.get_scaled_capsule_half_height()+2.)
+        assert (starts[0].get_actor_location()-expected).length()<.1,('Misplaced PlayerStart',starts[0].get_actor_location(),expected)
+        report['player_start_cm']=list(starts[0].get_actor_location().to_tuple())
         assert not starts[0].get_editor_property('is_spatially_loaded')
         report['player_start_count']=1
         report['lighting_saved']=True

@@ -154,6 +154,16 @@ void UProject_JMoverComponent::OnPostSimulate(const FMoverTimeStep& Step,const F
    if (SpringState) End.SyncState.SyncStateCollection.RemoveDataByType(SpringState);
   }
  }
+ // Only the authority can accumulate a strike. Prediction replay, ordinary
+ // locomotion, client-reported transforms and unrelated dashes never earn it.
+ if (const auto* Strike=End.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>();
+     Strike && Strike->IsCommittedStrike() && GetOwner() && GetOwner()->HasAuthority() &&
+     GetNetMode()!=NM_Standalone && !Step.bIsResimulating)
+ {
+  const auto* From=Start.SyncState.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
+  const auto* To=End.SyncState.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
+  if (From && To) ServerStrikeDisplacement+=Strike->AcceptedStrike(To->GetLocation_WorldSpace()-From->GetLocation_WorldSpace(),Step);
+ }
  Super::OnPostSimulate(Step,Start,End);
 }
 
@@ -402,9 +412,9 @@ void UProject_JMoverComponent::GameplayMontageEnded(UAnimMontage* Montage,bool b
 }
 
 void UProject_JMoverComponent::StartGameplayDashMontage(UAnimMontage* Montage, FVector Direction,
- float TravelEndPosition, TFunctionRef<void()> StartMontage)
+ float TravelEndPosition, TFunctionRef<void()> StartMontage, float StrikeLimitCm, float StrikeFacingYaw)
 {
- const FDashMontageStart Settings{Montage, Direction, TravelEndPosition};
+ const FDashMontageStart Settings{Montage, Direction, TravelEndPosition, StrikeLimitCm, StrikeFacingYaw};
  const TGuardValue<const FDashMontageStart*> Guard(DashMontageStart, &Settings);
  StartMontage();
 }
@@ -455,6 +465,9 @@ void UProject_JMoverComponent::FollowGameplayMontage(UAnimMontage* Montage)
  {
   auto Dash=MakeShared<FProject_JMontageDashMove>();
   Dash->TravelDirection=DashSettings->Direction;
+  Dash->StrikeLimitCm=DashSettings->StrikeLimitCm;
+  Dash->StrikeFacingYaw=DashSettings->StrikeFacingYaw;
+  if(Dash->IsCommittedStrike()) Dash->MixMode=EMoveMixMode::OverrideAll;
   Dash->DurationMs=(DashSettings->TravelEndPosition-Start)/EffectiveRate*1000.f;
   Move=Dash;
   bRootMotionDash=true;

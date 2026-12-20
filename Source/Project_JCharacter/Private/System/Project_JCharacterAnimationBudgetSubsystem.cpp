@@ -499,7 +499,7 @@ void UProject_JCharacterAnimationBudgetSubsystem::Refresh()
 				Mesh->IsVisible() && !Mesh->bHiddenInGame && Mesh->WasRecentlyRendered(.25f) && !Mesh->bPauseAnims &&
 				!Mesh->bNoSkeletonUpdate && !Mesh->ComponentTags.Contains(TEXT("NoVisualBudget")) &&
 				Mesh->ObservedDistanceTier.Get(0.f) >= 1.f && !PriorityViews.IsEmpty() && PriorityViews.Num()==Views.Num() &&
-				PlayerAnim && !Mesh->GetFollowerPoseComponents().IsEmpty();
+				PlayerAnim;
 			const bool bEligible = bCandidate && !GetProtection().bProtected;
 			const bool bNearPawn = bEligible && GetProtection().NearestPawnSquared <= FMath::Square(1200.);
 			if (bEligible)

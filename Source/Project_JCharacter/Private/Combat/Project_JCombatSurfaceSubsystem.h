@@ -27,7 +27,7 @@ public:
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     virtual void Deinitialize() override;
 
-    void Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed);
+    void Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed, bool bDirectionalWake);
     void FollowDodge(USkeletalMeshComponent& Body, const UAnimMontage& Montage, float EndPosition, FLinearColor Response);
     void Release(const AActor& Source, const FVector& Point, float Radius, FLinearColor Response, const FVector* GroundNormal, bool bSurfaceOnly);
     void EndFollow(const UNiagaraComponent* System);
@@ -46,6 +46,8 @@ private:
     TSoftObjectPtr<UMaterialInterface> TravelMaterial;
     UPROPERTY(Config)
     TSoftObjectPtr<UStaticMesh> Energy;
+    UPROPERTY(Config)
+    TSoftObjectPtr<UStaticMesh> Wake;
     UPROPERTY(Config)
     TSoftObjectPtr<UMaterialInterface> SeamImprint;
     UPROPERTY(Config)
@@ -94,6 +96,8 @@ private:
         TWeakObjectPtr<USkeletalMeshComponent> DodgeBody;
         TWeakObjectPtr<const UAnimMontage> DodgeMontage;
         float DodgeEnd = 0.f;
+        double EchoUntil = 0.;
+        TOptional<FVector> WakeOrigin;
         void Reveal();
         void ClearVeil();
     };
@@ -118,7 +122,7 @@ private:
     int32 DetailUsed = 0;
     void Watch();
     void AfterActors(UWorld* World, ELevelTick Tick, float Delta);
-    void Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed);
+    double Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed);
     void Phase(FTravel& Entry, USkeletalMeshComponent* Body, float Speed);
     void Volume(UStaticMesh* Asset, const FTransform& Transform, FLinearColor Color, FLinearColor Tint, float Duration, bool bLocal);
     void Scatter(const AActor& Source, const FHitResult& Hit, FVector Axis, float Size, FLinearColor Response);

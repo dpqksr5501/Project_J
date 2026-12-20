@@ -10,7 +10,7 @@ os.environ['PROJECT_J_DIRECTED_MAP']='/Game/ThirdPerson/Lvl_ThirdPerson'
 base=runpy.run_path(str(Path(__file__).with_name('Verify-DirectedSkillEffectsPIE.py')))
 from PlayerLocomotionRegression import prepare_open_floor
 sys.path.insert(0,str(Path(__file__).parents[1]/'Authoring'))
-from SpellbladeRoutes import MOVES
+from SpellbladeRoutes import MOVES, LUNAR_NAMES
 report=base['report']
 out=base['output']
 
@@ -28,7 +28,7 @@ def run(world,pawn,pc):
     def snap(name):
         if '-NoKitShots' in u.SystemLibrary.get_command_line().split(): return
         dest=out.with_name(out.stem+'-'+name+'.png')
-        cmd(f'HighResShot 1 filename="{dest.as_posix()}"')
+        cmd(f'shot -nosuffix filename="{dest.as_posix()}"')
     def name():
         mont=anim.get_current_active_montage()
         return mont.get_name() if mont else ''
@@ -64,13 +64,12 @@ def run(world,pawn,pc):
         # Check the visible payload in addition to the animation. Allow a
         # later release on a heavy strike and on a cold Niagara system.
         prefix='SM_Eclipse_'+m.source+'_0_'+m.motif
-        system={'ChordLunge':'NS_Free_Magic_Attack_Line','QuickFollow':'NS_Free_Magic_Attack_Line',
-                'Finisher':'NS_Free_Magic_Area2'}.get(m.source)
+        system='NS_EclipseRuin' if m.name=='Nightfall' else None
         def near_release(f):
-            # An earlier line can still be simulating elsewhere in this PIE world.
+            # An earlier impact can still be simulating elsewhere in this PIE world.
             # Select the current forward strike on the flat test floor.
             heading=pawn.get_actor_forward_vector()
-            distance=735. if m.source=='Finisher' else 65.
+            distance=735.
             delta=f.get_world_location()-(pawn.get_actor_location()+heading*distance)
             return delta.x*delta.x+delta.y*delta.y<150.*150.
         # An attached system can be active yet reject every fast step. Check
@@ -98,7 +97,7 @@ def run(world,pawn,pc):
                         report['misses'].append(m.name+' empty movement wake')
                 report.setdefault('visible',{})[m.name]=system or prefix
                 if '-NoKitShots' not in u.SystemLibrary.get_command_line().split():
-                    yield from wait(.47 if m.source=='Finisher' else .35 if system else .085)
+                    yield from wait(.16 if system else .085)
                     snap(m.name)
                 return
             yield from wait(.025)
@@ -128,7 +127,8 @@ def run(world,pawn,pc):
         snap('Light'+str(index+1))
     yield from rest()
     for m in MOVES:
-        if not m.keys:continue
+        # Body cuts, steps and their asymmetric chords run in Verify-SpellbladeBranchesPIE -Lunar.
+        if not m.keys or m.name in LUNAR_NAMES:continue
         mod,button=m.keys.split('.')
         edge(mod,True)
         yield from wait(.055)

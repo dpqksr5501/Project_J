@@ -103,7 +103,7 @@ public:
 
 private:
  void UpdateActionLocomotionHandoff(FProject_JAnimThreadSafeData& Data);
- void UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data);
+ void UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data, bool bDodgeTravel);
  UFUNCTION()
  void OnAttackRecoveryMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
  TWeakObjectPtr<UAnimMontage> ObservedRecoveryAsset;

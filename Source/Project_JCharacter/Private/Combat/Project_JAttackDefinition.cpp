@@ -191,11 +191,23 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 {
 	EDataValidationResult Result = Super::IsDataValid(Context);
 	bool bHasError = Result == EDataValidationResult::Invalid;
+	const bool bConfiguredTravel = !TravelCm.IsNearlyZero() || TravelEndPosition != 0.f ||
+		TravelFrame != EProject_JTravelFrame::Camera || bRequireRightAngle || !TravelGroup.IsNone() || MaxConsecutiveTravel;
+	if (bConfiguredTravel && (!HasAuthoredTravel() || !Montage || TravelEndPosition > Montage->GetPlayLength() ||
+		TravelCm.ContainsNaN() || TravelCm.Size() < 1. || TravelCm.Size() > 3400. ||
+		(TravelCm.X != 0. && TravelCm.Y != 0.) || TravelGroup.IsNone() != (MaxConsecutiveTravel == 0) ||
+		(TravelFrame == EProject_JTravelFrame::SavedFacing && UseOrigin.IsNone()) ||
+		(ReturnDistanceCm > 0.f && (TravelFrame != EProject_JTravelFrame::SavedFacing || TravelCm.X != -ReturnDistanceCm)) ||
+		!PassageCornerCm.IsNearlyZero() || (!PassageEndCm.IsNearlyZero() && !PassageEndCm.Equals(TravelCm))))
+		Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJAttackDefinition","Travel","Invalid grounded travel axis, references, gate or motion end."));
+	if (PassageEndCm.ContainsNaN() || PassageCornerCm.ContainsNaN() || PassageEndCm.Size() > (HasAuthoredTravel() ? 3400. : 3000.) ||
+		PassageCornerCm.Size() > 3000. || (PassageEndCm.IsNearlyZero() && !PassageCornerCm.IsNearlyZero()))
+		Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJAttackDefinition","Passage","Invalid crossing path."));
 	if (!(OriginForwardCm >= 0.f && OriginForwardCm <= 3000.f && ReturnDistanceCm >= 0.f && ReturnDistanceCm <= 3000.f)
 		|| (SaveOrigin.IsNone() && OriginForwardCm > 0.f) || (!SaveOrigin.IsNone() && !UseOrigin.IsNone())
 		|| (UseOrigin.IsNone() != (OriginCost == 0))
-		|| (UseOrigin.IsNone() && (bAimFromOrigin || bRecallToOwner || ReturnDistanceCm > 0.f))
-		|| (int32(bAimFromOrigin) + int32(bRecallToOwner) + int32(ReturnDistanceCm > 0.f) > 1))
+		|| (UseOrigin.IsNone() && (bChainTokenOnly || bAimFromOrigin || bRecallToOwner || ReturnDistanceCm > 0.f))
+		|| (int32(bChainTokenOnly) + int32(bAimFromOrigin) + int32(bRecallToOwner) + int32(ReturnDistanceCm > 0.f) > 1))
 		Project_J::DataValidation::AddError(Context,bHasError,NSLOCTEXT("ProjectJAttackDefinition","ChainOrigin","Invalid chain origin source, consumption or direction."));
 	if (!(SharedCooldownSeconds >= 0.f && SharedCooldownSeconds <= 120.f) ||
 		(SharedCooldownSeconds > 0.f && (CooldownBlockedTags.IsEmpty() || NodeCooldownEffect)) ||
@@ -234,9 +246,9 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 			ContactMask |= 1u << Contact->SampleIndex;
 		}
 	}
-	if (SeamAction != EProject_JCombatSeam::None && !(ContactMask & 1u))
+	if (SeamAction != EProject_JCombatSeam::None && (SeamSample >= 8 || !(ContactMask & (1u << SeamSample))))
 		Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "SeamContact",
-			"A seam action requires a server effect contact with sample index zero."));
+			"A seam action requires its selected server contact sample."));
 	uint8 PulseMask = 0;
 	bool bInvalidPulses = !FMath::IsFinite(PulseRadiusCm) || PulseRadiusCm < 0 || PulseRadiusCm > 240.f
 		|| !FMath::IsFinite(PulseForwardOffsetCm) || PulseForwardOffsetCm < 0.f || PulseForwardOffsetCm > 240.f;

@@ -1,4 +1,5 @@
 #include "Testing/Project_JCraftingPrototypeFixture.h"
+#include "Testing/Project_JStartingInventoryFixture.h"
 #include "Backend/Project_JLocalProfileSubsystem.h"
 #include "CharacterClass/Project_JCharacterDataSubsystem.h"
 #include "Components/Project_JInventoryComponent.h"
@@ -203,10 +204,13 @@ void AProject_JCraftingPrototypeFixture::Tick(float DeltaSeconds)
 	if (ReconnectMode == EReconnectMode::RestoreCollect) { AdvanceReconnect(Avatar, Profiles); return; }
 
 	auto* Inventory = PS->GetInventoryComponent();
+	TArray<FProject_JItemInstanceData> Materials;
+	if (!FProjectJStartingInventoryFixture::ReadMaterials(*Avatar, *PS, Materials))
+	{ Finish(false, TEXT("Crafting starter equipment does not match the owned inventory")); return; }
 	if (Phase == 0)
 	{
-		// The runner provides a fresh isolated UserDir. Never edit a pre-existing bag.
-		if (!Inventory->GetItemInstances().IsEmpty()) { Finish(false, TEXT("Prototype requires an empty isolated profile")); return; }
+		// The runner supplies a fresh UserDir. Only the verified starting equipment may exist.
+		if (!Materials.IsEmpty()) { Finish(false, TEXT("Unexpected initial items in isolated crafting profile")); return; }
 		auto* Data = GetGameInstance()->GetSubsystem<UProject_JCharacterDataSubsystem>();
 		auto* Recipe = Data ? Data->GetCraftingRecipe(TEXT("Prototype.Alchemy.HealthToMana"), 1) : nullptr;
 		ProjectJ::Crafting::FRecipeValues Values; FString Rules;
@@ -243,7 +247,7 @@ void AProject_JCraftingPrototypeFixture::Tick(float DeltaSeconds)
 		Phase = 1; return;
 	}
 	int32 HealthCount = 0, ManaCount = 0;
-	for (const auto& Item : Inventory->GetItemInstances())
+	for (const auto& Item : Materials)
 	{
 		if (Item.ItemDef == Health) HealthCount += Item.StackCount;
 		else if (Item.ItemDef == Mana) ManaCount += Item.StackCount;
@@ -471,7 +475,10 @@ void AProject_JCraftingPrototypeFixture::AdvanceReconnect(AProject_JPlayerCharac
  { Health = Data->GetItemDefinition(TEXT("HealthPotion"), 1); Mana = Data->GetItemDefinition(TEXT("ManaPotion"), 1); }
  if (!Health || !Mana) { Finish(false, TEXT("Reconnect canonical potion identities unavailable")); return; }
  int32 HealthCount = 0, ManaCount = 0;
- for (const auto& Item : Player->GetInventoryComponent()->GetItemInstances())
+ TArray<FProject_JItemInstanceData> Materials;
+ if (!FProjectJStartingInventoryFixture::ReadMaterials(*Avatar, *Player, Materials))
+ { Finish(false, TEXT("Reconnect starter equipment differs from the equipped inventory")); return; }
+ for (const auto& Item : Materials)
  {
   if (Item.ItemDef == Health) HealthCount += Item.StackCount;
   else if (Item.ItemDef == Mana) ManaCount += Item.StackCount;
@@ -587,7 +594,9 @@ void AProject_JCraftingPrototypeFixture::AdvanceReconnect(AProject_JPlayerCharac
    !KeepJobs->CaptureJobs().IsEmpty())
   { Finish(false, TEXT("An already collected job admitted another output or revision")); return; }
   int32 ActualHealth = 0, ActualMana = 0;
-  for (const auto& Item : Player->GetInventoryComponent()->GetItemInstances())
+  if (!FProjectJStartingInventoryFixture::ReadMaterials(*Avatar, *Player, Materials))
+  { Finish(false, TEXT("Repeat collect changed starter equipment")); return; }
+  for (const auto& Item : Materials)
   { if (Item.ItemDef == Health) ActualHealth += Item.StackCount; else if (Item.ItemDef == Mana) ActualMana += Item.StackCount; else { Finish(false, TEXT("Repeat collect changed isolated item types")); return; } }
   if (ActualHealth != 4 || ActualMana != 1) { Finish(false, TEXT("Repeat collect changed committed quantities")); return; }
   AppendReconnectRow(TEXT("repeat_absent"), ActualHealth, ActualMana, Repeated); Phase = 213;

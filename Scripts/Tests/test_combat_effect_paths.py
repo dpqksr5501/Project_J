@@ -28,7 +28,7 @@ class CombatEffectPathsTest(unittest.TestCase):
         game = (PROJECT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
         cook = re.findall(r'^\+DirectoriesToAlwaysCook=\(Path="([^"]+)"\)', game, re.M)
         objects = re.findall(r'^(\w+)=(' + re.escape(PREFIX) + r'[^.\s]+)\.(\w+)', game, re.M)
-        required = {"Imprint", "SeamImprint", "SeamBurst", "TravelMaterial", "EchoMaterial", "Energy", "Fragments"}
+        required = {"Imprint", "SeamImprint", "SeamBurst", "TravelMaterial", "EchoMaterial", "Energy", "Fragments", "Wake"}
         self.assertFalse(required.difference(key for key, _, _ in objects))
         for _, package, name in objects:
             with self.subTest(package=package):
