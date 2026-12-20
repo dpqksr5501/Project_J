@@ -134,9 +134,9 @@ $projectFile = (Resolve-Path './Project_J.uproject').Path
 
 프로젝트 작성자가 권리를 보유한 자체 소스코드는 기존 [MIT LICENSE](LICENSE)를 따릅니다. 외부 모델·애니메이션·텍스처·음향·엔진 코드 등의 권리는 해당 권리자에게 있으며, 사용·수정·재배포는 각 콘텐츠의 유효한 라이선스에 따릅니다. 저장소 공개가 모든 파일의 재사용 허가를 뜻하지 않습니다.
 
-현재 스펠블레이드는 구매한 Calista와 Combat Master Combat Anims Bundle, 프로젝트에서 제작한 검과 검집을 사용합니다. 편집 가능한 유료 파일은 이용 권한이 있는 작업 공간에서만 관리합니다. 과거 실험용 외형의 출처와 원격 이력, 다른 콘텐츠의 권리 상태는 [외부 에셋과 라이선스](THIRD_PARTY_ASSETS.md)를 확인하세요.
+현재 스펠블레이드는 구매한 Calista와 Combat Master Combat Anims Bundle, 프로젝트에서 제작한 검과 검집을 사용합니다. 현행 모델과 전투 모션의 출처, 팀원용 Git LFS 복원 절차와 이용 조건은 [외부 에셋과 라이선스](THIRD_PARTY_ASSETS.md)를 확인하세요.
 
-저장소는 학습·기술 검증용 개발 스냅샷입니다. 프로젝트 작성자는 실험용 외부 캐릭터를 포함한 빌드를 유료 배포할 계획이 없다고 안내합니다. 5.9 통합분에는 검은맥 광산의 맵·보스와 스펠블레이드 회피·Zap의 제작 에셋이 포함됩니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. [검은맥 광산](Docs/Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#검은맥-광산의-보스-전투) · [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement)
+저장소는 학습·기술 검증용 개발 스냅샷입니다. 5.9 통합분에는 검은맥 광산의 맵·보스와 스펠블레이드 회피·Zap의 제작 에셋이 포함됩니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. [검은맥 광산](Docs/Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#검은맥-광산의-보스-전투) · [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [콘텐츠 도입·교체 기준](THIRD_PARTY_ASSETS.md#replacement)
 
 ## 문서와 기여
 
