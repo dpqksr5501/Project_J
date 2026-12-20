@@ -16,6 +16,20 @@
 - 버프 큐가 가리키는 `Spellblade/Buffs/NS_SpellbladeBuffSlash`는 유지했다. 이전 루트의 버프 복사본, Twin2의 소용돌이로 대체된 `SM_ArcTwin2`, 궤적 이미터 제거 후 남은 `M_BladeWakeSmoke`는 제거했다.
 - [경로 검사](../../../Scripts/Tests/test_combat_effect_paths.py)로 폴더, 설정과 Cook 경로를 확인한다. 실제 이동 후에는 에디터를 다시 열고 참조가 새 패키지를 가리키는지, 리다이렉터가 남았는지 확인한다. 이번 이동에서는 172개 에셋과 참조 패키지 158개를 저장했다. 300개 모두 새로 불러왔고, 이름 변경과 폐기분을 반영해 레지스트리 참조 1,224건 및 의존성을 대조했다.
 
+## 검기 단면과 재질 제작
+
+- 본체의 날, 날 안의 반사광, 지면에 남는 자국을 따로 확인한다. 외곽과 가장 밝은 선은 기하에 고정한다. 노이즈와 시간 변화는 안쪽 결, 파편, 소멸에 쓴다. 낮은 카메라에서 단면이 사라지거나, 밝은 띠가 캐릭터를 가리거나, 원호가 마디마다 흔들리는지 확인한다.
+- [스펠블레이드 표면 제작](../../../Scripts/Authoring/Polish-SpellbladeSurfaces.py)은 근접·공간·진행 방향·교차 검기 재질, 방향 메시 7종과 지면 충격 4종의 표면을 갱신한다. 진행 방향의 근·중거리 LOD는 각 궤적에 수직으로 단면을 접고 원거리 LOD는 간소화한다. 지면 충격은 기존 지형 투영과 동일한 좌표계에서 UV 4~6번의 중앙을 솟게 한다. `Shear`는 짧게 겹치는 보조 스프라이트라 가운데가 비치도록 한다.
+- 대검의 붉은 날과 지면 파편은 [검격 재질](../../../Scripts/Authoring/GreatswordBurstMaterial.py), 먼지·불티는 [입자 제작](../../../Scripts/Authoring/GreatswordParticles.py)에서 관리한다. 지면 균열과 날이 분진에 묻히지 않는지 본다.
+- 대검은 `GreatswordParticles.py -GSFrontsOnly`로 검격 메시와 재질을 함께 갱신한다. 대검·스펠블레이드 진행 방향 메시의 전환 거리 계산에는 [CombatEffectLOD.source_radius](../../../Scripts/Authoring/CombatEffectLOD.py)의 LOD0 반경을 사용한다. 다른 LOD가 로드되면 합쳐진 경계가 커져 같은 원본을 다시 저장할 수 있다. 검증할 때는 에디터 재시작 후 같은 제작 스크립트를 다시 실행해 불필요한 저장이 없는지 확인한다.
+- 재제작 전 [Fab 텍스처 3개](../../../THIRD_PARTY_ASSETS.md#2026-12-21-전투-검기-표면)의 경로와 최대 크기를 확인한다. UE 전체 에디터에서 `-EnablePlugins=CascadeToNiagaraConverter,NiagaraToolsets`와 `-ExecutePythonScript=<제작 스크립트 절대 경로>`를 쓴다. 대검 재질만 바꿀 때는 `GreatswordParticles.py`에 `-GSMaterialsOnly`를 추가한다. 사용자 정의 입력 핀과 텍스처를 모두 연결한 뒤 컴파일한다. 저장 후 에디터를 다시 열어 재질 오류와 누락된 의존성을 검사한다.
+
+### 2026-12-21 검증 범위
+
+- 스펠블레이드 115개 동작 중 49개가 방향 메시 7종을 공유한다. 근접·공간 검기 및 지면 충격 적용 범위와 중복되므로 개수를 합산하지 않는다. 기본 3연타, 네 방향 이동, 교차 베기, 발차기 등을 포함한 플레이 9건과 나이트폴·피니셔·연계의 지형 및 카메라 비교 7건에서 입력 순서와 재생 몽타주를 대조했다.
+- 대검은 24개 플레이 시나리오를 확인했다. 곡선 참격 30종의 단면과 굴곡을 조정하면서 검격 메시 100개 기준 근거리 삼각형 합계가 2,320개 증가했다. 중거리와 원거리 삼각형 합계는 유지했다. 각 메시의 LOD별 섹션과 삼각형 수를 다시 불러와 확인했다.
+- 에디터 재시작 후 두 직업의 표면과 검격 메시를 다시 제작했을 때 추가 패키지 저장은 0건이었다. 입력·판정·복제 코드는 변경하지 않았다. 이 검증은 단독 PIE 기준이며 다중 접속 지연, GPU 프레임 비용, Cook은 측정하지 않았다.
+
 ## 실시간 처리
 
 [전투 연출 컴포넌트](../../../Source/Project_JCharacter/Private/Components/Project_JCombatPresentationComponent.cpp)가 현재 공격의 월드 메시 유무를 한 번 기록한다. 원격 플레이어의 단발 효과는 기존 품질 옵션, 거리 제한과 [월드 재생 예산](../../../Source/Project_JCharacter/Private/System/Project_JPresentationBudgetSubsystem.cpp)을 사용한다. 직업별 분기는 없다.
