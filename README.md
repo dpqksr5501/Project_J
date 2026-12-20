@@ -13,7 +13,7 @@
 
 Project J는 온라인 액션 게임의 이동·전투·네트워크 시스템을 C++로 개발하는 개인 프로젝트입니다. GAS를 이용한 서버 권위형 전투, Mover 이동, Motion Matching 기반 포즈 검색, Mass와 비동기 처리를 실제 캐릭터 플레이에 연결하고 있습니다.
 
-현재는 대검 캐릭터의 이동·전투와 장비 시스템을 중심으로 개발하며, MMORPG에 필요한 저장·월드·서버 간 상태 전달 구조를 확장하고 있습니다. 개인 학습·기술 연구·포트폴리오가 목적이며 현재 수익화 계획은 없습니다. 운영 인증·분산 서버·대규모 동시 접속은 후속 개발 범위입니다.
+스펠블레이드와 대검의 이동·전투, 장비 시스템을 개발하며, MMORPG에 필요한 저장·월드·서버 간 상태 전달 구조를 확장하고 있습니다. 개인 학습·기술 연구·포트폴리오가 목적이며 현재 수익화 계획은 없습니다. 운영 인증·분산 서버·대규모 동시 접속은 후속 개발 범위입니다.
 
 [게임플레이](#게임플레이-영상) · [핵심 구현](#핵심-구현) · [성능 자료](#성능) · [빌드](#빌드와-실행) · [에셋·라이선스](#저작권과-라이선스) · [문서 목차](Docs/README.md)
 
@@ -21,11 +21,14 @@ MainWorld B01에는 서버 권위 전투와 개인 보상을 연결했습니다.
 
 ## 게임플레이 영상
 
-[![Project J 게임플레이 — 클릭하여 YouTube에서 시청](Docs/Media/ProjectJ_Video_Thumbnail.jpg)](https://youtu.be/lvEs-VPWUss)
+[![스펠블레이드의 교차 베기와 나이트폴, 대검의 횡베기와 지면 강타](Docs/Media/ProjectJ_Combat.webp)](https://media.githubusercontent.com/media/dpqksr5501/Project_J/main/Docs/Media/ProjectJ_Combat.mp4)
 
-[▶ 전체 영상 보기 · YouTube](https://youtu.be/lvEs-VPWUss)
+[▶ 전투 콤보 영상 보기](https://media.githubusercontent.com/media/dpqksr5501/Project_J/main/Docs/Media/ProjectJ_Combat.mp4) · [MP4 파일](Docs/Media/ProjectJ_Combat.mp4) · 49초 · 720p 60fps · 무음
 
-개발 중 촬영한 영상으로 현재 코드·에셋과 차이가 있을 수 있습니다. 촬영일과 커밋은 별도로 확인되지 않았습니다.
+- **00:00 스펠블레이드** — 네 방향으로 이동하며 베고, 교차 공격에서 연타와 나이트폴 폭발까지 이어지는 8개 연계를 보여줍니다.
+- **00:33 대검** — 횡베기와 도약, 지면 강타를 조합한 4개 연계를 보여줍니다.
+
+2026-12-21에 [`de45678e`](https://github.com/dpqksr5501/Project_J/commit/de45678ed38fd9219351f3695a88c2b7de6cb365)에서 촬영했습니다. UE 5.9 에디터의 테스트 지형에서 입력을 자동 재생한 장면입니다. 왼쪽 위에 현재 입력이 강조됩니다. [이전 개발 영상 · YouTube](https://youtu.be/lvEs-VPWUss)
 
 ## 핵심 구현
 
