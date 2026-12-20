@@ -997,7 +997,7 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 			FLinearColor Color = CueValues.SurfaceRadiance;
 			Color.A *= GetCueOpacityMultiplier(CueTag);
 			if (CueValues.EchoSpacingCm > 0.f)
-				Details->Follow(*PinnedOwner, *NiagaraComponent, CueValues.EchoSpacingCm, Color, CueValues.VanishSpeedCmPerSec);
+				Details->Follow(*PinnedOwner, *NiagaraComponent, CueValues.EchoSpacingCm, Color, CueValues.VanishSpeedCmPerSec, CueValues.bDirectionalWake);
 			else
 				Details->Release(*PinnedOwner, NiagaraComponent->GetComponentLocation(), CueValues.EnergyRadiusCm, Color,
 					bGround ? &Contact.Normal : nullptr, CueValues.bSurfaceOnlyRelease);

@@ -253,9 +253,9 @@ def verify_cues(w, pawn, pc):
 
     for key, actions, payload, max_range in (
         ("AirLight", ("Jump", "Attack_LMB"), "Attack1", 555),
-        ("AirHeavy", ("Jump", "Attack_RMB"), "Area1", 555),
-        ("QuickFollow", ("Skill_Q", "Attack_LMB"), "Attack_Line", 70),
-        ("Finisher", ("Skill_T",), "Spellblade/Eclipse/NS_EclipseCataclysm", 505),
+        ("AirHeavy", ("Jump", "Attack_RMB"), "Spellblade/Eclipse/NS_EclipseFault", 555),
+        ("QuickFollow", ("Skill_Q", "Attack_LMB"), "Spellblade/Eclipse/NS_EclipseRend", 70),
+        ("Finisher", ("Skill_T",), "Spellblade/Eclipse/NS_EclipseCrown", 505),
         ("Kick", ("Interact",), "Hit1", 105),
         ("Elbow", ("Skill_G",), "Attack2", 105),
     ):
@@ -309,9 +309,10 @@ def verify_cues(w, pawn, pc):
                 if key == "Finisher":
                     assert 400 < horizontal < 580, horizontal
                     assert saw_release and not active("NS_Free_Magic_Area2")
-                    assert abs(fx[0].get_world_scale().z - 2.68) < .01
+                    assert abs(fx[0].get_world_scale().z - 1.18) < .01
                 if key == "QuickFollow":
-                    assert delta.z < -40, (key, delta.z)
+                    assert -62 < delta.z < -35, (key, delta.z)
+                    assert any("QuickFollow" in n for n in seen), (key,seen)
                 if key == "Elbow":
                     forward = u.MathLibrary.dot_vector_vector(delta, pawn.get_actor_forward_vector())
                     extra.update(forward_cm=round(forward,1), above_capsule_center_cm=round(delta.z,1))
@@ -349,7 +350,7 @@ def verify_cues(w, pawn, pc):
             yield from wait(.22)
             capture(key)
         else:
-            yield from wait(.35)
+            yield from wait(.15 if key in ("AirHeavy","Finisher") else .35)
             capture(key)
         yield from wait(3.)
         if key == "Finisher":

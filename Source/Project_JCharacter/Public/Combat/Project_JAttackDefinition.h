@@ -34,6 +34,16 @@ enum class EProject_JCombatSeam : uint8
 	Detonate
 };
 
+/** Frame captured once at execution. Rotation of the camera cannot bend an active cut. */
+UENUM()
+enum class EProject_JTravelFrame : uint8
+{
+    Camera,
+    PreviousFacing,
+    SavedFacing,
+    OppositeTravel
+};
+
 /** Legacy leaves existing content untouched. MontageAttention promises a producer in the entry section. */
 UENUM(BlueprintType)
 enum class EProject_JAttackWarningPolicy : uint8
@@ -93,9 +103,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") FName UseOrigin;
 	/** Each bit can be spent once, in either order. */
 	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") uint8 OriginCost = 0;
+	/** Require and spend the chain token, but strike at the actor. The stored
+	 * facing may still orient a dash. No hit is projected back to the token. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") bool bChainTokenOnly = false;
 	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") bool bAimFromOrigin = false;
 	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") bool bRecallToOwner = false;
-	/** Positive only for a reverse root-motion leg. Suppress when travel was obstructed. */
+	/** Reverse at most this much of the leg beyond the saved origin. */
 	UPROPERTY(EditDefaultsOnly, Category="Contact|Chain") float ReturnDistanceCm = 0.f;
 
 	/** Grants the cooldown tags together via one timed GE. Alternative to NodeCooldownEffect. */
@@ -109,12 +122,46 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Execution", meta=(ClampMin="0", ClampMax="1"))
 	float FrontalGuardSeconds = 0.f;
 
+	/** Local forward/right for authored, grounded movement. Zero preserves the donor's movement policy. */
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	FVector2D TravelCm = FVector2D::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	float TravelEndPosition = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	EProject_JTravelFrame TravelFrame = EProject_JTravelFrame::Camera;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	bool bRequireRightAngle = false;
+
+	/** Consecutive activations in this combo only. Another node breaks the run. */
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	FName TravelGroup;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Travel")
+	uint8 MaxConsecutiveTravel = 0;
+
+	bool HasAuthoredTravel() const { return TravelEndPosition > 0.f; }
+
+	/** Optional local XY path in cm. Only bypass ordinary pawn capsules on a crossing.
+	 * Zero end uses the normal movement collision (approaches and planted attacks). */
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Passage")
+	FVector2D PassageEndCm = FVector2D::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, Category="Movement|Passage")
+	FVector2D PassageCornerCm = FVector2D::ZeroVector;
+
 	/** Inherit the heading of the previous release instead of resampling camera yaw. */
 	UPROPERTY(EditDefaultsOnly, Category="Movement")
 	bool bPreserveEntryHeading = false;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Combat|Seam")
 	EProject_JCombatSeam SeamAction = EProject_JCombatSeam::None;
+
+	/** Keep the donor contact indices. A late path sample can close a seam. */
+	UPROPERTY(EditDefaultsOnly, Category="Combat|Seam", meta=(ClampMin="0", ClampMax="7"))
+	uint8 SeamSample = 0;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Identity", meta = (ClampMin = "1"))
 	int32 SchemaVersion = 1;

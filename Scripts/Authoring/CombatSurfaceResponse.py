@@ -17,8 +17,17 @@ float2 p = UV*2.-1.;
 float r = length(p);
 float q = saturate(r);
 float a = atan2(p.y,p.x+.00001);
-float noise = sin(p.x*34.+sin(21.*p.y))*sin(p.y*26.-p.x*13.);
-float grit = frac(52.982*frac(dot(floor(p*96.),float2(.06711056,.00583715))));
+// One tiling dirt mask for the entire decal. Independent of camera position
+// and time: the mark must stay planted as the pressure front moves past it.
+float2 st=float2(p.x*.72-p.y*.31,p.y*.76+p.x*.29);
+float textureGrain=Texture2DSample(Grain,GrainSampler,st+.49).r;
+float noise=clamp((textureGrain-.47)*1.62,-.73,.73);
+// Use continuous, oblique detail. A quantized hash here made the release
+// look like a checkerboard when a wide burst was viewed from above.
+float2 gritUV=float2(st.x*3.17+2.26*st.y,st.y*3.17-2.26*st.x);
+float fleck=Texture2DSample(Grain,GrainSampler,gritUV+.17*textureGrain+.31).r;
+float grit=saturate(textureGrain*.57+fleck*.74-.15);
+float edgeWarp=.27*noise+.13*(fleck-.5);
 float edge = 1.-smoothstep(.70,1.,q+.045*noise);
 float glow=0., cover=0., dust=0.;
 if (Shape.y > 2.5) {
@@ -73,11 +82,16 @@ if (Shape.y > 2.5) {
     cover = front*contact;
     glow = front*(wave*(.03+.26*body)+(.20*vein+.062*body)*exp2(-age*4.));
     dust = front*grain*(.12+wave*.55)*body;
-    float ring=abs(wide-.11-.76*saturate((age+travel*Timing.y)*2.65)+noise*.041);
-    float pressure=exp2(-17.*ring)*front*(.39+.61*grain);
+    // The ground holds a low broken wake. Gaps and radii follow the
+    // surface grain instead of repeating an unbroken luminous ring.
+    float radius=.09+.76*saturate((age+travel*Timing.y)*2.65);
+    float ring=abs(wide-radius+edgeWarp);
+    float crackle=smoothstep(.19,.74,grit);
+    float wind=lerp(.28+.51*abs(p.x)+.21*abs(p.y),1.,isStrip);
+    float pressure=exp2(-9.*ring)*front*crackle*wind;
     cover+=pressure*.79;
-    dust+=pressure*(.48+grit);
-    glow+=pressure*exp2(-33.*ring)*.82;
+    dust+=pressure*(.41+grit);
+    glow+=pressure*exp2(-19.*ring)*.44+vein*wave*crackle*.19*front;
 }
 float fade = 1.-smoothstep(.12*Timing.x,Timing.x,age);
 float strength = saturate(Shape.z)*edge*fade;
@@ -110,6 +124,9 @@ def build(name=NAME, code=CODE, grain=None):
     pins={'UV':node(u.MaterialExpressionTextureCoordinate,-1100,-300),
           'Clock':node(u.MaterialExpressionTime,-1100,-130),
           'Shape':param('Shape',60,(0.,2.,1.)), 'Timing':param('Timing',240,(1.,.32,0.))}
+    if name==NAME and grain is None:
+        grain=u.load_asset('/Game/Effects/ProjectJ/Combat/Shared/Textures/T_SpellbladeDodgeWakeBreakup')
+        assert grain
     if grain:
         texture=node(u.MaterialExpressionTextureObject,-1100,570)
         put(texture,'texture',grain)

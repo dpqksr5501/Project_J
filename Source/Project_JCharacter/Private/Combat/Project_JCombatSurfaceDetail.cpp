@@ -103,12 +103,13 @@ void UProject_JCombatSurfaceSubsystem::ShutdownDetails()
     Pool.Reset();
 }
 
-void UProject_JCombatSurfaceSubsystem::Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed)
+void UProject_JCombatSurfaceSubsystem::Follow(AActor& Source, UNiagaraComponent& System, float Spacing, FLinearColor Response, float VanishSpeed, bool bDirectionalWake)
 {
     if (!TravelViewed(Source) || Response.A <= .01f || GetWorld()->bIsTearingDown) return;
     EndFollow(&System);
     if (Trails.Num()>=2) return;
-    Trails.Add({&System,&Source,Source.GetActorLocation(),Response,FMath::Clamp(Spacing,65.f,400.f),0.f,GetWorld()->GetTimeSeconds(),0,{},{},VanishSpeed,{},{},{},{}});
+    Trails.Add({&System,&Source,Source.GetActorLocation(),Response,FMath::Clamp(Spacing,65.f,400.f),0.f,GetWorld()->GetTimeSeconds(),0,{},{},VanishSpeed,{},{},{},{},0.f,0.,{}});
+    if (bDirectionalWake) Trails.Last().WakeOrigin=Source.GetActorLocation();
     Watch();
 }
 
@@ -124,7 +125,7 @@ void UProject_JCombatSurfaceSubsystem::FollowDodge(USkeletalMeshComponent& Body,
             Trails.RemoveAtSwap(I);
         }
     if (Trails.Num()>=2) return;
-    Trails.Add({{},Source,Source->GetActorLocation(),Response,93.f,0.f,GetWorld()->GetTimeSeconds(),0,{},{},0.f,{},{},&Body,&Montage,EndPosition});
+    Trails.Add({{},Source,Source->GetActorLocation(),Response,93.f,0.f,GetWorld()->GetTimeSeconds(),0,{},{},0.f,{},{},&Body,&Montage,EndPosition,0.,{}});
     Watch();
 }
 
@@ -149,6 +150,7 @@ void UProject_JCombatSurfaceSubsystem::FTravel::Reveal()
 void UProject_JCombatSurfaceSubsystem::FTravel::ClearVeil()
 {
     Reveal();
+    EchoUntil=0.;
     // Appearance, equipment and status effects retain ownership of their own materials.
     for (const auto& Surface : Surfaces)
     {
@@ -208,7 +210,7 @@ void UProject_JCombatSurfaceSubsystem::Phase(FTravel& Entry, USkeletalMeshCompon
     auto* Owner=Entry.Source.Get();
     const bool Hide=PC && PC->IsLocalController() && Owner && (PC->GetViewTarget()==Owner || PC->GetPawn()==Owner) &&
         Speed >= Entry.VanishSpeed*(Entry.Concealed.IsEmpty() ? 1.f : .83f) &&
-        EchoQuality.GetValueOnGameThread() && Entry.Samples>0 && Entry.Response.A>.3f && !Entry.Surfaces.IsEmpty();
+        EchoQuality.GetValueOnGameThread() && Entry.EchoUntil>GetWorld()->GetTimeSeconds() && Entry.Response.A>.3f && !Entry.Surfaces.IsEmpty();
     if (!Hide || PC!=Entry.Viewer.Get()) Entry.Reveal();
     if (!Hide || !Entry.Concealed.IsEmpty()) return;
     Entry.Viewer=PC;
@@ -280,9 +282,28 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
         {
             Entry.ClearVeil();
             Entry.Distance=0.f;
+            if (Entry.WakeOrigin) Entry.WakeOrigin=Location;
             continue;
         }
-        Phase(Entry,Body,Distance/Delta);
+        const float Speed=Distance/Delta;
+        Phase(Entry,Body,Speed);
+        if (Entry.WakeOrigin)
+        {
+            const FVector From=Entry.WakeOrigin.GetValue();
+            const FVector Segment=Location-From;
+            const double Length=Segment.Size();
+            // One ribbon section per completed stretch, only while the pose is
+            // travelling. Never bridge across a correction, stop or sudden turn.
+            if (Speed<1700.f || Length>960. || FMath::Abs(Segment.Z)>100. || Segment.Dot(Step)<0.)
+                Entry.WakeOrigin=Location;
+            else if (Length>=FMath::Clamp(Entry.Spacing*1.32f,175.f,335.f))
+            {
+                Entry.WakeOrigin=Location;
+                const float Width=FMath::Clamp(Speed/7300.f,.62f,1.28f);
+                Volume(Wake.Get(),FTransform(Segment.ToOrientationQuat(),From,FVector(Length/360.,Width,Width)),
+                    Entry.Response,FLinearColor::White,.158f,true);
+            }
+        }
         const float MinSpeed=Dodge || Entry.Spacing<=87.f ? 480.f : 750.f;
         if (Entry.Samples>=(Entry.VanishSpeed>0.f ? 12 : 8) || Distance<1.f || Distance<Delta*MinSpeed) continue;
         Entry.Distance+=Distance;
@@ -290,7 +311,7 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
         Entry.Distance=FMath::Fmod(Entry.Distance,Entry.Spacing);
         ++Entry.Samples;
         if (EchoQuality.GetValueOnGameThread())
-            Capture(*Source,Body,Entry.Response,Dodge || Entry.VanishSpeed>0.f,Distance/Delta);
+            Entry.EchoUntil=FMath::Max(Entry.EchoUntil,Capture(*Source,Body,Entry.Response,Dodge || Entry.VanishSpeed>0.f,Speed));
         if (Dodge || Entry.Samples>8 || !Admit(*Source,1,Entry.Response.A)) continue;
         FHitResult Hit;
         const FVector Foot=Location-FVector(0,0,Source->GetSimpleCollisionHalfHeight());
@@ -306,15 +327,15 @@ void UProject_JCombatSurfaceSubsystem::AfterActors(UWorld* World, ELevelTick Tic
     }
 }
 
-void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed)
+double UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComponent* Body, FLinearColor Color, bool bRigidEcho, float Speed)
 {
     TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPoseEcho);
     if (!EchoMaterial.IsValid() || EchoMaterial->IsCompiling() || !IsValid(Body) || !Body->GetSkinnedAsset() ||
-        !Body->IsRegistered() || Body->IsRunningParallelEvaluation() || Body->IsPostEvaluatingAnimation()) return;
+        !Body->IsRegistered() || Body->IsRunningParallelEvaluation() || Body->IsPostEvaluatingAnimation()) return 0.;
     // Sample only finalized poses. The leader is the sole body pose owner, even for modular gear.
     FPose& Pose=Poses[0].Until<=Poses[1].Until ? Poses[0] : Poses[1];
     const double Now=GetWorld()->GetTimeSeconds();
-    if (Pose.Until>Now) return;
+    if (Pose.Until>Now) return 0.;
     // Maintain two spaced silhouettes even on the fastest charges. Never recycle a live pose.
     const float Life=bRigidEcho ? FMath::Clamp(640.f/Speed,.093f,.19f) : .155f;
     int32 Count=0;
@@ -357,7 +378,7 @@ void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComp
         return Ghost;
     };
     auto* Root=Snapshot(Body,nullptr);
-    if (!Root) return;
+    if (!Root) return 0.;
     for (USceneComponent* Child : Body->GetAttachChildren())
     {
         auto* Part=Cast<USkeletalMeshComponent>(Child);
@@ -407,6 +428,7 @@ void UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshComp
         }
     }
     Pose.Until=Now+Life;
+    return Pose.Until;
 }
 
 void UProject_JCombatSurfaceSubsystem::Volume(UStaticMesh* Asset, const FTransform& Transform, FLinearColor Color,

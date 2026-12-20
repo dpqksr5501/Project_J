@@ -28,6 +28,20 @@ void UProject_JCombatHitValidationComponent::ResolveSeam(TFunctionRef<bool()> Is
         return World->LineTraceTestByObjectType(A, B, Walls, Params);
     };
 
+    // Never validate a long chord as one unbounded span. The mark remains
+    // one expiring object with one shared victim set and one multicast.
+    auto PathBlocked = [&](FVector A, FVector B)
+    {
+        const int32 Pieces = FMath::Clamp(FMath::CeilToInt(FVector::Distance(A,B)/1200.),1,3);
+        FVector Start = A;
+        for (int32 i=1;i<=Pieces;++i)
+        {
+            const FVector End = FMath::Lerp(A,B,double(i)/Pieces);
+            if (Blocked(Start,End)) return true;
+            Start=End;
+        }
+        return false;
+    };
     if (Attack->SeamAction == EProject_JCombatSeam::Detonate)
     {
         if (!LastSeam) return;
@@ -39,7 +53,7 @@ void UProject_JCombatHitValidationComponent::ResolveSeam(TFunctionRef<bool()> Is
         if (Now >= Mark.Expires || Mark.Ability.Get() != Ability || Mark.AbilityRevision != Ability->GetActorInfoRevision()
             || Mark.Equipment != AttackEquipment || Mark.WeaponRevision != AttackWeaponRevision
             || FVector::DistSquared(Position,Center) > FMath::Square(3200.)
-            || Blocked(Position, Center) || Blocked(Mark.From,Mark.To)) return;
+            || Blocked(Position, Center) || PathBlocked(Mark.From,Mark.To)) return;
 
         MulticastSeam(Mark.From, Mark.To, true);
         if (!IsCurrent()) return;
@@ -66,8 +80,10 @@ void UProject_JCombatHitValidationComponent::ResolveSeam(TFunctionRef<bool()> Is
         // a curved move, or extend a stopped dash to its authored distance.
         From = SeamOrigin;
         To = Position;
-        if (FMath::Abs(From.Z-To.Z)>110. || FVector::DistSquared(From,To)>FMath::Square(3100.)
-            || FVector::DistSquared2D(From,To)<FMath::Square(145.) || Blocked(From,To)) return;
+        if (Attack->HasAuthoredTravel() && (!Travel.HasMoved(To) || bPassageInterrupted)) return;
+        const double MaxLength = Attack->HasAuthoredTravel() ? FMath::Min(3450.,Travel.Length + 50.) : 3100.;
+        if (FMath::Abs(From.Z-To.Z)>110. || FVector::DistSquared(From,To)>FMath::Square(MaxLength)
+            || FVector::DistSquared2D(From,To)<FMath::Square(145.) || PathBlocked(From,To)) return;
     }
     else if (Attack->SeamAction == EProject_JCombatSeam::Crosscut)
     {

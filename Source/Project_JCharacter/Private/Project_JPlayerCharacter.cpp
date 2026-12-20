@@ -703,12 +703,21 @@ void AProject_JPlayerCharacter::SampleServerMovementIntegrity()
 		Integrity->ClaimActorState(CharId, this);
 	}
 	const FVector CurrentLoc = GetActorLocation();
+	// Drain once per sample, including a baseline after teleport or possession.
+	// Compare the residual to normal gait. Never exempt an entire skill window.
+	auto* PlayerMover = Cast<UProject_JMoverComponent>(GetMover());
+	const FVector Strike = PlayerMover ? PlayerMover->ConsumeServerStrikeDisplacement() : FVector::ZeroVector;
 	if (bHasServerIntegrityLocation && Elapsed > 0.)
 	{
-		const float MaxSpeed = FMath::Max3(GetMoverMaxSpeed(true), 900.f, static_cast<float>(GetVelocity().Size2D()));
+		const float MaxSpeed = FMath::Max3(GetMoverMaxSpeed(true), 900.f, Strike.IsNearlyZero() ? static_cast<float>(GetVelocity().Size2D()) : 0.f);
 		// The Mover authority owns corrections. A sampled audit heuristic has
 		// insufficient context to roll back accepted physics or gameplay moves.
-		Integrity->ValidateMovementStep(CharId, LastServerIntegrityLocation, CurrentLoc, MaxSpeed, Elapsed, Now);
+		const auto Verdict = Integrity->ValidateMovementStep(CharId, LastServerIntegrityLocation + Strike, CurrentLoc, MaxSpeed, Elapsed, Now);
+		if (Verdict != EProject_JIntegrityAction::Accept)
+		{
+			UE_LOG(LogProjectJPlayer, Verbose, TEXT("Movement audit delta=%s strike=%s dt=%.3f max=%.1f"),
+				*(CurrentLoc-LastServerIntegrityLocation).ToCompactString(), *Strike.ToCompactString(), Elapsed, MaxSpeed);
+		}
 	}
 	LastServerIntegrityLocation = CurrentLoc;
 	LastServerIntegritySampleTime = Now;
@@ -2023,10 +2032,11 @@ void AProject_JPlayerCharacter::HandleSkillInputTagPressed(FGameplayTag InputTag
 	}
 }
 
-void AProject_JPlayerCharacter::ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence)
+void AProject_JPlayerCharacter::ReceiveAuthorityCombatInput(const FGameplayTag& InputTag, double ClientTimestamp, uint32 InputSequence,
+	FGameplayTag SourceNode, int16 ActivationKey)
 {
 	if (SkillInputExecutionComponent)
-	{ SkillInputExecutionComponent->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence); }
+	{ SkillInputExecutionComponent->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence, SourceNode, ActivationKey); }
 }
 
 void AProject_JPlayerCharacter::HandleSkillInputTagReleased(FGameplayTag InputTag)

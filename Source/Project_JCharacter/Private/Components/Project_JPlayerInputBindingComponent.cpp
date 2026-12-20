@@ -264,7 +264,9 @@ void UProject_JPlayerInputBindingComponent::HandleInteract(UInputAction* InputAc
 	if ((!Mount || !Mount->IsMounted()) && Player->IsCombatModeActive() && Style && Style->CommandSet && ASC)
 	{
 		static const FGameplayTag DefaultInteract = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Interact"));
-		const FGameplayTag Variant = ResolveDirectSkillInput(InputAction);
+		bool bRejected = false;
+		const FGameplayTag Variant = ResolveDirectSkillInput(InputAction, &bRejected);
+		if (bRejected) return;
 		const FGameplayTag InteractInput = Variant.IsValid() ? Variant : DefaultInteract;
 		const auto OwnerTags = Project_J::Combat::ReadInputOwnerTags(ASC, Player);
 		const TArray<FProject_JCombatCommandInputEntry> Input = {{InteractInput, 0.0}};
@@ -279,6 +281,7 @@ void UProject_JPlayerInputBindingComponent::HandleInteract(UInputAction* InputAc
 			}
 			return;
 		}
+		if (Variant.IsValid()) return; // A rejected directed strike must not interact with a nearby object.
 	}
 	Player->TryInteract();
 }
@@ -503,71 +506,91 @@ void UProject_JPlayerInputBindingComponent::HandleSkillModifierReleased()
 	}
 }
 
-bool UProject_JPlayerInputBindingComponent::WasSkillKeyHeldAtPress(const FKey& Key, const UInputAction* InputAction) const
+namespace
 {
-	const auto* PC = BoundPlayerCharacter ? Cast<APlayerController>(BoundPlayerCharacter->GetController()) : nullptr;
-	const auto* PlayerInput = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
-	const auto* Modifier = Key.IsValid() && PlayerInput ? PlayerInput->GetKeyState(Key) : nullptr;
-	if (!Modifier) { return false; }
-	if (Modifier->EventCounts[IE_Pressed].IsEmpty() && Modifier->EventCounts[IE_Released].IsEmpty())
+	// Enhanced Input can dispatch a press after both keys were released.
+	// Resolve all bindings against the physical edges at that same instant.
+	struct FSkillKeySnapshot
 	{
-		return Modifier->bDown;
-	}
-
-	// Enhanced Input can dispatch a press after both keys have been released in the same frame.
-	// Compare the physical key edges in that frame instead of using the final modifier state.
-	uint32 ActionPress = MAX_uint32;
-	for (const auto& Mapping : PlayerInput->GetEnhancedActionMappingsView())
-	{
-		if (Mapping.Action != InputAction) { continue; }
-		const auto* ActionKey = PlayerInput->GetKeyState(Mapping.Key);
-		if (ActionKey && !ActionKey->EventCounts[IE_Pressed].IsEmpty())
+		FSkillKeySnapshot(const APawn* Player, const UInputAction* Action)
 		{
-			ActionPress = FMath::Min(ActionPress, ActionKey->EventCounts[IE_Pressed][0]);
-		}
-	}
-	if (ActionPress == MAX_uint32) { return Modifier->bDown; }
-
-	uint32 LastEdge = 0;
-	bool bHeld = Modifier->bDownPrevious;
-	for (const EInputEvent Event : {IE_Pressed, IE_Released})
-	{
-		for (const uint32 Edge : Modifier->EventCounts[Event])
-		{
-			if (Edge > LastEdge && Edge < ActionPress)
+			const auto* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
+			Input = PC ? Cast<UEnhancedPlayerInput>(PC->PlayerInput) : nullptr;
+			if (!Input) return;
+			for (const auto& Mapping : Input->GetEnhancedActionMappingsView())
 			{
-				LastEdge = Edge;
-				bHeld = Event == IE_Pressed;
+				if (Mapping.Action != Action) continue;
+				const auto* Key = Input->GetKeyState(Mapping.Key);
+				if (Key && !Key->EventCounts[IE_Pressed].IsEmpty())
+				{
+					Press = FMath::Min(Press, Key->EventCounts[IE_Pressed][0]);
+				}
 			}
 		}
-	}
-	return bHeld;
+
+		float Stamp(const FKey& Key) const
+		{
+			const auto* State = Input && Key.IsValid() ? Input->GetKeyState(Key) : nullptr;
+			if (!State) return -1.f;
+			if (Press == MAX_uint32) return State->bDown ? State->LastUpDownTransitionTime : -1.f;
+
+			// A held key may report IE_Pressed again each frame. It only gets
+			// this frame's priority after an up -> down edge before the action.
+			uint32 Down = 0, Up = 0;
+			for (const uint32 Edge : State->EventCounts[IE_Pressed])
+				if (Edge < Press) Down = FMath::Max(Down, Edge);
+			for (const uint32 Edge : State->EventCounts[IE_Released])
+				if (Edge < Press) Up = FMath::Max(Up, Edge);
+			if (Up > Down) return -1.f;
+			if (Down && (!State->bDownPrevious || Up)) return MAX_flt;
+			return State->bDownPrevious ? State->LastUpDownTransitionTime : -1.f;
+		}
+
+	private:
+		const UEnhancedPlayerInput* Input = nullptr;
+		uint32 Press = MAX_uint32;
+	};
 }
 
 void UProject_JPlayerInputBindingComponent::HandleMappedSkillModifierPressed(
 	FGameplayTag ModifierTag, FKey BlockedHeldKey, const UInputAction* InputAction)
 {
-	if (BoundPlayerCharacter && BoundPlayerCharacter->SkillInputRouterComponent && !WasSkillKeyHeldAtPress(BlockedHeldKey, InputAction))
+	if (BoundPlayerCharacter && BoundPlayerCharacter->SkillInputRouterComponent && (!BlockedHeldKey.IsValid() || FSkillKeySnapshot(BoundPlayerCharacter, InputAction).Stamp(BlockedHeldKey) < 0.f))
 	{
 		BoundPlayerCharacter->SkillInputRouterComponent->HandleModifierPressed(ModifierTag);
 	}
 }
 
-FGameplayTag UProject_JPlayerInputBindingComponent::ResolveDirectSkillInput(const UInputAction* InputAction) const
+FGameplayTag UProject_JPlayerInputBindingComponent::ResolveDirectSkillInput(const UInputAction* InputAction, bool* bRejected) const
 {
 	if (!InputAction || !BoundPlayerCharacter || !BoundPlayerCharacter->SkillInputRouterComponent || !ActiveSkillInputMappingData)
 	{
 		return {};
 	}
 
+	using D = EProject_JSkillDirection;
+	const FSkillKeySnapshot Press(BoundPlayerCharacter, InputAction);
+	TOptional<D> Direction;
+	auto ResolveDirection = [&]
+	{
+		const auto& Keys = ActiveSkillInputMappingData->DirectionKeys;
+		return FProject_JSkillDirections::Resolve(Press.Stamp(Keys.Forward), Press.Stamp(Keys.Backward),
+			Press.Stamp(Keys.Left), Press.Stamp(Keys.Right));
+	};
 	const FProject_JDirectSkillInputBinding* BestBinding = nullptr;
 	for (const FProject_JDirectSkillInputBinding& SkillBinding : ActiveSkillInputMappingData->DirectSkillBindings)
 	{
 		if (SkillBinding.InputAction != InputAction || !SkillBinding.InputTag.IsValid()
-			|| (!SkillBinding.RequiredHeldKey.GetFName().IsNone() && !WasSkillKeyHeldAtPress(SkillBinding.RequiredHeldKey, InputAction))
+			|| (!SkillBinding.RequiredHeldKey.GetFName().IsNone() && Press.Stamp(SkillBinding.RequiredHeldKey) < 0.f)
 			|| !BoundPlayerCharacter->SkillInputRouterComponent->AreModifierTagsMatched(SkillBinding.RequiredModifierTags, SkillBinding.BlockedModifierTags))
 		{
 			continue;
+		}
+
+		if (SkillBinding.Direction != D::Neutral)
+		{
+			if (!Direction) Direction = ResolveDirection();
+			if (*Direction != SkillBinding.Direction) continue;
 		}
 
 		if (!BestBinding || SkillBinding.Priority > BestBinding->Priority)
@@ -576,6 +599,11 @@ FGameplayTag UProject_JPlayerInputBindingComponent::ResolveDirectSkillInput(cons
 		}
 	}
 
+	if (Direction && *Direction == D::Cancelled)
+	{
+		if (bRejected) *bRejected = true;
+		return {};
+	}
 	return BestBinding ? BestBinding->InputTag : FGameplayTag();
 }
 

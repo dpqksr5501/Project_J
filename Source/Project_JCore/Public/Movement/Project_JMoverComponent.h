@@ -79,8 +79,15 @@ public:
  /** Attach movement extraction to an already playing montage; never starts a second montage. */
  void FollowGameplayMontage(class UAnimMontage* Montage);
  /** Supplies dash movement settings only during this synchronous montage start. */
+ /** Accumulated server-simulated strike displacement for a single audit interval. */
+ FVector ConsumeServerStrikeDisplacement()
+ {
+  const FVector Result=ServerStrikeDisplacement;
+  ServerStrikeDisplacement=FVector::ZeroVector;
+  return Result;
+ }
  void StartGameplayDashMontage(class UAnimMontage* Montage, FVector Direction, float TravelEndPosition,
-  TFunctionRef<void()> StartMontage);
+  TFunctionRef<void()> StartMontage, float StrikeLimitCm=-1.f, float StrikeFacingYaw=0.f);
  void StopGameplayMontageRootMotion(class UAnimMontage* ExpectedMontage=nullptr);
  /** Synchronous authority handover: writes the backend's pending state before acknowledging a pose. */
  bool ApplyAuthorityHandoverTransform(const FTransform& Transform);
@@ -110,7 +117,10 @@ private:
   const class UAnimMontage* Montage;
   FVector Direction;
   float TravelEndPosition;
+  float StrikeLimitCm;
+  float StrikeFacingYaw;
  };
  const FDashMontageStart* DashMontageStart = nullptr;
  bool bRootMotionDash = false;
+ FVector ServerStrikeDisplacement = FVector::ZeroVector;
 };

@@ -1,54 +1,66 @@
-"""Lunar attack footprints in actor centimetres, source montage seconds."""
+"""Body-relative paths in cm. Sweep only the displacement Mover actually accepted."""
 import math
-from SpellbladeRoutes import passage_times
+from SpellbladeMobility import MOTION
+from SpellbladeRoutes import MOVES, LUNAR_NAMES, STEPS, passage_times, stride
 
-# First release, payload centre and source duration of the drawn front.
-FRONTS = {
-    'Crescent':(.38,1380, .52), 'Recall':(.30,810,.47), 'Refract':(.32,1070,.41),
-    'Gate':(.38,705,.69), 'Converge':(.39,665,.38), 'Traverse':(.26,0,.56),
-    'Void':(.49,700,.54), 'Rupture':(.53,1050,.51), 'Collapse':(.29,285,.48),
-    'RearArc':(.35,-285,.39), 'WakeWave':(.37,740,.43), 'Ward':(.04,72,.31),
-    'Riposte':(.28,145,.42), 'Reverse':(.27,125,.41),
-    'Fork':(.34,84,.48), 'ForkL':(.34,84,.48),
-}
-SAVE={'Crescent':('Moon',1600.),'Gate':('Pair',0.),'Void':('Halo',0.),
-      'Fork':('Bend',1100.),'ForkL':('Bend',1100.)}
-USE={'Recall':('Moon',1),'Refract':('Moon',1),'Converge':('Pair',1),
-     'Traverse':('Pair',2),'Collapse':('Halo',1),'Rupture':('Halo',1),'Reverse':('Bend',1)}
-DASH={'Traverse','Reverse','Fork','ForkL','Riposte'}
-RINGS={'Void':(400,1000),'Collapse':(0,585),'Rupture':(820,1410)}
+SAVE={'Crescent':('Moon',0.),'Gate':('Pair',0.),'Void':('Halo',0.),
+      'Fork':('Bend',1400.)}
+USE={'Recall':('Moon',1),'Converge':('Pair',1),'Traverse':('Pair',2),
+     'Collapse':('Halo',1),'Rupture':('Halo',1),'Reverse':('Bend',1)}
+SEED_ONLY=STEPS | {'Ward'}
+DASH={m.name for m in MOVES if m.name in LUNAR_NAMES and math.hypot(m.forward,m.right)>=300}
+# The radius controls the playable outer edge, not the decorative sparks.
+RADIAL={'Void':685,'BlackSun':585,'Collapse':520,'Zenith':760,'Spiral':425,'Rupture':610,'GroundGush':690,'Hammer':478,'Downstroke':374,'Still':430}
+WIDTH={'Crescent':385,'Recall':320,'Refract':219,'Sundering':445,'DrawL':270,'DrawR':270,
+       'Traverse':264,'Fork':265,'Gate':344,'HollowThrust':126,'Riposte':188,
+       'FallingStar':275,'RearArc':338,'ThirdFlash':196,'WakeWave':260,'Emerge':175,
+       'Dawn':336,'Fade':312,'RailL':287,'RailR':287,'FootL':178,'FootR':178,
+       'RakeL':212,'RakeR':212,'Vacate':247,'NeedleRain':149,'Stitch':202,
+       'Skip':247,'BreakL':307,'BreakR':307,'Fold':266,'WindL':330,'WindR':330,
+       'Chase':336,'Crossing':320,'Flashpoint':307,'LongNight':386,'Wake':314,
+       'GroundGush':326,'ChordLunge':157,'QuickFollow':249,'Pierce':163,'Skewer':151}
 
-def rim(r,width,start=0.,span=math.tau):
-    count=16 if span==math.tau else 9
-    points=[(r*math.cos(start+span*i/count),r*math.sin(start+span*i/count)) for i in range(count+1)]
-    return [(*a,*b,width) for a,b in zip(points,points[1:])]
+def sweeps(move, index):
+    # A finisher must not sweep its area radius back down the last leg.
+    return move.name in SEED_ONLY or (MOTION[move.name].passage and index != 0)
+
+def release(m):
+    if m.name in SEED_ONLY:return m.start+.027
+    if m.name not in DASH:return m.stop-.105
+    # Origin is sampled during movement, not at the planned end of a dash.
+    # Let the arc unfurl around the arriving body, not behind the camera.
+    # Cap the remaining displacement when the world-space mesh is detached.
+    # A percentage alone left several metres of air on lateral 22 m cuts.
+    fraction=1.-min(.105,78./MOTION[m.name].cm)
+    return next(i/120 for i in range(math.ceil(m.stop*120)+1) if stride(m,i/120)[0]>=fraction)
 
 def samples(m):
     n=m.name
-    if n in DASH:
-        for t in passage_times(m):
-            yield t,[(-103,0,118,0,123)]
-        yield m.stop,[(0,-162,110,162,141)]
-    elif n=='Ward':
-        # Seed only. No attack volume on a failed parry.
-        yield .28,[(0,0,1,0,1)]
-    elif n in RINGS:
-        lo,hi=RINGS[n]
-        mid=(lo+hi)/2
-        t=FRONTS[n][0]
-        for i,frac in enumerate((.25,.75)):
-            if n=='Collapse':frac=1.-frac
-            yield t+.10+i*.16,rim(lo+frac*(hi-lo),(hi-lo)*.25)
-    elif n=='RearArc':
-        yield .48,rim(276,218,math.pi*.5,math.pi)
-    elif n=='Gate':
-        yield .51,[(96,y,1210,y,109) for y in (-250,250)]
-    elif n=='Converge':
-        yield .57,[(0,y,1240,-y,135) for y in (-250,250)]
+    if n in SEED_ONLY:
+        yield m.stop,[(0,0,1,0,1)]
+        return
+    if MOTION[n].passage:
+        width=WIDTH.get(n,181)
+        # Orient the cross section perpendicular to the real movement,
+        # including lateral attacks that keep looking at the boss.
+        def point(y):
+            return (y,0,y,1,radius) if m.right else (0,y,1,y,radius)
+        if width<=210:
+            radius=width
+            shape=[point(0)]
+        else:
+            radius=max(115,math.ceil(width/3))
+            reach=width-radius
+            shape=[point(y) for y in (-reach,0,reach)]
+        for t in passage_times(m,include_end=True):
+            yield min(t,m.stop-.012),shape
+    if n in RADIAL:
+        radius=RADIAL[n]-145
+        strokes=[(0,0,radius*math.cos(i*math.pi/8),radius*math.sin(i*math.pi/8),145) for i in range(16)]
+    elif n in ('Converge','Crossing','Stitch'):
+        strokes=[(-120,-340,475,340,125),(-120,340,475,-340,125)]
     else:
-        length,width={'Crescent':(1600,375),'Recall':(1000,285),'Refract':(1220,313),'WakeWave':(940,260)}[n]
-        start,_,life=FRONTS[n]
-        for i in range(5):
-            x=length*(i+1)/5
-            # Overlapping curved stations, one shared target ledger per attack.
-            yield start+life*(.10+.14*i),[(x-115,-width,x,0,174),(x,0,x-115,width,174)]
+        w=WIDTH.get(n,240)
+        strokes=[(0,110-w,105,w-110,124)]
+        if MOTION[n].shape=='관통':strokes=[(-25,0,265,0,min(124,w))]
+    yield m.stop,strokes

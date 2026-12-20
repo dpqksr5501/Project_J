@@ -32,6 +32,7 @@ def run(world, pawn, pc):
             mesh.set_static_mesh(cube)
             mesh.set_collision_profile_name("BlockAll")
         placed=game.call_method("FinishSpawningActor",(obj,tm))
+        if stone: placed.static_mesh_component.set_mobility(u.ComponentMobility.STATIC)
         fixtures.append(placed)
         return placed
     def block(x,y,z,l,w,h,pitch=0.):
@@ -57,16 +58,24 @@ def run(world, pawn, pc):
     cases=report["casts"]={}
     floor=1400.
     start=3600.
+    mover=pawn.get_component_by_class(u.MoverComponent)
+    settings=next(s for s in mover.get_editor_property('shared_settings') if isinstance(s,u.CommonLegacyMovementSettings))
+    limit=float(settings.get_editor_property('max_step_height'))
+    report['step_limit_cm']=limit
     offsets={}
-    scenarios=(("Q","calibration"),("Q","step"),("Q","ramp"),("Q","wall"),
-                                        ("Q","drop"),("Q","bridge"),("T","calibration"),("T","step"),
+    scenarios=(("Q","calibration"),("Q","step"),("Q","ledge"),("Q","ramp"),("Q","wall"),
+                                        ("Q","drop"),("Q","low"),("Q","bridge"),("T","calibration"),("T","step"),
                                         ("AirLight","calibration"),("AirLight","step"),
                                         ("AirHeavy","calibration"),("AirHeavy","step"))
-    extra=os.environ.get("PROJECT_J_TERRAIN_SET")=="combos"
-    if extra:
-        scenarios=[(s,t) for s in ("Chord","Gush","LR1") for t in ("calibration","step")]
+    args=u.SystemLibrary.get_command_line().split()
+    extra=os.environ.get("PROJECT_J_TERRAIN_SET")=="combos" or "-TerrainCombos" in args
+    if extra or "-SpellbladeTerrain" in args:
+        skills=("Chord","Gush","LR1") if extra else ("Chord","Gush")
+        scenarios=[(s,t) for s in skills for t in ("calibration","step")]
+        report["terrain_skills"]=skills
     for i,(skill,terrain) in enumerate(scenarios):
-        wave=skill in ("Q","Chord","LR1")
+        wave=skill=="LR1"
+        passage=skill in ("Q","Chord","Gush")
         if skill=="LR1" and terrain=="calibration":
             previous=pawn
             cls=u.load_asset("/Game/Character_BPs/GreatSword/BP_Greatsword").generated_class()
@@ -89,16 +98,21 @@ def run(world, pawn, pc):
         if i:
             actual=pawn.get_actor_location()
             start,lane=actual.x,actual.y
-            if skill=="LR1" and terrain=="calibration":
-                floor=actual.z-pawn.get_simple_collision_half_height() if hasattr(pawn,"get_simple_collision_half_height") else actual.z-98.
+            # Crossing a ramp changes the takeoff elevation of the following
+            # case. Do not build the next floor through a settled capsule.
+            floor=actual.z-pawn.get_component_by_class(u.CapsuleComponent).get_scaled_capsule_half_height()-2.15
         else:
             lane=2500.
-        estimate=offsets.get(skill,200.)
-        seam=start+estimate+(175. if wave else -140.)
+        # Recast Spellblade cuts measure contact along the body path. The
+        # Greatsword control still launches a separate travelling ground wave.
+        estimate=offsets.get(skill,{"Q":800.,"Chord":1000.,"Gush":2000.}.get(skill,200.))
+        seam=start+(estimate*.51 if passage else estimate+(175. if wave else -140.))
         left=start-1200.
-        right=seam+1500.
+        right=max(seam+1500.,start+estimate+940.)
         block((left+seam)/2,lane,floor-30,seam-left,1150,60)
-        diff={"step":44.,"drop":-275.}.get(terrain,0.)
+        # The old ground wave crossed a 44 cm step without moving the pawn.
+        # Measure both a passable step and the original riser with body collision.
+        diff={"step":min(30.,limit*.75) if passage else 44.,"ledge":44.,"drop":-275.}.get(terrain,0.)
         if terrain=="ramp":
             a=math.radians(22.)
             half=700.
@@ -106,7 +120,10 @@ def run(world, pawn, pc):
                   half*2,1150,30,22.)
         else:
             block((seam+right)/2,lane,floor+diff-30,right-seam,1150,60)
-        if terrain=="bridge": block(seam+220.,lane,floor+176.,410.,550.,22.)
+        if terrain in ("bridge","low"):
+            # Test both the old 165 cm clearance and a traversable bridge.
+            deck=176. if terrain=="low" else 249.
+            block(seam+220.,lane,floor+deck,410.,550.,22.)
         if terrain=="wall": block(seam+15,lane,floor+160.,22.,1050,320.)
         if i==0: assert pawn.teleport(u.Vector(start,lane,floor+105),u.Rotator())
         pc.set_control_rotation(u.Rotator(pitch=-25.,yaw=0.))
@@ -114,7 +131,16 @@ def run(world, pawn, pc):
         targets={}
         if terrain!="calibration":
             x=start+estimate
-            if wave:
+            if passage:
+                far=start+estimate*.82
+                near=start+estimate*.25
+                far_z=floor+diff+max(0.,far-seam)*(math.tan(math.radians(22)) if terrain=="ramp" else 0)
+                targets["far"]=victim(far,lane+33.,far_z)
+                targets["near"]=victim(near,lane+22.,floor)
+                targets["side"]=victim(far,lane+(875. if skill=="Gush" else 449.),far_z)
+                if terrain in ("bridge","low"): targets["upper"]=victim(far,lane-20.,floor+deck+11.)
+                if skill=="Gush":targets["outer"]=victim(x+176.,lane+446.,floor+diff)
+            elif wave:
                 far=x+351.
                 targets["far"]=victim(far,lane+19,floor+diff+max(0.,far-seam)*(math.tan(math.radians(22)) if terrain=="ramp" else 0))
                 targets["side"]=victim(far,lane+205,floor+diff)
@@ -128,8 +154,13 @@ def run(world, pawn, pc):
         key=skill+"-"+terrain
         row=cases[key]=dict(start_cm=pawn.get_actor_location().to_tuple(),montages=[],combat=pawn.is_combat_mode_active())
 
-        system={"Chord":"Attack_Line","LR1":"Attack_Line","Gush":"Area1","Q":"Attack_Line","T":"Area2","AirLight":"Attack1","AirHeavy":"Area1"}[skill]
-        fx=u.load_asset("/Game/Effects/ProjectJ/Combat/Shared/SkillDetails/Systems/NS_Free_Magic_"+system)
+        current={"Chord":"Pierce","Gush":"Fault","Q":"Rend","T":"Crown","AirHeavy":"Fault"}
+        if skill in current:
+            fx=u.load_asset("/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/NS_Eclipse"+current[skill])
+        else:
+            classic={"LR1":"Attack_Line","AirLight":"Attack1"}
+            fx=u.load_asset("/Game/Effects/ProjectJ/Combat/Shared/SkillDetails/Systems/NS_Free_Magic_"+classic[skill])
+        assert fx,skill
         previous_fx={c.get_path_name():c.get_world_location().to_tuple() for c in u.ObjectIterator(u.NiagaraComponent)
                      if c.get_world()==world and c.is_active() and c.get_asset()==fx}
         baseline={k:0 for k in targets}
@@ -165,7 +196,12 @@ def run(world, pawn, pc):
             m=anim.get_current_active_montage()
             if m and m.get_name() not in row["montages"]: row["montages"].append(m.get_name())
             if skill=="LR1" and now()-t0<.80 and not (m and ("LR1" in m.get_name() or "LMBToRMB" in m.get_name())): press("Attack_RMB")
-            if skill=="Q" and now()-t0<.65 and not (m and "QuickFollow" in m.get_name()): press("Attack_LMB")
+            if skill=="Q" and not row.get("tapped") and m and anim.montage_get_position(m)>.43:
+                key_edge("LeftMouseButton",True)
+                row["tapped"]=now()
+            if row.get("tapped") and now()-row["tapped"]>.066 and not row.get("released"):
+                key_edge("LeftMouseButton",False)
+                row["released"]=now()
             if skill in ("Q","LR1") and not follow_began and m and any(t in m.get_name() for t in ("QuickFollow","LR1","LMBToRMB")):
                 baseline={k:stats(v)[0] for k,v in targets.items()}
                 times.clear()
@@ -189,7 +225,7 @@ def run(world, pawn, pc):
                         # Enter the outer band after the initial core resolves, using the actual aimed origin.
                         radius={"AirLight":165.,"AirHeavy":320.,"T":315.,"Gush":320.}[skill]
                         targets["edge"].set_actor_location(u.Vector(loc.x,loc.y-radius-12.,loc.z+82.),False,True)
-            if terrain=="calibration" and found and not wave and visible_component.is_active():
+            if terrain=="calibration" and found and not wave and not passage and visible_component.is_active():
                 samples=row.setdefault("particle_radius_cm",[])
                 if len(samples)<2 and now()-t0>row["release_s"]+(.24,.50)[len(samples)]:
                     snapshot=u.NiagaraSimCacheFunctionLibrary.create_niagara_sim_cache(world)
@@ -206,6 +242,7 @@ def run(world, pawn, pc):
                 row["capture"]=True
             if found and now()-t0>row["release_s"]+1.20: break
             yield
+        row["finish"]=pawn.get_actor_location().to_tuple()
         row["prior_hits"]=baseline
         row["hits"]={k:(stats(v)[0]-baseline[k],stats(v)[1]) for k,v in targets.items()}
         row["hit_seconds"]=times
@@ -220,17 +257,23 @@ def run(world, pawn, pc):
         assert hits["side"][0]==0,(key,row)
         if "hilt" in hits: assert hits["hilt"][0]==0,(key,row)
         if "upper" in hits: assert hits["upper"][0]==0,(key,row)
-        if key.split("-")[0] in ("Q","Chord","LR1"):
+        if key.startswith("Gush-"):
+            assert all(hits[k][0]==1 for k in ("near","far","outer")),(key,row)
+            assert row["hit_seconds"]["near"]<row["hit_seconds"]["outer"],(key,row)
+        elif key.split("-")[0] in ("Q","Chord","LR1"):
             assert hits["near"]==(1,10.),(key,row)
-            assert hits["far"][0]==(0 if key in ("Q-wall","Q-drop") else 1),(key,row)
+            stopped=key in ("Q-wall","Q-drop","Q-low") or (key=="Q-ledge" and limit<44.)
+            assert hits["far"][0]==(0 if stopped else 1),(key,row)
+            if key=="Q-ledge" and limit<44.:
+                assert row["finish"][0]-row["start_cm"][0]<offsets["Q"]*.51,(key,row)
             if hits["far"][0]: assert row["hit_seconds"]["near"] < row["hit_seconds"]["far"],(key,row)
         else:
             assert hits["center"]==(1,10.),(key,row)
             assert hits["edge"]==(1,10.) and row["hit_seconds"]["edge"]-row["release_s"]>.25,(key,row)
-    if extra:
+    if "terrain_skills" in report:
         report["passed"]=True
         return
-    for action,asset,label in (("Skill_G","NS_Free_Magic_Attack2","Elbow"),("Skill_X","NS_SpellbladeBuffSlash","Buff")):
+    for action,asset,label in (("Skill_G","NS_EclipseSurge","ShortDash"),("Skill_X","NS_SpellbladeBuffSlash","Buff")):
         press(action)
         end=now()+(8. if label=="Buff" else 3.)
         while now()<end:

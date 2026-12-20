@@ -1,6 +1,6 @@
 # Spellblade 스킬 구현·개선 인계
 
-2026-12-18 기준. 현재 장비 스타일의 입력과 검흔, 전투 연출, 시연 순서는 [스펠블레이드 전투와 연계](../../Combat/Authoring/SpellbladeArts.md)를 먼저 본다. 기존 동작 29개와 직접 입력 파생기 24개, 연계 전용 동작 21개로 총 74개 노드를 사용한다. 318개 연결에는 보조키를 유지하는 입력 별칭도 포함한다. 아래 29개 동작은 원래 구성과 복귀 포즈를 설명한다.
+2026-12-20 기준. [스펠블레이드 전투와 연계](../../Combat/Authoring/SpellbladeArts.md)에서 현재 입력과 검흔을, [기동 전투와 VFX](../../Combat/Authoring/SpellbladeMobility.md)에서 이동축과 표현을 확인한다. 뇌광절은 전진으로 통합했고 137개 동작에 877개 입력 연결을 저장했다. 아래 29개는 원래 구성과 복귀 포즈를 설명한다. 질주 공격·강습·쌍격·짧은 돌진·빠른 후속·양버튼 돌진·지면 파쇄의 현재 이동과 접촉은 제작기와 저장된 몽타주를 우선한다.
 
 2026-11-25 에셋 이름 정리 이후의 실행 경로다. `DA_Spellblade_Equip` → `DA_CombatStyle_Spellblade_Longblade` → 콤보·커맨드·무기 애니메이션 프로필 순서로 실제 사용 중인 에셋을 찾는다. 원본 대조와 자세 제작은 [전투 에셋 검토](Spellblade_CombatKit.md), 궤적의 생성·종료와 군중 예산은 [전투 VFX 구조](../../Combat/Architecture/CombatVFXArchitecture.md)를 따른다.
 

@@ -90,6 +90,10 @@ public:
 	/** Discrete intent uses the same reliable actor channel as GAS activation. */
 	UFUNCTION(Server, Reliable)
 	void ServerSendCombatInputEvent(AActor* ExpectedAvatar, FGameplayTag InputTag, double ClientTimestamp, uint32 InputSequence);
+	/** One optional, unordered copy of an accepted combo press. Never an activation request. */
+	UFUNCTION(Server, Unreliable)
+	void ServerRepeatCombatTransition(AActor* ExpectedAvatar, FGameplayTag RawInput, double Timestamp, uint32 Sequence,
+		FGameplayTag SourceNode, int16 ActivationKey);
 	bool ReserveAbilityGrantSource(FName SourceId, uint64& OutGeneration);
 	/** Acquire one provider lease. Only the first provider creates specs/effects. */
 	bool AcquireAbilityGrantSource(FName SourceId, bool& bOutNeedsGrant, uint64& OutGeneration);
@@ -105,6 +109,8 @@ protected:
 	virtual void CancelAbilitySpec(FGameplayAbilitySpec& Spec, UGameplayAbility* Ignore) override;
 
 private:
+	void DispatchRemoteCombatInput(AActor* ExpectedAvatar, FGameplayTag InputTag, double ClientTimestamp, uint32 InputSequence,
+		FGameplayTag SourceNode, int16 ActivationKey);
 	TWeakObjectPtr<const AActor> ProtectedAvatar;
 	double HealthLossProtectedUntil = 0.0;
 	struct FClientCommandContext

@@ -19,6 +19,7 @@ original = u.ToolsetLibrary.get_object_properties(settings,list(options))
 assert u.ToolsetLibrary.set_object_properties(settings,json.dumps(options))
 report = dict(passed=False)
 started = time.monotonic()
+run_timeout = 100.
 runner = None
 
 
@@ -41,7 +42,7 @@ def run(server,client,host,hpc,body,replica):
     remote=u.GameplayStatics.get_player_pawn(client,0)
     auth,=[p for p in u.GameplayStatics.get_all_actors_of_class(server,u.Project_JPlayerCharacter) if p!=host and p.get_controller() is not None]
     target=body.get_actor_location()
-    area=u.load_asset("/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/NS_EclipseCataclysm")
+    area=u.load_asset("/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/NS_EclipseCrown")
     assert area
     for w,p,server_p,control in ((client,remote,auth,pc),(server,host,host,hpc)):
         label="client" if w==client else "host"
@@ -93,8 +94,9 @@ def finish():
 def tick(dt):
     global runner
     try:
-        assert time.monotonic()-started<100., "Two-player PIE never reached the test"
+        elapsed=time.monotonic()-started
         if runner is None:
+            assert elapsed<100., "Two-player PIE never reached the test"
             worlds = u.EditorLevelLibrary.get_pie_worlds(False)
             if len(worlds)!=2:
                 return
@@ -108,6 +110,7 @@ def tick(dt):
             if u.GameplayStatics.get_time_seconds(server)<6.:
                 return
             runner=run(server,client,pawn,pc,actors[0][0],actors[1][0])
+        assert elapsed<run_timeout, "Two-player PIE test exceeded execution budget"
         next(runner)
     except StopIteration:
         finish()

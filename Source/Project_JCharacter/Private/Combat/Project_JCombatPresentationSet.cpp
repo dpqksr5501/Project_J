@@ -97,6 +97,7 @@ EDataValidationResult UProject_JAttackPresentationProfile::IsDataValid(FDataVali
 	{
 		const FLinearColor& Light = Cue.SurfaceRadiance;
 		if (!FMath::IsFinite(Cue.VanishSpeedCmPerSec) || Cue.VanishSpeedCmPerSec < 0.f ||
+			(Cue.bDirectionalWake && Cue.EchoSpacingCm <= 0.f) ||
 			(Cue.VanishSpeedCmPerSec > 0.f && (Cue.EchoSpacingCm <= 0.f || Cue.VanishSpeedCmPerSec < 750.f)) ||
 			!FMath::IsFinite(Cue.EchoSpacingCm) || Cue.EchoSpacingCm < 0.f || Cue.EchoSpacingCm > 400.f ||
 			(Cue.EchoSpacingCm > 0.f && (Cue.EchoSpacingCm < 65.f || !Cue.bLooping || Cue.NiagaraSystem.IsNull() ||

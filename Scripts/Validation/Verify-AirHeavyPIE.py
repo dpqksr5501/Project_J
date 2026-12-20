@@ -49,7 +49,7 @@ def run(w, p, pc):
 
     def effects():
         return [c for c in u.ObjectIterator(u.NiagaraComponent) if c.get_world()==w and c.is_active()
-                and c.get_asset() and c.get_asset().get_name()=="NS_Free_Magic_Area1"]
+                and c.get_asset() and c.get_asset().get_name()=="NS_EclipseFault"]
 
     def capture(label):
         file = dest.with_name(f"{dest.stem}-{label}.png").as_posix()

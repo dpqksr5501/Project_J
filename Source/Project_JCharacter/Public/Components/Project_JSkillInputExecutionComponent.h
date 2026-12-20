@@ -38,8 +38,9 @@ public:
 	void HandleInputTagPressedFromSource(FGameplayTag InputTag, const UObject* Source, uint64 Receipt);
 	void HandleInputTagReleasedFromSource(FGameplayTag InputTag, const UObject* Source, uint64 Receipt);
 
-	/** Validates/replays raw authority intent received through the ASC's ordered channel. */
-	void ReceiveAuthorityCombatInput(FGameplayTag InputTag, double ClientTimestamp, uint32 InputSequence);
+	/** Replays raw ASC intent. A nonempty source requires an exact in-flight reservation context. */
+	void ReceiveAuthorityCombatInput(FGameplayTag InputTag, double ClientTimestamp, uint32 InputSequence,
+		FGameplayTag SourceNode = {}, int16 ActivationKey = 0);
 
 	/** Clears command history after weapon/state changes that invalidate a sequence. */
 	UFUNCTION(BlueprintCallable, Category = "Combat|Input")
@@ -88,6 +89,16 @@ private:
 	/** Hard cap protects the server against an unexpectedly large authored command sequence. */
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Input", meta = (ClampMin = "1", ClampMax = "16"))
 	int32 MaximumCommandHistoryEntries = 8;
+	struct FInputCopy
+	{
+		FGameplayTag Raw, SourceNode, Target;
+		double Timestamp;
+		uint32 Sequence;
+		int16 ActivationKey;
+	};
+	void SendInputCopy(FInputCopy Copy);
+	void ClearPendingInputCopy();
+	FDelegateHandle PendingInputCopy;
 	uint32 LocalInputSequence = 0;
 	uint32 LastServerInputSequence = 0;
 	double ServerRateWindowStart = 0.0;

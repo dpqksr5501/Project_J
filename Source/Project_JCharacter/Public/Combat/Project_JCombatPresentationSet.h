@@ -136,6 +136,10 @@ struct PROJECT_JCHARACTER_API FProject_JCombatVFXCueDefinition
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0"))
 	float VanishSpeedCmPerSec = 0.f;
 
+	/** Add a short, local plume over distance actually crossed by this character. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance")
+	bool bDirectionalWake = false;
+
 	/** Cosmetic 3D release envelope, anchored to the resolved one-shot position. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="VFX|Appearance", meta=(ClampMin="0", ClampMax="400"))
 	float EnergyRadiusCm = 0.f;

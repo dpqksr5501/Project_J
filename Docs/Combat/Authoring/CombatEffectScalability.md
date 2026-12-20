@@ -26,6 +26,12 @@
 - [이동 잔상](../../../Source/Project_JCharacter/Private/Combat/Project_JCombatSurfaceDetail.cpp)의 `TravelViewed`는 직접 보고 있는 캐릭터와 별도 카메라로 촬영하는 본인을 구분한다. 카메라 액터가 시점일 때는 로컬 컨트롤러가 조종하는 캐릭터이고 카메라와 거리가 24m 미만일 때만 추가로 허용한다. 주변 원격 캐릭터 전체에 이 예외가 적용되지 않는다.
 - 전투 판정과 이동은 서버 로직을 유지한다. 원격 효과를 꺼도 경고와 피해 판정이 남아야 한다. 전용 서버에 이펙트 메시를 생성할 필요가 없다.
 
+### 스펠블레이드 네 방향 이동
+
+- [이동 연출](../../../Source/Project_JCharacter/Private/Combat/Project_JCombatSurfaceDetail.cpp)은 지정된 이동 중에만 진행 방향에 맞춰 짧은 흔적을 남긴다. `SM_CombatWake`의 표시 시간은 0.158초다. 보조 메시 풀은 본인 효과 기준 최대 16개, 한 프레임에 최대 6개를 허용한다. 원거리에서 줄여도 타격 경로나 입력은 달라지지 않는다. 전신 잔상에 쓸 포즈를 얻지 못할 때 원래 몸을 지우지 않는다.
+- [동작별 방출](../../../Scripts/Authoring/EclipseRelease.py)은 전진·횡단·후퇴 방향에 맞는 메시를 기존 단발 큐에서 선택한다. [지면 파쇄](../../../Scripts/Authoring/SpellbladeCataclysm.py)는 [표면 표현](../../../Scripts/Authoring/EclipseImpact.py)과 함께 검토한다. 바닥의 색·경사와 검기의 실루엣을 비교하고 원경에서 파편부터 줄인다.
+- 저장본 검사 수치는 프로필 3세트, 공격 241개, 메시 209개, 보조 효과 22개다. 이는 연결 검사 결과이며 200인 동시 표시 성능은 별도 측정한다.
+
 ## 직업·전직 추가
 
 1. 플레이어 세트를 `/Game/DataAssetSets/Presentation/` 아래에 두고 프로필에서 원격 예산을 기본으로 사용한다. 경고나 정확한 타이밍이 필요한 신호와 장식용 시스템을 별도로 제작한다.

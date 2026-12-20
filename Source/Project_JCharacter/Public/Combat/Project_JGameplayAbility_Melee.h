@@ -37,6 +37,21 @@ public:
 	bool AllowsDodgeCancel() const;
 	bool AcceptsComboInput(FGameplayTag InputTag) const;
 	bool HasComboTransition(FGameplayTag InputTag) const;
+	/** Observed before and after a single local input. No prediction state is replicated. */
+	struct FTimedInput
+	{
+		FGameplayTag Node;
+		FGameplayTag Reservation;
+		int16 Key = 0;
+
+		bool AcceptedAfter(const FTimedInput& Before) const
+		{
+			return Key > 0 && Key == Before.Key && Node.IsValid() && Before.Node.IsValid() &&
+				(Node != Before.Node || (Reservation.IsValid() && Reservation != Before.Reservation));
+		}
+	};
+	FTimedInput GetTimedInput() const;
+	bool OwnsInputSource(FGameplayTag Node, int16 ActivationKey) const;
 	/** Returns the AttackDefinition targeted by InputTag from the current combo node, or null if none. */
 	const UProject_JAttackDefinition* FindTransitionAttackDefinition(FGameplayTag InputTag) const;
 	/**
@@ -74,12 +89,16 @@ protected:
 	UFUNCTION()
 	void OnMeleeHitReceived(FGameplayEventData Payload);
 
-	/** Rotates the character towards the camera look direction or input direction for 3rd-person actions */
-	void ApplyCameraDirectionRotation();
+	/** Camera yaw accepted on this role at the start of a swing */
+	FRotator GetAttackCameraRotation() const;
+	void BeginPassage(const UProject_JAttackDefinition& Attack, const FQuat& Facing, float Distance);
+	void EndPassage();
+	TWeakObjectPtr<class UCapsuleComponent> PassageBody;
+	TArray<TWeakObjectPtr<AActor>, TInlineAllocator<8>> PassageActors;
 	void ApplyAttackMovementPolicy(const UProject_JAttackDefinition& AttackDefinition);
 	void RestoreAttackMovementMode(bool bWasCancelled);
-	void StartComboNode(const FProject_JComboNode& Node);
-	bool TryQueueOrConsumeComboInput(FGameplayTag InputTag, bool bFromQueue = false);
+	void StartComboNode(const FProject_JComboNode& Node, bool bPredictedReservation = false);
+	bool TryQueueOrConsumeComboInput(FGameplayTag InputTag, FGameplayTag ReservedTarget = {});
 	const FProject_JComboNode* GetCurrentComboNode() const;
 	FGameplayTagContainer GetOwnerGameplayTags() const;
 	void BindComboInputEvents();
@@ -119,7 +138,7 @@ private:
 	bool bCancelOnGameplayStyleChange = false;
 	bool RequiresEquippedWeapon(const FGameplayAbilityActorInfo* ActorInfo) const;
 	static bool CanExecuteAttackNode(const UProject_JAttackDefinition& AttackDefinition,
-		const FGameplayTagContainer& OwnerTags, UAbilitySystemComponent* ASC, float AbilityLevel);
+		const FGameplayTagContainer& OwnerTags, UAbilitySystemComponent* ASC, float AbilityLevel, bool bPredictedReservation = false);
 	bool HasActiveWeapon() const;
 	void OnWeaponRevoked();
 	TWeakObjectPtr<class UProject_JEquipmentRuntimeComponent> AttackEquipment;
@@ -130,6 +149,7 @@ private:
 	bool bCommittingNode = false;
 	FGameplayTag CurrentComboNodeTag;
 	FGameplayTag QueuedInputTag;
+	FGameplayTag QueuedTargetNode;
 	UPROPERTY(Transient)
 	TObjectPtr<UProject_JComboDefinition> ActiveComboDefinition = nullptr;
 	UPROPERTY(Transient)

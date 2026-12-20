@@ -32,7 +32,7 @@ void UProject_JCombatSurfaceSubsystem::Initialize(FSubsystemCollectionBase& Coll
     Super::Initialize(Collection);
     TArray<FSoftObjectPath> Paths;
     for (auto Path : {Imprint.ToSoftObjectPath(), EchoMaterial.ToSoftObjectPath(), TravelMaterial.ToSoftObjectPath(),
-                      Energy.ToSoftObjectPath(), Fragments.ToSoftObjectPath(), SeamImprint.ToSoftObjectPath(), SeamBurst.ToSoftObjectPath()})
+                      Energy.ToSoftObjectPath(), Wake.ToSoftObjectPath(), Fragments.ToSoftObjectPath(), SeamImprint.ToSoftObjectPath(), SeamBurst.ToSoftObjectPath()})
         if (!Path.IsNull()) Paths.AddUnique(Path);
     if (Paths.IsEmpty()) return;
     FStreamableDelegate Ready;

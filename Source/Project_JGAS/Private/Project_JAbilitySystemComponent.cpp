@@ -565,16 +565,29 @@ UProject_JAbilitySystemComponent::UProject_JAbilitySystemComponent()
 
 void UProject_JAbilitySystemComponent::ServerSendCombatInputEvent_Implementation(AActor* ExpectedAvatar, FGameplayTag InputTag, double ClientTimestamp, uint32 InputSequence)
 {
+	DispatchRemoteCombatInput(ExpectedAvatar, InputTag, ClientTimestamp, InputSequence, {}, 0);
+}
+
+void UProject_JAbilitySystemComponent::ServerRepeatCombatTransition_Implementation(AActor* ExpectedAvatar, FGameplayTag RawInput,
+	double Timestamp, uint32 Sequence, FGameplayTag SourceNode, int16 ActivationKey)
+{
+	if (!SourceNode.IsValid() || ActivationKey <= 0 || !FMath::IsFinite(Timestamp)) { return; }
+	DispatchRemoteCombatInput(ExpectedAvatar, RawInput, Timestamp, Sequence, SourceNode, ActivationKey);
+}
+
+void UProject_JAbilitySystemComponent::DispatchRemoteCombatInput(AActor* ExpectedAvatar, FGameplayTag InputTag,
+	double ClientTimestamp, uint32 InputSequence, FGameplayTag SourceNode, int16 ActivationKey)
+{
 	const TStrongObjectPtr<ThisClass> KeepSelf(this);
 	const FClientCommandContext Context = CaptureClientCommandContext();
 	const TStrongObjectPtr<AActor> KeepOwner(Context.Owner.Get()), KeepAvatar(Context.Avatar.Get());
 	if (!AdmitClientGameplayCommand(Context)) return;
-	// A reliable packet queued before pawn replacement belongs to that old avatar.
-	// GAS activation and intent share this ASC's actor channel and preserve order.
+	// Both deliveries pay the normal admission budget and are bound to the original avatar.
+	// Only the ordered transport may be used to start an action.
 	if (!IsValid(ExpectedAvatar) || ExpectedAvatar->IsActorBeingDestroyed() || !ExpectedAvatar->HasAuthority()
 		|| GetAvatarActor() != ExpectedAvatar) { return; }
 	if (auto* Receiver = Cast<IProject_JCombatInterface>(ExpectedAvatar))
-	{ Receiver->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence); }
+	{ Receiver->ReceiveAuthorityCombatInput(InputTag, ClientTimestamp, InputSequence, SourceNode, ActivationKey); }
 }
 
 bool UProject_JAbilitySystemComponent::RefreshActorInfoForCurrentActor(AActor* Requester)

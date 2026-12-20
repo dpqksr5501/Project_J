@@ -164,7 +164,25 @@ bool FProjectJComboBlendOutTest::RunTest(const FString&)
  const auto* Active = Player->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage();
  TestTrue(TEXT("Confirmed lunar counter enters Riposte"), Active && Active->GetName().EndsWith(TEXT("_Riposte")));
  TestFalse(TEXT("Riposte releases confirmation"), ASC->HasMatchingGameplayTag(Counter));
- CancelMelee();
+ const auto Advance = FGameplayTag::RequestGameplayTag(TEXT("InputTag.Skill.W.V"));
+ const auto CheckFlashpoint = [&]
+ {
+  Press(Advance);
+  for (int32 Frame=0; Frame<18; ++Frame) GroundTick();
+  const auto* Dash = Player->GetMesh()->GetAnimInstance()->GetCurrentActiveMontage();
+  TestTrue(TEXT("Confirmed W+V enters Flashpoint"), Dash && Dash->GetName().EndsWith(TEXT("_Flashpoint")));
+  TestFalse(TEXT("Flashpoint retires guard state"), ASC->HasMatchingGameplayTag(Counter) || ASC->InterceptHealthHit.IsBound());
+  CancelMelee();
+  GroundTick();
+ };
+ // Riposte has already paid the guard condition, whereas the direct route
+ // from Ward must see the successful block at command consumption.
+ CheckFlashpoint();
+ Press(Ward);
+ for (int32 Frame=0; Frame<6; ++Frame) GroundTick();
+ Strike(250.f);
+ for (int32 Frame=0; Frame<12; ++Frame) GroundTick();
+ CheckFlashpoint();
  GroundTick();
  Press(Ward);
  for (int32 Frame=0; Frame<18; ++Frame) GroundTick();
