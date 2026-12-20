@@ -188,4 +188,3 @@ def geometry(shape,lod=0):
         strip(20+i,2,trace)
     assert len(indices)//3<=1024
     return vertices,indices
-

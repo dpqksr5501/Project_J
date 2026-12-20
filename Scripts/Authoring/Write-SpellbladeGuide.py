@@ -56,4 +56,3 @@ def render(report):
 if __name__ == '__main__':
     data = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     (DIRECTORY/'SpellbladeChainGuide.md').write_text(render(data),encoding='utf-8')
-

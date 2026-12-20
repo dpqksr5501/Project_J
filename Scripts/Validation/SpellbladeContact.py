@@ -99,4 +99,3 @@ class Lane:
         if self.name=='boss':
             for node in ('FootL','FootR'):
                 if not any(e[0]==0 and e[2].endswith('_'+node) for e in self.events):fail('side attack',node)
-
