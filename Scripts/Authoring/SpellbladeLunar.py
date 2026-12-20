@@ -2,12 +2,43 @@
 import math
 import re
 import unreal as u
+from BladeMotionWindow import authored_window
 from LunarGeometry import DASH, SAVE, USE, SEED_ONLY, RADIAL, release, samples, sweeps
 from SpellbladeRoutes import STEPS, stride, discharge, EXITS
 import CombatMotionDetails
 import LunarBursts
 
 LIMITS='/Game/DataAssetSets/AttackDefinition/Spellblade/Arts/DA_SB_LunarLimits'
+
+def fit_trail(move, montage, cues, fx, *, verify=False):
+    """Own only the sword ribbon. A dash, release or contact has its own clock."""
+    get = fx['prop']
+    tag = fx['weapon_trail']
+    marker = fx['tag'](tag).export_text()
+    def tagged(obj):
+        return get(obj,'cue_tag').export_text() == marker
+    matching = [c for c in cues if tagged(c)]
+    assert all(get(c,'niagara_system') == fx['load'](fx['trail']) for c in matching), move.name
+    window = authored_window(move)
+    if window:
+        start, end = window
+        assert end <= montage.get_play_length() + .0001, move.name
+    if verify:
+        events = fx['events'](montage, u.Project_JAnimNotifyState_CombatPresentationCue)
+        stored = [(t,t+d) for t,d,state in events if tagged(state)]
+        assert len(stored) == len(matching) == int(bool(window)), move.name
+        if window:
+            assert all(abs(x-y)<.002 for x,y in zip(stored[0],window)), (move.name,stored,window)
+        return False
+    fx['sweep_window'](montage, start if window else None, tag, end-start if window else 0.)
+    if len(matching) == int(bool(window)):
+        return False
+    cues[:] = [c for c in cues if not tagged(c)]
+    if window:
+        cues.insert(0,fx['ribbon']())
+    return True
+
+
 def author(m,a,mont,clip,fx,profile_path,particle_path,travel,burst):
     g,put,tag=fx['prop'],fx['assign'],fx['tag']
     lib=u.Project_JAssetMigrationLibrary
@@ -65,8 +96,7 @@ def author(m,a,mont,clip,fx,profile_path,particle_path,travel,burst):
         cue_tag=str(u.GameplayTagLibrary.get_tag_name(g(c,'cue_tag')))
         fx['notify'](mont,u.Project_JAnimNotifyState_CombatPresentationCue,t,d,cue_tag)
     start=release(m)
-    if n not in SEED_ONLY:
-        emit(fx['ribbon'](),max(.035,m.start-.02),m.stop-m.start+.04)
+    fit_trail(m,mont,cues,fx)
     if n in DASH:
         yaw=math.degrees(math.atan2(m.right,m.forward))
         emit(fx['cue'](travel,particle_path+'Wake','CHARACTER_MESH',socket='root',
@@ -99,6 +129,7 @@ def author(m,a,mont,clip,fx,profile_path,particle_path,travel,burst):
 
 def verify_lunar(m,a,p,fx):
     g=fx['prop']
+    fit_trail(m,g(a,'montage'),g(p,'cues'),fx,verify=True)
     assert not g(g(a,'melee_trajectory'),'enabled')
     events=fx['anim'].get_animation_notify_events(g(a,'montage'))
     contacts=[g(e,'notify') for e in events if isinstance(g(e,'notify'),u.Project_JAnimNotify_EffectContact)]
@@ -122,3 +153,5 @@ def verify_lunar(m,a,p,fx):
     accents=[c for c in g(p,'cues') if g(c,'world_burst_mesh')]
     assert len(accents)==int(m.name not in STEPS)
     assert not any(g(c,'use_contact_frame') for c in accents)
+    if accents and not authored_window(m):
+        assert g(accents[0],'world_burst_mesh') == LunarBursts.build(m,verify=True),m.name

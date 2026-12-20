@@ -21,11 +21,12 @@ def summarize(root):
         raise ValueError('Requires untraced 200-avatar runs with equipped weapons visible')
     rows = list(csv.DictReader((root/'frames.csv').open(encoding='utf-8-sig', newline='')))
     measured = [r for r in rows if int(r['phase']) > 1 and 2 <= float(r['phase_game_s']) <= 7]
-    # This standalone comparison still requires its full cloth/LOD workload.
-    # The character mesh itself no longer counts as a modular attachment.
-    owners, part_count = validate_pose_routes(root/'pose_routes.csv')
+    # Only legacy runs lacking a topology field had one Chaos cloak per player.
+    topology = result['manifest'].get('poseTopology', 'Modular')
+    owners, part_count = validate_pose_routes(root/'pose_routes.csv', topology=topology)
+    cloaks = len(owners) if topology == 'Modular' else 0
     expected = {'direct_bodies': len(owners), 'retarget_bodies': 0, 'modular_parts': part_count,
-                'cloth_parts': 200, 'cloth_tick_parts': 200, 'body_lod0': 200}
+                'cloth_parts': cloaks, 'cloth_tick_parts': cloaks, 'body_lod0': 200}
     if not measured or any(int(r[key]) != value for r in measured for key, value in expected.items()):
         raise ValueError('Direct pose, LOD or cloth workload changed: '+str(root))
     result['observed_workload'] = {key: sorted({int(r[key]) for r in measured})

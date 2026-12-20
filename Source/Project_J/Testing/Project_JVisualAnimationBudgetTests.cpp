@@ -2,6 +2,7 @@
 #include "Tests/Project_JMoverFrameFixture.h"
 #include "Testing/Project_JAuthoredAnimationFixture.h"
 #include "Components/Project_JAnimationUpdateCoordinatorComponent.h"
+#include "Components/Project_JModularMeshComponent.h"
 #include "Animation/Project_JBudgetedSkeletalMeshComponent.h"
 #include "Animation/Project_JCharacterAnimInstance.h"
 #include "Animation/Project_JBodyAnimInstance.h"
@@ -110,12 +111,8 @@ bool FProjectJVisualBudgetLifecycleTest::RunTest(const FString&)
  TestTrue(TEXT("The gameplay mesh owns visible pose dispatch"), Source->GetVisibleFlag() && !Source->bHiddenInGame && Source->bUseVisibleLeaderBudget);
  TestNotNull(TEXT("Body post process is installed"), Cast<UProject_JBodyAnimInstance>(Source->GetPostProcessInstance()));
  TInlineComponentArray<UProject_JModularMeshComponent*> Parts(Avatar);
- TestEqual(TEXT("Single body plus nine equipped pieces"), Parts.Num(), 9);
- for (const auto* Part : Parts)
- {
-  TestTrue(TEXT("Every piece follows this avatar"), Part->LeaderPoseComponent.Get()==Source);
-  TestTrue(TEXT("No duplicate skin"), Part->GetFName()!=TEXT("Body"));
- }
+ TestTrue(TEXT("The equipped body owns its skin and pose"), Source->GetSkinnedAsset() && !Source->LeaderPoseComponent.IsValid());
+ TestTrue(TEXT("The integrated outfit has no extra modular skins"), Parts.IsEmpty() && Source->GetFollowerPoseComponents().IsEmpty());
  World->InitializeActorsForPlay(FURL());
  World->GetWorldSettings()->NotifyBeginPlay();
  auto* Service = World->GetSubsystem<UProject_JCharacterAnimationBudgetSubsystem>();

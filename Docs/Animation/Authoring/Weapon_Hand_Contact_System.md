@@ -1,21 +1,26 @@
 # 무기 파지와 손 접촉 통합 가이드
 
-## 현재 제작 입구 (2026-12-15)
+## 칼리스타 장검의 제작 기준
 
-플레이어는 UE5 호환 몸체에서 공통 master를 직접 재생한다. 비호환 스켈레톤과 기존 follower 제작 절차는 지원 범위에서 제외했다. 리깅/임포트 결함은 [리깅·후처리 원인 분리](Character_Rigging_And_UE5_Postprocess_Playbook.md#후처리-추가-전-원인과-통과-조건)에서 먼저 수정한다. Palm/Body Offset은 의도한 접촉 프레임을 작성하는 값이며 잘못된 bind·관절·scale·weight나 평가 시점 오류를 숨기는 값이 아니다.
+2026-12-20 [칼리스타 교체](Spellblade_Calista.md) 이후 `BP_Spellblade`의 표시 몸체는 `CharacterMesh0`의 `SK_Spellblade_Leader` 하나다. `ABP_Player_Master`를 직접 재생하고 `ABP_Spellblade_Body`에서 손 접촉과 머리카락·망토를 보정한다. 대검 직업의 소켓과 스펠블레이드의 장검 소켓은 각각 해당 무기 프로필에서 확인한다.
 
-| 경로 | 접촉 목표와 graph 연결 | 적용 범위 |
-| --- | --- | --- |
-| 현재 UE5 GreatSword 직접 몸체 | InputPose → 선택적 sole 보정 → 필요한 marker → HandContactGoals → 몸체 FBIK → 두 팔 Guided → 헤어/치마 RigidBody 2개 | 실제 `ABP_Spellblade_Body` 구성. 아래 예전 핀 표를 그대로 이식하지 않음 |
-| 새 몸체/무기 | 검증한 재생 경로에 필요한 접촉 단계만 선택 | 추가 처리가 없으면 동일 graph/solver를 강제로 설치하지 않음 |
+| 확인할 대상 | 실제 설정 |
+| --- | --- |
+| 몸체 프로필 | `/Game/Characters/Spellblade/Profiles/DA_HGP_Spellblade_UE5`. 오른팔과 왼팔의 역할, 손바닥 소켓, 팔꿈치 안정화 |
+| 장비 연결 | `DA_Spellblade_Equip` → `/Game/DataAssetSets/Presentation/Spellblade/DA_Spellblade_Presentation` → `BP_Spellblade_Weapon` |
+| 발도 | `Primary Grip to Body Palm` 모드에서 `hand_r`에 부착한다. `PalmGrip_R`과 `WeaponGrip_R_Aligned`가 일치해야 한다. |
+| 납도 | `spine_05` 아래의 몸체 메시 소켓 `weapon_stow_r`에 부착한다. 검집과 보석을 함께 납도형으로 전환한다. |
+| 보조 손 | `PalmGrip_L`과 `WeaponGrip_L`을 사용한다. 양손 파지 구간과 전투 자세 복귀의 도달 조건을 확인한다. |
 
-직접 몸체의 사지 목표는 `HandContactGoals`가 접촉 가중치를 한 번 적용한다. 현재 대검의 두 Guided 노드는 `bHasActiveHandContact`로 bool 활성화하며 `ik_hand_r/l` 기준의 항등 Effector를 소비한다. 아래의 예전 `Alpha=Right/Left Grip Alpha`·component-space 목표 연결까지 직렬로 더하면 이중 가중치/목표가 생길 수 있다. 독립 gun·authored 손발 목표 보존 여부도 몸체 제작 계약에서 선택한다.
+[장검과 검집 제작](../../../SourceArt/Weapons/Calista/README.md)에서 무기 원점과 접촉점의 차이를 확인한다. 캐릭터의 본 축이나 손가락을 변경하면 [기준 자세 보정](../../../Scripts/Authoring/CalistaBind.py), [측정값](../../../Scripts/Authoring/CalistaGrip.py), [메시 소켓 작성](../../../Scripts/Authoring/Fit-CalistaGrip.py) 순서로 원인을 좁힌다. 손목·손가락의 축, 스킨 가중치, 기준 자세 자체의 문제는 [리깅 단계](Character_Rigging_And_UE5_Postprocess_Playbook.md#후처리-추가-전-원인과-통과-조건)에서 먼저 고친다.
 
-공통 Guided 팔 노드 자체는 고정 길이 두 팔 solve다. 현재 직접 대검이 앞단에서 사용하는 일반 몸체 FBIK와 구분한다. FBIK/교정 feature가 존재해도 모든 grip·손가락·몸통 변형이 자동 완성되는 것은 아니다. 동일한 완료 포즈의 실제 무기 접촉, 도달 범위와 복귀까지 검수한다. 현재 설정·검증·남은 1.63cm Q 복귀 잔차는 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md)를 따른다.
+`HandContactGoals`가 현재 포즈에서 접촉 가중치를 적용하고 `IK_Spellblade_Contact`와 두 Guided 노드가 몸통·팔을 보정한다. 두 Guided 노드는 `bHasActiveHandContact`로 활성화하고 `ik_hand_r/l` 기준의 목표를 읽는다. 같은 가중치를 팔 노드에 다시 곱하거나 직전 프레임의 손 위치를 목표로 되먹이면 접촉이 늦어질 수 있다.
 
-이하 2026-10-03 이후의 기록은 당시 소켓·리타깃 follower·편집·수명 계약의 근거다. 날짜가 붙은 과거 통과 수/기본값을 새 몸체의 승인이나 현재 직접 몸체의 설치 recipe로 사용하지 않는다.
+### 확인한 범위
 
-갱신일: 2026-10-03. 몸체 손바닥 기준, Idle 부착, 무기 구동, 공격 구간 양손 파지와 복귀를 한 문서에서 읽는다. 원문 다섯 개의 설정·수식·예외·진단·검증 이력을 아래 상세 절에 보존했다.
+[몸체 단계 전환](../../../Scripts/Validation/Validate-SpellbladeBodyLOD.py)과 [검·검집 자동 전환](../../../Scripts/Validation/Validate-SpellbladeBladeLOD.py) PIE에서 이동 중 `weapon_stow_r → hand_r → weapon_stow_r` 경로와 같은 무기 액터의 유지, 안정 구간의 오른손 접촉 및 등 부착 오차 1cm 미만을 확인했다. 이 수치는 두 기준점 사이의 거리다. 손가락이 손잡이를 감싸는지, 왼손이 너무 일찍 붙는지, 검집이 망토를 뚫는지는 별도 화면 검수가 필요하다.
+
+아래 공통 수식과 진단 절차를 사용할 때 날짜가 있는 검증 기록은 당시 몸체와 장비 기준으로 읽는다. 2026년 10월의 설정과 검증 원문은 각 절의 보존 문서에서 확인할 수 있다.
 
 2026-10-14 추가 숫자 계약: Weapon Motion 키 시간은 finite한 0–1 범위의 엄격한 오름차순이며, 상대 변환은 finite하고 quaternion이 정규화되어야 한다. IK alpha는 0–1, duration/entry/exit blend는 finite·nonnegative다. 빈 키와 duration0의 source socket 계약은 유지한다. runtime Begin/Refresh, notify validator, Persona preview가 같은 판정을 사용한다. 잘못된 refresh는 기존 tuple을 보존하며 NaN 위치는 마지막 finite montage 시간을 덮지 않는다. 편집 drag 합계가 overflow하면 전체 키를 보존한다. 공유 Motion/Ground notify는 mesh/instance별 weak token을 유지하고 dead mesh 정리는 GC 경계에서 수행한다. matching End와 current token 계약을 유지하며 Motion은 map entry 반환 후 component cleanup을 호출한다. 부모 animation asset의 Editor validator 연결과 실행 판정은 [계속 작업 기록](../../Review/Audits/Project_J_Continuation_Audit_2026-10-14.md)을 확인한다.
 
@@ -29,28 +34,13 @@
 | 무기 PresentationProfile | WeaponGrip, Idle 부착 모드, 보조 접촉 기능과 상태별 기본 가중치 |
 | 공격 정의·Weapon Motion | 무기를 손 또는 소스 포즈에서 구동하는 정책과 선택적 모션 키 |
 | Two-Hand Grip IK | 그 공격 안에서 양손으로 잡을 구간과 가중치. 무기 궤적과 독립 |
-| 런타임 ABP | 검증한 직접 재생 입력 → 필요한 몸체 접촉 → 해당 2차 물리. 실제 연결은 위 현재 제작 입구를 따름 |
+| 몸체 후처리 ABP | `HandContactGoals`의 손목 목표 → 몸통과 팔 보정 → 머리카락·망토의 물리 |
 
-### 기존 Bip01 follower의 확인된 연결 예시
+### 장검 판정과 외형의 기준점
 
-1. 몸체 DA의 PalmGrip_R/L과 Primary/Secondary Arm을 실제 몸체에 맞춘다.
-2. Idle 무기 부착은 Primary Grip to Body Palm을 사용한다. 기존 Socket 모드는 호환·특수 부착용이다.
-3. 무기 DA의 보조 접촉은 켜고 Drawn/Attack/Sheathed Secondary Alpha는 모두 0으로 둔다.
-4. 소스 공격 몽타주의 기존 Two-Hand Grip IK 구간은 Secondary Alpha 1, Override Primary 꺼짐으로 둔다.
-5. 오른팔은 Primary Body Profile, 오른손 목표와 Right Grip Alpha를 사용하고 Bone Space Effector는 끈다.
-6. 왼팔은 Secondary Body Profile이며 다음 다섯 입력을 모두 연결한다.
+[CalistaTraceSockets.py](../../../Scripts/Authoring/CalistaTraceSockets.py)는 `WeaponGroundProbe_Tip`을 `WeaponGrip_R_Aligned` 기준으로 변환한다. `use_canonical_blade_tip_offset`을 쓰는 공격에 그 값을 저장하고 장검 타격 노티파이의 몸체 기준을 `PalmGrip_R`에 맞춘다. 발·팔로 타격하는 공격은 해당 신체 부위의 기준을 유지한다. 현재 발차기는 오른발 `ball_r`을 사용한다.
 
-| 왼팔 입력 | 변수 |
-| --- | --- |
-| Alpha | Left Grip Alpha |
-| Effector Transform | Left Wrist Target |
-| Use Bone Space Effector | Use Primary Hand Space Grip |
-| Effector Bone Space Transform | Left Grip In Primary Hand Space |
-| Effector Space Bone Name | Primary Hand Bone Name |
-
-두 팔은 Match Wrist Rotation을 켜고 Explicit Elbow Guide는 기본적으로 끈다. 프로필 모드의 뼈·안정화 값은 몸체 DA에서 읽는다. 기존 Grip Location/Rotation의 Scale 1 Make Transform도 같은 손목 목표다. 스테이트만으로 왼손을 제어할 때 Left Hand IK Curve Name은 None이며 개별 Attack/Motion의 보조 기본값도 확인한다.
-
-현재 사용자 플레이 확인은 Idle 오른손 → 파지 구간 양손 → 왼손 해제다. 항상 양손 Idle은 Drawn Secondary 1, 한손 무기는 보조 접촉 기능 끄기로 같은 구조를 사용한다. 도달 범위, 손가락·의상, 원격·다수 플레이어 품질은 아래 한계와 검수 항목을 따른다.
+검 길이·곡률·장착 축을 바꾸면 무기의 `WeaponGroundProbe_Base`와 `WeaponGroundProbe_Tip`, 장검 판정 오프셋, 공격의 실제 타격 시간, 궤적 VFX를 함께 확인한다. 카메라 거리에 따라 바뀌는 렌더링 LOD나 지면 관통 보정 결과로 서버 판정을 다시 계산하지 않는다.
 
 ## 상세 내용의 읽는 순서
 
@@ -72,39 +62,38 @@
 <a id="body-손바닥-접촉-기준과-guided-hand-ik"></a>
 원제: **손바닥 접촉 기준과 Guided Hand IK**
 
-갱신일: 2026-10-03. 이 절은 당시 Guided follower의 구현/설정 기록이며 현재 직접 몸체의 연결은 문서 상단을 우선한다. 초기 FABRIK 비교와 이후 개선 이력은 [측정 기록](../Diagnostics/Weapon_Grip_Trace_2026-10-02.md)을 함께 읽는다.
+칼리스타의 직접 재생 경로를 기준으로 설명한다. 초기 FABRIK 비교와 2026-10-03 이전 구성은 [당시 측정 기록](../Diagnostics/Weapon_Grip_Trace_2026-10-02.md)에 남아 있다.
 
 <a id="body-1-적용-범위와-현재-그래프"></a>
 ### 1. 적용 범위와 현재 그래프
 
-공용 마네킹의 Motion Matching, 전투 상체 레이어, 공격 몽타주, 루트 모션과 서버 타격 판정의 소유권을 유지한다. 이 절의 기존 비호환 follower는 런타임 리타깃으로 기본 포즈를 받고 손 접촉을 외형 물리 전에 수행한다. UE5 직접 몸체에는 이 retarget 노드를 추가하지 않는다.
+공용 모션 매칭·전투 상체 레이어·몽타주와 서버 타격 판정은 각자의 실행 경로를 유지한다. 몸체 후처리에서는 손 접촉을 마친 뒤 장식 본을 평가한다.
 
 ```text
-공용 소스 ABP: 이동 모션 매칭 → 전투 레이어·몽타주·AO
-  → 보이는 몸체: Retarget Pose From Mesh
-  → Local To Component
-  → Project J Guided Hand IK (오른팔)
-  → Project J Guided Hand IK (왼팔, Secondary Body Profile)
-  → 기존 RigidBody 3개
-  → Component To Local → 출력
+CharacterMesh0 / SK_Spellblade_Leader
+  → ABP_Player_Master
+  → ABP_Spellblade_Body
+      → HandContactGoals → IK_Spellblade_Contact → Guided 오른팔·왼팔
+      → RigidBody 머리카락·망토
 ```
 
-다음 핀 recipe는 이 절의 legacy follower를 제작할 때 적용한다. 왼팔 연결은 기존 graph를 확인한 뒤 필요한 경우에만 추가한다. 기존 왼팔 Two Bone IK를 새 Guided 왼팔 노드와 동시에 직렬 적용하지 않는다. [보조 손 접촉 설정](Weapon_Hand_Contact_System.md#secondary)의 파지 표와 핀 연결을 따른다. 이 Guided 노드 자체는 상체 Reach·손가락 파지·전신 제약/자동 비틀림 분배를 구현하지 않는다. 현재 직접 대검의 앞단 몸체 FBIK를 미구현이라고 해석하지 않는다.
+위 순서는 접촉에 관여하는 주요 단계다. Guided는 현재 입력 포즈의 팔 길이를 보존한다. 손가락 굽힘과 손잡이 두께는 원본 포즈와 무기 형상에서 함께 검수한다.
 
 <a id="body-2-소켓의-역할과-idle-조정"></a>
 ### 2. 소켓의 역할과 Idle 조정
 
 | 기준점 | 소유 데이터 | 현재 역할 |
 | --- | --- | --- |
-| `WeaponSocket_Visual_R` | 보이는 몸체의 손 부착 소켓 | Socket 모드의 Idle 부착과 Palm 모드의 호환 대체 경로. |
-| `PalmGrip_R` / `PalmGrip_L` | 몸체의 실제 손 뼈에 붙인 접촉 소켓 | 손바닥의 접촉 위치와 방향을 정의한다. |
-| `WeaponGrip_R` / `WeaponGrip_L` | 무기 메시의 접촉 소켓 | 손이 잡아야 하는 손잡이 위치와 방향을 정의한다. |
-| `WeaponSocket_Greatsword_Combat` | 소스 스켈레톤의 발도 소켓 | 소스 주도 공격의 무기 궤적 기준이다. |
-| `WeaponSocket_Back` 또는 별도 Visual 등 소켓 | 소스 또는 보이는 몸체 | 납도 부착 기준이다. |
+| `PalmGrip_R` / `PalmGrip_L` | 몸체 `hand_r` / `hand_l` | 손바닥의 접촉 위치와 방향. `HandGrip_R/L`도 같은 손 기준으로 작성한다. |
+| `WeaponGrip_R_Aligned` | 장검 루트 | 오른손의 실제 접촉 기준이다. `WeaponGrip_R`은 원점에 남긴다. |
+| `WeaponGrip_L` | 장검 루트 | `WeaponGrip_R` 원점에서 로컬 +X로 14cm 떨어진 왼손 기준이다. |
+| `WeaponSource_Longblade` | 몸체 `hand_r` | 무기 프로필의 `Drawn Socket Name`이다. 일반 발도 시 무기 액터의 실제 부모 소켓은 `hand_r`이다. |
+| `weapon_stow_r` | 몸체 `spine_05` | 납도형 두 메시의 공통 부착 기준이다. |
+| `ContactGoal_R` / `ContactGoal_L` | `ik_hand_r` / `ik_hand_l` | 손목 목표를 확인하는 표식이다. |
 
-Idle에서는 무기가 보이는 손을 따르므로 오른손 IK를 억제한다. 공격에서는 독립 무기 목표에 손을 맞춘다. 공격 복귀는 몽타주의 남은 가중치에 맞춰 접촉을 해제하고 선택한 정상 부착으로 돌아간다. 붙인 무기를 같은 오른손이 다시 추적하는 순환을 막는다.
+오른손에 검을 부착한 상태에서는 같은 손이 검을 재추적하는 순환을 막는다. 독립적인 무기 궤적을 사용하는 공격은 그 구간에서만 별도 목표를 만들고 복귀 시 정상 부착으로 돌아간다.
 
-**Idle에서 검이 손바닥 위에 뜬다면** 먼저 실제 bind/손 역할·장비 transform과 무기 DA의 Drawn Attachment Mode를 확인한다. 원본 관절/skin 결함이 있으면 그 단계에서 수정하고 이후 의도한 접촉 anchor를 조정한다. `Primary Grip to Body Palm`에서는 Palm 또는 몸체 Hand Offset을 조정하며 Idle·공격에 같은 기준이 적용된다. 기존 Socket 모드에서는 `WeaponSocket_Visual_R`에 메시를 프리뷰로 붙여 해당 소켓을 조정한다. 프리뷰는 무기 원점을 소켓에 붙이며 무기 액터의 추가 메시 상대 변환까지 자동 재현한다고 보장하지 않는다.
+**Idle에서 검이 뜨면** 손의 기준 자세, 손잡이 메시의 상대 변환과 장착 모드를 확인한다. `Primary Grip to Body Palm`을 쓰는 칼리스타는 손바닥과 정렬용 Grip을 비교한다. 소켓 모드인 다른 장비는 해당 프로필의 발도 소켓과 무기 루트의 상대 변환을 확인한다.
 
 공격 중에만 접촉이 어긋나면 Palm 접촉 축과 위치, 몸체 프로필의 Hand Offset, 무기의 Grip을 확인한다. Palm에 검을 프리뷰로 붙이면 검의 원점이 맞춰지므로 실제 WeaponGrip 정렬과 같다고 해석하지 않는다. 손목이 맞아도 손가락이 열려 있으면 손가락 포즈를 별도로 작성해야 한다.
 
@@ -147,33 +136,22 @@ PalmInHand * Wrist = BodyOffset * Goal;
 
 `UProject_JHandGripProfile`은 몸체의 소켓·해부학적 팔 역할·접촉 오프셋·팔꿈치 안정화를 정의한다. 직업, 무기 클래스, 공격 몽타주를 포함하지 않는다. 같은 몸체를 쓰는 직업들이 공유할 수 있다.
 
-몸체의 `GetResolvedHandGripProfile`과 `GetHandGripCalibration`은 다음 순서로 설정을 읽는다.
+[몸체 애니메이션 인스턴스](../../../Source/Project_JCharacter/Private/Animation/Project_JBodyAnimInstance.cpp)와 [접촉 변환](../../../Source/Project_JCharacter/Private/Animation/Project_JHandContact.cpp)은 몸체 후처리에 지정한 `HandGripProfile`, 캐릭터 애니메이션 프로필의 `HandGripProfile`, 해당 프로필의 인라인 `HandGripCalibration` 순으로 읽는다. 둘 다 없으면 기본 보정값을 사용한다.
 
-1. `UProject_JBodyAnimInstance`에 지정한 `HandGripProfile`.
-2. 대상 Skeleton 일치가 확인된 `RetargetBodyProfile.HandGrip`. 직접 재생 Spellblade에는 이 프로필이 없다.
-3. 캐릭터 애니메이션 프로필의 `HandGripProfile`.
-4. 기존 캐릭터 애니메이션 프로필의 인라인 `HandGripCalibration`.
-5. 기본 Palm 이름과 항등 오프셋.
-
-현재 만든 에셋은 `DA_HGP_Spellblade`다. 아래는 설정 절차이며, 개별 저장 에셋의 연결 상태는 에디터에서 확인한다.
-
-1. DA의 Primary/Secondary Palm 이름에 `PalmGrip_R` / `PalmGrip_L`을 입력한다.
-2. 팔 역할을 다음처럼 설정한다.
+`ABP_Spellblade_Body`의 클래스 기본값과 `DA_HGP_Spellblade_UE5`를 함께 확인한다.
 
 | 역할 | Primary Arm | Secondary Arm |
 | --- | --- | --- |
-| Shoulder | `Bip01-R-UpperArm` | `Bip01-L-UpperArm` |
-| Elbow | `Bip01-R-Forearm` | `Bip01-L-Forearm` |
-| Hand | `Bip01-R-Hand` | `Bip01-L-Hand` |
+| Shoulder | `upperarm_r` | `upperarm_l` |
+| Elbow | `lowerarm_r` | `lowerarm_l` |
+| Hand | `hand_r` | `hand_l` |
+| Palm | `PalmGrip_R` | `PalmGrip_L` |
 
 Shoulder는 이 솔버에서 상완 루트다. 쇄골을 입력하는 항목이 아니다. Hand를 생략하면 Palm의 부모에서 추론한다. Shoulder와 Elbow는 함께 지정하거나 함께 비운다. 둘 다 비운 방식은 Hand의 직계 부모 두 개를 사용하므로 단순 팔 계층에서만 사용한다.
 
-3. 새 몸체는 `Missing Palm Policy = Disable Contact IK`로 둔다. 기존 에셋 기본값인 `Legacy Wrist Origin (Compatibility)`는 Palm이 없을 때 이전 손목 원점 목표를 유지한다. 명시적으로 잘못된 손 이름이나 소켓 부모 불일치는 호환 모드에서도 허용하지 않는다.
-4. `ABP_Spellblade_Woman_RunTIme`의 **클래스 디폴트 → 오른쪽 위 디테일 → Project J → IK → Config → Hand Grip Profile**에 DA를 지정한다. 아래쪽 애님 프리뷰 인스턴스 설정과 구분한다. 검색창에 `Hand Grip`을 입력해도 된다.
-5. 오른팔 Guided 노드의 `Arm Definition Source = Primary Body Profile`을 선택한다. Effector에 `RightWristTarget` 또는 기존 Make Transform을 연결하고 Alpha는 `RightGripAlpha`를 유지한다. `Match Wrist Rotation`은 켜고 `Use Explicit Elbow Guide`는 기본적으로 끈다.
-6. 컴파일·저장 후 Idle, 평타, 연계, 복귀를 확인한다. 기존 수동 노드는 `Node Settings` 기본값으로 계속 동작한다. 자동 에셋 마이그레이션은 하지 않는다.
+`Missing Palm Policy = Disable Contact IK`를 사용한다. 손바닥 소켓이 빠지거나 부모가 잘못되면 해당 접촉을 비활성화하고 소켓을 복구한다. `Legacy Wrist Origin`을 사용하는 기존 무기의 경우에도 잘못 지정한 손 이름이나 부모 불일치를 허용하지 않는다.
 
-왼팔 노드는 `Secondary Body Profile`을 쓴다. 기본 Effector는 컴포넌트 공간이다. `Use Bone Space Effector`, `Effector Bone Space Transform`, `Effector Space Bone Name`을 핀으로 노출해 각각 `Use Primary Hand Space Grip`, `Left Grip In Primary Hand Space`, `Primary Hand Bone Name`에 연결한다. 노드가 현재 입력 포즈의 기준 뼈에서 합성하므로 게임 스레드에서 이전 프레임의 최종 오른손 포즈를 읽어 변환할 필요가 없다. 독립 무기 공격은 bool이 false가 되어 `Left Wrist Target`을 쓴다. 이전 그래프는 새 bool 기본값 false로 동작을 유지한다.
+Guided의 팔 역할을 오른쪽 `Primary Body Profile`, 왼쪽 `Secondary Body Profile`로 설정한다. 같은 팔에 별도 Two Bone IK나 FABRIK를 연속으로 추가하지 않는다. [보조 손 입력과 도달 조건](#secondary-에디터에서-왼팔-연결)을 확인한 뒤 Idle, 평타, 연계와 복귀를 검수한다.
 
 <a id="body-5-팔꿈치-안정화-수치"></a>
 ### 5. 팔꿈치 안정화 수치
@@ -235,7 +213,7 @@ ProjectJ.Presentation.GripTrace 0
 | 기록 | 측정 대상 |
 | --- | --- |
 | `[GuidedIK][State]` | 노드/액터/메시/월드, PreUpdate 시각·프레임·epoch, 실제 Alpha, LOD, 목표 이동, 실제 구간 길이, 도달 제한, fallback, 방향 안정화 상태. |
-| `Pose stage=Input` | 해당 평가의 리타깃 입력 팔. |
+| `Pose stage=Input` | 해당 평가에서 접촉 솔버에 입력된 팔 포즈. |
 | `stage=Solve` | Alpha 적용 전 해석적 결과. |
 | `stage=PostAlphaProbe` | 입력 포즈 복사본에 엔진의 `LocalBlendCSBoneTransforms`를 적용한 결과. 뒤쪽 노드의 결과가 아니다. |
 | `[GuidedIK][Correction]` | 솔버와 Alpha가 추가한 관절 변위·방향 변화. |
@@ -269,7 +247,7 @@ WeaponContact의 `socketErr`는 원시 Palm–실제 무기 소켓 거리, `cali
 
 노드 그래프 래퍼는 `Project_JAnimationNodes`의 `UncookedOnly`에 둔다. 이전 Editor 모듈 위치에서 저장된 노드는 Class Redirect로 연결한다. 런타임 솔버는 `Project_JCharacter`에 남는다. 이전 Editor 모듈의 숨겨진 구조 경고 원인을 수정한 것이다.
 
-저장된 `ABP_Spellblade_Woman_RunTIme` 하나의 읽기 전용 컴파일은 Blueprint 오류 0, 경고 0, 로드 실패 0, 종료 코드 0이다. 로그: `Saved/Logs/HandContactRig_Blueprint_Scoped.log`. 프로세스 요약의 경고 1개는 설치된 MCP 플러그인의 시작 안내이며 ABP 경고가 아니다. MCP 도구나 에셋 저장은 사용하지 않았다. 초기 commandlet은 절대 allowlist 경로를 프로젝트 경로 뒤에 붙여 거부했고 더 넓은 읽기 전용 컴파일을 수행했다. 종료 후 프로젝트 상대 경로로 범위를 수정해 재검증했다.
+2026-10-03 당시 후처리 ABP 범위 컴파일에서 오류·경고·로드 실패가 없었다. 이 기록은 교체 전 몸체의 컴파일 결과다.
 
 추가 숨은 그래프 메시지는 에디터 전용 `ProjectJ.Animation.ValidateBlueprintGraph /Game/Path/Asset.Asset`로 조회할 수 있다. 노드/그래프 이름과 메시지를 기록하며 저장하지 않는다. 연결되지 않은 노드도 포함하므로 실제 컴파일의 정리된 그래프와 동일한 검사는 아니다.
 
@@ -296,7 +274,7 @@ WeaponContact의 `socketErr`는 원시 Palm–실제 무기 소켓 거리, `cali
 | Weapon Presentation Profile | 무기 Actor, 무기 Grip, 정상 부착 방식, 소스 공격 기본 정책, 납도 소켓 | 무기 외형/규격 |
 | Attack Definition / Weapon Motion Notify | 공격별 손 주도·소스 주도, 접촉 Alpha, 구간별 Motion Keys | 공격/구간 |
 | 소스 ABP와 전투 레이어 | 이동 Motion Matching, 상체 합성, 몽타주·AO | 공용 애니메이션 소스 |
-| 몸체 런타임 ABP | 리타깃, 접촉 솔버, 몸체 추가 뼈의 물리 | 몸체 스켈레톤 |
+| 몸체 Post Process ABP | 접촉 목표, 몸통·팔 솔버, 장식 본 물리 | 몸체 스켈레톤 |
 
 새 DA 종류를 추가하지 않는다. 인라인 Calibration은 기존 콘텐츠의 호환 경로로 남긴다. 공유 몸체 프로필을 쓰면 인라인 값을 따로 맞출 필요가 없다. 직업별 ABP 이름이 남아 있더라도 몸체 보정을 직업 코드에 하드코딩하지 않는다. 모든 몸체 ABP/물리 에셋 통합은 이번 변경 범위가 아니다.
 
@@ -326,7 +304,9 @@ Idle / 손 주도 공격:
   독립 소스 목표로 손 IK 해제 + 같은 정상 Root-in-Hand 목적지로 무기 블렌드
 ```
 
-게임 스레드에서 소켓 로컬 데이터와 프로필을 읽는다. 정상 부착을 이전 IK 손의 월드 위치로 보정하지 않는다. StaticMesh 소켓의 작성된 로컬 변환과 Grip 컴포넌트부터 Actor 루트까지의 상대 변환을 합성한다. `GetSocketTransform(RTS_Component)`도 엔진 내부에서 월드 변환을 거쳐 돌아오므로 정상 부착 보정에는 쓰지 않는다. 자식 무기 메시의 위치·회전·균일 스케일을 포함한다. 무기 루트 부착 스케일은 기존 Snap 규칙처럼 1이고, 자식 메시 크기는 유지한다. Grip 마커의 스케일을 상쇄하려고 무기를 줄이지 않는다. 공격 손목 변환도 무기 마커 크기를 손뼈 크기로 전달하지 않고 몸체의 현재 뼈 스케일을 유지한다.
+게임 스레드에서 [무기 부착 계산](../../../Source/Project_JCharacter/Private/Components/Project_JWeaponPresentationComponent.cpp)의 `ResolveRigidGripInRoot`가 고정된 Grip의 로컬 변환과 자식 컴포넌트에서 액터 루트까지의 상대 변환을 합성한다. 칼리스타 장검은 `calista_root`에 고정된 스켈레탈 메시 소켓을 사용한다. 움직이는 장식 본으로 옮기면 `SkeletalGripRequiresRootSocket`으로 거부된다. 정적 무기는 Static Mesh 소켓의 로컬 변환을 사용한다.
+
+이전 부착의 월드 위치·스케일이나 직전 프레임의 IK 결과는 다음 부착의 입력에서 제외한다. 자식 메시의 위치·회전·양의 균일 스케일은 보존하고 부착 루트의 상대 스케일은 1을 쓴다. 손목에는 몸체 손뼈의 스케일을 유지한다.
 
 발도, 정상 Refresh, 소스 모션 복귀와 Contact Handoff를 끈 기존 exit blend가 같은 목적지 계산을 사용한다. 복귀 목적지는 항상 항등이라고 가정하지 않는다. Palm 모드의 Primary IK는 정상 부착 중 항상 억제한다. 기존 `Allow Primary IK On Visual Attachment`를 켰더라도 이 모드에는 순환을 허용하지 않는다. 공격·복귀의 독립 접촉은 기존 Alpha/몽타주 가중치 정책을 따른다.
 
@@ -334,23 +314,21 @@ Idle / 손 주도 공격:
 ### 수명·비용·대체 경로
 
 - 프로필 우선순위는 보이는 ABP Hand Grip Profile → 캐릭터 애니메이션 프로필의 공유 Profile → 인라인 Calibration → 기본값이다. Idle 부착과 공격 변환이 같은 함수에서 이 우선순위를 읽는다.
-- 무기 Grip 소유 컴포넌트 검색은 기존 캐시를 사용한다. 정상 부착은 매 프레임 재계산하지 않는다. Retarget 인스턴스 등록 뒤 다음 애니메이션 조회에서 새 프로필을 반영한다.
+- 무기 Grip 소유 컴포넌트 검색은 기존 캐시를 사용한다. 정상 부착은 매 프레임 재계산하지 않는다.
 - 게임 중 몸체/프로필 또는 무기 자식 변환을 바꾸는 호출자는 Weapon Presentation Component의 **Refresh Attachment Calibration**을 호출한다. Idle은 기존 Actor를 보정하며, 활성 소스 공격은 즉시 손 부착으로 바꾸지 않는다. 종료 경계에서 현재 몸체/프로필을 다시 읽고, 복귀 중 변경은 복귀 완료 뒤 반영한다. 장비 시스템의 기존 Refresh/파괴 수명도 유지한다.
 - 자동 Palm 부착에는 실제 Palm 소켓이 필요하다. `Legacy Wrist Origin`은 이전 IK 목표 호환 정책이며 Palm 없는 정상 부착을 만들어내지 않는다.
 - 없는 Palm/Grip, 잘못된 Hand 역할, 무기 루트 밖 Grip, 움직이는 SkeletalMesh Grip, 비균일·반전 스케일, 부모를 무시하는 Absolute 변환은 기존 Drawn/Visual Drawn 소켓으로 대체하고 부착 시 경고를 남긴다. 대체 소켓도 없으면 부착 실패를 기록한다. 움직이는 Grip이나 전단을 고정 부착으로 정확히 처리한다고 가정하지 않는다.
-- 추가 컴포넌트 틱·RPC·프레임별 변환 복제를 추가하지 않는다. 전용 서버 외형 생성과 기존 타격 판정의 경계를 유지한다. 플레이어 Motion Matching/상체 합성/런타임 리타깃을 교체하지 않는다.
+- 손 접촉을 위한 프레임별 변환 복제나 추가 RPC를 두지 않는다. 전용 서버의 타격 판정과 클라이언트의 표현을 구분한다.
 - 원격·URO·LOD·표시 예산·텔레포트의 기존 정책은 유지한다. 군중 성능, 모든 몸체·무기 조합의 시각 품질을 자동화만으로 보장하지 않는다.
 
 <a id="mount-지금-에디터에서-할-일"></a>
-### 지금 에디터에서 할 일
+### 정상 부착 확인
 
-1. C++ 빌드 반영 후 에디터를 열고 무기 Presentation DA의 **Drawn Attachment Mode = Primary Grip to Body Palm**을 선택한다.
-2. `Primary Grip Socket Name = WeaponGrip_R`를 유지한다. 소스 `Drawn Socket Name = WeaponSocket_Greatsword_Combat`, 납도 소켓과 기존 Visual 소켓도 유지한다.
-3. 몸체 런타임 ABP의 클래스 디폴트에 `DA_HGP_Spellblade`가 할당됐는지 확인한다. DA의 Palm `PalmGrip_R/L`, Hand/UpperArm/Forearm은 실제 몸체 이름을 쓴다. Guided 노드 연결은 그대로 유지한다.
+1. `DA_Spellblade_Presentation`에서 `Drawn Attachment Mode = Primary Grip to Body Palm`을 확인한다.
+2. `Primary Grip Socket Name = WeaponGrip_R_Aligned`, `Drawn Socket Name = WeaponSource_Longblade`, `Sheathed Socket Name = weapon_stow_r`을 확인한다.
+3. `ABP_Spellblade_Body`의 `DA_HGP_Spellblade_UE5`와 `PalmGrip_R/L` 부모가 실제 손 뼈에 맞는지 확인한다.
 4. Idle와 공격의 공통 파지가 뜨면 몸체 **Palm 위치·회전** 또는 **Primary Hand Offset**을 조정한다. Palm에 검 원점을 프리뷰 부착한 모습은 Grip 정렬 결과와 다르므로 PIE에서 최종 접촉을 확인한다. 기존 Visual 소켓을 맞추는 방식은 Socket 모드에서만 정상 부착에 적용된다.
 5. Idle → 평타 → Idle, 연계/캔슬, 납도, AO, 몸체·장비 교체를 확인한다. Weapon Motion 스테이트를 추가할 필요는 없다. 구간별 키나 손 해제에 필요한 스테이트는 유지한다.
-
-실제 DA를 자동 저장하거나 일괄 변환하지 않았다. 새 모드는 기존 DA에서 명시적으로 켠다.
 
 <a id="mount-진단과-제한"></a>
 ### 진단과 제한
@@ -402,7 +380,7 @@ ProjectJ.Animation.GuidedIKTrace 0
 <a id="mount-idle-정렬이-적용되지-않은-실제-캡처와-수정"></a>
 #### Idle 정렬이 적용되지 않은 실제 캡처와 수정
 
-2026-10-02 23:18 저장된 사용자 로그의 마지막 PIE 구간에서 실제 무기 DA는 `DA_Greatsword_Presentation`, 몸체 DA는 `DA_HGP_Spellblade`, 요청 모드는 `PrimaryGripContact`였다. 그런데 발도 중 `UnsupportedWeaponRootScale` 또는 `UnsupportedHandScale`로 대체되어 `appliedPalmMount=0`, 실제 소켓은 `WeaponSocket_Visual_R`였다. 공격 전·복귀 후 Idle 접촉 오차는 약 2.243cm, 방향 오차는 약 35.714도였다. 기존 목적지에 대한 `worldErrCm=0`은 대체 Visual 부착이 정확하다는 뜻이며 Palm 접촉 성공을 뜻하지 않는다.
+2026-10-02의 교체 전 몸체에서는 발도 중 `UnsupportedWeaponRootScale` 또는 `UnsupportedHandScale`로 소켓 부착을 대신 사용했다. `appliedPalmMount=0`이고 Idle 접촉 오차는 약 2.243cm, 방향 오차는 약 35.714도였다. 그때 `worldErrCm=0`은 대체 소켓으로의 부착이 정확했다는 기록이다. Palm 접촉 성공 여부는 요청 모드, 실제 적용 모드, 접촉 오차를 함께 읽는다.
 
 이전 소켓에서 상속된 Root 월드 스케일을 새 Palm 목적지의 허용 조건으로 검사하던 오류를 제거했다. Grip-in-Root도 작성된 로컬 데이터만으로 계산한다. 목적지 몸체·손 및 작성 변환의 스케일 검사는 공통 함수로 유지하되, float 포즈가 double로 변환될 때 생기는 수치 차이는 최대 축 대비 0.01%까지 허용한다. 실제 비균일·반전·영 스케일은 계속 거부한다. 기존 로그는 소수 2자리여서 `UnsupportedHandScale`이 미세 오차인지 실제 비균일인지 확정할 수 없으며, 새 `AttachmentScale` 로그로 구분한다.
 
@@ -420,7 +398,7 @@ ProjectJ.Animation.GuidedIKTrace 0
 
 로그는 `Saved/Logs/PrimaryGripAttachment_Automation.log`, `PrimaryGripAttachment_Lifecycle.log`다. 새 부착 테스트는 무기 메시 상대 이동/회전/균일 스케일, 몸체 스케일, 기존 기본값, 순환 억제, 공격·비항등 복귀, 공격 중 보정 변경, 기존 Actor 유지, 몸체 메시 교체, handoff 없는 exit blend, IK 없는 직업, 누락 Palm, 비균일·Absolute 변환 거부와 납도를 검사한다. 테스트용 소켓/메시는 메모리에서만 만들고 프로젝트 에셋을 저장하지 않는다.
 
-저장된 `ABP_Spellblade_Woman_RunTIme` 한 개의 범위 컴파일도 오류 0·ABP 경고 0·로드 실패 0·종료 코드 0이다. 로그는 `Saved/Logs/PrimaryGripAttachment_Blueprint_Scoped.log`. 프로세스 요약의 경고 1개는 설치된 MCP 플러그인 시작 안내이며 MCP 도구 호출은 없다.
+당시 몸체 ABP 범위 컴파일은 오류·경고·로드 실패 없이 종료됐다.
 
 이후 사용자가 에디터에서 Palm 부착 설정을 적용하고 Idle 파지가 정상 동작함을 확인했다. 기존 Visual 소켓을 제거하는 구성도 정상 동작한다고 보고했다. 이는 사용자 시각 확인이며 새 PIE 로그의 수치 오차를 자동 재측정한 결과는 아니다. 공격 중 양손 파지 연결과 추가 검수 범위는 [보조 손 접촉](Weapon_Hand_Contact_System.md#secondary)을 따른다.
 
@@ -442,7 +420,7 @@ ProjectJ.Animation.GuidedIKTrace 0
 | 상태 | 무기의 움직임 | 오른손 IK | 왼손 IK |
 | --- | --- | --- | --- |
 | 발도 Idle, VisualHand 공격 | 선택한 정상 부착: Palm 접촉 자동 정렬 또는 기존 Visual 소켓 | Palm 모드는 항상 0. 이미 붙인 검을 같은 손이 다시 추적하지 않음 | WeaponGrip_L 추적 가능 |
-| SourceAnimation 공격, 소스 주도 기본 공격 | 소스 `WeaponSocket_Greatsword_Combat` + 선택적 Motion Keys | WeaponGrip_R 접촉 추적 | 해당 공격 가중치로 WeaponGrip_L 추적 |
+| SourceAnimation 공격, 소스 주도 기본 공격 | 해당 프로필의 `Drawn Socket Name`과 선택한 Motion Keys | 해당 무기의 Primary Grip 추적 | 해당 공격 가중치로 Secondary Grip 추적 |
 | 접촉 복귀 | 소스 무기 포즈에서 같은 정상 부착 목적지로 블렌드 | 독립 목표와 남은 몽타주 가중치로 해제 | 기존 발도/양손 정책으로 전환 |
 | 납도 | 선택한 등 소켓 | 납도 정책 | 납도 정책 |
 
@@ -477,14 +455,10 @@ ProjectJ.Animation.GuidedIKTrace 0
 <a id="drive-에디터-설정"></a>
 ### 에디터 설정
 
-1. 소스 Drawn Socket Name은 소스 스켈레톤의 `WeaponSocket_Greatsword_Combat`, 보이는 Visual Drawn Socket Name은 `WeaponSocket_Visual_R`이다. 서로 다른 메시의 소유권을 구분한다.
-2. 검의 `WeaponGrip_R/L`은 손잡이의 접촉점이다. 몸체 손목 위치로 옮겨 문제를 숨기지 않는다. 몸체의 `PalmGrip_R/L`이 실제 손바닥 접촉 위치·방향을 정의한다.
-3. 몸체 DA `DA_HGP_Spellblade`를 런타임 ABP Class Defaults → Project J → IK → Config → Hand Grip Profile에 지정한다. Guided 노드 Primary Body Profile을 선택하고 기존 Right Grip 또는 RightWristTarget과 RightGripAlpha를 사용한다. Effector는 이미 변환된 컴포넌트 공간 손목 목표다.
-4. 왼팔 Guided 노드는 Secondary Body Profile을 사용한다. 기본 Effector에는 LeftWristTarget을 연결하며, Target Space 핀에는 `bUsePrimaryHandSpaceGrip`, LeftGripInPrimaryHandSpace, PrimaryHandBoneName을 연결한다. true면 이번 평가의 기준 뼈 포즈에서 합성하고 false면 컴포넌트 공간 목표를 쓴다. Alpha는 LeftGripAlpha다.
-5. 그래프는 리타깃 → 오른팔 Guided → 왼팔 Guided → 의상/헤어 물리 순서다. 같은 팔에 FABRIK·Two Bone IK·Guided를 중복 적용하지 않는다. 왼팔 새 연결은 에디터에서 추가하고 기존 RigidBody는 유지한다.
-6. 현재 대검을 구간 스테이트로 제어할 때 Drawn/Attack Secondary Alpha는 0으로 두고 몽타주의 Two-Hand Grip IK 구간에서 Secondary Alpha 1을 사용한다. 스테이트 없이 소스 공격 전체를 양손으로 잡으려면 Attack 기본값 1을 선택한다. 항상 양손 Idle은 Drawn 1, 한손 무기는 Enable Secondary Grip Contact를 끈다. 몸체 프로필에는 파지 상태가 아닌 해부학적 기준을 둔다.
-
-Idle와 공격을 같은 기준으로 맞추려면 무기 DA의 `Drawn Attachment Mode = Primary Grip to Body Palm`을 선택한다. Palm·몸체 Hand Offset·WeaponGrip으로 정상 부착도 계산한다. Socket 기본값은 기존 Visual 부착을 유지한다. [설정·제한](Weapon_Hand_Contact_System.md#mount)을 따른다.
+1. 스펠블레이드는 [정상 부착 설정](#mount-지금-에디터에서-할-일)과 실제 [소켓 역할](#body-2-소켓의-역할과-idle-조정)을 확인한다. 다른 무기의 발도 소켓은 해당 장비 프로필에서 읽는다.
+2. 손 주도 공격에서는 부착된 무기를 같은 손으로 재추적하지 않는다. 독립 무기 궤적이 필요한 공격만 해당 프로필의 지원 여부, 공격 정의와 Weapon Motion 구간을 함께 검수한다.
+3. 양손 파지 시간은 [보조 손 설정](#secondary)에서 조절한다. 손을 놓기 위해 검을 다시 부착하거나 무기 궤적 키를 덮어쓰지 않는다.
+4. 동작을 교체한 뒤에는 실제 몽타주의 타격·양손 파지·전환 구간, 공격 종료 시 자세 복귀, 연계와 취소 후 소켓을 확인한다.
 
 <a id="drive-검증진단"></a>
 ### 검증·진단
@@ -519,16 +493,16 @@ PIE에서 `ProjectJ.Presentation.GripTraceHz 60`, `ProjectJ.Presentation.GripTra
 - **공격 데이터/작성 커브:** 특정 공격에서 손을 잡거나 놓는 가중치. 무기 기본값을 사용하거나 기존 공격별 Override를 사용한다.
 - **Guided 노드:** 현재 몸체의 실제 길이와 입력 포즈 굽힘으로 팔을 보정한다. 파지 시작/종료 타이머나 무기 생성, 네트워크 상태를 소유하지 않는다.
 
-Primary/Secondary는 역할이며 반드시 R/L 이름일 필요는 없다. 현재 대검의 Primary는 오른손, Secondary는 왼손이다.
+Primary와 Secondary는 파지 역할이다. 칼리스타 장검은 오른손이 Primary이고 왼손이 Secondary다.
 
 <a id="secondary-현재-대검과-다른-파지-방식"></a>
-### 기존 follower의 대검과 다른 파지 방식
+### 무기별 파지 방식
 
 무기 DA의 Weapon Motion / Motion Presentation에서 설정한다. 새 `Enable Secondary Grip Contact` 기본값은 true로 기존 에셋을 유지한다.
 
 | 파지 방식 | Enable Secondary Grip Contact | Default Drawn Secondary IKAlpha | Default Attack Secondary IKAlpha | Default Sheathed Secondary IKAlpha |
 | --- | --- | --- | --- | --- |
-| 현재 대검: Idle 오른손 / 지정 공격 구간 양손 | 켬 | 0 | 0 | 0 |
+| Idle 오른손 / 지정 공격 구간 양손 | 켬 | 0 | 0 | 0 |
 | Idle 오른손 / 소스 공격 전체 양손, 스테이트 생략 | 켬 | 0 | 1 | 0 |
 | Idle부터 양손 / 공격 양손 | 켬 | 1 | 1 | 0 |
 | 한손 무기: 보조 손 접촉 없음 | 끔 | 0 | 0 | 0 |
@@ -537,7 +511,7 @@ Primary/Secondary는 역할이며 반드시 R/L 이름일 필요는 없다. 현�
 Drawn 기본값은 발도 Idle와 일반 이동에서 적용된다. 공격 기본값은 소스 주도 자동 몽타주 공격의 기본 접촉이다. 기존 Attack Definition의 `Override Grip IK`가 켜져 있으면 그 공격의 `Secondary Grip IKAlpha`를 사용한다. Weapon Motion 스테이트가 남아 있으면 그 구간의 Secondary Alpha가 독립 모션 설정을 덮어쓴다. 노티파이를 모든 공격에 추가할 필요는 없다.
 
 <a id="secondary-현재-대검-기존-two-hand-grip-ik-스테이트로-구간-지정"></a>
-#### 기존 대검 예시: Two-Hand Grip IK 스테이트로 구간 지정
+#### 공격 중 양손 구간을 지정하는 예
 
 1. 무기 DA의 `Enable Secondary Grip Contact = true`, Drawn/Attack/Sheathed Secondary Alpha는 모두 0으로 설정한다.
 2. **소스에서 재생되는 공격 몽타주**의 원하는 파지 구간에 기존 **Two-Hand Grip IK** 노티파이 스테이트를 배치한다. `Secondary IKAlpha = 1`, `Override Primary IK = false`로 둔다. 공격별 Grip Override나 남아 있는 Weapon Motion의 기본 Secondary 값도 구간 밖에서 0을 사용해야 한다.
@@ -551,51 +525,27 @@ Drawn 기본값은 발도 Idle와 일반 이동에서 적용된다. 공격 기�
 소스 애니메이션의 `LeftHandIK` 커브가 존재하면 일반 접촉 구간의 커브 값이 Alpha보다 우선한다. 손을 놓는 특정 구간을 작성하는 데 활용하되 0 커브 때문에 DA의 1이 적용되지 않는 상황을 구분한다. 복귀는 기존 몽타주 가중치 기반 정책을 따른다. `Enable Secondary Grip Contact = false`는 목표 자체를 비활성화하므로 기존 커브, Two Hand 상태, Motion Alpha 또는 복귀에 남은 Alpha가 보조 접촉을 다시 켤 수 없다. 장비 교체와 누락 Grip에서도 유효성과 Alpha를 초기화한다.
 
 <a id="secondary-에디터에서-왼팔-연결"></a>
-### 기존 follower의 에디터 왼팔 연결
+### 칼리스타의 왼손 목표와 도달 조건
 
-**기존 Bip01 follower 예시**인 `ABP_Spellblade_Woman_RunTIme`의 AnimGraph에서 오른팔 노드 다음, RigidBody 이전에 **Project J Guided Hand IK**를 하나 추가한다.
+`ABP_Spellblade_Body`에서 `HandContactGoals`가 왼손 목표를 `ik_hand_l`에 기록한다. 왼팔 Guided는 `Secondary Body Profile`을 사용한다. `DA_HGP_Spellblade_UE5`의 `PalmGrip_L`과 장검의 `WeaponGrip_L`, 그리고 손목 목표와 실제 손목 위치를 각각 비교한다.
 
-```text
-Retarget Pose From Mesh → Local To Component
-→ Guided 오른팔 → Guided 왼팔
-→ 기존 RigidBody → Component To Local → Output
-```
+[몸체 인스턴스](../../../Source/Project_JCharacter/Private/Animation/Project_JBodyAnimInstance.cpp)에서 명시된 양손 구간과 대기·이동 자세의 자연스러운 보조 파지를 구분한다. 공격 동작이 손을 제어하면 평소의 보조 파지가 손을 다시 끌어당기지 않도록 가중치를 낮춘다. 자세 복귀 중에는 검이 전방으로 돌아오는 시점과 팔의 도달 범위를 확인한다.
 
-왼팔 상세 설정:
-
-- `Arm Definition Source = Secondary Body Profile`.
-- `Match Wrist Rotation = true`.
-- `Use Explicit Elbow Guide = false`로 시작한다. DA의 Secondary Bend Stability를 사용한다.
-- 몸체 `DA_HGP_Spellblade`의 Secondary Palm은 `PalmGrip_L`, Shoulder/Elbow/Hand는 `Bip01-L-UpperArm`, `Bip01-L-Forearm`, `Bip01-L-Hand`다. 소켓의 실제 부모가 지정한 Hand와 일치해야 한다.
-- 검의 무기 DA `Secondary Grip Socket Name = WeaponGrip_L`을 유지한다.
-
-Contact / Target Space의 세 설정을 핀으로 노출한다. 입력 연결은 다음과 같다.
-
-| 왼팔 노드 입력 | ABP 변수 |
-| --- | --- |
-| Alpha | `Left Grip Alpha` |
-| Effector Transform | `Left Wrist Target` |
-| Use Bone Space Effector | `Use Primary Hand Space Grip` (`bUsePrimaryHandSpaceGrip`) |
-| Effector Bone Space Transform | `Left Grip In Primary Hand Space` |
-| Effector Space Bone Name | `Primary Hand Bone Name` |
-
-컴포넌트 공간 목표는 `Left Wrist Target`을 직접 연결하는 방식을 권장한다. 기존 `Left Grip Location`과 `Left Grip Rotation`을 Scale 1의 Make Transform으로 합성해도 현재 코드에서는 같은 값이다. 뼈 공간 목표는 `Left Grip In Primary Hand Space` Transform을 그대로 연결하며 Palm 오프셋을 다시 적용하지 않는다. 왼팔도 FABRIK/Two Bone IK 대신 같은 Guided 솔버를 쓰므로 기존 팔꿈치 안정화를 공유한다. 이전 왼팔 Two Bone IK는 포즈 경로에서 분리한 채 둔다. 오른팔 설정을 왼팔에 복사해 Primary 역할을 그대로 두지 않는다.
-
-컴파일·저장 후 현재 대검은 Idle에서 왼팔 Alpha가 0이며, 공격의 Two-Hand Grip IK 구간에서 1을 향해 진입하고 구간 종료·복귀 시 0으로 돌아간다. 항상 양손 파지는 Drawn 기본값 1로 설정하며 같은 그래프를 사용한다. 한손 무기는 보조 접촉 옵션을 끄면 왼팔 노드가 Alpha 0으로 우회한다.
+[HandContactGoals](../../../Source/Project_JCharacter/Private/Animation/Project_JAnimNode_HandContactGoals.cpp)는 필요할 때 원래 손목 회전을 유지하며 손바닥 위치만 맞춘다. 보조 손의 이동 범위는 그 프레임의 상완·하완 길이와 흉곽 방향으로 판단한다. 검이 몸 뒤로 벗어난 동작, 몸을 가로지르는 베기, 좌클릭 3타 후 정지·달리기 복귀, 다음 타격으로 넘어가는 장면에서 손목이 급하게 꺾이거나 검보다 먼저 왼손이 붙는지 확인한다.
 
 <a id="secondary-오른팔-설정-확인"></a>
 #### 오른팔 설정 확인
 
-오른팔은 `Arm Definition Source = Primary Body Profile`, `Alpha = Right Grip Alpha`, `Match Wrist Rotation = true`, `Use Bone Space Effector = false`, `Use Explicit Elbow Guide = false`로 둔다. Effector Transform은 `Right Wrist Target`을 직접 연결하거나 기존 `Right Grip Location / Rotation → Make Transform` 연결을 유지한다. 왼팔의 Primary 손 기준 입력 세 개를 오른팔에 복사하지 않는다.
+오른팔은 `Primary Body Profile`과 `ik_hand_r` 목표를 사용한다. `bHasActiveHandContact`는 두 Guided 노드를 활성화하는 조건이다. 앞단에서 이미 가중치를 적용한 손목 목표에 `RightGripAlpha`나 `LeftGripAlpha`를 다시 곱하지 않는다.
 
 Primary/Secondary Body Profile을 선택하면 각 팔의 뼈 역할과 굽힘 안정화는 몸체 DA에서 읽는다. 노드 상세의 Forearm/Upper Arm이 None이어도 DA의 해당 Arm이 올바르게 설정되어 있으면 된다. 오른팔은 무기 접촉 목표를 풀고 왼팔은 상태에 따라 독립 컴포넌트 목표 또는 같은 평가의 Primary 손 기준 목표를 사용한다.
 
 <a id="secondary-목표-공간과-평가-순서"></a>
-### 기존 follower의 목표 공간과 평가 순서
+### 목표 공간과 평가 순서
 
-1. **소스 주도 공격:** 검이 몸체 손과 독립적으로 움직인다. `Use Primary Hand Space Grip = false`; 두 팔은 각 Grip에서 역산한 컴포넌트 공간 손목 목표를 사용한다.
-2. **손 주도 상태 및 부착 복귀:** 검이 보이는 Primary 손에 붙어 있다. 보조 목표는 Primary 손 기준 값으로 전달하고, 왼팔 노드가 **이번 평가에서 오른팔 노드가 Alpha까지 반영한 입력 포즈**를 읽어 컴포넌트 공간으로 합성한다. 이전 최종 손 위치의 월드 조회를 목표로 사용하지 않는다.
-3. **현재 대검 Idle:** 보조 Alpha가 0이므로 목표가 있더라도 보조 팔을 풀지 않는다. 항상 양손 Idle에서는 같은 뼈 공간 경로로 움직이는 Primary 손을 따라간다.
+1. 독립적인 무기 궤적을 쓰면 각 Grip에서 손목 목표를 역산하고 소스 공간과 컴포넌트 공간의 변환을 확인한다.
+2. 손 주도 구간에서 `bUsePrimaryHandSpaceGrip`이 켜지면 `HandContactGoals`가 같은 평가에서 먼저 계산한 오른손 목표와 왼손의 상대 변환을 합성한다. 직전 프레임의 최종 손 위치를 다시 읽지 않는다.
+3. 보조 접촉이 끝나면 해당 손은 입력 포즈로 돌아간다. 공격 종료 후 대기·이동 자세가 파지를 이어받는 구간은 별도 커브와 도달 조건도 확인한다.
 
 활성 뼈 공간의 기준 뼈가 누락되거나 LOD로 제거되면 잘못된 월드 목표로 대체하지 않고 해당 노드를 우회한다. 기준 뼈가 자신이 푸는 팔의 서브트리 안에 있으면 자기 추적 구성으로 거부한다. 뼈 공간↔컴포넌트 공간 또는 기준 뼈 변경 시 굽힘 이력을 초기화한다. 대상 뼈는 변경/LOD 캐시 단계에서 해석하며 워커는 포즈 값과 Compact Bone 인덱스를 사용한다.
 
@@ -617,7 +567,7 @@ Primary/Secondary Body Profile을 선택하면 각 팔의 뼈 역할과 굽힘 �
 
 새 테스트는 서로 다른 두 팔 길이와 임의 뼈 이름, 손바닥 오프셋을 사용한다. 오른팔 Alpha 0.55의 엔진 포즈 블렌드 뒤 왼팔이 같은 평가의 목표 위치·회전을 잡는지, 후속 평가의 기준 포즈 변경, 독립 목표로의 공간 전환, 누락/자기 팔 기준 뼈/기준 뼈 LOD 제거를 검사한다. 실제 소스/임포트 몸체 fixture에서는 공격만 양손, 복귀 중 보조 접촉 비활성화, 노티파이와 Motion Alpha의 강제 활성화 차단, 오래된 레거시 추적 경로 차단 및 양손 정책 재활성화를 검사한다.
 
-저장된 `ABP_Spellblade_Woman_RunTIme` 한 개의 범위 컴파일은 오류 0·ABP 경고 0·로드 실패 0·종료 코드 0이다. 로그는 `Saved/Logs/SecondaryHandContact_Blueprint_Scoped.log`. 설치된 MCP 플러그인의 시작 안내 경고는 ABP 경고와 구분하며 MCP 도구는 호출하지 않았다. 이 범위 컴파일은 사용자 최종 노드 연결 이전의 저장본 검증이다.
+이전 몸체 ABP 범위 컴파일은 오류·경고·로드 실패 없이 종료됐다. 당시 최종 연결 전의 저장본 검사다.
 
 기존 Two-Hand Grip IK 구간 통합 후 직접 UBT 빌드는 26.77초에 성공했다. `SecondaryHandContact`, `TwoHandIKTransitionAndCurve`, `PrimaryGripAttachment`, `StableGripTargetsAndAuthoredAlpha`, `VisualMeshOwnership` 5개는 `Saved/Logs/TwoHandGripWindows_Automation.log`에서, `ProjectJ.NPCGameplay.WeaponPresentationTeardown`은 `Saved/Logs/TwoHandGripWindows_Teardown.log`에서 Success다. 두 실행 모두 종료 코드 0으로, 이번 통합 관련 검증은 총 6개다.
 
@@ -686,12 +636,11 @@ Primary/Secondary Body Profile을 선택하면 각 팔의 뼈 역할과 굽힘 �
 <a id="recovery-에디터-점검"></a>
 ### 에디터 점검
 
-1. 빌드 후 재시작·런타임 ABP 컴파일. 기존 Guided 연결과 Right Grip 핀을 유지할 수 있다. `RightWristTarget`은 Make Transform 없이 같은 손목 목표를 제공한다.
-2. 일반 자동 몽타주 공격은 `Follow Montage Blend Out`을 켠다. 이때 `Contact Recovery Seconds`를 늘려도 몽타주 가중치 복귀는 튜닝되지 않는다.
-3. 몸체 DA를 런타임 ABP 클래스 디폴트의 `Project J → IK → Config → Hand Grip Profile`에 지정한다. 현재 `DA_HGP_Spellblade`의 Palm은 `PalmGrip_R/L`, 팔 역할은 실제 Bip01 UpperArm/Forearm/Hand다.
-4. 왼손은 연결 여부부터 확인한다. 소스 주도 구간에는 컴포넌트 공간 목표를, 오른손 주도 구간에는 `bUsePrimaryHandSpaceGrip`가 true일 때 현재 오른손 포즈 기준의 목표를 사용한다. 한 공간만 계속 사용하는 그래프는 두 소유권 모드를 모두 표현하지 못한다.
-5. RigidBody 3개의 피직스 에셋과 영향 본을 확인한다. 스크린샷만으로 통합 가능하다고 판단하지 않는다. 의상 물리가 팔·손 접촉을 덮어쓰지 않아야 한다.
-6. 평타, 연계, 캔슬, 납도, 무기/몸체 교체, 원격, LOD·가시성·저빈도와 텔레포트를 검증한다. 성능 측정 시 진단을 끈다.
+1. `ABP_Spellblade_Body`의 클래스 기본값에서 `DA_HGP_Spellblade_UE5`를 확인한다. 양쪽 Palm 부모와 `ik_hand_r/l` 목표, Guided 팔 역할을 점검한다.
+2. 자동 몽타주 공격이 `Follow Montage Blend Out`을 사용하면 종료 가중치가 복귀를 제어한다. 이 경로의 조정값과 대체 시계의 `Contact Recovery Seconds`를 구분한다.
+3. 왼손은 양손 파지 스테이트·커브가 끝나는 시점과 실제 검이 전방으로 돌아온 시점을 대조한다. [왼손 목표와 도달 조건](#secondary-에디터에서-왼팔-연결)을 함께 확인한다.
+4. 두 `RigidBody`가 [머리카락과 망토](Secondary_Motion_Authoring.md)만 움직이는지 검수한다. 장식 물리가 손 목표를 변경하면 본 계층과 동적 바디 역할을 점검한다.
+5. 평타, 연계, 캔슬, 납도, 무기·몸체 교체, 원격, LOD·가시성·저빈도와 텔레포트를 검증한다. 성능 측정 시 진단을 끈다.
 
 <a id="recovery-진단-해석"></a>
 ### 진단 해석
@@ -717,6 +666,6 @@ ProjectJ.Presentation.GripTrace 0
 
 2026-10-14 재점검에서 enabled 지면 접촉의 숫자 검증을 제작·런타임 공통 계약으로 맞췄다. 6개 설정은 finite/nonnegative, TraceLength는 양수, TraceChannel은 유효 enum 범위여야 한다. 실제 변환한 trace endpoint도 physics query 전 finite 검사한다. Disabled 설정과 정상 기본값은 유지한다. NaN TraceLength를 제작 validator가 수락하던 경로를 native 회귀로 확인했으며, 수정 전 물리 query crash를 재현한 것으로 해석하지 않는다. [재점검 기록](../../Review/Audits/Project_J_Reaudit_2026-10-14.md).
 
-자동화는 독립 목표, 변환, 중단/0초/경과 시간 전환, 프로필 재사용과 기존 프레젠테이션 수명을 검증한다. 최신 직접 UBT 빌드와 자동화 12개, 저장된 런타임 ABP 한 개의 범위 컴파일은 성공했다. 비항등 Palm 부착과 몸체 교체를 포함한 상세 로그는 [Palm 정상 부착 검증](Weapon_Hand_Contact_System.md#mount-검증-결과)에 둔다.
+2026-10월 자동화는 독립 목표, 변환, 중단·0초·경과 시간 전환, 프로필 재사용과 프레젠테이션 수명을 검증했다. 당시 빌드와 자동화 12개, 런타임 ABP 범위 컴파일 결과는 [정상 부착 검증](#mount-검증-결과)에 기록했다.
 
-실제 최종 포즈·관절 해부학·루트 모션/카메라·지연·의상·다른 직업/무기·군중 비용은 별도 시각/성능 검증 대상이다. 팔 길이 밖의 접촉은 리타깃/궤적 적응 또는 제한된 상체 Reach 정책이 필요하다. Idle 자동 접촉 부착은 선택 모드로 구현했고 에디터에서 무기 DA에 활성화한다.
+실제 최종 포즈·관절·루트 모션·카메라·지연·의상·다른 직업과 군중 비용은 해당 구성으로 확인한다. 칼리스타에서 수행한 검사와 확인이 필요한 범위는 [문서 첫머리](#확인한-범위)를 참고한다.

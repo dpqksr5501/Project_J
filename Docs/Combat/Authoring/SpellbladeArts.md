@@ -1,6 +1,6 @@
 # 스펠블레이드 전투와 연계
 
-2026-12-20 기준. [기존 입력·복귀 자세](../../Animation/Authoring/Spellblade_Skill_Handoff.md)와 함께 본다. 장비는 Longblade, 기준은 발도한 지상 캐릭터와 평지다. 입력은 키보드 왼쪽 Shift 기준이다. 아래 이름은 설명용이고 실제 에셋 이름은 영문이다.
+2026-12-20 기준. [칼리스타 몸체·동작](../../Animation/Authoring/Spellblade_Calista.md)과 [현재 입력·복귀 자세](../../Animation/Authoring/Spellblade_Skill_Handoff.md)와 함께 본다. 장비는 Longblade, 기준은 발도한 지상 캐릭터와 평지다. 입력은 키보드 왼쪽 Shift 기준이다. 아래 이름은 설명용이고 실제 에셋 이름은 영문이다.
 
 ## 이펙트 위치
 
@@ -89,7 +89,7 @@ Shift+우클릭 이동 대시는 약공격 중에도 쓸 수 있다. T와 Shift+
 | --- | --- |
 | 좌 2타에서 멈춘 뒤 3타까지 연결한 경우와 비교 | 대기 중에는 바닥 무늬가 비치고 소모 순간에 불티와 파편이 솟는다. 가로 판정선이 공중에 그대로 보이거나 파편 하나가 긴 삼각형으로 늘어나면 해당 층을 분리해 본다. |
 | D+R 단독과 D+R → 우 | 빠른 구간에는 실루엣이 흐려져도 정지 자세와 진행 방향은 읽혀야 한다. 이동 흔적이 시전자를 따라오거나 지면이 끊긴 곳을 가로지르는지 본다. |
-| 단독 T와 W+E → E → T | 앞 기술의 잔향이 남아도 전방 수정이 솟는 위치와 높이가 보여야 한다. 단독으로 좋고 연계에서만 가려지면 앞 기술의 잔향부터 줄인다. |
+| 단독 T와 W+E → E → T | 앞 기술의 잔향이 남아도 전방에서 공간이 갈라지는 위치와 높이가 보여야 한다. 단독으로 좋고 연계에서만 가려지면 앞 기술의 잔향부터 줄인다. |
 
 | 시작 | 입력 | 관찰할 장면 |
 | --- | --- | --- |
@@ -187,6 +187,8 @@ Shift+우클릭 이동 대시는 약공격 중에도 쓸 수 있다. T와 Shift+
 
 ## 제작과 검증
 
+스펠블레이드 연출 세트의 사전 로드는 순서와 수량에 제한이 있다. 시작기를 다시 만들면 [그래프 제작기](../../../Scripts/Authoring/Build-SpellbladeArts.py)가 공격 태그의 누락·중복을 검사한 뒤 프로필을 콤보 노드 순서로 맞춘다. 예전에는 재제작한 G가 134번째로 밀려 첫 시전에서 `Attack2`가 필요한 시점보다 6프레임 늦게 로드됐다. 21번째로 돌아온 뒤 새 세션의 첫 G와 후속 두 번에 모두 이동·방출·접촉 이펙트가 나왔고 이동 거리는 약 5m였다. 프로필 범위와 경로 예산, 선택 공격 사전 로드 및 지나간 단발 연출을 늦게 재생하지 않는 규칙은 유지한다. 공격의 입력 우선순위를 연출 순서로 바꾸지 않는다.
+
 - [기술별 원본, 이동 키, 분기표](../../../Scripts/Authoring/SpellbladeRoutes.py)의 `MOVES`와 `LINKS`를 먼저 본다. 제작기 관리 동작 115개와 나머지 22개가 같은 그래프에 연결된다. 뇌광절은 전진 한 종류다. Ground Pulse와 이동 대시는 독립 능력이다.
 - 런타임은 기존 입력 매핑 → 커맨드 → 장비 스타일의 근접 능력 → 콤보 → 공격 정의와 몽타주를 사용한다. F는 직접 입력과 상호작용이 두 번 발동하지 않도록 한 경로에서 처리한다. 파생 클립은 원본의 루트 높이·회전과 회복 구간을 유지한다. 이동축과 거리는 [기동 표](SpellbladeMobility.csv)가 정한다. 가속도 설정이나 위치 순간 변경을 쓰지 않는다.
 - 3m 이상 이동하는 파생기는 `STRIDES`에서 원본 동작의 발끝 높이에 맞춰 전진 구간을 정한다. 전체 변위의 96%를 해당 구간에, 4%를 전체 준비와 제동에 분배한다. 질주 공격은 원래 양발이 뜨는 0.265~0.607초에 집중한다. 원본 발 디딤에 맞춰 무릎 굽힘과 골반 높이를 조절한다. 새 발도와 발놀림은 골반 상승량을 기존 보정의 46%로 줄이고 척추의 숙임과 비틀림은 동작 끝에서 원본으로 돌려놓는다. Phantom은 두 번 발을 딛는다. 이 높이는 시각적 포즈에만 적용되며 캡슐에 수직 이동을 주지 않는다.
@@ -238,12 +240,22 @@ Shift+우클릭 이동 대시는 약공격 중에도 쓸 수 있다. T와 Shift+
 - 전투 자료실에서 마력화 전후 실루엣, 짧은 타격의 범위, 잔향을 나눠 본다. 이동 방향이 바뀌는 지점, 가속 중 발이 보이는 시간, 칼날의 윤곽과 표적 가림을 실제 게임 화면에서 대조한다.
 - 에셋을 갱신할 때 전체 제작 후 `-VisualPass -RefreshTrajectories -RebuildCut`으로 최신 표현과 궤적을 반영하고 새 프로세스의 `-KitCheck`로 확인한다. 보고서 JSON에서 [입력표 생성기](../../../Scripts/Authoring/Write-SpellbladeGuide.py)로 기술표를 다시 만든다.
 
+### 모션만 교체할 때
+
+[칼리스타의 제작 순서](../../Animation/Authoring/Spellblade_Calista.md#제작-순서)에서 장착 그래프를 다시 캡처하고 시퀀스를 설치한다. 아래 명령은 각각 새 UE 에디터 프로세스에서 [Build-SpellbladeArts.py](../../../Scripts/Authoring/Build-SpellbladeArts.py)에 전달하는 인수다. 보고서마다 `PROJECT_J_HUNT_PACK_REPORT`에 다른 JSON 절대 경로를 준다.
+
+1. `-RebakeBase -RefreshTrajectories -FitBladeContacts`로 원형과 파생 시퀀스의 근접 궤적, 분리 검기의 상대 위치와 회전, 피해 캡슐·지면 표본을 갱신한다. 이 경로는 현재 입력, 분기, 이동 거리, 타격 창, 스타일과 메시를 유지한다. 옵션 없이 실행하면 그래프를 다시 작성한다.
+2. `-KitCheck` 단독으로 재개방한다. `blade_contacts`의 `angle_deg`는 원본 검기와 측정한 검의 방향 차이이며 `timing_error_ms`는 실제 검의 교차 시각과 검기 방출 시각의 차이다. 방출과 피해 시각 차이는 1 ms 이내여야 한다. 교차점에서 50 ms를 넘기면 동작 위상을 검토한다. 다단 베기는 각 타격 창을 따로 본다.
+3. [실제 입력](../../../Scripts/Validation/Verify-SpellbladeBranchesPIE.py)과 [피격 경계](../../../Scripts/Validation/Verify-EffectContactsPIE.py)에서 날의 진행 방향·지면 반응과 안쪽/바깥쪽 표적을 확인한다. 전진·측면 통과 판정은 `-Cardinal -CardinalContact -ComboNet`으로 별도 검증한다.
+
+137개 노드, 877개 전이와 효과 구성은 유지했다. [검기 보정](../../../Scripts/Authoring/CombatBladeContact.py)은 56개 프로필의 검기 62개 창을 검사해 58개 창의 배치를 변경했다. 피해 캡슐은 검기 본체를 따라가며 개수와 반지름은 유지한다. 장식용 파편·섬광은 피해 범위에 포함하지 않는다. 판정 위치의 변경은 서버와 클라이언트 양쪽에 같은 버전으로 배포한다. 이 과정에 별도 런타임 본 조회, 메시 복제 또는 네트워크 이벤트가 필요하지 않다.
+
 ### 다시 제작할 때
 
 프로젝트 에디터 모듈을 먼저 빌드한다. 아래 스크립트는 각각 별도의 UE 에디터 프로세스에서 `-ExecutePythonScript`로 실행한다. 보고서는 `PROJECT_J_HUNT_PACK_REPORT`에 쓰기 가능한 JSON 절대 경로를 지정해서 받는다. 재질 제작과 플레이 검증에는 렌더링이 필요하다. 원본 지면 시스템을 다시 제작할 때만 먼저 `Bind-SkillEffects.py -ProjectJFitGroundLines`를 실행한다.
 
 1. [SpellbladeParticles.py](../../../Scripts/Authoring/SpellbladeParticles.py)를 `-EnablePlugins=CascadeToNiagaraConverter,NiagaraToolsets`와 함께 실행한다. 소유권과 이미터 구성이 일치하는 시스템에 한해 설정 지문이 달라지면 그래프를 갱신한다. 이어서 [Build-SpellbladeArts.py](../../../Scripts/Authoring/Build-SpellbladeArts.py)로 동작·입력·분기와 충돌 궤적을 생성한다. 이 단계에서 파생 프레젠테이션은 원본을 바탕으로 초기화된다. 전체를 처음 제작할 때는 다음 단계 전에 단독 T 제작도 실행한다.
-2. [SpellbladeEclipse.py](../../../Scripts/Authoring/SpellbladeEclipse.py)로 전체 스타일의 최종 프레젠테이션을 연결한다. [전신 잔상·나선·파편](../../../Scripts/Authoring/CombatMotionDetails.py)과 지면 재질을 함께 만들 때는 `-RefreshMotionDetails`, 지면 재질만 갱신할 때는 `-RefreshSurface`를 쓴다. 원본 검기나 시전을 다시 바인딩한 경우에도 이 단계를 마지막에 실행한다.
+2. [SpellbladeEclipse.py](../../../Scripts/Authoring/SpellbladeEclipse.py)로 전체 스타일의 최종 프레젠테이션을 연결한다. [전신 잔상·나선·파편](../../../Scripts/Authoring/CombatMotionDetails.py)과 지면 재질을 함께 만들 때는 `-RefreshMotionDetails`, 지면 재질만 갱신할 때는 `-RefreshSurface`를 쓴다. 원본 검기나 시전을 다시 바인딩한 경우에도 이 단계로 스타일을 복원하고 위의 모션 교체 절차에 따라 `-FitBladeContacts`까지 다시 적용한다.
 3. `Build-SpellbladeArts.py -KitCheck`로 새 프로세스에서 노드·프로필·명령·전이·몽타주·베이크 서명을 검사한다. [경량 테스트](../../../Scripts/Tests/test_spellblade_routes.py)는 UE 없이 키·태그·분기·원본 유무를 확인한다.
 4. [키 입력과 화면](../../../Scripts/Validation/Verify-SpellbladeArtsPIE.py)을 실행한다. `-NoKitShots`에서는 캡처를 생략하고 세 가지 장기 연계와 버프 손 위치를 추가로 확인한다. [두 플레이어 판정](../../../Scripts/Validation/Verify-SpellbladeArtsNetworkPIE.py)과 [지면 반응](../../../Scripts/Validation/Verify-CombatSurfacePIE.py)도 각각 실행한다. PIE 검사는 프로세스 종료 코드와 함께 JSON의 `passed`를 본다.
 5. [연계 전용 동작 입력 검사](../../../Scripts/Validation/Verify-SpellbladeBranchesPIE.py)는 `-benchmark -fps=30 -UseFixedTimeStep`을 쓴다. `-BranchShots`로 대표 정지 화면을 추가할 수 있다. 네트워크 검사에는 `-CheckReplacement`로 이동 검흔을 가로 검흔으로 교체하고 후퇴하면서 가로선만 폭발시키는 경우를 추가한다.

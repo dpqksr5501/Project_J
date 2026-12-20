@@ -28,7 +28,7 @@ def run(world,pawn,pc):
     def snap(name):
         if '-NoKitShots' in u.SystemLibrary.get_command_line().split(): return
         dest=out.with_name(out.stem+'-'+name+'.png')
-        cmd(f'HighResShot 1 filename="{dest.as_posix()}"')
+        cmd(f'shot -nosuffix filename="{dest.as_posix()}"')
     def name():
         mont=anim.get_current_active_montage()
         return mont.get_name() if mont else ''

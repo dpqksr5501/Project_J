@@ -82,6 +82,8 @@ void UProject_JBodyAnimInstance::NativeInitializeAnimation()
 	bUseAuthoredCarryRotation = false;
 	bHasActiveHandContact = false;
 	bEnableSecondaryMotion = true;
+	bEnableGarmentMotion = true;
+	GarmentMotionIndices.Reset();
 
 #if WITH_EDITOR
 	if (USkeletalMeshComponent* Mesh = GetOwningComponent(); Mesh && !Mesh->GetOwner()
@@ -99,13 +101,29 @@ void UProject_JBodyAnimInstance::NativeInitializeAnimation()
 	{
 		if (World->GetNetMode() == NM_DedicatedServer)
 		{
-			bEnableSecondaryMotion = false;
+			bEnableSecondaryMotion = bEnableGarmentMotion = false;
 			if (USkeletalMeshComponent* OwningComp = GetOwningComponent();
 				OwningComp && OwningComp != Project_J::Movement::FindPoseSource(TryGetPawnOwner()))
 			{
 				OwningComp->SetComponentTickEnabled(false);
 			}
 			return;
+		}
+	}
+
+	// Resolve the authored slots once per mesh binding. An incompatible outfit
+	// must not suppress a different character's physics with a partial mapping.
+	if (const auto* Mesh = GetOwningComponent())
+	{
+		for (const FName Name : GarmentMotionSlots)
+		{
+			const int32 Index = Mesh->GetMaterialIndex(Name);
+			if (Index == INDEX_NONE)
+			{
+				GarmentMotionIndices.Reset();
+				break;
+			}
+			GarmentMotionIndices.AddUnique(Index);
 		}
 	}
 
@@ -146,7 +164,8 @@ void UProject_JBodyAnimInstance::NativeUninitializeAnimation()
 	CachedPresentationComp.Reset();CachedWeaponComponent.Reset();
 	SnapshotRightInputPoseContact = SnapshotLeftInputPoseContact = {};
 	bHasValidRightSnapshot = bHasValidLeftSnapshot = bHasPrimaryHandSpaceGripSnapshot = false;
-	bEnableSecondaryMotion = false;
+	bEnableSecondaryMotion = bEnableGarmentMotion = false;
+	GarmentMotionIndices.Reset();
 	bRightContactTargetValid = bLeftContactTargetValid = bUsePrimaryHandSpaceGrip = false;
 	RightGripAlpha = LeftGripAlpha = GripIKAlpha = 0.f;
 	SmoothedLeftContactAlpha = LeftCarryAlphaSnapshot = 0.f;
@@ -203,7 +222,7 @@ void UProject_JBodyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	SnapshotRightInputPoseContact = SnapshotLeftInputPoseContact = {};
 
 	// Per-frame snapshot initialization to eliminate stale transforms
-	bEnableSecondaryMotion = true;
+	bEnableSecondaryMotion = bEnableGarmentMotion = true;
 	bHasValidRightSnapshot = false;
 	bPrimaryIKSuppressedSnapshot = false;
 	bContactRecoverySnapshot = false;
@@ -226,7 +245,7 @@ void UProject_JBodyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		if (World->GetNetMode() == NM_DedicatedServer)
 		{
-			bEnableSecondaryMotion = false;
+			bEnableSecondaryMotion = bEnableGarmentMotion = false;
 			return;
 		}
 	}
@@ -284,6 +303,15 @@ void UProject_JBodyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 			Secondary.DistanceTier = BudgetedLeader->GetObservedAnimationDistanceTier();
 		}
 		bEnableSecondaryMotion = ProjectJ::Animation::ResolveSecondaryMotionQuality(Secondary);
+	}
+	// Appearance writes identical masks at every LOD. Hair and hand contact
+	// remain independent when the last garment section leaves the outfit.
+	bEnableGarmentMotion = bEnableSecondaryMotion;
+	if (bEnableGarmentMotion && !GarmentMotionIndices.IsEmpty())
+	{
+		if (auto* Mesh = GetOwningComponent())
+			bEnableGarmentMotion = GarmentMotionIndices.ContainsByPredicate(
+				[Mesh](int32 Index) { return Mesh->IsMaterialSectionShown(Index, 0); });
 	}
 	if (!bTierAllowsHandIK || CurrentQualityTier == EProject_JAnimBudgetTier::Hidden)
 	{

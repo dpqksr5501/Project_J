@@ -94,7 +94,7 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 	const FVector MeshScale=ToWorld.GetScale3D();
 	if(MeshScale.X<=0 || !MeshScale.AllComponentsEqual(.001))return;
 	TInlineComponentArray<USkeletalMeshComponent*> Parts(Pawn);
-	for(const auto* Part:Parts)
+	for(auto* Part:Parts)
 	{
 		if(!Part->IsRegistered() || !Part->IsVisible() || Part->bHiddenInGame ||
 			(Part!=Mesh && Part->LeaderPoseComponent.Get()!=Mesh))continue;
@@ -103,6 +103,13 @@ void FProject_JAnimNode_FootClearance::PrepareContact(const UAnimInstance* Insta
 		if(!Data || !Part->GetComponentTransform().Equals(Mesh->GetComponentTransform(),.001))continue;
 		for(const auto& Sole:Data->Soles)
 		{
+			if (!Sole.MaterialSlot.IsNone())
+			{
+				// Outfit coverage is applied to every LOD. Resolve against LOD0,
+				// whose section indices were used when sampling the mesh.
+				const int32 Material = Part->GetMaterialIndex(Sole.MaterialSlot);
+				if (Material == INDEX_NONE || !Part->IsMaterialSectionShown(Material, 0)) continue;
+			}
 			if(Sole.Points.IsEmpty() || Sole.Points.Num()>UProject_JFootContactData::MaxPointsPerLeg ||
 				!FMath::IsFinite(Sole.Clearance) || Sole.Clearance<0 || !FMath::IsFinite(Sole.MaxLift) || Sole.MaxLift<=0)continue;
 			auto* Leg=Legs.FindByPredicate([&](const auto& L){return L.bActive && L.Data.Foot==Sole.Foot;});

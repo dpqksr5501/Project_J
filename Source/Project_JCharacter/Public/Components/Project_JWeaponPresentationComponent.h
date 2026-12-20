@@ -162,6 +162,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Combat|Weapon")
 	void RefreshPresentation();
 
+	/** Admit the selected class before optional effect loads. Never changes the current attachment or socket. */
+	void PreloadEquippedClass();
+
 	/** Call after a runtime body/profile or weapon child-transform change. Active attacks finish before remounting. */
 	UFUNCTION(BlueprintCallable, Category = "Combat|Weapon")
 	void RefreshAttachmentCalibration();

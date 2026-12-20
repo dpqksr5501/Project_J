@@ -17,7 +17,8 @@ import unreal
 
 EQUIP = "/Game/DataAssetSets/Animation_Profiles/Equip/DA_Spellblade_Equip"
 MESH = "/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"
-ATTACK_ROOT = "/Game/DataAssetSets/AttackDefinition/Spellblade/Longblade/"
+ATTACK_ROOTS = tuple("/Game/DataAssetSets/AttackDefinition/Spellblade/" + folder + "/"
+                     for folder in ("Longblade", "Arts"))
 
 
 def read(obj, prop):
@@ -41,7 +42,7 @@ def saved_stamps(attack):
 
 def content_file(project, attack):
     object_path = attack.get_path_name()
-    if not object_path.startswith(ATTACK_ROOT):
+    if not object_path.startswith(ATTACK_ROOTS):
         raise RuntimeError(f"Attack is outside the production kit: {object_path}")
     package_path = object_path.split(".", 1)[0].removeprefix("/Game/")
     return project / "Content" / (package_path + ".uasset")
@@ -101,9 +102,10 @@ def main():
             backup.parent.mkdir(exist_ok=True)
             if not backup.exists():
                 shutil.copy2(source, backup)
-                if sha256(source) != sha256(backup):
-                    raise RuntimeError(f"Backup does not match {source}")
-            manifest[path] = {"path": str(source), "backup": str(backup), "sha256": sha256(backup)}
+            digest = sha256(backup)
+            if digest != sha256(source):
+                raise RuntimeError(f"Backup conflicts with {source}. Select a fresh bake output directory.")
+            manifest[path] = {"path": str(source), "backup": str(backup), "sha256": digest}
         dump(output / "Backups.json", manifest)
         report = {}
         for path, expected in sorted(approved.items()):

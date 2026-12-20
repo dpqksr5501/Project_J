@@ -319,7 +319,9 @@ The `LogProjectJWeaponPresentation` output logs the actual spawned weapon class,
 
 ## Damage on released effects
 
-Run the existing skill authoring recipe with `-ProjectJBindEffectContacts` after changing a detached crescent or a directed skill. It reads each equipped presentation mapping, writes attack-specific contact notifies at the visual release times, checks the imported mesh against its three floor sockets and rebakes affected canonical melee paths. A shared montage can serve multiple definitions.
+After installing changed motion, run `Build-SpellbladeArts.py -RebakeBase -RefreshTrajectories -FitBladeContacts` in the editor. Use a new editor process for `-KitCheck`. Each blade window uses its own measured tip and grip travel. The fitter moves the existing brush and updates its server capsules and floor probes in place. Confirm the visual release and damage times still agree. Keep each calibrated attack on its own presentation profile. A shared montage can serve multiple definitions.
+
+Reserve `Bind-SkillEffects.py -ProjectJBindEffectContacts` for rebuilding the base notify layout. It also rewrites other cues and ground settings. After rebuilding the base layout, restore the equipped Eclipse styles and fit their contacts using the [full recipe](SpellbladeArts.md#다시-제작할-때).
 
 The bright crescent bands, kick impact and elbow plume use server contact samples. The sword sweep and released accent share the per-attack victim set. The world-space elbow snapshots its release frame for both stations. Ground waves use the terrain path. Expanding circular bursts share the radius and spread time in `radial_bursts`, use four server samples, and consume at most one hit per victim. `User.Scale_All` fits the visible front to the authored radius. The separate delayed ground pulse shows its impact at the warning's radius. The four beats on Twin2 sample targets independently. Smoke, glints and fading afterimages are cosmetic, so cosmetic culling and overlap never change damage. Tune Twin2's `twin_size` together with its strike radius in `Scripts/Authoring/Bind-SkillEffects.py`.
 

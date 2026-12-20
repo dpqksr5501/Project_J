@@ -157,7 +157,7 @@ void UProject_JMoverComponent::OnPostSimulate(const FMoverTimeStep& Step,const F
  // Only the authority can accumulate a strike. Prediction replay, ordinary
  // locomotion, client-reported transforms and unrelated dashes never earn it.
  if (const auto* Strike=End.SyncState.LayeredMoves.FindActiveMove<FProject_JMontageDashMove>();
-     Strike && Strike->StrikeLimitCm>=0.f && GetOwner() && GetOwner()->HasAuthority() &&
+     Strike && Strike->IsCommittedStrike() && GetOwner() && GetOwner()->HasAuthority() &&
      GetNetMode()!=NM_Standalone && !Step.bIsResimulating)
  {
   const auto* From=Start.SyncState.SyncStateCollection.FindDataByType<FMoverDefaultSyncState>();
@@ -467,7 +467,7 @@ void UProject_JMoverComponent::FollowGameplayMontage(UAnimMontage* Montage)
   Dash->TravelDirection=DashSettings->Direction;
   Dash->StrikeLimitCm=DashSettings->StrikeLimitCm;
   Dash->StrikeFacingYaw=DashSettings->StrikeFacingYaw;
-  if(Dash->StrikeLimitCm>=0.f) Dash->MixMode=EMoveMixMode::OverrideAll;
+  if(Dash->IsCommittedStrike()) Dash->MixMode=EMoveMixMode::OverrideAll;
   Dash->DurationMs=(DashSettings->TravelEndPosition-Start)/EffectiveRate*1000.f;
   Move=Dash;
   bRootMotionDash=true;

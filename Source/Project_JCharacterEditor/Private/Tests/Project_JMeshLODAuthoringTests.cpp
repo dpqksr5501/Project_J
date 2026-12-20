@@ -8,6 +8,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Animation/MorphTarget.h"
+#include "ClothingAsset.h"
 #include "AssetCompilingManager.h"
 #include "LODUtilities.h"
 #include "UObject/SavePackage.h"
@@ -30,7 +31,7 @@
 namespace
 {
 constexpr auto MeshLODAuthoringTestFlags=EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter;
-USkeletalMesh* SingleBody(const TCHAR* Path=TEXT("/Game/Characters/Spellblade/Spellblade_Woman.Spellblade_Woman"))
+USkeletalMesh* SingleBody(const TCHAR* Path=TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"))
 {
     auto* Source=LoadObject<USkeletalMesh>(nullptr,Path);
     if(!Source)return nullptr;
@@ -104,8 +105,9 @@ bool FProjectJMeshLODExceptions::RunTest(const FString&)
     Body->GetSkinWeightProfiles().AddDefaulted();
     TestTrue(TEXT("Alternate weight profiles require review"),Inspect(Body,*Policy,ERole::Surface).Status==EStatus::Review);
     Body->GetSkinWeightProfiles().Reset();
-    auto* Cloak=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Clothes/cloak.cloak"));
-    if(TestNotNull(TEXT("Actual clothing-bound mesh"),Cloak))TestTrue(TEXT("Clothing bindings are preserved rather than regenerated"),Inspect(Cloak,*Policy,ERole::Surface).Status==EStatus::Review);
+    TestTrue(TEXT("Plain single-LOD surface is eligible before registering clothing"),Inspect(Body,*Policy,ERole::Surface).Status==EStatus::Missing);
+    Body->AddClothingAsset(NewObject<UClothingAssetCommon>(Body));
+    TestTrue(TEXT("Clothing assets are preserved rather than regenerated"),Inspect(Body,*Policy,ERole::Surface).Status==EStatus::Review);
     TestTrue(TEXT("Non-mesh assets use their native workflow"),Inspect(Policy,*Policy,ERole::Surface).Status==EStatus::Review);
     return true;
 }
@@ -165,9 +167,17 @@ bool FProjectJMeshLODLocalWeapon::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJMeshLODValidator,"ProjectJ.Authoring.MeshLOD.AssetValidation",MeshLODAuthoringTestFlags)
 bool FProjectJMeshLODValidator::RunTest(const FString&)
 {
-    auto* Body=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Spellblade_Woman.Spellblade_Woman"));
-    auto* Cloak=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Clothes/cloak.cloak"));
-    if(!Body || !Cloak)return false;
+    auto* Body=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
+    // Keep validation inside the configured /Game/Characters root without
+    // depending on a particular production costume or saving any asset.
+    auto* FixturePackage=CreatePackage(*FString::Printf(TEXT("/Game/Characters/__MeshLODValidation_%s"),*FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+    FixturePackage->SetFlags(RF_Transient);
+    ON_SCOPE_EXIT {FixturePackage->SetDirtyFlag(false);};
+    auto* Cloak=SingleBody();
+    if(!TestNotNull(TEXT("Production armored body"),Body) || !TestNotNull(TEXT("Private single-LOD clothing fixture"),Cloak))return false;
+    Cloak->Rename(TEXT("Clothing"),FixturePackage,REN_DontCreateRedirectors|REN_NonTransactional);
+    Cloak->ClearFlags(RF_Public|RF_Standalone);Cloak->SetFlags(RF_Transient);
+    Cloak->AddClothingAsset(NewObject<UClothingAssetCommon>(Cloak));
     auto* Policy=ProjectJ::MeshLODAuthoring::LoadPolicy();
     if(!TestNotNull(TEXT("Existing shared authoring policy"),Policy))return false;
     const auto OriginalManualAssets=Policy->ManualReviewAssets;
@@ -185,11 +195,6 @@ bool FProjectJMeshLODValidator::RunTest(const FString&)
     TArray<FText> Warnings,Errors;TArray<TSharedRef<FTokenizedMessage>> Messages;
     Native.SplitIssues(Warnings,Errors,&Messages);
     TestEqual(TEXT("Native workflow remains visible as information"),Messages.Num(),1);
-    // Exercise the full validator, including its configured root gate. A plain
-    // /Engine/Transient fixture is intentionally outside those roots.
-    auto* FixturePackage=CreatePackage(*FString::Printf(TEXT("/Game/Characters/__MeshLODValidation_%s"),*FGuid::NewGuid().ToString(EGuidFormats::Digits)));
-    FixturePackage->SetFlags(RF_Transient);
-    ON_SCOPE_EXIT {FixturePackage->SetDirtyFlag(false);};
     auto* MinimumFixture=SingleBody();
     if(!TestNotNull(TEXT("Single-LOD validation fixture"),MinimumFixture))return false;
     MinimumFixture->Rename(TEXT("Minimum"),FixturePackage,REN_DontCreateRedirectors|REN_NonTransactional);

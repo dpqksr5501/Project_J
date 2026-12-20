@@ -217,6 +217,8 @@ class PROJECT_JCHARACTER_API UProject_JInventoryComponent : public UActorCompone
 
   private:
 	friend struct FProject_JNativeQuestRewardCommit;
+	/** The first owned loadout publishes both arrays under the existing bag and slot mutation guards. */
+	friend class UProject_JEquipmentManagerComponent;
 	bool ValidateItemValues(const TArray<FProject_JItemInstanceData>& Items, bool bTrustedApply, const TArray<FProject_JItemInstanceData>* PreservedLocks) const;
 	void InstallPreparedItems(const TArray<FProject_JItemInstanceData>& Items);
 	void PublishPreparedItems(const TArray<FProject_JItemInstanceData>& Before, TFunctionRef<bool()> IsCurrent);

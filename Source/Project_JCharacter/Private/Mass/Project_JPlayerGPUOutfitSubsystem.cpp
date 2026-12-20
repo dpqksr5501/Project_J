@@ -1295,7 +1295,7 @@ bool FProjectJPlayerGPUOutfitTest::RunTest(const FString&)
 		Map[1] = INDEX_NONE;
 		TestFalse(TEXT("Missing map uses UE fallback"), View.Encode(Out, ComponentSpace));
 	}
-	auto* Outfit = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_upper.SK_Spellblade_upper"));
+	auto* Outfit = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader.SK_Spellblade_Leader"));
 	auto* Montage = LoadObject<UAnimMontage>(nullptr, TEXT("/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/Longblade/CombatRevision/AM_Spellblade_Longblade_BasicCut01.AM_Spellblade_Longblade_BasicCut01"));
 	if (!TestNotNull(TEXT("Player armor"), Outfit) || !TestNotNull(TEXT("Attack montage"), Montage)
 		|| Montage->SlotAnimTracks.IsEmpty() || Montage->SlotAnimTracks[0].AnimTrack.AnimSegments.IsEmpty()) return false;

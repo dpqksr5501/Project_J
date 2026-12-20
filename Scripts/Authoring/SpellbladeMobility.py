@@ -12,6 +12,12 @@ AXES = {
 }
 CARDINAL_DASH = {'Dawn','Fade','RailL','RailR'}
 
+# Author an explicit role for any new presentation shape before it can
+# emit sword points. A vanished step and a vanished strike share the look.
+BLADE_FORMS = frozenset({'근접','공중','착지','발도','역참','낙참','횡단','회전','관통','교차',
+                         '추격','균열','분열','붕괴','소실'})
+OTHER_FORMS = frozenset({'발차기','어깨','칼자루','방어','버프'})
+
 @dataclass(frozen=True)
 class Motion:
     keys: str
@@ -19,6 +25,11 @@ class Motion:
     axis: str
     contact: str
     shape: str
+
+    @property
+    def uses_blade(self):
+        """Whether a stroke may follow the sword. A moving body alone never authorizes it."""
+        return self.contact not in ('이동', '반격') and self.shape in BLADE_FORMS
 
     @property
     def passage(self):
@@ -43,6 +54,8 @@ def load_motion():
         cm=round(float(metres or 0)*100)
         assert 0<=cm<=3400 and (cm>0)==(axis not in ('제자리','유지')),name
         assert contact in ('유지','경로','종점','경로+종점','이동','반격'),name
+        if shape not in BLADE_FORMS and shape not in OTHER_FORMS:
+            raise ValueError(f'Unclassified combat presentation: {name} ({shape})')
         motion[name]=Motion(keys.replace('+','.'),cm,axis,contact,shape)
     return motion
 

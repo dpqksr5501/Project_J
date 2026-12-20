@@ -10,6 +10,7 @@
 #include "Inventory/Project_JItemDefinition.h"
 #include "Net/UnrealNetwork.h"
 #include "Engine/World.h"
+#include "UObject/StrongObjectPtr.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogProjectJEquipment, Log, All);
 
@@ -299,6 +300,99 @@ void UProject_JEquipmentManagerComponent::ClientEquipmentRequestCompleted_Implem
 	{
 		OnRequestCompleted.Broadcast(RequestId, Result);
 	}
+}
+
+bool UProject_JEquipmentManagerComponent::InitializeStartingEquipment(UProject_JEquipmentItemDefinition* Weapon,
+	TConstArrayView<TObjectPtr<UProject_JEquipmentItemDefinition>> Armor,
+	TConstArrayView<TObjectPtr<UProject_JEquipmentItemDefinition>> SpareEquipment)
+{
+	check(IsInGameThread());
+	if (!CanPublishState() || !GetOwner()->HasAuthority()) return false;
+	if (bPersistentProfileBound || SubmitPersistentEdit || StartingState == EStartingState::Owned) return true;
+	if (StartingState == EStartingState::Rejected || bEquipmentOperationInProgress) return false;
+
+	// Jobs without a set keep the existing weapon-only / unarmed bootstrap. Switching
+	// an existing character to a job with a starter set must not grant that job's items.
+	if (Armor.IsEmpty() && SpareEquipment.IsEmpty())
+	{
+		StartingState = EStartingState::Legacy;
+		if (Weapon && !GetEquippedItemInSlot(EProject_JEquipmentSlot::Weapon)) EquipItem(Weapon);
+		return true;
+	}
+	if (StartingState == EStartingState::Legacy) return true;
+
+	TStrongObjectPtr<ThisClass> KeepSelf(this);
+	TStrongObjectPtr<AActor> StartingOwner(GetOwner());
+	TStrongObjectPtr<UProject_JInventoryComponent> Bag(GetOwnerInventoryComponent());
+	// Only a fresh owner can receive a set. Fail closed for missing definitions or a
+	// partially bound persistence adapter. Never publish a subset or recreate old slots.
+	StartingState = EStartingState::Rejected;
+	if (!Bag.IsValid() || !Bag->IsAcceptingRequests() || Bag->bEditingBag || Bag->bUsingItem ||
+		Bag->SubmitPersistentEdit || Bag->PersistentAdmission || PersistentAdmission) return false;
+	const auto Before = Bag->GetItemInstances();
+	if (!EquipmentArray.Items.IsEmpty() || !Before.IsEmpty())
+	{
+		StartingState = EStartingState::Owned;
+		return true;
+	}
+	constexpr int32 MaxArmorSlots = int32(EProject_JEquipmentSlot::Back) - int32(EProject_JEquipmentSlot::Head) + 1;
+	if (!IsValid(Weapon) || Weapon->EquipmentSlot != EProject_JEquipmentSlot::Weapon || Armor.Num() > MaxArmorSlots)
+		return false;
+
+	TGuardValue<bool> GuardSlots(bEquipmentOperationInProgress, true);
+	TGuardValue<bool> GuardBag(Bag->bEditingBag, true);
+	TArray<FProject_JItemInstanceData> Items;
+	TArray<FProject_JEquipmentArrayItem> Slots;
+	TSet<FName> Definitions;
+	Items.Reserve(Armor.Num() + 1 + SpareEquipment.Num());
+	Slots.Reserve(Armor.Num() + 1);
+	const auto Append = [&](UProject_JEquipmentItemDefinition* Definition, bool bEquip)
+	{
+		// Alternative pieces can share a slot but the entire kit must have distinct item IDs.
+		if (!IsValid(Definition) || Definition->MaxStackCount != 1 || Definitions.Contains(Definition->ItemId))
+			return false;
+		Definitions.Add(Definition->ItemId);
+		auto& Item = Items.AddDefaulted_GetRef();
+		Item.InstanceId = FGuid::NewGuid();
+		Item.ItemDef = Definition;
+		Item.BagOrder = Items.Num() - 1;
+		Item.bIsLocked = Item.bIsEquipped = bEquip;
+		if (!bEquip) return true;
+		auto& Entry = Slots.AddDefaulted_GetRef();
+		Entry.Slot = Definition->EquipmentSlot;
+		Entry.ItemDef = Definition;
+		Entry.ItemInstance = Item;
+		return true;
+	};
+	if (!Append(Weapon, true)) return false;
+	for (const auto& Part : Armor)
+	{
+		if (!IsValid(Part.Get()) || Part->EquipmentSlot < EProject_JEquipmentSlot::Head ||
+			Part->EquipmentSlot > EProject_JEquipmentSlot::Back || !Append(Part.Get(), true))
+			return false;
+	}
+	for (const auto& Spare : SpareEquipment)
+	{
+		// Bag-only items bypass slot validation below. Require a usable equipment definition here.
+		if (!IsValid(Spare.Get()) || Spare->EquipmentSlot < EProject_JEquipmentSlot::Weapon ||
+			Spare->EquipmentSlot > EProject_JEquipmentSlot::Back ||
+			(Spare->CombatStyleDefinition && !Spare->CombatStyleDefinition->IsRuntimeReady()) ||
+			!Append(Spare.Get(), false))
+			return false;
+	}
+	// The same validators enforce IDs, unique slots, stack counts and inventory locks on restore.
+	if (!Bag->ValidatePersistentItems(Items) || !ValidatePersistentEquipment(Slots, Items)) return false;
+	Bag->InstallPersistentItems(Items);
+	InstallPersistentEquipment(Slots);
+	StartingState = EStartingState::Owned;
+	const auto Current = [&]
+	{
+		return CanPublishState() && GetOwner() == StartingOwner.Get() && Bag->IsAcceptingRequests() &&
+			GetOwnerInventoryComponent() == Bag.Get();
+	};
+	Bag->PublishPersistentItems(Before, Current);
+	if (Current()) PublishPersistentEquipment({});
+	return true;
 }
 
 void UProject_JEquipmentManagerComponent::EquipItem(UProject_JEquipmentItemDefinition *ItemDef)

@@ -90,6 +90,23 @@ namespace Project_J::Animation::BioRecovery
 		return (Target | Reference) < 0.0 ? -Target : Target;
 	}
 
+	/** Express a bend in the reference plane perpendicular to component down. */
+	FVector ReferenceKneePole(const FVector& Bend, const FVector& LegAxis, const FVector& Fallback);
+
+	/** Interpolate both reference directions, then carry the result onto the moving leg. */
+	FVector RecoveryKneePole(const FVector& Start, const FVector& End, const FVector& LegAxis,
+		const FVector& Outward, float Phase);
+
+	/** Compare both step orders once. Prefer the larger step unless its path cuts through the support. */
+	int32 SelectRecoveryLead(const FVector& Left, const FVector& Right, const FVector& GoalL,
+		const FVector& GoalR, double Clearance, int32 Preferred);
+
+	/** Keep the extrapolated tip above the component-space sole plane. */
+	FQuat LimitBladeDip(const FQuat& Hand, const FVector& LocalAxis, double Length, double HandHeight);
+
+	/** Decelerate a departing foot over the space it has above the ground. */
+	FVector RecoveryFootDrift(const FVector& Velocity, float Height, float Age);
+
 	/** Compute clamped angular velocity vector (rad/s) from Prev to Curr over Delta seconds. */
 	FVector ComputeClampedAngularVelocity(const FQuat& Prev, const FQuat& Curr, float Delta, double MaxRadPerSec = 10.0);
 
@@ -98,9 +115,20 @@ namespace Project_J::Animation::BioRecovery
 	FVector DeadBlendPositionStaged(const FVector& StartPos, const FVector& StartVel, const FVector& TargetPos,
 		float Age, float HoldDuration, float TotalDuration, float HalfLife);
 
-	/** Staged Dead Blending for orientations: holds follow-through inertia for [0..HoldDur], then blends over [HoldDur..TotalDur]. */
+	/** Continue a measured swing without choosing a new path back to guard on every sample. */
+	FQuat GuardReturnRotation(const FQuat& Start, const FQuat& Guard, const FVector& AngularVelocity,
+		float Age, float Phase);
+
+	/** Limit the inertial turn consistently when choosing and evaluating the blend path. */
+	FQuat ExtrapolateRecoveryRotation(const FQuat& Start, const FVector& AngularVelocity,
+		float Age, float HalfLife, double MaxExtrapDegrees);
+
+	enum class ERotationPath : uint8 { Shortest, ContinuousTarget };
+
+	/** A continuous target carries the sign chosen at capture through subsequent samples. */
 	FQuat DeadBlendRotationStaged(const FQuat& StartRot, const FVector& StartAngVel, const FQuat& TargetRot,
-		float Age, float HoldDuration, float TotalDuration, float HalfLife, double MaxExtrapDegrees = 18.0);
+		float Age, float HoldDuration, float TotalDuration, float HalfLife, double MaxExtrapDegrees = 18.0,
+		ERotationPath Path = ERotationPath::Shortest);
 
 	/**
 	 * Build rig-agnostic torso + neck/head coordinate frame and collision cylinder from live skeleton bones.

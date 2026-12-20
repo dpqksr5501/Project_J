@@ -190,7 +190,7 @@ def main():
         raise ValueError(f'Overlapping section selection: {a.slots & b.slots}')
     bind_a, bind_b = ({bone['name']: bone['bind'] for bone in asset['bones'].values()}
                       for asset in (mesh, other))
-    neck = other.get('neck', 'Bip01_Neck')
+    neck = other['neck']
     labels = a.triangle_weights(), b.triangle_weights()
     print('sections', sorted(a.slots), sorted(b.slots), flush=True)
     print('triangles', len(a.triangles), len(b.triangles), flush=True)

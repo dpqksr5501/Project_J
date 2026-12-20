@@ -55,6 +55,7 @@
 #include "Components/Project_JModularMeshComponent.h"
 #include "Mass/Project_JPlayerGPUOutfitSubsystem.h"
 #include "Engine/SkeletalMesh.h"
+#include "Misc/PackageName.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "ClothingSimulationInstance.h"
 #include "ClothingSimulationInteractor.h"
@@ -240,6 +241,14 @@ void UProject_JRenderedCrowdFixture::Initialize(FSubsystemCollectionBase& Collec
 		Finish(false, TEXT("Cloak ground attack requires a movement-enabled cloak trial"));
 		return;
 	}
+	bAvatarLoadout = FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedAvatarLoadout"));
+	if (bAvatarLoadout && (!FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedGroundCombat")) ||
+		!CrowdLocomotion.IsEmpty() || CrowdLayout.IsEmpty() || WeaponVisibility >= 0 || bCanonicalProof ||
+		AmbientNPCCount || NPCCombatCount || FXResourceCount))
+	{
+		Finish(false, TEXT("Avatar loadout requires standalone ground combat, a player layout and unmodified weapons"));
+		return;
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedGroundCombat")))
 	{
 		if (!bCustomCount || Attackers != CrowdCount || AttackSpreadMs || !CloakTrial.IsEmpty() ||
@@ -338,22 +347,24 @@ bool UProject_JRenderedCrowdFixture::Setup()
 {
 	auto* World = GetWorld();
 	if (GUsingNullRHI || World->GetNetMode() != NM_Standalone) { return false; }
+	// Collision controls belong to an explicit garment experiment. The current
+	// one-piece outfit uses post-process physics and ships no test garments.
+	const auto LoadControl = [](const TCHAR* Option, const TCHAR* Root, UClass* AssetClass) -> UObject*
+	{
+		FString Package;
+		if (!FParse::Value(FCommandLine::Get(), Option, Package) || !Package.StartsWith(Root) ||
+			!FPackageName::IsValidLongPackageName(Package) || !FPackageName::DoesPackageExist(Package))
+		{
+			UE_LOG(LogTemp, Error, TEXT("Garment trial requires %s with an existing package under %s"), Option, Root);
+			return nullptr;
+		}
+		const FString ObjectPath = Package + TEXT(".") + FPackageName::GetShortName(Package);
+		return StaticLoadObject(AssetClass, nullptr, *ObjectPath);
+	};
 	USkeletalMesh* CollisionControl = nullptr;
-	if (CloakTrial == TEXT("NoBodyCollision"))
+	if (CloakTrial == TEXT("NoBodyCollision") || CloakTrial == TEXT("ReducedBodyCollision") || CloakTrial == TEXT("PhysicsProxy"))
 	{
-		CollisionControl = LoadObject<USkeletalMesh>(nullptr,
-			TEXT("/Game/Tests/Cloth/SK_Spellblade_Cloak_NoBodyCollision.SK_Spellblade_Cloak_NoBodyCollision"));
-		if (!CollisionControl) return false;
-	}
-	else if (CloakTrial == TEXT("ReducedBodyCollision"))
-	{
-		CollisionControl = LoadObject<USkeletalMesh>(nullptr,
-			TEXT("/Game/Tests/Cloth/SK_Spellblade_Cloak_ReducedBodyCollision.SK_Spellblade_Cloak_ReducedBodyCollision"));
-		if (!CollisionControl) return false;
-	}
-	else if (CloakTrial == TEXT("PhysicsProxy"))
-	{
-		CollisionControl = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Tests/Cloth/SK_Spellblade_Cloak_PhysicsProxy.SK_Spellblade_Cloak_PhysicsProxy"));
+		CollisionControl = Cast<USkeletalMesh>(LoadControl(TEXT("ProjectJRenderedCloakControl="), TEXT("/Game/Tests/Cloth/"), USkeletalMesh::StaticClass()));
 		if (!CollisionControl) return false;
 	}
 	FActorSpawnParameters Params; Params.ObjectFlags |= RF_Transient;
@@ -375,10 +386,10 @@ bool UProject_JRenderedCrowdFixture::Setup()
 	{
 		OriginalHair = LoadObject<UPhysicsAsset>(nullptr, TEXT("/Game/Characters/Spellblade/Physics/PA_Spellblade_Hair.PA_Spellblade_Hair"));
 		ActiveHair = HairTrial == TEXT("Reduced")
-			? LoadObject<UPhysicsAsset>(nullptr, TEXT("/Game/Tests/Physics/PA_Spellblade_Hair_CollisionTrial.PA_Spellblade_Hair_CollisionTrial"))
+			? Cast<UPhysicsAsset>(LoadControl(TEXT("ProjectJRenderedHairControl="), TEXT("/Game/Tests/Physics/"), UPhysicsAsset::StaticClass()))
 			: OriginalHair;
 		UClass* Class = LoadClass<UAnimInstance>(nullptr, TEXT("/Game/Characters/Spellblade/Animation/ABP_Spellblade_Body.ABP_Spellblade_Body_C"));
-		if (!OriginalHair || !ActiveHair || !Class) return false;
+		if (!OriginalHair || !ActiveHair || !Class || (HairTrial == TEXT("Reduced") && ActiveHair == OriginalHair)) return false;
 		HairDefault = FindHairTrialAssetSlot(*Class->GetDefaultObject<UAnimInstance>(), OriginalHair, false);
 		if (!HairDefault) return false;
 		// Test instances inherit the override before their initial physics setup.
@@ -405,7 +416,9 @@ bool UProject_JRenderedCrowdFixture::Setup()
 			SpawnLocation = CrowdCenter + FVector((I % NearColumns - (ColumnsInRow - 1) * .5) * NearSpacing,
 				(Row - (NearRows - 1) * .5) * NearSpacing, 0);
 		}
-		auto* Player = ProjectJAuthoredAnimationFixture::Spawn(World, Controller, State, SpawnLocation, bSimulateMovement);
+		using ProjectJAuthoredAnimationFixture::ELoadout;
+		auto* Player = ProjectJAuthoredAnimationFixture::SpawnWithLoadout(World, Controller, State, SpawnLocation,
+			bAvatarLoadout ? ELoadout::AvatarDefault : ELoadout::ComparisonGreatsword, bSimulateMovement);
 		if (!Player) { return false; }
 		if (!bSimulateMovement) { Controller->UnPossess(); Player->SetPlayerState(State); }
 		Player->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,ECR_Ignore);
@@ -418,7 +431,7 @@ bool UProject_JRenderedCrowdFixture::Setup()
 			Controller->SetPlayerState(nullptr);
 			State->SetOwner(Local); Local->SetPlayerState(State); Local->Possess(Player);
 		}
-		if (CrowdLocomotion.IsEmpty())
+		if (!bAvatarLoadout && CrowdLocomotion.IsEmpty())
 		{
 			CastChecked<UProject_JAbilitySystemComponent>(Player->GetAbilitySystemComponent())->AddLooseGameplayTag(FProject_JGameplayTags::Get().State_CombatMode);
 		}
@@ -493,17 +506,22 @@ bool UProject_JRenderedCrowdFixture::ApplyCloakTrial(AProject_JPlayerCharacter* 
 	{
 		return Part && Part->GetFName() == TEXT("Cloak");
 	});
-	if (!Slot) return false;
+	if (!Slot)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Cloak trial requires an avatar with an independent Chaos clothing component"));
+		return false;
+	}
 	auto* Cloak = *Slot;
 	const auto* Original = Cloak->GetSkeletalMeshAsset();
 	const auto* Leader = Cloak->LeaderPoseComponent.Get();
-	if (!Original || Original->GetPathName() != TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_cloak.SK_Spellblade_cloak") ||
-		!Original->HasActiveClothingAssets() || !Leader || Cloak->bDisableClothSimulation) return false;
+	if (!Original || Cloak->IsUsingRemotePresentationMesh() || !Original->HasActiveClothingAssets() ||
+		Leader != Player->GetMesh() || !Leader || Cloak->bDisableClothSimulation) return false;
 	if (CloakTestHertz && (!bWithLocalPlayer || Players.Num() > 1)) CadenceCloaks.Add(Cloak);
 
 	if (CollisionControl)
 	{
-		if (CollisionControl->GetSkeleton() != Original->GetSkeleton() || !CollisionControl->HasActiveClothingAssets()) return false;
+		if (CollisionControl == Original || !UProject_JModularMeshComponent::CanShareLeaderPose(Player->GetMesh()->GetSkeletalMeshAsset(), CollisionControl) ||
+			!CollisionControl->HasActiveClothingAssets()) return false;
 		Cloak->SetSkeletalMesh(CollisionControl);
 		if (CloakTrial == TEXT("PhysicsProxy")) Cloak->SetForcedLOD(1); // Compare the same visible render LOD0.
 		return Cloak->GetSkeletalMeshAsset() == CollisionControl && Cloak->LeaderPoseComponent.Get() == Leader;
@@ -687,11 +705,11 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	int32 GPUOutfitParts = 0;
  uint64 TrajectoryCalls = 0, TrajectoryCycles = 0, LocalTrajectoryCalls = 0, LocalTrajectoryCycles = 0;
  uint64 OldestTrajectoryUpdate = MAX_uint64, NewestTrajectoryUpdate = 0;
-	int32 BodyLODs[3]={}, LocalLOD=INDEX_NONE;
+	int32 BodyLODs[4]={}, LocalLOD=INDEX_NONE;
 	int32 NaniteCandidates=0, NaniteParts=0, ClothParts=0, ClothTickParts=0, ModularParts=0;
 	int32 RetargetBodies=0, DirectBodies=0;
 	int32 GameplayPoseDemands=0, SecondaryOptIns=0, SecondaryEnabled=0, SecondaryDisabled=0, LocalSecondaryDisabled=0;
-	int32 ManagedCloths=0,ReducedCloths=0,LocalReducedCloths=0,RenderLODs[3]={},LocalRenderMax=INDEX_NONE;
+	int32 ManagedCloths=0,ReducedCloths=0,LocalReducedCloths=0,RenderLODs[4]={},LocalRenderMax=INDEX_NONE;
 	int64 ClothVertexCost=0;
 	int32 UnknownClothCostParts=0,QualifiedClothNativeFrames=0;
 	FProjectJClothExecutionStats ClothExecutionStats;
@@ -957,7 +975,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		DirectBodies += !bHasRetarget && Cast<UProject_JPlayerAnimInstance>(Body->GetAnimInstance()) != nullptr &&
 			Contact == Body->GetPostProcessInstance();
 		const int32 BodyLOD=Body->GetPredictedLODLevel();
-		if(BodyLOD>=0 && BodyLOD<3) ++BodyLODs[BodyLOD];
+		if (BodyLOD >= 0 && BodyLOD < UE_ARRAY_COUNT(BodyLODs)) ++BodyLODs[BodyLOD];
 		if(bWithLocalPlayer && Player==Players[0]) LocalLOD=BodyLOD;
 		bool bVisible = false, bOnScreen = false;
 		for (auto* Mesh : Meshes)
@@ -965,7 +983,7 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 			if(Mesh->GetNumLODs()>1 && Mesh->GetVisibleFlag() && !Mesh->bHiddenInGame)
 			{
 				const int32 LOD=Mesh->GetPredictedLODLevel();
-				if(LOD>=0 && LOD<3) ++RenderLODs[LOD];
+				if (LOD >= 0 && LOD < UE_ARRAY_COUNT(RenderLODs)) ++RenderLODs[LOD];
 				if(bWithLocalPlayer && Index==0) LocalRenderMax=FMath::Max(LocalRenderMax,LOD);
 			}
 			// Workload counters are useful even when no render-path override is requested.
@@ -1191,9 +1209,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 		GPU.SkippedPacks, GPU.HeldInputs, GPU.SourcePoses, GPU.FullSources, GPU.DrivenSources, GPU.Samples, GPU.SharedSamples,
 		ReceiptClock, CombatReceiptFrame.Observed, CombatReceiptFrame.Changed, CombatReceiptFrame.Over250, CombatReceiptFrame.PeakMS);
 	Rows.RemoveFromEnd(TEXT("\n"));
-	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
+	Rows += FString::Printf(TEXT(",%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n"), CompactCandidates, CompactSlots, CompactForecasts,
 		CompactAudits, CompactMismatches, CompactLocal, GroundGraphs, BodyAnchors, SharedWrists, FootProjections, MotionLocal,
-		EarlyCloth, CombatOverlap, InvalidCrowdOwner);
+		EarlyCloth, CombatOverlap, InvalidCrowdOwner, BodyLODs[3], RenderLODs[3]);
 	if (bMixedWideView && Phase == 5)
 	{
 		int32 OnScreenNPCs = 0;
@@ -1241,8 +1259,9 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 	if (ExpectedNaniteMode >= 0 && Phase > 1 && PhaseAge > 2)
 	{
 		if (NaniteCandidates == 0 || NaniteParts != (ExpectedNaniteMode ? NaniteCandidates : 0) ||
-			ExpectedModularParts <= 0 || ModularParts != ExpectedModularParts || ClothParts != CrowdCount || ClothTickParts != ClothParts)
-		{ Finish(false, TEXT("Actual Nanite path or authored modular/cloth workload did not match")); return false; }
+			DirectBodies != CrowdCount || RetargetBodies != 0 || ExpectedModularParts != 0 || ModularParts != 0 ||
+			ClothParts != 0 || ClothTickParts != 0)
+		{ Finish(false, TEXT("Actual Nanite path or one-piece direct-body workload did not match")); return false; }
 	}
 	if (bSimulateMovement && Phase==4) bJumpRequested=true;
 	if (Phase > 1) { ++Samples; VisibleSamples += Visible == CrowdCount; }
@@ -1336,6 +1355,63 @@ bool UProject_JRenderedCrowdFixture::Tick(float Delta)
 #endif
 	if (PhaseAge >= (bAmbientNPCOnly ? 4.0 : 8.0))
 	{
+		if (Phase == 1 && bAvatarLoadout)
+		{
+			// Exercise the real draw and transfer notify once, outside the
+			// measured phases. A loose combat tag alone leaves the blade stowed.
+			int32 PendingWeapons = 0, UnloadedClasses = 0;
+			for (AProject_JPlayerCharacter* Player : Players)
+			{
+				const auto* Presentation = Player->FindComponentByClass<UProject_JWeaponPresentationComponent>();
+				const auto* Actor = Presentation ? Presentation->GetSpawnedWeapon() : nullptr;
+				const auto* Profile = Player->GetCurrentWeaponPresentationProfile();
+				// Class loading and physical creation have separate, shared budgets.
+				// Only an unspawned, configured weapon may still be pending. A bad
+				// attachment or a failed draw must fail on the original schedule.
+				if (!bDrawRequested && !Actor && Presentation && Profile && !Profile->WeaponActorClass.IsNull() &&
+					!Player->IsCombatModeActive())
+				{
+					++PendingWeapons;
+					UnloadedClasses += !Profile->WeaponActorClass.IsValid();
+					continue;
+				}
+				const auto* Weapon = Cast<AProject_JWeaponPresentationActor>(Actor);
+				const auto* Root = Weapon ? Weapon->GetRootComponent() : nullptr;
+				const auto* OwnerMesh = Root ? Cast<USkeletalMeshComponent>(Root->GetAttachParent()) : nullptr;
+				const auto Parts = Weapon ? Weapon->GetVisualMeshes() : TArray<UMeshComponent*>();
+				if (!OwnerMesh || OwnerMesh->GetOwner() != Player || !OwnerMesh->DoesSocketExist(Root->GetAttachSocketName()) ||
+					Weapon->IsPresentationDrawn() != bDrawRequested || Player->IsCombatModeActive() != bDrawRequested ||
+					Parts.IsEmpty() || Parts.ContainsByPredicate([](const UMeshComponent* Part) { return !IsValid(Part) || !Part->IsVisible(); }))
+				{
+					UE_LOG(LogTemp, Error, TEXT("Avatar equipment mismatch player=%s expected_drawn=%d weapon=%s socket=%s parts=%d"),
+						*GetNameSafe(Player), bDrawRequested, *GetNameSafe(Weapon), Root ? *Root->GetAttachSocketName().ToString() : TEXT("None"), Parts.Num());
+					Finish(false, TEXT("Starting weapon or combat transition not ready"));
+					return false;
+				}
+			}
+			if (PendingWeapons)
+			{
+				const bool bExpired = PhaseAge >= UProject_JVisualAssetSubsystem::RequestLifetimeSeconds;
+				if (bExpired || GFrameCounter % 60 == 0)
+				{
+					const auto* Assets = World->GetSubsystem<UProject_JVisualAssetSubsystem>();
+					const auto* Budget = World->GetSubsystem<UProject_JPresentationBudgetSubsystem>();
+					UE_LOG(LogTemp, Display, TEXT("PROJECT_J_AVATAR_WARMUP age_s=%.3f pending=%d class_pending=%d in_flight=%d queued=%d failed=%llu"),
+						PhaseAge, PendingWeapons, UnloadedClasses, Assets ? Assets->GetStats().InFlight : -1,
+						Budget ? Budget->GetStats().Pending : -1, Assets ? Assets->GetStats().Failed : uint64(0));
+				}
+				if (bExpired) { Finish(false, TEXT("Initial avatar weapon load or creation did not converge")); return false; }
+				return true;
+			}
+			UE_LOG(LogTemp, Display, TEXT("PROJECT_J_AVATAR_LOADOUT actors=%d drawn=%d age_s=%.3f"), Players.Num(), bDrawRequested, PhaseAge);
+			if (!bDrawRequested)
+			{
+				bDrawRequested = true;
+				PhaseAt = World->GetTimeSeconds();
+				for (AProject_JPlayerCharacter* Player : Players) Player->ToggleCombatMode();
+				return true;
+			}
+		}
 #if WITH_DEV_AUTOMATION_TESTS
 		if (Phase == 1 && !bNetworkObserver && FParse::Param(FCommandLine::Get(), TEXT("ProjectJRenderedRemoteVariants")))
 		{

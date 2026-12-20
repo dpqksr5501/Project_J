@@ -159,6 +159,9 @@ bool FProjectJCardinalTravelTest::RunTest(const FString&)
 	// displacement. Only the axial component up to this step's proposal
 	// can be removed from the server's ordinary movement sample.
 	FProject_JMontageDashMove Dash;
+	TestFalse(TEXT("An ordinary dodge is not a strike"), Dash.IsCommittedStrike());
+	Dash.StrikeLimitCm = 0.f;
+	TestTrue(TEXT("A zero-length strike retains attack ownership"), Dash.IsCommittedStrike());
 	auto* Strike = LoadObject<UAnimMontage>(nullptr,
 		TEXT("/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/Longblade/Arts/AM_SB_Dawn.AM_SB_Dawn"));
 	if (!TestNotNull(TEXT("Dawn travel montage"), Strike)) return false;

@@ -29,7 +29,7 @@ MainWorld B01에는 서버 권위 전투와 개인 보상을 연결했습니다.
 | 표현 비용 관리 | Animation Budget, Chaos Cloth, Niagara, LOD, PSO precache | 원격 표현 생성 분산, 전투 포즈 보호, 원격 Cloth 예산, 이펙트 생성 풀과 PSO 구성 보완. [성능 자료](Docs/Performance/README.md) |
 | MMORPG 확장 | SQLiteCore, AssetManager, 네트워크 복제 | 요청 ID·handover 계약, 개발 단독 실행의 성장·퀘스트·소유물 저장, 커밋·복구·구버전 이관. [현재 범위](Docs/Review/Audits/Project_J_MMO_Architecture_Readiness_2026-11-04.md) |
 
-현재 전용 캐릭터·리깅 자원의 이름은 **Spellblade**입니다. [이름·독립 무기 이주](Docs/Animation/Authoring/Spellblade_Migration_2026-11-01.md)에 기존 장비와 저장 ID의 유지 관계를 설명했습니다.
+스펠블레이드의 몸체·전투 대기·발도·공격은 [칼리스타 제작과 검증](Docs/Animation/Authoring/Spellblade_Calista.md)에서 확인합니다. [직업·장비 ID 호환](Docs/Animation/Authoring/Spellblade_Migration_2026-11-01.md)을 유지합니다.
 
 ## 기술 스택과 구조
 
@@ -125,7 +125,7 @@ $projectFile = (Resolve-Path './Project_J.uproject').Path
 
 프로젝트 작성자가 권리를 보유한 자체 소스코드는 기존 [MIT LICENSE](LICENSE)를 따릅니다. 외부 모델·애니메이션·텍스처·음향·엔진 코드 등의 권리는 해당 권리자에게 있으며, 사용·수정·재배포는 각 콘텐츠의 유효한 라이선스에 따릅니다. 저장소 공개가 모든 파일의 재사용 허가를 뜻하지 않습니다.
 
-Spellblade 캐릭터·의상·연관 무기의 원 게임은 **Black Desert**, 원 권리자는 **Pearl Abyss**, 추출·업로드 출처는 **P3DM `:Dim0s`**입니다. [원 게임](https://www.kr.playblackdesert.com/) · [취득 출처](https://p3dm.ru/files/characters/human/19623-dark-knight.html). Project J는 Pearl Abyss의 공식·승인·후원 프로젝트가 아니며, 원본 아트와 프로젝트의 리깅·통합 작업을 구분합니다. **이 캐릭터의 공개 Git/LFS 재배포 허락은 미확인입니다.**
+현재 스펠블레이드는 구매한 Calista와 Combat Master Combat Anims Bundle, 프로젝트에서 제작한 검과 검집을 사용합니다. 편집 가능한 유료 파일은 이용 권한이 있는 작업 공간에서만 관리합니다. 과거 실험용 외형의 출처와 원격 이력, 다른 콘텐츠의 권리 상태는 [외부 에셋과 라이선스](THIRD_PARTY_ASSETS.md)를 확인하세요.
 
 저장소는 학습·기술 검증용 개발 스냅샷입니다. 프로젝트 작성자는 실험용 외부 캐릭터를 포함한 빌드를 유료 배포할 계획이 없다고 안내합니다. 5.9 통합분에는 검은맥 광산의 맵·보스와 스펠블레이드 회피·Zap의 제작 에셋이 포함됩니다. 편집 가능한 에셋의 Git/LFS 공유, 무료 테스트 빌드 배포, 공모전·상업적 사용에 적용되는 권리는 용도별로 확인합니다. [검은맥 광산](Docs/Architecture/Blueprints/BP01_Backend_Persistence_Dungeon_FieldBoss.md#검은맥-광산의-보스-전투) · [공개 범위와 권리 현황](THIRD_PARTY_ASSETS.md#2026-12-11-공개-브랜치와-제작-에셋) · [교체 계획](THIRD_PARTY_ASSETS.md#replacement)
 

@@ -1,6 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
-#include "Misc/App.h"
 #include "Project_JPlayerCharacter.h"
 #include "Combat/Project_JGameplayAbility_Sprint.h"
 #include "Animation/Project_JPlayerAnimInstance.h"
@@ -8,7 +7,6 @@
 #include "Animation/Project_JBodyAnimInstance.h"
 #include "Engine/SkeletalMesh.h"
 #include "BoneControllers/AnimNode_RigidBody.h"
-#include "ClothingAsset.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
 #include "Rendering/SkeletalMeshModel.h"
@@ -87,23 +85,22 @@ bool FProjectJPlayerMasterAssembly::RunTest(const FString&)
 	if (TestNotNull(TEXT("Inherited avatar constructs"), Avatar))
 	{
 		TArray<UProject_JModularMeshComponent*> Parts; Avatar->GetComponents(Parts);
-		auto* Body = Parts.IsEmpty() ? nullptr : Parts[0]->LeaderPoseComponent.Get();
-		TestNotNull(TEXT("Authored modular parts have a pose owner"), Body);
-		const bool bDirectBody = Body == Avatar->GetMesh();
-		if(bDirectBody)TestEqual(TEXT("Direct equipment and recovery resolve the body's actual post-process controller"),
-			Project_J::Animation::FindBodyContactController(Avatar->GetMesh()),Cast<UProject_JBodyAnimInstance>(Avatar->GetMesh()->GetPostProcessInstance()));
-		const int32 BodyParts = Body && Body->bHiddenInGame ? 2 : (bDirectBody ? 1 : 0);
-		TestEqual(TEXT("Eight clothing parts plus explicitly separated body pieces"), Parts.Num(), 8 + BodyParts);
-		TestTrue(TEXT("Pose owner is the source or its one visual body"),
-			Body && (bDirectBody || Body->GetAttachParent() == Avatar->GetMesh()));
-		// Inspect the production input meshes. The hidden pose owner's predicted
-		// LOD does not describe the rendered parts or Nanite's cluster selection.
+		auto* Body = Avatar->GetMesh();
+		TestEqual(TEXT("Integrated costume does not spawn duplicate followers"), Parts.Num(), 0);
+		TestTrue(TEXT("The visible body owns the pose"), Body->GetVisibleFlag() && !Body->bHiddenInGame &&
+			!Body->LeaderPoseComponent.IsValid());
+		const auto* Contact = Project_J::Animation::FindBodyContactController(Body);
+		TestNotNull(TEXT("Visual arm and blade correction controller"), Contact);
+		TestTrue(TEXT("Equipment and recovery resolve the body's post-process controller"),
+			Contact == Cast<UProject_JBodyAnimInstance>(Body->GetPostProcessInstance()));
+		int32 SolverCount = 0;
 		TMap<FName, FName> SimulatedBones;
-		if (const auto* Controller = Project_J::Animation::FindBodyContactController(Avatar->GetMesh()))
+		if (const auto* Controller = Contact)
 		{
 			for (TFieldIterator<FStructProperty> Prop(Controller->GetClass()); Prop; ++Prop)
 			{
 				if (Prop->Struct != FAnimNode_RigidBody::StaticStruct()) continue;
+				++SolverCount;
 				const auto* Node = Prop->ContainerPtrToValuePtr<FAnimNode_RigidBody>(Controller);
 				const auto* Physics = Node->OverridePhysicsAsset ? Node->OverridePhysicsAsset.Get() : Avatar->GetMesh()->GetPhysicsAsset();
 				if (!TestNotNull(TEXT("Body solver has collision data"), Physics)) continue;
@@ -116,60 +113,52 @@ bool FProjectJPlayerMasterAssembly::RunTest(const FString&)
 					SimulatedBones.Add(Setup->BoneName, Physics->GetFName());
 					++Dynamic;
 				}
+				TestTrue(TEXT("Each accessory solver owns a weighted chain"), Dynamic > 0);
 				AddInfo(FString::Printf(TEXT("BodyPhysics %s simulated=%d total=%d constraints=%d"),
 					*Physics->GetName(), Dynamic, Physics->SkeletalBodySetups.Num(), Physics->ConstraintSetup.Num()));
 			}
 		}
-		for (const auto* Part : Parts)
+		TestEqual(TEXT("Hair and mantle use separate quality-controlled solvers"), SolverCount, 2);
+		if (const USkeletalMesh* Mesh = Body->GetSkeletalMeshAsset())
 		{
-			TestTrue(TEXT("Clothing uses native authored binding"), Part->bFollowAttachParentPose);
-			TestNotNull(TEXT("Clothing retains its mesh"), Part->GetSkeletalMeshAsset());
-			TestEqual(TEXT("Clothing follows visual body, not hidden Manny source"),
-				static_cast<USceneComponent*>(Part->LeaderPoseComponent.Get()), Part->GetAttachParent());
-			TestEqual(TEXT("Parts follow the actual presented body in either skeleton route"), Part->LeaderPoseComponent.Get(), Body);
-			// The standalone game world suppresses cloth creation under NullRHI.
-			const bool bExpectClothTick = (IsRunningCommandlet() || FApp::CanEverRender()) &&
-				Part->GetSkeletalMeshAsset()->HasActiveClothingAssets();
-			TestEqual(FString::Printf(TEXT("%s ticks only for renderable independent cloth"), *Part->GetName()),
-				Part->IsComponentTickEnabled(), bExpectClothTick);
-			TestNull(TEXT("Shared-pose clothing has no duplicate animation instance"), Part->GetAnimInstance());
-			TestNull(TEXT("Shared-pose clothing has no duplicate post process"), Part->GetPostProcessInstance());
-			auto* Asset = Part->GetSkeletalMeshAsset();
-			if (!Asset || !Body) continue;
-			TestTrue(Part->GetName() + TEXT(" can use the equipment leader path"),
-				UProject_JModularMeshComponent::CanShareLeaderPose(Cast<USkeletalMesh>(Body->GetSkinnedAsset()), Asset));
-			const auto* Model = Asset->GetImportedModel();
-			if (!TestTrue(TEXT("Imported base LOD available"), Model && !Model->LODModels.IsEmpty())) continue;
-			const auto& Base = Model->LODModels[0];
-			TSet<int32> Weighted;
-			TSet<FName> Solvers;
-			int32 ClothVertices = 0;
-			for (const auto& Section : Base.Sections)
+			TestFalse(TEXT("No second surface solver on the mantle"), Mesh->HasActiveClothingAssets());
+			TestEqual(TEXT("Four authored detail levels"), Mesh->GetLODNum(), 4);
+			const auto* Model = Mesh->GetImportedModel();
+			if (TestTrue(TEXT("Imported base LOD available"), Model && !Model->LODModels.IsEmpty()))
 			{
-				if (Section.HasClothingData())
+				const FSkeletalMeshLODModel& Base = Model->LODModels[0];
+				const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+				TSet<int32> Weighted;
+				for (const auto& Section : Base.Sections)
 				{
-					const auto* Cloth = Cast<UClothingAssetCommon>(Asset->GetClothingAsset(Section.ClothingData.AssetGuid));
-					if (TestTrue(TEXT("Surface has simulation data and body collision"), Cloth && Cloth->PhysicsAsset && !Cloth->LodData.IsEmpty()))
+					// Coincident UV seams and backfaces are legitimate. An identical
+					// oriented index triple in the same section draws twice.
+					TSet<FIntVector> Faces;
+					for (uint32 T = 0; T < Section.NumTriangles; ++T)
 					{
-						ClothVertices += Cloth->LodData[0].PhysicalMeshData.Vertices.Num();
-						AddInfo(FString::Printf(TEXT("SurfacePhysics %s %s bodies=%d vertices=%d"), *Part->GetName(),
-							*Cloth->PhysicsAsset->GetName(), Cloth->PhysicsAsset->SkeletalBodySetups.Num(), Cloth->LodData[0].PhysicalMeshData.Vertices.Num()));
+						const uint32* V = Base.IndexBuffer.GetData() + Section.BaseIndex + T * 3;
+						int32 A = V[1] < V[0] ? 1 : 0;
+						if (V[2] < V[A]) A = 2;
+						Faces.Add(FIntVector(int32(V[A]), int32(V[(A+1)%3]), int32(V[(A+2)%3])));
 					}
+					TestEqual(TEXT("No repeated triangles in a costume section"), Faces.Num(), int32(Section.NumTriangles));
+					for (const auto& Vertex : Section.SoftVertices)
+						for (int32 I = 0; I < UE_ARRAY_COUNT(Vertex.InfluenceBones); ++I)
+							if (Vertex.InfluenceWeights[I] && Section.BoneMap.IsValidIndex(Vertex.InfluenceBones[I]))
+								Weighted.Add(Section.BoneMap[Vertex.InfluenceBones[I]]);
 				}
-				for (const auto& Vertex : Section.SoftVertices)
-					for (int32 I = 0; I < UE_ARRAY_COUNT(Vertex.InfluenceBones); ++I)
-						if (Vertex.InfluenceWeights[I] && Section.BoneMap.IsValidIndex(Vertex.InfluenceBones[I]))
-							Weighted.Add(Section.BoneMap[Vertex.InfluenceBones[I]]);
+				TSet<FName> Solvers;
+				for (int32 Bone : Weighted)
+					for (int32 Index = Bone; Index != INDEX_NONE; Index = Ref.GetParentIndex(Index))
+						if (const FName* Solver = SimulatedBones.Find(Ref.GetBoneName(Index)))
+							Solvers.Add(*Solver);
+				TestEqual(TEXT("Both solvers deform the actual costume"), Solvers.Num(), SolverCount);
+				for (const FName Required : { FName("PalmGrip_R"), FName("PalmGrip_L"), FName("weapon_stow_r"),
+					FName("WeaponSource_Longblade") })
+					TestTrue(Required.ToString() + TEXT(" exists on the pose owner"), Body->DoesSocketExist(Required));
 			}
-			const auto& Ref = Asset->GetRefSkeleton();
-			for (int32 Bone : Weighted)
-				for (int32 Index = Bone; Index != INDEX_NONE; Index = Ref.GetParentIndex(Index))
-					if (const FName* Solver = SimulatedBones.Find(Ref.GetBoneName(Index))) Solvers.Add(*Solver);
-			AddInfo(FString::Printf(TEXT("BodyPart %s %s bones=%d weighted=%d lods=%d inputTris=%d sections=%d naniteSetting=%d surfaceVerts=%d solvers=%s"),
-				*Part->GetName(), *Asset->GetName(), Ref.GetNum(), Weighted.Num(), Model->LODModels.Num(), Base.IndexBuffer.Num()/3,
-				Base.Sections.Num(), Asset->GetNaniteSettings().bEnabled, ClothVertices,
-				*FString::JoinBy(Solvers, TEXT(","), [](FName Name){ return Name.ToString(); })));
 		}
+		else AddError(TEXT("Missing integrated costume mesh"));
 		TArray<UProject_JPlayerInputBindingComponent*> Inputs; Avatar->GetComponents(Inputs);
 		TArray<UProject_JAnimationUpdateCoordinatorComponent*> Budgets; Avatar->GetComponents(Budgets);
 		TestEqual(TEXT("Inheritance does not duplicate input binding"), Inputs.Num(), 1);

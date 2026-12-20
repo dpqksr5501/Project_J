@@ -111,6 +111,38 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 else:
                     self.assertTrue(19.<max(samples)<=26.,move.name)
 
+    def _check_effect_lods(self, build):
+        previous=1025
+        for lod in range(3):
+            vertices,faces=build(lod)
+            self.assertTrue(0<len(faces)//3<previous)
+            previous=len(faces)//3
+            self.assertEqual(len(faces)%3,0)
+            self.assertEqual({i for (i,) in faces},set(range(len(vertices))))
+            for i in range(0,len(faces),3):
+                # A triangle must never interpolate between shader families.
+                self.assertEqual(len({int(vertices[k][0]) for (k,) in faces[i:i+3]}),1)
+            for u,v,point in vertices:
+                self.assertTrue(0<=v<=1 and all(math.isfinite(x) for x in point))
+
+    def test_contact_accents_and_lance_coverage(self):
+        from LunarStroke import CONTACT_SIZE, LANCES, impact_geometry
+        from SpellbladeRoutes import LUNAR_NAMES
+        # The other thrusts are painted directly along sampled blade tracks.
+        self.assertEqual(set(LANCES), {n for n in LUNAR_NAMES if MOTION[n].shape=='관통'})
+        self.assertEqual(len(set(LANCES.values())),len(LANCES))
+        self._check_effect_lods(lambda lod: impact_geometry('whorl',229.5,lod))
+        for shape,radius in CONTACT_SIZE.items():
+            with self.subTest(shape=shape):
+                self._check_effect_lods(lambda lod: impact_geometry(shape,radius,lod))
+                for lod in range(3):
+                    vertices,_ = impact_geometry(shape,radius,lod)
+                    # Only independent chips and ink. Never a connected blade lane.
+                    self.assertTrue(all(u>=8. for u,v,p in vertices))
+                    self.assertTrue(any(u>=32. for u,v,p in vertices))
+        with self.assertRaises(ValueError):
+            impact_geometry('unknown',200,0)
+
     def test_presentation_geometry(self):
         from LunarStroke import geometry
         from LunarGeometry import release, DASH
@@ -121,18 +153,10 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 if move.name in DASH:
                     remaining=math.hypot(move.forward,move.right)*(1-stride(move,release(move))[0])
                     self.assertLessEqual(remaining,78.01)
-                previous=1025
+                self._check_effect_lods(lambda lod: geometry(move,lod))
                 for lod in range(3):
-                    vertices,faces=geometry(move,lod)
-                    self.assertTrue(0<len(faces)//3<previous)
-                    previous=len(faces)//3
-                    self.assertEqual(len(faces)%3,0)
-                    self.assertEqual({i for (i,) in faces},set(range(len(vertices))))
-                    for i in range(0,len(faces),3):
-                        # A triangle must never interpolate between shader families.
-                        self.assertEqual(len({int(vertices[k][0]) for (k,) in faces[i:i+3]}),1)
-                    for u,v,point in vertices:
-                        self.assertTrue(0<=v<=1 and all(math.isfinite(x) for x in point))
+                    vertices,_ = geometry(move,lod)
+                    self.assertEqual(any(u<8. for u,v,p in vertices),MOTION[move.name].uses_blade)
 
     def test_ground_variants_share_one_projection(self):
         from EclipseImpact import GROUND, geometry, charge_geometry

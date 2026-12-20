@@ -51,6 +51,11 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Equipment|Visual")
 	TSoftObjectPtr<USkeletalMesh> EquipmentMesh;
 
+	/** Optional avatar-local section set for fitted clothing baked into the body.
+	 * Shared by compatible items. It does not add a second mesh or replication field. */
+	UPROPERTY(EditDefaultsOnly, Category="Equipment|Visual")
+	FName IntegratedAppearance;
+
 	/** Logical skin or hair regions covered after successful visual registration.
 	 * The avatar maps names to parts/material slots. Never affects gameplay bones. */
 	UPROPERTY(EditDefaultsOnly, Category="Equipment|Visual")

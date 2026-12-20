@@ -33,7 +33,7 @@ bool FProject_JMontageDashMove::GenerateMove(const FMoverTickStartData& StartSta
     OutMove = FProposedMove();
     OutMove.MixMode = MixMode;
     double Distance = RootDelta.Size2D();
-    const bool bStrike = StrikeLimitCm >= 0.f;
+    const bool bStrike = IsCommittedStrike();
     if (bStrike && Distance > UE_KINDA_SMALL_NUMBER)
     {
         // Re-evaluate from montage time on resimulation. A cropped return must
@@ -89,7 +89,7 @@ void FProject_JMontageDashMove::NetSerialize(FArchive& Ar)
     FLayeredMove_AnimRootMotion::NetSerialize(Ar);
     if (Ar.IsLoading()) ProposedStrikeCm = 0.;
     Ar << TravelDirection;
-    bool bStrike = StrikeLimitCm >= 0.f;
+    bool bStrike = IsCommittedStrike();
     Ar.SerializeBits(&bStrike, 1);
     if (bStrike)
     {

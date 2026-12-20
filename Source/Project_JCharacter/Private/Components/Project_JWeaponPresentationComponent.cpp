@@ -644,6 +644,19 @@ void UProject_JWeaponPresentationComponent::ReleaseWeaponClassLease()
 	WeaponClassLoader.Reset();
 }
 
+void UProject_JWeaponPresentationComponent::PreloadEquippedClass()
+{
+	check(IsInGameThread());
+	if (WeaponClassLease || bRefreshingPresentation || bRetryBudget || !CanCreatePresentation()) { return; }
+	const auto* Profile = GetCurrentPresentationProfile();
+	if (IsValid(Profile) && Profile->WeaponActorClass.IsPending())
+	{
+		// Share the normal owner, revision and completion path. Class admission
+		// is asynchronous. Only RefreshPresentation can replace a live actor.
+		ResolveWeaponActorClass(Profile);
+	}
+}
+
 UClass* UProject_JWeaponPresentationComponent::ResolveWeaponActorClass(const UProject_JWeaponPresentationProfile* Profile)
 {
 	const FSoftObjectPath Path = Profile->WeaponActorClass.ToSoftObjectPath();

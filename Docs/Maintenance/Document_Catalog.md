@@ -4,7 +4,7 @@
 
 목록은 파일 위치와 문서 종류를 안내한다. 구현 완료·현재 성능을 판정하는 표가 아니며, 각 문서의 날짜·범위·후속 기록을 함께 읽는다. 통합 문서 안내는 이전 링크를 이어주는 진입점이고 상세 본문은 통합 가이드에 있다.
 
-문서 폴더 파일 3545개, Markdown 342개. 목록 갱신: `node Scripts/Documentation/Update-DocumentCatalog.mjs`.
+문서 폴더 파일 3592개, Markdown 388개. 목록 갱신: `node Scripts/Documentation/Update-DocumentCatalog.mjs`.
 
 ## 주제별 목록
 
@@ -70,6 +70,7 @@
 | [UE 5.9 비전투 주민 군중](../Animation/Architecture/Ambient_NPC_Crowd_UE59.md) | 구조·계약 | Animation/Architecture/Ambient_NPC_Crowd_UE59.md |
 | [애니메이션 파이프라인 리팩토링 — 2026-10-13](../Animation/Architecture/Animation_Pipeline_Refactor_2026-10-13.md) | 구조·계약 | Animation/Architecture/Animation_Pipeline_Refactor_2026-10-13.md |
 | [실제 캐릭터 애니메이션 CPU·소켓 검증 — 2026-10-05](../Animation/Architecture/Authored_Animation_Crowd_Network_2026-10-05.md) | 구조·계약 | Animation/Architecture/Authored_Animation_Crowd_Network_2026-10-05.md |
+| [플레이어의 포즈, 장비 교체와 보조 물리](../Animation/Architecture/Character_Pose_Equipment_And_Physics_2026-12-15.md) | 구조·계약 | Animation/Architecture/Character_Pose_Equipment_And_Physics_2026-12-15.md |
 | [캐릭터 Foley 기반과 군중 재생 정책](../Animation/Architecture/Foley_Audio_System.md) | 통합 상세 가이드 | Animation/Architecture/Foley_Audio_System.md |
 | [플레이어 로코모션 전환 기록 안내](../Animation/Architecture/GASP58_Locomotion_Migration_2026-10-19.md) | 구조·계약 | Animation/Architecture/GASP58_Locomotion_Migration_2026-10-19.md |
 | [일반 이동 회전 후보와 수명](../Animation/Architecture/General_Turning_2026-10-06.md) | 구조·계약 | Animation/Architecture/General_Turning_2026-10-06.md |
@@ -83,6 +84,7 @@
 | [플레이어 애니메이션 실행 흐름 비교와 보강](../Animation/Architecture/Player_Animation_Flow_Review_2026-10-21.md) | 구조·계약 | Animation/Architecture/Player_Animation_Flow_Review_2026-10-21.md |
 | [플레이어 로코모션 아키텍처](../Animation/Architecture/Player_Locomotion_Architecture.md) | 구조·계약 | Animation/Architecture/Player_Locomotion_Architecture.md |
 | [플레이어 로코모션 전환·검증 기록](../Animation/Architecture/Player_Locomotion_Migration_2026-10-19.md) | 구조·계약 | Animation/Architecture/Player_Locomotion_Migration_2026-10-19.md |
+| [플레이어의 포즈 소스와 외형 교체 실험](../Animation/Architecture/Pose_Owner_And_Wardrobe_2026-12-15.md) | 구조·계약 | Animation/Architecture/Pose_Owner_And_Wardrobe_2026-12-15.md |
 | [공격·캐스팅 후 순수 런타임 생체역학 회복 아키텍처](../Animation/Architecture/Post_Attack_Biomechanical_Recovery.md) | 구조·계약 | Animation/Architecture/Post_Attack_Biomechanical_Recovery.md |
 | [Palm과 WeaponGrip을 공유하는 정상 부착](../Animation/Architecture/Primary_Grip_Attachment.md) | 통합 문서 안내 | Animation/Architecture/Primary_Grip_Attachment.md |
 | [MMORPG 런타임 리타깃과 무기 손 접촉 구조](../Animation/Architecture/Runtime_Retarget_HandIK_Architecture.md) | 구조·계약 | Animation/Architecture/Runtime_Retarget_HandIK_Architecture.md |
@@ -98,10 +100,9 @@
 | [보이는 메시 기준의 애니메이션·장비 파이프라인](../Animation/Architecture/Visual_Presentation_Mesh_Ownership.md) | 구조·계약 | Animation/Architecture/Visual_Presentation_Mesh_Ownership.md |
 | [무기 접촉 복귀와 몸체 프로필](../Animation/Architecture/Weapon_Contact_Recovery.md) | 통합 문서 안내 | Animation/Architecture/Weapon_Contact_Recovery.md |
 | [무기 궤적과 손 파지의 소유권](../Animation/Architecture/Weapon_Grip_Drive_Policy.md) | 통합 문서 안내 | Animation/Architecture/Weapon_Grip_Drive_Policy.md |
+| [플레이어 애니메이션 폴더와 실제 재생 경로 찾기](../Animation/Authoring/Animation_Package_Ownership.md) | 제작 가이드 | Animation/Authoring/Animation_Package_Ownership.md |
 | [캐릭터 리깅과 UE5 후처리 제작·문제 해결 가이드](../Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md) | 제작 가이드 | Animation/Authoring/Character_Rigging_And_UE5_Postprocess_Playbook.md |
-| [Greatsword_A 전투·장착·복귀 파일 묶음](../Animation/Authoring/Data/GreatswordA_20261103/Groups.md) | 제작 가이드 | Animation/Authoring/Data/GreatswordA_20261103/Groups.md |
 | [데이터 기반 이동 콘텐츠 확장](../Animation/Authoring/DataDrivenLocomotionExtensionGuide.md) | 제작 가이드 | Animation/Authoring/DataDrivenLocomotionExtensionGuide.md |
-| [Greatsword_A 애니메이션 조사 — 2026-11-03](../Animation/Authoring/Greatsword_A_Animation_Survey_2026-11-03.md) | 제작 가이드 | Animation/Authoring/Greatsword_A_Animation_Survey_2026-11-03.md |
 | [손바닥 접촉 기준과 Guided Hand IK](../Animation/Authoring/Guided_Hand_Contact.md) | 통합 문서 안내 | Animation/Authoring/Guided_Hand_Contact.md |
 | [인간형 스켈레톤과 추가 뼈 제작 기준](../Animation/Authoring/HumanoidSkeletonRetargetingStandards.md) | 제작 가이드 | Animation/Authoring/HumanoidSkeletonRetargetingStandards.md |
 | [캐릭터·의상·장비 LOD 제작](../Animation/Authoring/Mesh_LOD_Authoring.md) | 제작 가이드 | Animation/Authoring/Mesh_LOD_Authoring.md |
@@ -109,9 +110,10 @@
 | [애니메이션 제작 가이드](../Animation/Authoring/README.md) | 목차·문서 관리 | Animation/Authoring/README.md |
 | [보조 손 접촉과 직업별 파지 설정](../Animation/Authoring/Secondary_Hand_Contact.md) | 통합 문서 안내 | Animation/Authoring/Secondary_Hand_Contact.md |
 | [보조 움직임 제작과 검증](../Animation/Authoring/Secondary_Motion_Authoring.md) | 제작 가이드 | Animation/Authoring/Secondary_Motion_Authoring.md |
-| [Spellblade 전투 세트](../Animation/Authoring/Spellblade_CombatKit.md) | 제작 가이드 | Animation/Authoring/Spellblade_CombatKit.md |
-| [Spellblade 이름·무기 이주](../Animation/Authoring/Spellblade_Migration_2026-11-01.md) | 제작 가이드 | Animation/Authoring/Spellblade_Migration_2026-11-01.md |
-| [Spellblade 스킬 구현·개선 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md) | 제작 가이드 | Animation/Authoring/Spellblade_Skill_Handoff.md |
+| [칼리스타 스펠블레이드 제작과 검증](../Animation/Authoring/Spellblade_Calista.md) | 제작 가이드 | Animation/Authoring/Spellblade_Calista.md |
+| [스펠블레이드 전투 세트](../Animation/Authoring/Spellblade_CombatKit.md) | 제작 가이드 | Animation/Authoring/Spellblade_CombatKit.md |
+| [스펠블레이드 이름과 저장 호환 기록](../Animation/Authoring/Spellblade_Migration_2026-11-01.md) | 제작 가이드 | Animation/Authoring/Spellblade_Migration_2026-11-01.md |
+| [스펠블레이드 스킬 구현·개선 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md) | 제작 가이드 | Animation/Authoring/Spellblade_Skill_Handoff.md |
 | [Project J UAF 애니메이션 제작](../Animation/Authoring/UAF_Presentation_Authoring.md) | 제작 가이드 | Animation/Authoring/UAF_Presentation_Authoring.md |
 | [무기 파지와 손 접촉 통합 가이드](../Animation/Authoring/Weapon_Hand_Contact_System.md) | 통합 상세 가이드 | Animation/Authoring/Weapon_Hand_Contact_System.md |
 | [Winger UE5 제작과 플레이 검증](../Animation/Authoring/Winger_UE5_Export_2026-11-11.md) | 제작 가이드 | Animation/Authoring/Winger_UE5_Export_2026-11-11.md |
@@ -173,8 +175,14 @@
 | [Combat Animation Composition](../Combat/Architecture/CombatAnimationComposition.md) | 통합 문서 안내 | Combat/Architecture/CombatAnimationComposition.md |
 | [Combat Locomotion Architecture](../Combat/Architecture/CombatLocomotionArchitecture.md) | 통합 문서 안내 | Combat/Architecture/CombatLocomotionArchitecture.md |
 | [Combat VFX Architecture](../Combat/Architecture/CombatVFXArchitecture.md) | 구조·계약 | Combat/Architecture/CombatVFXArchitecture.md |
+| [공통 선입력과 공격 전환](../Combat/Architecture/ComboTiming.md) | 구조·계약 | Combat/Architecture/ComboTiming.md |
 | [Scalable Combat Foundation](../Combat/Architecture/ScalableCombatFoundation.md) | 구조·계약 | Combat/Architecture/ScalableCombatFoundation.md |
+| [플레이어 전투 이펙트의 공통 최적화](../Combat/Authoring/CombatEffectScalability.md) | 제작 가이드 | Combat/Authoring/CombatEffectScalability.md |
+| [대검 전투 기술](../Combat/Authoring/GreatswordArts.md) | 제작 가이드 | Combat/Authoring/GreatswordArts.md |
+| [스펠블레이드 전투와 연계](../Combat/Authoring/SpellbladeArts.md) | 제작 가이드 | Combat/Authoring/SpellbladeArts.md |
+| [스펠블레이드 입력과 다음 공격](../Combat/Authoring/SpellbladeChainGuide.md) | 제작 가이드 | Combat/Authoring/SpellbladeChainGuide.md |
 | [Spellblade Combat Authoring Guide](../Combat/Authoring/SpellbladeCombatAuthoringGuide.md) | 제작 가이드 | Combat/Authoring/SpellbladeCombatAuthoringGuide.md |
+| [스펠블레이드 네 방향 기동과 전투 이펙트](../Combat/Authoring/SpellbladeMobility.md) | 제작 가이드 | Combat/Authoring/SpellbladeMobility.md |
 | [무기 메시·텍스처 제작 규격](../Combat/Authoring/Weapon_Asset_Standards.md) | 제작 가이드 | Combat/Authoring/Weapon_Asset_Standards.md |
 | [전투](../Combat/README.md) | 목차·문서 관리 | Combat/README.md |
 | [Combat Draw/Sheathe 중 stale one-shot 차단 (2026-08-12)](../Combat/Reports/CombatIntro_StaleOneShot_Resolution_2026-08-12.md) | 시점별 보고·검증 | Combat/Reports/CombatIntro_StaleOneShot_Resolution_2026-08-12.md |
@@ -194,7 +202,7 @@
 | [직업·전직 제작 도구](../Gameplay/Authoring/Content_Bundle_Authoring_2026-09-19.md) | 통합 문서 안내 | Gameplay/Authoring/Content_Bundle_Authoring_2026-09-19.md |
 | [Project J 콘텐츠 확장 구현 가이드](../Gameplay/Authoring/ContentExpansionGuide.md) | 통합 문서 안내 | Gameplay/Authoring/ContentExpansionGuide.md |
 | [Project J 데이터 에셋 빠른 참조](../Gameplay/Authoring/DataAssetQuickReference.md) | 통합 문서 안내 | Gameplay/Authoring/DataAssetQuickReference.md |
-| [모듈러 캐릭터 및 의상 파이프라인 가이드 (Modular Character & Equipment Guide)](../Gameplay/Authoring/ModularCharacterEquipmentGuide.md) | 제작 가이드 | Gameplay/Authoring/ModularCharacterEquipmentGuide.md |
+| [캐릭터와 장비의 포즈 공유 및 의상 제작](../Gameplay/Authoring/ModularCharacterEquipmentGuide.md) | 제작 가이드 | Gameplay/Authoring/ModularCharacterEquipmentGuide.md |
 | [오픈 월드 레벨 설계와 확장 계획](../Gameplay/Planning/Open_World_Level_Design.md) | 계획·제안 | Gameplay/Planning/Open_World_Level_Design.md |
 | [오픈 월드 레벨 디자인과 최적화 조사 자료](../Gameplay/Planning/Open_World_Research_References.md) | 계획·제안 | Gameplay/Planning/Open_World_Research_References.md |
 | [게임플레이와 콘텐츠 제작](../Gameplay/README.md) | 목차·문서 관리 | Gameplay/README.md |
@@ -262,38 +270,74 @@
 | --- | --- | --- |
 | [Performance Optimization Foundation](../Performance/Architecture/PerformanceOptimizationFoundation.md) | 구조·계약 | Performance/Architecture/PerformanceOptimizationFoundation.md |
 | [Project_J Baseline Capture Guide](../Performance/CaptureGuides/ProjectJ_Baseline_Capture_Guide_2026-09-03.md) | 자료 수집 절차 | Performance/CaptureGuides/ProjectJ_Baseline_Capture_Guide_2026-09-03.md |
+| [200인 혼합 전투·네트워크·서비스 검증안 · 2026-12-15](../Performance/CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md) | 자료 수집 절차 | Performance/CaptureGuides/ProjectJ_MMO_System_Validation_2026-12-15.md |
 | [Deferred Optimization Architecture](../Performance/Planning/DeferredOptimizationArchitecture.md) | 계획·제안 | Performance/Planning/DeferredOptimizationArchitecture.md |
 | [200명 전원 표시와 로컬 품질 보존 최적화 계획](../Performance/Planning/ProjectJ_200_Player_Optimization_Plan_2026-10-15.md) | 계획·제안 | Performance/Planning/ProjectJ_200_Player_Optimization_Plan_2026-10-15.md |
+| [200명 밀집 전투에서 다음에 줄일 비용과 별도 서버 연결 준비](../Performance/Planning/ProjectJ_Frame_Network_Server_Research_2026-12-14.md) | 계획·제안 | Performance/Planning/ProjectJ_Frame_Network_Server_Research_2026-12-14.md |
 | [Project J GPU 연산 이전 조사와 실험 순서](../Performance/Planning/ProjectJ_GPU_Offload_Research_2026-12-13.md) | 계획·제안 | Performance/Planning/ProjectJ_GPU_Offload_Research_2026-12-13.md |
 | [Project J 대규모 오픈월드 통합 개선 계획](../Performance/Planning/ProjectJ_MMO_Architecture_Plan_2026-12-12.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Architecture_Plan_2026-12-12.md |
+| [200캐릭터 밀집 전투에서 CPU와 GPU에 맡길 작업](../Performance/Planning/ProjectJ_MMO_Client_CPU_GPU_2026-12-14.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Client_CPU_GPU_2026-12-14.md |
 | [단일 전장 200~256명 동시 전투 설계](../Performance/Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Dense_Combat_2026-12-13.md |
 | [Project J 대규모 MMORPG 아키텍처 감사·재설계·구현 지시서](../Performance/Planning/ProjectJ_MMO_Redesign_Audit_2026-12-13.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Redesign_Audit_2026-12-13.md |
+| [Project J MMO 성능 연구 자료와 설계 판단 · 2026-12-15](../Performance/Planning/ProjectJ_MMO_Research_2026-12-15.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Research_2026-12-15.md |
+| [Project J 200인 전투와 월드 성능 계획 · 2026-12-15](../Performance/Planning/ProjectJ_MMO_System_Plan_2026-12-15.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_System_Plan_2026-12-15.md |
 | [MMO 최적화 기술 검토와 실험 우선순위](../Performance/Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Technology_Review_2026-12-13.md |
 | [Project J 대규모 월드 검증 설계와 기술 조사](../Performance/Planning/ProjectJ_MMO_Validation_2026-12-12.md) | 계획·제안 | Performance/Planning/ProjectJ_MMO_Validation_2026-12-12.md |
 | [Project_J Scalability Profiling & Validation Plan](../Performance/Planning/ProjectJ_Scalability_Profiling_Validation_Plan_2026-09-03.md) | 계획·제안 | Performance/Planning/ProjectJ_Scalability_Profiling_Validation_Plan_2026-09-03.md |
 | [성능 설계·수집·결과](../Performance/README.md) | 목차·문서 관리 | Performance/README.md |
 | [200명 Mover 측정 원자료](../Performance/Reports/Data/Mover200_20261022/README.md) | 목차·문서 관리 | Performance/Reports/Data/Mover200_20261022/README.md |
+| [기본 몸체의 GT 애니메이션 상태 소유권 · 2026-12-16](../Performance/Reports/ProjectJ_Animation_Snapshot_2026-12-16.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Animation_Snapshot_2026-12-16.md |
 | [대검 스켈레탈 Nanite 적용과 비용 비교 — 2026-10-24](../Performance/Reports/ProjectJ_Character_Nanite_2026-10-24.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Character_Nanite_2026-10-24.md |
 | [직접 ABP 200명 · Cloth 병목 진단과 품질 예산](../Performance/Reports/ProjectJ_Cloth_Budget_200_2026-10-25.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Cloth_Budget_200_2026-10-25.md |
 | [대규모 전투 포즈 평가와 실행 중 영역 재배치 · 2026-12-13](../Performance/Reports/ProjectJ_Combat_Dispatch_and_Region_Pressure_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Combat_Dispatch_and_Region_Pressure_2026-12-13.md |
 | [구역 이동과 200캐릭터 전투 실측 · 2026-12-13](../Performance/Reports/ProjectJ_Connected_World_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Connected_World_2026-12-13.md |
 | [200캐릭터 공격의 UAF 슬롯 공유와 GPU 장비 경로](../Performance/Reports/ProjectJ_Crowd_Attack_Pose_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Crowd_Attack_Pose_2026-12-13.md |
 | [200캐릭터 전투와 구역별 부하 재분배 · 2026-12-13](../Performance/Reports/ProjectJ_Crowd_Balance_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Crowd_Balance_2026-12-13.md |
+| [기본 몸체 전환과 혼합 부하 검증 · 2026-12-15](../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md |
+| [기본 몸체 기반 200인 MMO 다단계 최적화 검증 · 2026-12-15](../Performance/Reports/ProjectJ_Direct_Body_Optimization_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Direct_Body_Optimization_2026-12-15.md |
 | [UE5 호환 직접 ABP · 200명 비용 비교 — 2026-10-25](../Performance/Reports/ProjectJ_DirectRig_200_2026-10-25.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_DirectRig_200_2026-10-25.md |
+| [200명 혼합 전투의 연결별 Iris 우선순위 · 2026-12-16](../Performance/Reports/ProjectJ_Engagement_2026-12-16.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Engagement_2026-12-16.md |
+| [200인 전투의 애니메이션 예측 입력과 보간 · 2026-12-16](../Performance/Reports/ProjectJ_Forecast_2026-12-16.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Forecast_2026-12-16.md |
 | [GPU P1 · 원거리 공격 포즈와 전투 효과](../Performance/Reports/ProjectJ_GPU_P1_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_GPU_P1_2026-12-13.md |
+| [동시 이륙·착지와 전투 자산 스트리밍 · 2026-12-14](../Performance/Reports/ProjectJ_MMO_Air_Streaming_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Air_Streaming_2026-12-14.md |
+| [200명 이륙·착지 갱신 완료와 접속 경고 후속 검증](../Performance/Reports/ProjectJ_MMO_AirCompletion_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_AirCompletion_2026-12-15.md |
+| [플레이어 애니메이션의 게임 스레드 비용과 두 골격 경로](../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md |
+| [동시 공격 시작 구간의 CPU 대기와 무렌더 클라이언트](../Performance/Reports/ProjectJ_MMO_Attack_Entry_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Attack_Entry_2026-12-14.md |
 | [MMO 재설계 감사 대조 결과와 실행 계획](../Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Audit_Verification_2026-12-13.md |
+| [200명 동시 이륙·착지, 방향 재선택과 접속 지연 원인 점검](../Performance/Reports/ProjectJ_MMO_Cause_Audit_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Cause_Audit_2026-12-15.md |
+| [밀집 화면의 망토와 전투 포즈, 접속 시 공통 자산 준비 · 2026-12-15](../Performance/Reports/ProjectJ_MMO_Client_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Client_2026-12-15.md |
+| [200명 밀집 전투의 낙하 예측과 효과 품질](../Performance/Reports/ProjectJ_MMO_Client_Optimization_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Client_Optimization_2026-12-14.md |
 | [200명 동시 공격과 소셜 후속 검증 · 2026-12-12~13](../Performance/Reports/ProjectJ_MMO_Combat_Followup_2026-12-12.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Combat_Followup_2026-12-12.md |
+| [밀집 전투의 원격 애니메이션과 이동 수신 검증](../Performance/Reports/ProjectJ_MMO_CPU_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_CPU_2026-12-14.md |
+| [밀집 전투의 천 시뮬레이션과 원격 포즈 스케줄링](../Performance/Reports/ProjectJ_MMO_Crowd_Work_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Crowd_Work_2026-12-14.md |
+| [밀집 전투의 전송·수신과 프레임 · 2026-12-14](../Performance/Reports/ProjectJ_MMO_Delivery_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Delivery_2026-12-14.md |
 | [대규모 월드 구현과 검증 · 2026-12-12](../Performance/Reports/ProjectJ_MMO_Implementation_2026-12-12.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Implementation_2026-12-12.md |
+| [200인 혼합 전투 종합 최적화 · 2026-12-16](../Performance/Reports/ProjectJ_MMO_Integrated_2026-12-16.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Integrated_2026-12-16.md |
+| [원격 점프와 네트워크 혼합 전투 측정 · 2026-12-14](../Performance/Reports/ProjectJ_MMO_Network_Mixed_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Network_Mixed_2026-12-14.md |
 | [200인 전투와 서버 경계 P1 검증 · 2026-12-13](../Performance/Reports/ProjectJ_MMO_P1_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_P1_2026-12-13.md |
+| [한 PC의 밀집 전투와 GPU 이관 전 점검](../Performance/Reports/ProjectJ_MMO_PreGPU_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_PreGPU_2026-12-14.md |
+| [원격 전신 공격 경량 평가와 Neutral 지상 동작](../Performance/Reports/ProjectJ_MMO_Remote_Animation_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Remote_Animation_2026-12-14.md |
+| [원격 지상 이동과 몸체 접촉의 계산량 비교](../Performance/Reports/ProjectJ_MMO_Remote_Motion_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Remote_Motion_2026-12-14.md |
+| [200인 혼합 전투의 GPU 가림 결과 대기와 렌더 동기화](../Performance/Reports/ProjectJ_MMO_Render_Sync_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Render_Sync_2026-12-15.md |
 | [200인 전투와 영역·소셜 후속 검증 · 2026-12-13](../Performance/Reports/ProjectJ_MMO_Role_and_Regions_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Role_and_Regions_2026-12-13.md |
+| [밀집 전투 변경의 재검증과 서버 부하 판정](../Performance/Reports/ProjectJ_MMO_Rollback_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Rollback_2026-12-15.md |
+| [Project J MMORPG 200인 규모 미해결 병목 독립 근본 원인 분석 및 구조 최적화 보고서 (2026-12-15)](../Performance/Reports/ProjectJ_MMO_RootCause_And_Optimization_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_RootCause_And_Optimization_2026-12-15.md |
+| [200인 혼합 전투 실측 · 2026-12-15](../Performance/Reports/ProjectJ_MMO_Runtime_Trials_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Runtime_Trials_2026-12-15.md |
+| [밀집 전투의 서버 틱과 원격 이동 수신 · 2026-12-14](../Performance/Reports/ProjectJ_MMO_Server_2026-12-14.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Server_2026-12-14.md |
+| [200인 혼합 전투 · Unreal Insights 작업 추적](../Performance/Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_MMO_Task_Insights_2026-12-15.md |
 | [Mover 구조 결함 수정과 200명 재검증 — 2026-10-22](../Performance/Reports/ProjectJ_Mover_200_2026-10-22.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Mover_200_2026-10-22.md |
+| [최적화 옵션과 200인 전투 회귀 검증](../Performance/Reports/ProjectJ_Optimization_2026-12-17.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Optimization_2026-12-17.md |
 | [밀집 전투 애니메이션과 점유 구역의 부하 이전](../Performance/Reports/ProjectJ_Pressure_and_Combat_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Pressure_and_Combat_2026-12-13.md |
 | [Project_J Profiling Baseline Results](../Performance/Reports/ProjectJ_Profiling_Baseline_Results_2026-09-03.md) | 시점별 결과 | Performance/Reports/ProjectJ_Profiling_Baseline_Results_2026-09-03.md |
 | [Project_J Profiling Consolidated Summary](../Performance/Reports/ProjectJ_Profiling_Consolidated_Summary_2026-09-06.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Profiling_Consolidated_Summary_2026-09-06.md |
 | [밀집 전투의 이동 복제와 구역 경계 조회 · 2026-12-13](../Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Replication_and_Boundary_2026-12-13.md |
+| [런타임 적용과 회귀 점검](../Performance/Reports/ProjectJ_Runtime_Application_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Runtime_Application_2026-12-15.md |
+| [대규모 전투 병목과 확장 범위 · 2026-12-16](../Performance/Reports/ProjectJ_Scale_2026-12-16.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Scale_2026-12-16.md |
 | [스펠블레이드 망토·머리카락 충돌 최적화](../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md |
 | [Project_J 시스템 현대화 및 단계적 리팩토링 — 2026-09-08](../Performance/Reports/ProjectJ_Systems_Modernization_Refactor_2026-09-08.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Systems_Modernization_Refactor_2026-09-08.md |
 | [Project J 성능 트레이스 검증 결과](../Performance/Reports/ProjectJ_Trace_Findings_2026-11-18.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Trace_Findings_2026-11-18.md |
+| [UE 5.9 빌드와 200명 네트워크 시험의 경고 · 2026-12-15](../Performance/Reports/ProjectJ_UE59_Warnings_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_UE59_Warnings_2026-12-15.md |
+| [기본 몸체 포즈(Visible Body Pose Owner) 구조 최적화 보고서 (2026-12-15)](../Performance/Reports/ProjectJ_Visible_Body_Pose_Optimization_2026-12-15.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Visible_Body_Pose_Optimization_2026-12-15.md |
 | [기본 대검 200명 렌더 부하 측정 — 2026-10-24](../Performance/Reports/ProjectJ_Weapon200_2026-10-24.md) | 시점별 보고·검증 | Performance/Reports/ProjectJ_Weapon200_2026-10-24.md |
 
 ### 벤치마크
@@ -378,6 +422,8 @@
 | --- | --- | --- |
 | [Combat Strafe handoff (2026-08-03)](../Handoffs/CombatStrafe_2026-08-03/CombatStrafe_Handoff_2026-08-03.md) | 작업 인계 | Handoffs/CombatStrafe_2026-08-03/CombatStrafe_Handoff_2026-08-03.md |
 | [Project J 모션 매칭 전환과 군중 최적화 작업 인계](../Handoffs/MotionMatchingCrowd_2026-10-05/MotionMatching_Crowd_Handoff_2026-10-05.md) | 작업 인계 | Handoffs/MotionMatchingCrowd_2026-10-05/MotionMatching_Crowd_Handoff_2026-10-05.md |
+| [Project J 밀집 전투 최적화 인수인계](../Handoffs/ProjectJ_MMO_Performance_2026-12-14.md) | 작업 인계 | Handoffs/ProjectJ_MMO_Performance_2026-12-14.md |
+| [Project J MMORPG 잔여 성능 병목·아키텍처 개선 인계 문서 (2026-12-15)](../Handoffs/ProjectJ_MMO_Remaining_Bottlenecks_Handoff_2026-12-15.md) | 작업 인계 | Handoffs/ProjectJ_MMO_Remaining_Bottlenecks_Handoff_2026-12-15.md |
 | [작업 인계](../Handoffs/README.md) | 목차·문서 관리 | Handoffs/README.md |
 | [main 병합 결과 — 2026-09-10](../Handoffs/SystemsModernization_2026-09-09/병합결과.md) | 작업 인계 | Handoffs/SystemsModernization_2026-09-09/병합결과.md |
 | [새 작업에 붙여넣을 프롬프트 — main 병합 후](../Handoffs/SystemsModernization_2026-09-09/새채팅프롬프트.md) | 작업 인계 | Handoffs/SystemsModernization_2026-09-09/새채팅프롬프트.md |
@@ -391,7 +437,7 @@
 
 | 문서 | 종류 | 경로 |
 | --- | --- | --- |
-| [에셋 권리 검토의 실제 경로 — 2026-11-01](../Reference/Asset_Review_Paths_2026-11-01.md) | 원본 참고 | Reference/Asset_Review_Paths_2026-11-01.md |
+| [에셋 권리 검토 경로와 공개 이력](../Reference/Asset_Review_Paths_2026-11-01.md) | 원본 참고 | Reference/Asset_Review_Paths_2026-11-01.md |
 | [참고 메모](../Reference/README.md) | 목차·문서 관리 | Reference/README.md |
 
 ### 문서 관리
@@ -444,7 +490,6 @@
 | [Animation/Archive/PreMover_20261019](../Animation/Archive/PreMover_20261019) | 2 | 문서 이동·보존 기록 |
 | [Animation/Archive/PreMover_20261019/Project_J/Testing](../Animation/Archive/PreMover_20261019/Project_J/Testing) | 6 | 문서 이동·보존 기록 |
 | [Animation/Archive/PreMover_20261019/Project_JCharacter/Private/Tests](../Animation/Archive/PreMover_20261019/Project_JCharacter/Private/Tests) | 7 | 문서 이동·보존 기록 |
-| [Animation/Authoring/Data/GreatswordA_20261103](../Animation/Authoring/Data/GreatswordA_20261103) | 23 | 문서 이동·보존 기록 |
 | [Animation/Authoring/Data/SpellbladeCombatKit](../Animation/Authoring/Data/SpellbladeCombatKit) | 1 | 문서 이동·보존 기록 |
 | [Animation/Authoring/Data/SpellbladeMigration_20261101](../Animation/Authoring/Data/SpellbladeMigration_20261101) | 2 | 문서 이동·보존 기록 |
 | [Animation/Diagnostics](../Animation/Diagnostics) | 4 | 문서 이동·보존 기록 |
@@ -474,6 +519,7 @@
 | [Benchmarks/Data](../Benchmarks/Data) | 10 | CSV·JSON·재계산 원본 |
 | [Benchmarks/ExecutionExperiments_2026-09-12](../Benchmarks/ExecutionExperiments_2026-09-12) | 1 | CSV·JSON·재계산 원본 |
 | [Benchmarks/ExecutionExperiments_2026-09-12/Data](../Benchmarks/ExecutionExperiments_2026-09-12/Data) | 18 | CSV·JSON·재계산 원본 |
+| [Combat/Authoring](../Combat/Authoring) | 2 | 문서 이동·보존 기록 |
 | [Gameplay/Planning/Assets](../Gameplay/Planning/Assets) | 34 | 문서 이동·보존 기록 |
 | [Handoffs/MotionMatchingCrowd_2026-10-05](../Handoffs/MotionMatchingCrowd_2026-10-05) | 1 | 문서 이동·보존 기록 |
 | [Handoffs/MotionMatchingCrowd_2026-10-05/Screenshots](../Handoffs/MotionMatchingCrowd_2026-10-05/Screenshots) | 15 | 문서 이동·보존 기록 |
@@ -481,7 +527,7 @@
 | [Maintenance]() | 5 | 문서 이동·보존 기록 |
 | [Media](../Media) | 1 | 문서 이동·보존 기록 |
 | [Performance/Reports](../Performance/Reports) | 2 | 문서 이동·보존 기록 |
-| [Performance/Reports/Data](../Performance/Reports/Data) | 1 | 문서 이동·보존 기록 |
+| [Performance/Reports/Data](../Performance/Reports/Data) | 23 | 문서 이동·보존 기록 |
 | [Performance/Reports/Data/ClothBudget200_20261025](../Performance/Reports/Data/ClothBudget200_20261025) | 21 | 문서 이동·보존 기록 |
 | [Performance/Reports/Data/ClothBudget200_20261025/ClothBudget_Local_Follow_NoBlur_20261026](../Performance/Reports/Data/ClothBudget200_20261025/ClothBudget_Local_Follow_NoBlur_20261026) | 7 | 문서 이동·보존 기록 |
 | [Performance/Reports/Data/ClothBudget200_20261025/ClothBudget_Off_A_20261026](../Performance/Reports/Data/ClothBudget200_20261025/ClothBudget_Off_A_20261026) | 7 | 문서 이동·보존 기록 |

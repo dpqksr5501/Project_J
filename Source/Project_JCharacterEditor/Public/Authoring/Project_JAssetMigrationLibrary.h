@@ -24,6 +24,28 @@ class PROJECT_JCHARACTEREDITOR_API UProject_JAssetMigrationLibrary : public UBlu
 {
     GENERATED_BODY()
 public:
+    /** Offline body preparation. No runtime retarget, extra pose owner or save. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
+    static bool PrepareCalistaBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation, UAnimBlueprint* PostProcess,
+        UPhysicsAsset* Hair, UPhysicsAsset* Mantle);
+
+    /** Offline surface correspondence. Read source faces in their exact MeshDescription order. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
+    static bool ReadOutfitSurface(USkeletalMesh* Mesh, TArray<FVector>& Positions,
+        TArray<int32>& Triangles, TArray<FName>& MaterialSlots);
+
+    /** Partition an existing skinned outfit and append only its missing foundation surfaces.
+     * Face arrays use indexes into SlotNames. INDEX_NONE removes a face. Never saves assets. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
+    static bool BuildOutfitSections(USkeletalMesh* Mesh, USkeletalMesh* Foundation,
+        const TArray<FName>& SlotNames, const TArray<int32>& OutfitFaces, const TArray<int32>& FoundationFaces);
+
+    /** Replace authored local transforms without changing sequence time, notifies or external references.
+     * Keys are bone-major, then frame-major (tx,ty,tz,qx,qy,qz,qw). Scale is identity. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
+    static bool ReplaceMotionTracks(UAnimSequence* Sequence, USkeletalMesh* Preview, const TArray<FName>& Bones,
+        const TArray<float>& Keys);
+
     /** Rebind all segments of a single-clip montage copy and its attack-owned contacts. Never saves. */
     UFUNCTION(BlueprintCallable, Category="Project J|Combat")
     static bool RebindAttackVariant(UProject_JAttackDefinition* Attack, UAnimMontage* Montage, UAnimSequence* Clip);

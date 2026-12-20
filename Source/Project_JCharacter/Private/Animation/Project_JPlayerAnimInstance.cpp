@@ -169,8 +169,16 @@ void UProject_JPlayerAnimInstance::UpdateActionLocomotionHandoff(FProject_JAnimT
 	const float Target = bRecoveryHasHandedOffLegs ? 1.f : 0.f;
 	const float Rate = FMath::Abs(Instance->GetPlayRate() * Instance->Montage->RateScale);
 	const float MinBlendTime = AttackRecoveryPresentation.GetValueOnGameThread() > 0 ? 0.22f : 0.01f;
-	GraphRecoveryLocomotionWeight = FMath::FInterpConstantTo(GraphRecoveryLocomotionWeight, Target, Data.DeltaTime,
-		Rate / FMath::Max(MinBlendTime, Handoff->RecoveryBlendTime));
+	// The previous evaluated pose owns the stance. Feed its IK release the
+	// clean moving legs, not a second FK fade through the same attack pose.
+	const bool bReleasingPlantedStep = bRecoveryHasHandedOffLegs
+		&& CompletedRecoveryOwnership.PlantedVisit == HandoffMontageInstanceId
+		&& CompletedRecoveryOwnership.StyleCacheKey == AttackRecoveryFrame.StyleCacheKey
+		&& AttackRecoveryFrame.Visit == HandoffMontageInstanceId && AttackRecoveryFrame.bSettle
+		&& AttackRecoveryFrame.bIsMoving && !AttackRecoveryFrame.bWeaponOwnsGrip;
+	GraphRecoveryLocomotionWeight = bReleasingPlantedStep ? 1.f
+		: FMath::FInterpConstantTo(GraphRecoveryLocomotionWeight, Target, Data.DeltaTime,
+			Rate / FMath::Max(MinBlendTime, Handoff->RecoveryBlendTime));
 
 	bCastHasHandedOffLegs |= bMoving;
 	const bool bStationaryPose = !bCastHasHandedOffLegs
@@ -186,6 +194,8 @@ void UProject_JPlayerAnimInstance::OnAttackRecoveryMontageBlendingOut(UAnimMonta
 	if (bInterrupted && ObservedRecoveryAsset.Get() == Montage && (!Observed || Observed->IsStopped()))
 	{
 		AttackRecoveryFrame.bInterrupted = true;
+		AttackRecoveryFrame.bSettle = AttackRecoveryFrame.bCapture = false;
+		AttackRecoveryFrame.bGroundedStance = false;
 		AttackRecoveryFrame.Visit = INDEX_NONE;
 		CompletedRecoveryOwnership = {};
 	}
@@ -198,7 +208,7 @@ bool UProject_JPlayerAnimInstance::GetAttackRecoveryOwnership(float& OutPhase) c
 	return CompletedRecoveryOwnership.Matches(AttackRecoveryFrame);
 }
 
-void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data)
+void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data, bool bDodgeTravel)
 {
 	const auto* Player = Cast<AProject_JPlayerCharacter>(TryGetPawnOwner());
 	const auto* Mesh = GetSkelMeshComponent();
@@ -211,7 +221,7 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 			&& RemoteLocomotionLOD <= EProject_JRemoteLocomotionLOD::NearCompactMM))
 		&& Data.LocomotionMode == EProject_JAnimationLocomotionMode::OnFoot && Combat.bIsCombatMode
 		&& !Combat.bIsDodging && !Combat.bIsHitReacting && !Combat.bIsPlayingCombatIntro && !Combat.bIsPlayingCombatOutro
-		&& !Player->IsDead_Implementation() && !Data.Movement.bMovementDashTravel;
+		&& !Player->IsDead_Implementation() && !bDodgeTravel;
 	if (!bEnabled)
 	{
 		AttackRecoveryFrame = {};
@@ -404,9 +414,15 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 					}
 					RecoveryPoseStart = FMath::Clamp(RecoveryPoseStart, 0.05f, FMath::Max(0.05f, End - 0.03f));
 					const auto& Attack = **Entry;
+					// A grounded return may step even while the action still suppresses
+					// movement input. Honor authored travel on proxies without a local move.
+					RecoveryPoseStart = FMath::Max(RecoveryPoseStart, LastMontageNotifyTime);
+					if (Attack.HasAuthoredTravel())
+					{
+						RecoveryPoseStart = FMath::Max(RecoveryPoseStart, Attack.TravelEndPosition);
+					}
 					AttackRecoveryFrame.bHasTimeForPlantedStep = Authored != EProject_JAuthoredReturn::LowerBody
 						&& !Attack.bUseFlyingMovementModeForRootMotion
-						&& !Attack.bLockLocomotionDuringAction
 						&& Attack.MovementPolicy != EProject_JAttackMovementPolicy::RootMotionWarped;
 					AttackRecoveryFrame.Visit = ObservedRecoveryMontage;
 				}
@@ -415,7 +431,21 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 	}
 	if (AttackRecoveryFrame.Visit == INDEX_NONE) { return; }
 
-	// Idle frames never resolve a grip profile or query the weapon tip.
+	if (Instance)
+	{
+		if (Instance->GetNextSection() != NAME_None)
+		{
+			AttackRecoveryFrame.Visit = INDEX_NONE;
+			AttackRecoveryFrame.bSettle = AttackRecoveryFrame.bCapture = false;
+			return;
+		}
+		PreviousRecoveryPosition = Instance->GetPosition();
+		AttackRecoveryFrame.bSettle = !Data.Movement.bMovementDashTravel && PreviousRecoveryPosition >= RecoveryPoseStart;
+		AttackRecoveryFrame.bCapture = PreviousRecoveryPosition + 0.24f >= RecoveryPoseStart;
+		if (!AttackRecoveryFrame.bCapture) return;
+	}
+
+	// Only a capture or active solve needs grip calibration and socket queries.
 	const FProject_JHandGripCalibration GripCal = Project_J::Animation::ResolveHandGripCalibration(Player, nullptr);
 	FName PrimaryHand = GripCal.PrimaryArm.Hand;
 	if (PrimaryHand.IsNone())
@@ -489,22 +519,10 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 		}
 		return;
 	}
-	const float Position = Instance->GetPosition();
-	if (Instance->GetNextSection() != NAME_None)
-	{
-		AttackRecoveryFrame.Visit = INDEX_NONE;
-		AttackRecoveryFrame.bSettle = false;
-		AttackRecoveryFrame.bCapture = false;
-		return;
-	}
-	AttackRecoveryFrame.bSettle = Position >= RecoveryPoseStart;
 	if (AttackRecoveryFrame.bSettle)
 	{
 		RecoveryPhaseAge += FMath::Clamp(Data.DeltaTime, 0.f, 0.1f);
 	}
-	// Generous 0.24s pre-settle capture window for smooth Dead-Blending velocity estimation.
-	AttackRecoveryFrame.bCapture = Position + 0.24f >= RecoveryPoseStart;
-	PreviousRecoveryPosition = Position;
 }
 
 void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -572,11 +590,14 @@ void UProject_JPlayerAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Data.Air.bIsInAir = Mover->IsAirborne();
 	Data.Air.bIsFalling = Mover->IsFalling();
 	Data.Movement.bHasGameplayRootMotion = Mover->HasFeaturesWithTag(Mover_AnimRootMotion_Montage,false);
-	Data.Movement.bMovementDashTravel = Mover->GetSyncState().LayeredMoves.FindActiveMove<FProject_JMontageDashMove>() != nullptr;
+	const auto* DashTravel = Mover->GetSyncState().LayeredMoves.FindActiveMove<FProject_JMontageDashMove>();
+	Data.Movement.bMovementDashTravel = DashTravel != nullptr;
 	const auto* Settings = Mover->FindSharedSettings<UCommonLegacyMovementSettings>();
 	Data.Input.bHasMoveInput = !Move.IsNearlyZero();
+	// Dodges and committed attacks share the same move implementation.
+	// A strike must keep its montage visit while travelling so it can settle.
+	UpdateAttackRecoveryPresentation(Data, DashTravel && !DashTravel->IsCommittedStrike());
 	UpdateActionLocomotionHandoff(Data);
-	UpdateAttackRecoveryPresentation(Data);
 	auto& Proxy = GetProxyOnGameThread<FProject_JCharacterAnimInstanceProxy>();
 	Proxy.SetAttackRecoveryFrame(AttackRecoveryFrame);
 	const double ActorYaw = Pawn->GetActorRotation().Yaw;

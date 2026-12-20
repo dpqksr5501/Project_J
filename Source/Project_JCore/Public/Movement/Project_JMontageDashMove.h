@@ -21,6 +21,9 @@ struct PROJECT_JCORE_API FProject_JMontageDashMove : public FLayeredMove_AnimRoo
     UPROPERTY()
     float StrikeFacingYaw = 0.f;
 
+    /** A blocked strike with zero remaining reach still owns its attack pose. */
+    bool IsCommittedStrike() const { return StrikeLimitCm >= 0.f; }
+
     /** Read by the authority after simulation. Never serialized or supplied by input. */
     FVector AcceptedStrike(const FVector& Actual, const FMoverTimeStep& Step) const;
     bool GenerateMove(const FMoverTickStartData& StartState, const FMoverTimeStep& TimeStep,

@@ -4,13 +4,19 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$
  [ValidateSet('Independent','Shared')][string]$AmbientNPCMode,[ValidateRange(0,200)][int]$AmbientNPCCount=0,[switch]$AmbientNPCOnly,[switch]$AmbientNPCBaseline,[switch]$AmbientNPCUAF,
  [ValidateRange(0,32)][int]$NPCCombatCount=0,[switch]$MixedFXResources,[switch]$MixedWideView,[switch]$NPCAuthoredPath,
  [ValidateRange(-1,1)][int]$NaniteMode=-1,
- [ValidateRange(-1,1)][int]$WeaponVisibility=-1,[string]$ExpectedWeaponMesh='',
+ [ValidateRange(-1,1)][int]$WeaponVisibility=-1,[string]$ExpectedWeaponMesh='',[switch]$AvatarLoadout,
  [ValidateRange(1,16384)][int]$ResolutionX=1280,[ValidateRange(1,16384)][int]$ResolutionY=720,[switch]$ForceResolution,[switch]$PlayerPoseReadiness,[switch]$LeaderBoundsProof,[switch]$SharedPhysicsBoundsProof,
  [ValidateSet('Original','Constrained','NoBodyCollision','ReducedBodyCollision','Skinned','PhysicsProxy')][string]$CloakTrial,[switch]$CloakGroundAttack,
  [ValidateSet('Original','Reduced')][string]$HairTrial,[ValidateRange(0,65536)][int]$MemoryReserveMiB=0,
+ [ValidatePattern('^/Game/Tests/Cloth/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+$')][string]$CloakControl,
+ [ValidatePattern('^/Game/Tests/Physics/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+$')][string]$HairControl,
  [ValidateSet(0,10,15,20,30)][int]$CloakHz=0,[switch]$CloakVideo,[switch]$StaggerCloakTicks,
  [ValidateRange(0,200)][int]$Attackers=$Count, [ValidateRange(0,1000)][int]$AttackSpreadMs=0, [switch]$WithAudio, [switch]$RemoteVariants, [switch]$GroundCombat, [switch]$ValidatePSO)
 $ErrorActionPreference='Stop'
+if ($AvatarLoadout -and (!$GroundCombat -or $CrowdLayout -eq 'Default' -or $CrowdLocomotion -eq 'OTM' -or
+    $WeaponVisibility -ge 0 -or $ExpectedWeaponMesh -or $CanonicalProof -or $AmbientNPCCount -or $NPCCombatCount -or $MixedFXResources)) {
+ throw 'AvatarLoadout requires GroundCombat and a player layout, without weapon overrides, NPCs or comparison experiments.'
+}
 if ($ValidatePSO -and !$Executable) { throw 'PSO validation requires a supported non-Editor Development Game.' }
 if ($GroundCombat -and ($Attackers -ne $Count -or $AttackSpreadMs -or $CloakGroundAttack -or $CloakTrial -or !$LocalPlayer)) {
  throw 'GroundCombat requires all standalone players to attack simultaneously with ordinary assets.'
@@ -67,6 +73,10 @@ if($CloakHz -and $CloakTrial -eq 'Skinned'){throw 'A skinned cloak has no native
 if($StaggerCloakTicks -and (!$CloakHz -or $Count -lt 2 -or $CloakVideo)){throw 'StaggerCloakTicks requires a multi-actor cadence timing run.'}
 if($CloakVideo -and (!$CloseView -or $Count -ne 1 -or $Trace -or $CanonicalProof)){throw 'Capture requires a separate one-character close view.'}
 if($CloakTrial -and ($Executable -or $LeaderBoundsProof -or $SharedPhysicsBoundsProof -or $MixedFXResources)){throw 'CloakTrial requires the standalone Editor fixture.'}
+if([bool]$CloakControl -ne ($CloakTrial -in @('NoBodyCollision','ReducedBodyCollision','PhysicsProxy'))){
+ throw 'Collision trials require a compatible independent garment and its own -CloakControl /Game/Tests/Cloth/... package.'
+}
+if([bool]$HairControl -ne ($HairTrial -eq 'Reduced')){throw 'Only a reduced hair trial requires -HairControl /Game/Tests/Physics/... .'}
 if($CloakGroundAttack -and (!$CloakTrial -or !$Movement)){throw 'CloakGroundAttack requires a movement-enabled cloak trial.'}
 if($HairTrial -and ($Executable -or $SecondaryMotionBudgetExperiment -or $CloakTrial -notin @('Original','ReducedBodyCollision') -or !$CloakGroundAttack)){
  throw 'HairTrial requires the standalone Editor ground-attack workload, ordinary quality and original or reduced-collision cloak.'
@@ -109,7 +119,10 @@ if (!$Executable) { $arguments = @("$root/Project_J.uproject") + $arguments }
 if ($DisableEditorPython -and !$Executable) { $arguments += '-DisablePython' }
 if ($LocalPlayer) { $arguments += '-ProjectJRenderedCrowdLocalPlayer' }
 if ($CloakTrial) { $arguments += "-ProjectJRenderedCloakTrial=$CloakTrial" }
+if ($CloakControl) { $arguments += "-ProjectJRenderedCloakControl=$CloakControl" }
+if ($HairControl) { $arguments += "-ProjectJRenderedHairControl=$HairControl" }
 if ($GroundCombat) { $arguments += '-ProjectJRenderedGroundCombat' }
+if ($AvatarLoadout) { $arguments += '-ProjectJRenderedAvatarLoadout' }
 if ($CloakGroundAttack) { $arguments += '-ProjectJRenderedCloakGroundAttack' }
 if ($CloakHz) { $arguments += "-ProjectJRenderedCloakHz=$CloakHz" }
 if ($StaggerCloakTicks) { $arguments += '-ProjectJRenderedStaggerCloakCadence' }
@@ -145,25 +158,28 @@ if($FixtureTrace){
 }
 $files=@('Project_J.uproject','Content/Character_BPs/Spellblade/BP_Spellblade.uasset',
  'Content/Characters/Spellblade/Animation/ABP_Spellblade_Body.uasset','Content/Animation_Logic/ABPs/ABP_Player_Master.uasset')
-if ($CloakTrial -eq 'NoBodyCollision') { $files += 'Content/Tests/Cloth/SK_Spellblade_Cloak_NoBodyCollision.uasset' }
-if ($CloakTrial -eq 'PhysicsProxy') { $files += 'Content/Tests/Cloth/SK_Spellblade_Cloak_PhysicsProxy.uasset' }
-if ($CloakTrial -eq 'ReducedBodyCollision') {
- $files += @('Content/Tests/Cloth/SK_Spellblade_Cloak_ReducedBodyCollision.uasset','Content/Tests/Cloth/PA_Spellblade_Cloak_ReducedBodyCollision.uasset')
+# Include the whole production body, material and physics set. Extra garment
+# controls and their adjacent physics data only count for explicit trials.
+$fixtureFolders = @('Characters/Spellblade','IdaFaber')
+if ($AvatarLoadout) {
+ $fixtureFolders += 'Weapons/Spellblade'
+ $files += @('Content/Character_BPs/Spellblade/BP_Spellblade_Weapon.uasset',
+  'Content/DataAssetSets/Animation_Profiles/Equip/DA_Spellblade_Equip.uasset',
+  'Content/DataAssetSets/Presentation/Spellblade/DA_Spellblade_Presentation.uasset',
+  'Content/DataAssetSets/CombatStyle/Spellblade/DA_CombatStyle_Spellblade_Longblade.uasset')
 }
-if ($HairTrial -eq 'Reduced') { $files += 'Content/Tests/Physics/PA_Spellblade_Hair_CollisionTrial.uasset' }
-# Current compatible body route and its contact/physics assets are part of the measured workload.
-foreach ($folder in @('Animation','Materials','Meshes','Physics','Profiles','Rigs')) {
- $files += @(Get-ChildItem -LiteralPath "$root/Content/Characters/Spellblade/$folder" -Recurse -Filter '*.uasset' -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length+1).Replace('\','/') })
+foreach ($control in @($CloakControl,$HairControl)) {
+ if (!$control) { continue }
+ $relative = $control.Substring('/Game/'.Length)
+ $files += "Content/$relative.uasset"
+ $fixtureFolders += $relative.Substring(0,$relative.LastIndexOf('/'))
+}
+foreach ($folder in $fixtureFolders) {
+ $files += @(Get-ChildItem -LiteralPath "$root/Content/$folder" -Recurse -Filter '*.uasset' -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($root.Length+1).Replace('\','/') })
 }
 if (!$Executable) { $files += @('Binaries/Win64/UnrealEditor-Project_J.dll','Binaries/Win64/UnrealEditor-Project_JCharacter.dll') }
 if ($CrowdLayout -ne 'Default') { $files += 'Content/Animation_Logic/PlayerMovement/CHT_RotationOffsetCurve.uasset' }
 if ($AmbientNPCCount) { $files += @('Content/NPCs/BP_NPC_Test.uasset','Content/NPCs/Animation/ABP_NPC_Mover_Unarmed.uasset') }
-if ($NaniteMode -ge 0) {
- $files += 'Content/Characters/Spellblade/Spellblade_Woman.uasset'
- foreach($relativeFolder in @('Content/Characters/Spellblade/Clothes','Content/Characters/Spellblade/Clothes/MTs')) {
-  $files += @(Get-ChildItem -LiteralPath "$root/$relativeFolder" -Filter '*.uasset' -File | Sort-Object Name | ForEach-Object { "$relativeFolder/$($_.Name)" })
- }
-}
 if ($WeaponVisibility -ge 0) {
  $files += @('Content/Character_BPs/GreatSword/BP_Greatsword_Basic.uasset','Content/DataAssetSets/Presentation/Greatsword/DA_Greatsword_Presentation.uasset','Content/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.uasset')
  $files += @(Get-ChildItem -LiteralPath "$root/Content/Weapons/Greatsword/Basic" -Filter '*.uasset' -File | Sort-Object Name | ForEach-Object { "Content/Weapons/Greatsword/Basic/$($_.Name)" })
@@ -178,9 +194,9 @@ if($NPCAuthoredPath){$files+=@('Content/DataAssetSets/AttackDefinition/NPC/DA_At
 $files=@($files|Sort-Object -Unique)
 $hashes=@($files|ForEach-Object{[ordered]@{path=$_;sha256=(Get-FileHash -LiteralPath "$root/$_").Hash}})
 [ordered]@{head=(& git -C $root -c core.fsmonitor=false rev-parse HEAD);cpu=(Get-CimInstance Win32_Processor).Name;gpu=(Get-CimInstance Win32_VideoController).Name;
- closeView=[bool]$CloseView; crowdLayout=$CrowdLayout; crowdDistance=$CrowdDistance; crowdLocomotion=$CrowdLocomotion;
+ poseTopology='SingleBody'; closeView=[bool]$CloseView; crowdLayout=$CrowdLayout; crowdDistance=$CrowdDistance; crowdLocomotion=$CrowdLocomotion;
  fixtureTrace=[bool]$FixtureTrace; locomotionMetrics=[bool]$LocomotionMetrics; ambientNPCMode=$AmbientNPCMode; ambientNPCCount=$AmbientNPCCount; ambientNPCOnly=[bool]$AmbientNPCOnly; ambientNPCBaseline=[bool]$AmbientNPCBaseline; ambientNPCUAF=[bool]$AmbientNPCUAF;
- hairTrial=$HairTrial; cloakTrial=$CloakTrial; memoryReserveMiB=$MemoryReserveMiB;
+ avatarLoadout=[bool]$AvatarLoadout; hairTrial=$HairTrial; cloakTrial=$CloakTrial; memoryReserveMiB=$MemoryReserveMiB;
  npcAuthoredPath=[bool]$NPCAuthoredPath;npcGameplayGeometry=if($NPCAuthoredPath){'Saved canonical mesh-local path mapped through observed physical-root endpoints'}else{'Legacy live finalized pose chord'};
  npcCombatCount=$NPCCombatCount;passiveNativeRecipients=$NPCCombatCount;npcCombatScope='Opt-in authored non-MM NPC and separate passive native recipients. Natural combat/animation budget lifecycle; no NPC Nav, networking or cosmetic playback qualification.';
  screenshotEncoding=if($NPCCombatCount -gt 0){'Engine ImageWriteQueue; same requested frame; one inflight immutable BGRA buffer; five future-confirmed PNG writes'}else{'Engine default synchronous screenshot encoding'};
@@ -354,9 +370,16 @@ if ($WeaponVisibility -ge 0) {
  if(!$weaponRows.Count -or @($weaponRows|Where-Object {[int]$_.weapon_meshes -ne $Count -or [int]$_.weapon_mesh_matches -ne $Count -or [int]$_.weapon_visible -ne $(if($WeaponVisibility){$Count}else{0})}).Count){throw 'Equipped weapon comparison did not exercise every participant.'}
 }
 if ($NaniteMode -ge 0) {
- $expectedModularParts=@(Import-Csv "$out/pose_routes.csv"|Where-Object {[int]$_.modular -eq 1}).Count
+ $routes=@(Import-Csv "$out/pose_routes.csv")
+ $owners=@($routes | Where-Object { $_.component -eq 'CharacterMesh0' -and $_.modular -eq '0' -and $_.hidden_in_game -eq '0' })
+ if($owners.Count -ne $playerCount -or @($routes | Where-Object { $_.modular -eq '1' }).Count) {
+  throw 'Nanite comparison requires one direct armored body per player.'
+ }
  $measured=@($rows|Where-Object { [int]$_.phase -gt 1 })
- if(!$expectedModularParts -or !$measured.Count -or @($measured|Where-Object { [int]$_.nanite_candidates -le 0 -or [int]$_.modular_parts -ne $expectedModularParts -or [int]$_.cloth_parts -ne $Count -or [int]$_.cloth_tick_parts -ne $Count }).Count){throw 'Nanite comparison lost the authored modular/cloth workload.'}
+ if(!$measured.Count -or @($measured | Where-Object {
+  [int]$_.nanite_candidates -le 0 -or [int]$_.direct_bodies -ne $playerCount -or [int]$_.retarget_bodies -ne 0 -or
+  [int]$_.modular_parts -ne 0 -or [int]$_.cloth_parts -ne 0 -or [int]$_.cloth_tick_parts -ne 0
+ }).Count){throw 'Nanite comparison lost the direct body workload.'}
  if(@($measured|Where-Object { [int]$_.nanite_parts -ne $(if($NaniteMode){[int]$_.nanite_candidates}else{0}) }).Count){throw 'Saved Nanite settings did not select the expected actual render path.'}
 }
 if ($RemoteVariants) {

@@ -8,6 +8,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Engine/SkeletalMesh.h"
+#include "Animation/AnimInstance.h"
 #include "Animation/MorphTarget.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
@@ -36,22 +37,40 @@ bool FProjectJAppearanceContract::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Production avatar"), Avatar)) return false;
 	auto* Runtime = Avatar->FindComponentByClass<UProject_JEquipmentRuntimeComponent>();
 	auto* Service = World->GetSubsystem<UProject_JVisualAssetSubsystem>();
-	auto* Look = NewObject<UProject_JAvatarAppearanceComponent>(Avatar);
-	Look->RegisterComponent();
-	auto* Hair = Cast<UProject_JModularMeshComponent>(Look->ResolvePart(TEXT("Head")));
+	// The runtime resolves the avatar's single authored appearance owner.
+	// Registering a second test component would receive no slot callbacks.
+	const TInlineComponentArray<UProject_JAvatarAppearanceComponent*> Looks(Avatar);
+	if (!TestEqual(TEXT("One authored appearance owner"), Looks.Num(), 1)) return false;
+	auto* Look = Looks[0];
 	auto* Body = Look->ResolvePart(TEXT("Body"));
 	if (!TestNotNull(TEXT("Existing equipment runtime"), Runtime) || !TestNotNull(TEXT("Visual admission"), Service) ||
-		!TestNotNull(TEXT("Head slot"), Hair) || !TestNotNull(TEXT("Body slot"), Body)) return false;
-	auto* Face = Hair->GetSkeletalMeshAsset();
+		!TestNotNull(TEXT("Body slot"), Body)) return false;
 	TestTrue(TEXT("Body styling targets the visible animated mesh"), Body == Avatar->GetMesh() && !Body->bHiddenInGame);
-	auto* Skin = LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_lower.SK_Spellblade_lower"));
-	if (!TestNotNull(TEXT("Independent equipment fixture"), Skin)) return false;
+	auto* Armor = Body->GetSkeletalMeshAsset();
+	if (!TestNotNull(TEXT("Armored production body"), Armor)) return false;
+	// Wardrobe swaps require graph-free followers. Keep the production body
+	// and its post process intact, and clear the graph only on our private copy.
+	auto* Face = DuplicateObject<USkeletalMesh>(Armor, GetTransientPackage(),
+		MakeUniqueObjectName(GetTransientPackage(), USkeletalMesh::StaticClass(), TEXT("AppearanceSlot")));
+	if (!TestNotNull(TEXT("Private modular follower"), Face)) return false;
+	USkinnedAsset* Parts[] = {Face};
+	FSkinnedAssetCompilingManager::Get().FinishCompilation(Parts);
+	Face->SetPostProcessAnimBlueprint(nullptr);
+	Face->SetPhysicsAsset(nullptr);
+	auto* Hair = NewObject<UProject_JModularMeshComponent>(Avatar);
+	Avatar->AddInstanceComponent(Hair);
+	Hair->ComponentTags.Add(TEXT("FixtureHead"));
+	Hair->SetDisablePostProcessBlueprint(true);
+	Hair->SetSkeletalMeshAsset(Face);
+	Hair->AttachAndSetLeader(Body);
+	Hair->RegisterComponent();
+	if (!TestTrue(TEXT("Registered head slot resolves uniquely"), Look->ResolvePart(TEXT("FixtureHead")) == Hair)) return false;
 	const int32 Baseline = Service->GetLeaseCount();
 	auto& Option = Look->Styles.Add(TEXT("ShortHair"));
 	Option.Group = TEXT("Hair");
 	auto& Change = Option.Parts.AddDefaulted_GetRef();
-	Change.Part = TEXT("Head");
-	Change.Mesh = Face;
+	Change.Part = TEXT("FixtureHead");
+	Change.Mesh = Armor; // The lease is revoked before this streamable asset can be installed.
 	auto& Conflict = Look->Styles.Add(TEXT("LongHair"));
 	Conflict.Group = TEXT("Hair");
 	FProject_JAppearanceSelection Selection;
@@ -59,7 +78,7 @@ bool FProjectJAppearanceContract::RunTest(const FString&)
 	Invalid.Group = TEXT("Outfit");
 	auto& Replacement = Invalid.Parts.AddDefaulted_GetRef();
 	Replacement.Part = TEXT("Body");
-	Replacement.Mesh = Skin;
+	Replacement.Mesh = Face;
 	Selection.Styles = {TEXT("ReplaceOwner")};
 	TestFalse(TEXT("Reject replacement of the pose owner before replication or streaming"), Look->SetAppearance(Selection));
 	Selection.Styles = {TEXT("Unknown")};
@@ -94,15 +113,19 @@ bool FProjectJAppearanceContract::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Transient shape binding"), HairAsset->FindMorphTarget(MorphName))) return false;
 	Look->Styles.FindChecked(TEXT("ShortHair")).Parts[0].Mesh = HairAsset;
 	auto& Tint = Look->Tints.Add(TEXT("Iris"));
-	Tint.Part = TEXT("Head");
-	auto SlotFor = [Face](FName Id)
+	Tint.Part = TEXT("FixtureHead");
+	// Two independently addressable surfaces exercise region masks without
+	// coupling the wardrobe API to the source artist's material names.
+	TArray<int32> Slots;
+	for (int32 Index = 0; Index < Face->GetMaterials().Num(); ++Index)
 	{
-		return Face->GetMaterials().IndexOfByPredicate([Id](const FSkeletalMaterial& Slot)
-			{ return Slot.MaterialInterface && Slot.MaterialInterface->GetFName()==Id; });
-	};
-	const int32 Slot = SlotFor(TEXT("MT_Eye"));
-	const int32 HairIndex = SlotFor(TEXT("MT_Hair"));
-	if (Slot==INDEX_NONE || HairIndex==INDEX_NONE) return false;
+		const FSkeletalMaterial& Mat = Face->GetMaterials()[Index];
+		if (Mat.MaterialInterface && !Mat.MaterialSlotName.IsNone() && Hair->GetMaterialIndex(Mat.MaterialSlotName) == Index)
+			Slots.Add(Index);
+	}
+	if (!TestTrue(TEXT("Independent tint and coverage slots"), Slots.Num() >= 2)) return false;
+	const int32 Slot = Slots[0];
+	const int32 HairIndex = Slots[1];
 	Tint.MaterialSlot = Face->GetMaterials()[Slot].MaterialSlotName;
 	Tint.VectorParameter = TEXT("FixtureIrisTint");
 	auto* Eye = NewObject<UMaterial>(GetTransientPackage());
@@ -140,14 +163,14 @@ bool FProjectJAppearanceContract::RunTest(const FString&)
 	TestEqual(TEXT("Replicable shape roundtrip"), Look->GetAppearance().Shapes.FindRef(TEXT("Jaw")), uint8(255));
 
 	auto& Region = Look->Regions.Add(TEXT("HairSurface"));
-	Region.Part = TEXT("Head");
+	Region.Part = TEXT("FixtureHead");
 	Region.MaterialSlot = Face->GetMaterials()[HairIndex].MaterialSlotName;
 	const int32 HairSlot = Hair->GetMaterialIndex(Region.MaterialSlot);
 	auto Add = [&](EProject_JEquipmentSlot ItemSlot)
 	{
 		auto* Def = NewObject<UProject_JEquipmentItemDefinition>(Runtime);
 		Def->EquipmentSlot = ItemSlot;
-		Def->EquipmentMesh = Skin;
+		Def->EquipmentMesh = Armor;
 		Def->CoveredAppearanceRegions.Add(TEXT("HairSurface"));
 		Runtime->OnEquipmentEquipped(ItemSlot, Def);
 		Runtime->OnEquipmentMeshLoaded(ItemSlot, Def);

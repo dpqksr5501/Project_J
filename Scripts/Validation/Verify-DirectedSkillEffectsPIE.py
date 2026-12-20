@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import runpy
 from pathlib import Path
 import sys
 import time
@@ -9,7 +10,8 @@ import traceback
 
 import unreal as u
 
-sys.path.insert(0, str(Path(__file__).parent))
+VALIDATION_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(VALIDATION_DIR))
 from PlayerLocomotionRegression import local_inputs
 
 report = dict(passed=False, attacks={}, buffs={})
@@ -37,6 +39,29 @@ def run(w, pawn, pc):
         yield from verify_cues(w, pawn, pc)
 
 
+def check_body_contacts(montage, socket):
+    """Check the actual playing montage, including its non-weapon damage path."""
+    events = u.AnimationLibrary.get_animation_notify_events(montage)
+    hit, = [state for event in events if isinstance(
+        state := event.get_editor_property("notify_state_class"), u.Project_JAnimNotifyState_MeleeHit)]
+    assert str(hit.get_editor_property("socket_name")) == socket, montage
+    contacts = [notify for event in events if isinstance(
+        notify := event.get_editor_property("notify"), u.Project_JAnimNotify_EffectContact)]
+    assert sorted(c.get_editor_property("sample_index") for c in contacts) == [0, 1], montage
+    attack = contacts[0].get_editor_property("attack")
+    assert attack and attack.get_editor_property("montage") == montage, montage
+    path = attack.get_editor_property("melee_trajectory")
+    assert path.get_editor_property("enabled") and path.get_editor_property("source_stamp"), montage
+    assert path.get_editor_property("source_montage") == montage and not path.get_editor_property("use_blade_tip_offset"), montage
+    assert str(path.get_editor_property("socket_name")) == socket and path.get_editor_property("keys"), montage
+    elbow = socket == "lowerarm_r"
+    for contact in contacts:
+        assert contact.get_editor_property("attack") == attack and contact.get_editor_property("strokes"), montage
+        assert str(contact.get_editor_property("mesh_socket")) == ("None" if elbow else "foot_r"), montage
+        assert contact.get_editor_property("actor_space") == contact.get_editor_property("keep_release_frame") == elbow, montage
+    return dict(socket=socket, contact_count=len(contacts))
+
+
 def verify_cues(w, pawn, pc):
     anim = pawn.get_mesh().get_anim_instance()
     inputs = local_inputs(w)
@@ -52,21 +77,59 @@ def verify_cues(w, pawn, pc):
                 if component.get_world() == w and component.is_active() and component.get_asset()
                 and component.get_asset().get_name() == name]
 
-    def wait(seconds):
+    def wait(seconds, sample=None):
         until = now() + seconds
         while now() < until:
             yield
+            if sample:
+                sample()
+
+    def observe_impact(attack, socket, result):
+        # The pressure mesh is released in world space and can outlive its notify.
+        # Sample the whole attack, including the existing screenshot waits and fade.
+        expected = "SM_Lunar_" + attack
+        result.update(mesh=expected, visible_frames=0)
+
+        def sample():
+            montage = anim.get_current_active_montage()
+            if montage and montage.get_name().endswith("_" + attack) and "socket" not in result:
+                result.update(check_body_contacts(montage, socket))
+            assert not active("NS_CombatTrail"), (attack, "weapon ribbon")
+            meshes = [c for c in pawn.get_components_by_class(u.StaticMeshComponent)
+                      if c.is_visible() and c.static_mesh and
+                      c.static_mesh.get_name().startswith(("SM_Arc", "SM_Eclipse_", "SM_Lunar_", "SM_GS_"))]
+            if meshes:
+                assert [c.static_mesh.get_name() for c in meshes] == [expected], (attack, meshes)
+                assert not meshes[0].get_attach_parent() and meshes[0].get_collision_enabled() == u.CollisionEnabled.NO_COLLISION
+                result["visible_frames"] += 1
+            return bool(meshes)
+
+        return sample
 
     def capture(name):
         file = output.with_name(f"{output.stem}-{name}.png").as_posix()
-        u.SystemLibrary.execute_console_command(w, f'HighResShot 1 filename="{file}"', pc)
+        u.SystemLibrary.execute_console_command(w, f'shot -nosuffix filename="{file}"', pc)
 
-    pc.set_control_rotation(u.Rotator(pitch=-27, yaw=pawn.get_actor_rotation().yaw))
+    # Independent MainWorld cases previously accumulated over 30 m of dash
+    # displacement. The next ground test aimed into a building. Preserve every
+    # input and contact check within a case, including the two camera angles.
+    entry_location, entry_rotation = pawn.get_actor_location(), pawn.get_actor_rotation()
+    entry_aim = u.Rotator(pitch=-27, yaw=entry_rotation.yaw)
+    pc.set_control_rotation(entry_aim)
+
+    def stage_case(name):
+        if test_map == "/Game/World/MainWorld/Maps/L_MainWorld":
+            assert pawn.teleport(entry_location, entry_rotation), ("Test spawn blocked", name)
+            pc.set_control_rotation(entry_aim)
+            yield from wait(.55)
+        report.setdefault("case_origins", {})[name] = pawn.get_actor_location().to_tuple()
+
     if not pawn.is_combat_mode_active():
         press("ToggleCombat")
     yield from wait(3.)
     assert pawn.is_combat_mode_active()
     only = os.environ.get("PROJECT_J_DIRECTED_ONLY")
+    ground = runpy.run_path(str(VALIDATION_DIR.parent / "Authoring/EclipseImpact.py"))["GROUND"]
     if only != "Caps":
         weapon = pawn.get_component_by_class(u.Project_JWeaponPresentationComponent)
         deadline = now()+45.
@@ -93,6 +156,7 @@ def verify_cues(w, pawn, pc):
             raise AssertionError(("No detached basic slash", sorted(observed)))
         yield from wait(2.)
     if not only or only == "Caps":
+        yield from stage_case("Caps")
         def key_edge(name, down):
             u.SystemLibrary.execute_console_command(w, f"Input.{('+' if down else '-')}key {name}", pc)
 
@@ -141,6 +205,7 @@ def verify_cues(w, pawn, pc):
                 key_edge("CapsLock", False)
             yield from wait(3.)
     if not only or only == "CtrlClick":
+        yield from stage_case("CtrlClick")
         def raw_key(name, down):
             operation = "+" if down else "-"
             u.SystemLibrary.execute_console_command(w, f"Input.{operation}key {name}", pc)
@@ -182,29 +247,31 @@ def verify_cues(w, pawn, pc):
         yield from wait(2.)
 
     if not only or only == "Release":
-        authoring = Path(__file__).resolve().parent.parent / "Authoring"
+        yield from stage_case("Release")
+        authoring = VALIDATION_DIR.parent / "Authoring"
         sys.path.insert(0, str(authoring))
-        from BladeArcGuide import crescent_vertices
-        from ForwardSlashAssets import FORWARD_OFFSET_CM, STROKE_SCALE, styles
+        from EclipseBrush import BREADTH, style_for
+        from ForwardSlashAssets import cutting_strips, STROKE_SECTIONS as sections
 
         guide = json.loads((authoring/"BladeArcGuides.json").read_text())["ChargeRelease"][0]
-        points = list(crescent_vertices(guide, styles["Ember"][0]*STROKE_SCALE,
-                                       STROKE_SCALE, 8.+FORWARD_OFFSET_CM, 36, 3))
+        _, motif = style_for("ChargeRelease", None)
+        points = cutting_strips("Ember", guide, 3, breadth=BREADTH[motif])
 
         def projected_gap(stroke):
             matrix = stroke.get_world_transform()
             def screen(band, segment, across):
-                xyz = points[111*band+3*segment+across][2]
+                xyz = points[3*((sections+1)*band+segment)+across][2]
                 p = u.MathLibrary.transform_location(matrix,u.Vector(*xyz))
                 xy = u.GameplayStatics.project_world_to_screen(pc,p,False)
                 assert xy is not None, (band, segment)
                 return xy.x,xy.y
-            head, tail = screen(1,26,1), screen(1,10,1)
+            mid = sections//2
+            head, tail = screen(1,mid+8,1), screen(1,mid-8,1)
             dx,dy = head[0]-tail[0], head[1]-tail[1]
             length = math.hypot(dx,dy)
             assert length > 1.
             spans = sorted(sorted((dx*y-dy*x)/length for x,y in
-                                  (screen(band,18,0),screen(band,18,2)))
+                                  (screen(band,mid,0),screen(band,mid,2)))
                            for band in range(3))
             gap = min(spans[i+1][0]-spans[i][1] for i in range(2))
             assert gap >= 5., spans
@@ -233,7 +300,7 @@ def verify_cues(w, pawn, pc):
                 # Slow only the second camera inspection; the initial input and first view run in real time.
                 u.GameplayStatics.set_global_time_dilation(w,.35)
                 capture("Release")
-                # HighResShot consumes the next render frame.
+                # Keep the camera fixed until the screenshot frame has been drawn.
                 yield from wait(.035)
                 camera = pc.get_control_rotation()
                 pc.set_control_rotation(u.Rotator(pitch=-58, yaw=camera.yaw))
@@ -261,10 +328,14 @@ def verify_cues(w, pawn, pc):
     ):
         if only and only != key:
             continue
+        yield from stage_case(key)
         if key == "AirHeavy":
             yaw = pc.get_control_rotation().yaw + 70
             pc.set_control_rotation(u.Rotator(pitch=-25, yaw=yaw))
             yield from wait(.4)
+        impact = {}
+        body = {"Kick": ("Kick", "ball_r"), "Elbow": ("ShortDash", "lowerarm_r")}.get(key)
+        sample = observe_impact(*body, impact) if body else None
         press(actions[0])
         if len(actions) == 2:
             yield from wait(.22 if key.startswith("Air") else .32)
@@ -278,6 +349,8 @@ def verify_cues(w, pawn, pc):
         system_name = expected.split("/")[-1]
         saw_release = False
         while now() - began < 5:
+            if sample:
+                sample()
             montage = anim.get_current_active_montage()
             if montage is not None and montage.get_name() not in seen:
                 seen.append(montage.get_name())
@@ -309,16 +382,21 @@ def verify_cues(w, pawn, pc):
                 if key == "Finisher":
                     assert 400 < horizontal < 580, horizontal
                     assert saw_release and not active("NS_Free_Magic_Area2")
-                    assert abs(fx[0].get_world_scale().z - 1.18) < .01
+                if key in ground:
+                    impact = ground[key]
+                    world_scale = fx[0].get_world_scale().to_tuple()
+                    assert system_name == 'NS_Eclipse' + impact.shape, (key, system_name, impact)
+                    assert all(abs(v - impact.scale) < .01 for v in world_scale), (key, world_scale, impact.scale)
+                    extra["world_scale_xyz"] = world_scale
                 if key == "QuickFollow":
                     assert -62 < delta.z < -35, (key, delta.z)
                     assert any("QuickFollow" in n for n in seen), (key,seen)
                 if key == "Elbow":
                     forward = u.MathLibrary.dot_vector_vector(delta, pawn.get_actor_forward_vector())
                     extra.update(forward_cm=round(forward,1), above_capsule_center_cm=round(delta.z,1))
-                    facing = fx[0].get_forward_vector()
+                    effect_forward = fx[0].get_forward_vector()
                     assert 65. < forward < 115. and -20. < delta.z < 1., extra
-                    assert u.MathLibrary.dot_vector_vector(facing,pawn.get_actor_forward_vector()) > .95, facing
+                    assert u.MathLibrary.dot_vector_vector(effect_forward,pawn.get_actor_forward_vector()) > .95, effect_forward
                     extra["elbow_z_relative_to_effect_cm"] = {
                         side: round(pawn.get_mesh().get_socket_location("lowerarm_"+side).z-location.z,1)
                         for side in ("l","r") if pawn.get_mesh().does_socket_exist("lowerarm_"+side)}
@@ -345,14 +423,18 @@ def verify_cues(w, pawn, pc):
             yield from wait(.19)
             capture("QuickFollowFar")
         elif key == "Elbow":
-            yield from wait(.095)
+            yield from wait(.095, sample)
             capture("ElbowOnset")
-            yield from wait(.22)
+            yield from wait(.22, sample)
             capture(key)
         else:
-            yield from wait(.15 if key in ("AirHeavy","Finisher") else .35)
+            yield from wait(.15 if key in ("AirHeavy","Finisher") else .35, sample)
             capture(key)
-        yield from wait(3.)
+        yield from wait(3., sample)
+        if sample:
+            recorded["body_impact"] = impact
+            assert not sample(), (key, "pressure mesh did not retire")
+            assert impact["visible_frames"] and "socket" in impact, (key, impact, seen)
         if key == "Finisher":
             deadline = now() + 4.
             while active(system_name):
@@ -365,6 +447,7 @@ def verify_cues(w, pawn, pc):
         return
 
     for key in ("X", "C", "Z"):
+        yield from stage_case(key)
         name = "NS_SpellbladeBuffSlash"
         press("Skill_" + key)
         began = now()

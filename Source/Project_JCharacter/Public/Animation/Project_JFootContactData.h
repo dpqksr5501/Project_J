@@ -25,6 +25,8 @@ USTRUCT(BlueprintType)
 struct PROJECT_JCHARACTER_API FProject_JFootSupportSole
 {
 	GENERATED_BODY()
+	/** None for a whole mesh. Sectioned bodies only contribute visible support surfaces. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName MaterialSlot = NAME_None;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName Thigh;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName Calf;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName Foot;

@@ -175,6 +175,14 @@ public:
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	bool bEnableSecondaryMotion = true;
 
+	/** Optional sections driven by the garment solver. An empty list preserves the shared quality gate. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Project_J|IK|Quality")
+	TArray<FName> GarmentMotionSlots;
+
+	/** Shared budget plus actual section visibility, sampled on the game thread. */
+	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
+	bool bEnableGarmentMotion = true;
+
 	/** Derived after contact-alpha interpolation; gates body contact controls without a second blend clock. */
 	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Project_J|IK|Quality")
 	bool bHasActiveHandContact = false;
@@ -189,6 +197,7 @@ public:
 
 protected:
 	friend class FProjectJSecondaryHandContactTest;
+	TArray<int32, TInlineAllocator<2>> GarmentMotionIndices;
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
 	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy) override;
 	/** Weak reference to the currently tracked weapon visual component. */

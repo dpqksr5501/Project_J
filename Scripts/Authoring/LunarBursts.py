@@ -1,7 +1,9 @@
 """Open cuts and pressure fronts. One UV-animated section, no spawned trail actors."""
+import re
 import unreal as u
 import ForwardSlashAssets as art
-from LunarStroke import geometry
+from LunarStroke import CONTACT_SIZE, geometry, impact_geometry
+from SpellbladeMobility import MOTION
 
 FOLDER='/Game/Effects/ProjectJ/Combat/Spellblade/Lunar'
 # One moving ink wash, two crossing edges and a few independently moving
@@ -77,8 +79,96 @@ def material():
         art.save(mat)
     return mat
 
-def build(m):
-    from CombatEffectLOD import bake,screens
-    mesh=art.save_mesh('SM_Lunar_'+m.name,*geometry(m,0),material(),FOLDER)
-    bake(mesh,[geometry(m,i) for i in (1,2)],screens(mesh.get_bounds().sphere_radius))
+def _bake(name, surface, *, verify=False):
+    from CombatEffectLOD import bake, screens
+    mat = art.existing('M_LunarFront', FOLDER) if verify else material()
+    mesh = art.save_mesh('SM_Lunar_'+name, *surface(0), mat, FOLDER, verify=verify)
+    bake(mesh, [surface(i) for i in (1,2)], screens(mesh.get_bounds().sphere_radius), verify=verify)
     return mesh
+
+
+def build(m, *, verify=False):
+    return _bake(m.name, lambda lod: geometry(m, lod), verify=verify)
+
+
+# Companion to the existing Niagara contact. Derived from an accent or
+# the first pulse, never a second combat event or a sampled weapon arc.
+BODY_LIFE = {'발차기': .30, '어깨': .34}
+
+
+def impact(name, attack, cues, fx, *, verify=False):
+    form = MOTION[name].shape
+    if form in BODY_LIFE:
+        life = BODY_LIFE[form]
+    elif name == 'Twin2':
+        form, life = 'whorl', .49
+    else:
+        return False
+    get = art.get
+    montage = get(attack, 'montage')
+    follow = 'PresentationCue.Combat.FollowThrough'
+    tag = fx['tag'](follow).export_text()
+    accent = fx['tag'](fx['accent']).export_text()
+    def key(c):
+        return get(c, 'cue_tag').export_text()
+    events = fx['events'](montage, u.Project_JAnimNotifyState_CombatPresentationCue)
+    contact, = [c for c in cues if key(c)==accent]
+    system = get(contact, 'niagara_system')
+    assert system, name
+    changed = False
+    if form in BODY_LIFE:
+        kind = system.get_name().removeprefix('NS_Free_Magic_')
+        params = {str(k): v for k,v in get(contact, 'float_overrides').items()}
+        desired = {'User.'+k: v for k,v in fx['CONTACT_SHAPING'][kind].items()}
+        if not desired.items() <= params.items():
+            assert not verify, (name, 'Stale body impact', params)
+            # EditDefaultsOnly. Round-trip this field on the profile copy
+            # without resetting the artist's tint, placement or lifetime.
+            expected = {**params, **desired}
+            values = ','.join(f'("{k}",{v})' for k,v in expected.items())
+            payload = 'FloatOverrides=(' + values + ')'
+            raw = contact.export_text()
+            updated, count = re.subn(r'FloatOverrides=\(.*?\)(?=,\w+=|\)$)', payload, raw)
+            if not count:
+                assert 'FloatOverrides=' not in raw and raw.endswith(')'), name
+                updated = raw[:-1] + ',' + payload + ')'
+            contact.import_text(updated)
+            assert {str(k):v for k,v in get(contact,'float_overrides').items()} == expected, name
+            changed = True
+    start, = [t for t,d,n in events if key(n)==accent]
+    origin = get(contact, 'relative_transform').translation
+    if form=='whorl':
+        start = fx['twin_beats'][0]
+        radius = get(attack, 'pulse_radius_cm')
+        assert abs(origin.x-get(attack,'pulse_forward_offset_cm'))<.01, name
+    else:
+        radius = CONTACT_SIZE[form]
+        if form == '발차기':
+            # Project the leading foot onto the actor's forward/right axes.
+            path = get(attack, 'melee_trajectory')
+            toe = get(get(path,'keys')[0], 'mesh_position')
+            origin = u.Vector(toe.y, -toe.x, 0.)
+    previous = [c for c in cues if key(c)==tag]
+    if previous:
+        prior, = previous
+        assert not get(prior,'sampled_blade_length_cm') and get(prior,'world_burst_mesh'), name
+    if verify:
+        cue, = previous
+        t, = [t for t,d,n in events if key(n)==tag]
+        mesh = get(cue,'world_burst_mesh')
+        assert mesh == _bake(name, lambda lod: impact_geometry(form, radius, lod), verify=True), name
+        assert abs(t-start)<.002 and abs(get(cue,'burst_seconds')-life)<.001, name
+        assert get(cue,'use_remote_spawn_budget') and not get(cue,'looping'), name
+        assert (get(cue,'relative_transform').translation-origin).length()<.02, name
+        return False
+    mesh = _bake(name, lambda lod: impact_geometry(form, radius, lod))
+    fx['sweep_window'](montage, start, follow)
+    transform = u.Transform(location=origin)
+    cue = u.Project_JCombatVFXCueDefinition()
+    cue.import_text(f'(CueTag={tag},WorldBurstMesh="{mesh.get_path_name()}",'
+                    f'BurstSeconds={life},AttachmentTarget=World,RelativeTransform={transform.export_text()})')
+    assert get(cue,'world_burst_mesh')==mesh, name
+    if previous and previous[0].export_text()==cue.export_text():
+        return changed
+    cues[:] = [c for c in cues if key(c)!=tag]+[cue]
+    return True

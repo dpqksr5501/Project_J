@@ -150,6 +150,11 @@ class PROJECT_JCHARACTER_API UProject_JEquipmentManagerComponent : public UActor
 	void PublishPersistentEquipment(const TArray<FProject_JEquipmentArrayItem> &Before);
 	/** Restored unequipped state must survive respawn without prototype reseeding. */
 	bool bPersistentProfileBound = false;
+	/** Grant equipped and bag-only items together on the authority. Restored ownership always wins. */
+	bool InitializeStartingEquipment(UProject_JEquipmentItemDefinition* Weapon,
+		TConstArrayView<TObjectPtr<UProject_JEquipmentItemDefinition>> Armor,
+		TConstArrayView<TObjectPtr<UProject_JEquipmentItemDefinition>> SpareEquipment = {});
+	bool HasRejectedStartingEquipment() const { return StartingState == EStartingState::Rejected; }
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty> &OutLifetimeProps) const override;
 
@@ -207,6 +212,9 @@ class PROJECT_JCHARACTER_API UProject_JEquipmentManagerComponent : public UActor
 	friend class FProjectJEquipmentPrivacyTest;
 	friend class FProjectJCommandReplyAdmissionTest;
 	friend class FProjectJCommittedDeltaTest;
+	// Lives with the PlayerState, not the current Pawn. Only the inventory-backed set is a one-time grant.
+	enum class EStartingState : uint8 { Uninitialized, Legacy, Owned, Rejected };
+	EStartingState StartingState = EStartingState::Uninitialized;
 	bool bEnding = false;
 	bool CanPublishState() const;
 	bool HasMutationAuthority() const;

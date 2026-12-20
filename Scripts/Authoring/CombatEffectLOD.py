@@ -54,7 +54,7 @@ def strips(vertices,indices,lod):
     assert j==len(indices) and 0<len(f)<len(indices)
     return v,f
 
-def bake(mesh,levels,sizes):
+def bake(mesh,levels,sizes,*,verify=False):
     import unreal as u
     import ForwardSlashAssets as arc
     assert len(levels)+1==len(sizes) and all(a>b>0 for a,b in zip(sizes,sizes[1:]))
@@ -71,11 +71,14 @@ def bake(mesh,levels,sizes):
             mesh.get_num_triangles(i)==n and mesh.get_num_sections(i)==1
             for i,(_,_,n) in enumerate(sources,1)))
     if same:return False
+    if verify:
+        raise ValueError(f"Missing or stale combat LODs: {mesh.get_name()}")
     ed=u.get_editor_subsystem(u.StaticMeshEditorSubsystem)
     assert ed,'Use -ExecutePythonScript in a full editor to author custom LODs'
     assert mesh.get_num_sections(0)==1 and mesh.get_material(0)
     mesh.modify()
     for i,(path,doc,n) in enumerate(sources,1):
+        path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(doc))
         result=ed.import_lod(mesh,i,str(path.resolve()))
         assert result==i and mesh.get_num_triangles(i)==n,(mesh,i,n,result,mesh.get_num_triangles(i))

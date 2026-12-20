@@ -10,26 +10,29 @@ import unreal as u
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
-from SpellbladeRoutes import MOVES, LINKS, stride, passage_times, discharge, leg_fold
+import SpellbladePackages as packages
+from SpellbladeRoutes import MOVES, LINKS, stride, passage_times, discharge
 from SpellbladeMobility import MOTION, CARDINAL_DASH, RIGHT_ANGLE
 from SpellbladeRoutes import RECAST_NAMES, EXITS, PASS_THROUGH, seam_action, input_timing, transition_delay, dodge_unlock
 from SpellbladeRoutes import LUNAR_NAMES, translation, wants_travel, CROSSINGS, STEPS
 expansion_only = '-LunarOnly' in u.SystemLibrary.get_command_line().split()
 selected = [m for m in MOVES if not expansion_only or m.name in LUNAR_NAMES]
-from BladeArcGuide import cross, delta
 fx = runpy.run_path(str(HERE/'Bind-SkillEffects.py'))
+trajectory = runpy.run_path(str(HERE.parent/'Editor/Bake-SpellbladeMeleeTrajectories.py'))
+contact = runpy.run_path(str(HERE/'CalistaTraceSockets.py'))
+blade_tip = contact['blade_tip']()
 load, g, put, tag, assets, anim = (fx[k] for k in ('load','prop','assign','tag','assets','anim'))
 lib = u.Project_JAssetMigrationLibrary
-style = load('/Game/DataAssetSets/CombatStyle/Spellblade/DA_CombatStyle_Spellblade_Longblade')
+style = load(packages.STYLE)
 combo = g(style, 'combo_definition')
 commands = g(style, 'command_set')
 cps = g(style, 'combat_presentation_set')
-mapping = load('/Game/DataAssetSets/Skill_Input_Mapping_Data/Spellblade/DA_Spellblade_Mapping_Data')
-base = '/Game/DataAssetSets/AttackDefinition/Spellblade/Longblade/DA_Attack_Spellblade_Longblade_'
-attacks = '/Game/DataAssetSets/AttackDefinition/Spellblade/Arts/DA_Attack_SB_'
-motions = '/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_'
-montages = '/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/Longblade/Arts/AM_SB_'
-profiles = '/Game/DataAssetSets/Presentation/Spellblade/Arts/DA_AP_SB_'
+mapping = load(packages.MAPPING)
+base = packages.LONG_ATTACK
+attacks = packages.ART_ATTACK
+motions = packages.ART_SEQUENCE
+montages = packages.ART_MONTAGE
+profiles = packages.ART_PROFILE
 particle_path = '/Game/Effects/ProjectJ/Combat/Spellblade/Eclipse/NS_Eclipse'
 travel = 'PresentationCue.Combat.Travel'
 burst = 'PresentationCue.Combat.Discharge'
@@ -38,7 +41,7 @@ retired_command='Command.Spellblade.ForkL'
 new_inputs = {'InputTag.Skill.'+m.keys for m in MOVES if m.keys and m.keys!='V'} | {'InputTag.Skill.ShiftLeft.V'}
 new_commands = {'Command.Spellblade.'+m.name for m in MOVES if m.keys}
 air, mounted, sprint = 'State.Movement.InAir','State.Mounted','State.Movement.Sprinting'
-mesh = load('/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader')
+mesh = load(packages.BODY_MESH)
 pending = {}
 def key(t):
     return str(u.GameplayTagLibrary.get_tag_name(t))
@@ -130,124 +133,61 @@ def wire_inputs():
     assert new_commands.issubset(set(re.findall('TagName="([^"]+)"',grant.export_text())))
     rows(style,'inline_abilities',grants)
 
-def fold_leg(tracks,pose,move,time,side):
-    # Work in the original knee plane. Keep authored segment lengths and ankle
-    # orientation. A straight or already tucked leg needs no extra flexion.
-    api = u.AnimPoseExtensions
-    bones=['thigh_'+side,'calf_'+side,'foot_'+side]
-    local=[api.get_bone_pose(pose,b,u.AnimPoseSpaces.LOCAL) for b in bones]
-    amount=leg_fold(move,time,side)
-    if amount>.01:
-        hip,thigh,calf,foot=[api.get_bone_pose(pose,b,u.AnimPoseSpaces.WORLD) for b in ['pelvis',*bones]]
-        a,b,c=[p.translation.to_tuple() for p in (thigh,calf,foot)]
-        axis=cross(delta(b,a),delta(c,b))
-        norm=math.hypot(*axis)
-        span=math.dist(a,c)
-        length=math.dist(a,b)+math.dist(b,c)
-        amount*=max(0.,min(1.,(span/length-.68)*5.,norm/(length*length*.055)))
-        if amount>.01:
-            def rotate(q,degrees):
-                half=math.radians(degrees)*.5
-                xyz=[x*math.sin(half)/norm for x in axis]
-                v=[q.x,q.y,q.z]
-                w=math.cos(half)
-                return u.Quat(*[x*q.w+y*w+z for x,y,z in zip(xyz,v,cross(xyz,v))],
-                              w*q.w-sum(x*y for x,y in zip(xyz,v)))
-            thigh.rotation=rotate(thigh.rotation,-amount*.46)
-            calf.rotation=rotate(calf.rotation,amount*.54)
-            for tr,child,parent in zip(local,[thigh,calf,foot],[hip,thigh,calf]):
-                rotation=u.MathLibrary.make_relative_transform(child,parent).rotation
-                assert abs(math.hypot(*rotation.to_tuple())-1.)<.0001,(move.name,time,side)
-                alignment=abs(sum(x*y for x,y in zip(rotation.to_tuple(),tr.rotation.to_tuple())))
-                assert alignment>=math.cos(math.radians(amount+.2)*.5),(move.name,time,side,alignment)
-                tr.rotation=rotation
-    for bone,tr in zip(bones,local):tracks.setdefault(bone,[]).append(tr)
-
-
-def draw_pose(tracks, pose, move, time):
-    # Rotate the trunk as a unit. Preserve both arm chains and weapon sockets.
-    # Match the source exactly at entry and again before the handoff.
-    api=u.AnimPoseExtensions
-    phase=max(0.,min(1.,time/move.stop))
-    load=math.sin(math.pi*min(1.,phase*1.64))**2
-    drive=math.sin(math.pi*phase)**2
-    release=math.sin(math.pi*max(0.,(phase-.36)/.64))**2
-    sign=-1. if move.right<0 or move.name in ('Recall','ThirdFlash') else 1.
-    low=MOTION[move.name].shape in ('발도','소실') and move.name not in STEPS
-    pitch=-(15.*load+11.*drive) if low else -9.*drive
-    roll=-min(1.,max(-1.,move.right/600.))*13.*drive
-    turn=sign*(15.*load-9.*release) if low else sign*5.*load
-    world=api.get_bone_pose(pose,'spine_01',u.AnimPoseSpaces.WORLD)
-    parent=api.get_bone_pose(pose,'pelvis',u.AnimPoseSpaces.WORLD)
-    local=api.get_bone_pose(pose,'spine_01',u.AnimPoseSpaces.LOCAL)
-    def axis(x,y,z,a):
-        a=math.radians(a)*.5
-        return u.Quat(x*math.sin(a),y*math.sin(a),z*math.sin(a),math.cos(a))
-    world.rotation=axis(0,0,1,turn)*axis(0,1,0,roll)*axis(1,0,0,pitch)*world.rotation
-    local.rotation=u.MathLibrary.make_relative_transform(world,parent).rotation
-    tracks.setdefault('spine_01',[]).append(local)
-
-def root_curve(move,clip,donor):
-    api = u.AnimPoseExtensions
+def validate_motion(move,clip):
+    # Root, pelvis, feet and the weapon hand share a fitted motion. Replaying
+    # the old donor's leg adjustment on top would invalidate both the pose
+    # and the sampled hit trajectory. Only the motion baker owns the tracks.
+    if (assets.get_metadata_tag(clip,'ProjectJMotionRole') != move.name
+            or not assets.get_metadata_tag(clip,'ProjectJMotionBake')):
+        raise RuntimeError(f'{move.name}: bake and install the fitted motion before rebuilding the kit')
+    assert g(clip,'enable_root_motion') and not g(clip,'force_root_lock'), move.name
+    end = clip.get_play_length()
+    n = g(clip,'number_of_sampled_keys')
+    assert move.stop <= end and n > 2, (move.name,end,n)
     opts = u.AnimPoseEvaluationOptions()
     put(opts,'optional_skeletal_mesh',mesh)
     put(opts,'should_retarget',False)
     put(opts,'extract_root_motion',False)
-    n = g(clip,'number_of_sampled_keys')
-    end = clip.get_play_length()
-    assert move.stop <= end and n > 2 and donor!=clip,(move.name,end,n)
-    # In-place chain openers such as Bash1 lock their raw root. Only the
-    # dedicated movement copy is allowed to carry the authored displacement.
-    if g(clip,'force_root_lock'):put(clip,'force_root_lock',False)
-    put(clip,'enable_root_motion',True)
-    times = [i*end/(n-1) for i in range(n)]
-    assert donor != clip and g(donor,'number_of_sampled_keys')==n
-    poses,hips,positions=[],[],[]
-    legs={}
-    distance=math.hypot(move.forward,move.right)
-    for t in times:
-        sample=api.get_anim_pose_at_time(donor,t,opts)
-        root=api.get_bone_pose(sample,'root',u.AnimPoseSpaces.WORLD)
-        poses.append(root)
-        if move.name in LUNAR_NAMES and distance>=300:draw_pose(legs,sample,move,t)
-        if distance>=300 and move.source!='SprintAttack':
-            _,lift,lead=stride(move,t)
-            if move.name in LUNAR_NAMES:
-                # Sink into the cut rather than bouncing upward on a long glide.
-                lift*=.46
-            shift=u.Vector(-move.right*lead/distance,move.forward*lead/distance,lift)
-            hip=api.get_bone_pose(sample,'pelvis',u.AnimPoseSpaces.LOCAL)
-            hips.append(hip)
-            positions.append(hip.translation+u.MathLibrary.quat_unrotate_vector(root.rotation,shift))
-            for side in ('l','r'):fold_leg(legs,sample,move,t,side)
-    def offset(t,pose):
-        a = stride(move,t)[0]
-        # Leader component is yaw -90. Root Y points forward, negative X right.
-        forward,lateral=translation(move,a)
-        return u.Vector(-lateral,forward,pose.translation.z)
-    ctrl = g(clip,'controller')
-    ctrl.open_bracket('Bake authored combat travel',False)
-    try:
-        assert ctrl.set_bone_track_keys('root',[offset(t,p) for t,p in zip(times,poses)],
-                [p.rotation for p in poses],[p.scale3d for p in poses],False)
-        if hips:
-            assert ctrl.set_bone_track_keys('pelvis',positions,[p.rotation for p in hips],
-                                            [p.scale3d for p in hips],False)
-        for bone,keys in legs.items():
-            assert len(keys)==n and ctrl.set_bone_track_keys(bone,[k.translation for k in keys],
-                    [k.rotation for k in keys],[k.scale3d for k in keys],False),bone
-    finally:
-        ctrl.close_bracket(False)
+    api = u.AnimPoseExtensions
+    for frame in range(n):
+        at = frame * end / (n-1)
+        forward,lateral = translation(move,stride(move,at)[0])
+        pose = api.get_anim_pose_at_frame(clip,frame,opts)
+        root = api.get_bone_pose(pose,'root',u.AnimPoseSpaces.LOCAL)
+        if math.dist(root.translation.to_tuple(),(-lateral,forward,0.)) > .05:
+            raise RuntimeError(f'{move.name}: stale travel at frame {frame}. Rebuild the fitted motion.')
+
 
 def segments(mont):
     slot, = g(mont,'slot_anim_tracks')
     return g(g(slot,'anim_track'),'anim_segments')
+
+def motion_packages(attack,profile):
+    # Gameplay roles are not unique asset names. Keep the mounted package
+    # paths, including separate recovery sequences, in the existing kit report.
+    def package(asset):
+        return asset.get_path_name().split('.',1)[0]
+
+    montage=g(attack,'montage')
+    clips=(package(g(s,'anim_reference')) for track in g(montage,'slot_anim_tracks')
+           for s in g(g(track,'anim_track'),'anim_segments'))
+    return dict(attack=package(attack),profile=package(profile),montage=package(montage),
+                sequences=list(dict.fromkeys(clips)))
 
 def source_key(n):
     return g(n,'attack_definition').get_name().removeprefix('DA_Attack_Spellblade_Longblade_').removeprefix('DA_Attack_SB_')
 
 def profile_map():
     return {key(g(r,'attack_tag')):g(r,'profile') for r in g(cps,'attack_presentations')}
+
+def ordered_presentations(nodes, entries):
+    """Restore recast attacks to their authored position in the bounded warm set."""
+    order = [key(g(g(n, 'attack_definition'), 'attack_tag')) for n in nodes]
+    by_tag = {key(g(row, 'attack_tag')): row for row in entries}
+    # Do not silently change first-match precedence or discard an override.
+    if len(set(order)) != len(order) or len(entries) != len(by_tag) or set(order) != by_tag.keys():
+        raise ValueError('Expected exactly one presentation per combo attack')
+    return [by_tag[tag_name] for tag_name in order]
 
 def passage_contacts(move,attack,mont):
     """Sweep between successive authority positions. Stop with the pawn at walls."""
@@ -276,35 +216,13 @@ def passage_contacts(move,attack,mont):
                             ('sweep_passage',True),('strokes',[shape])]:
             put(n,field,value)
 
-def timed_cue(mont,start,duration,tag_name):
-    """Retime only our event on the authoring track, preserving its neighbours."""
-    track=fx['track']
-    cls=u.Project_JAnimNotifyState_CombatPresentationCue
-    if track in map(str,anim.get_animation_notify_track_names(mont)):
-        retained=[]
-        existing=[]
-        for e in anim.get_animation_notify_events_for_track(mont,track):
-            t=anim.get_anim_notify_event_trigger_time(e)
-            d=anim.get_anim_notify_event_duration(e)
-            state=g(e,'notify_state_class')
-            if isinstance(state,cls) and key(g(state,'cue_tag'))==tag_name:
-                existing.append((t,d))
-            else:retained.append((t,d,state,g(e,'notify')))
-        if existing:
-            if len(existing)==1 and abs(existing[0][0]-start)<.002 and abs(existing[0][1]-duration)<.002:return
-            fx['changed'](mont)
-            anim.remove_animation_notify_events_by_track(mont,track)
-            for t,d,state,notify in retained:
-                if state:anim.add_animation_notify_state_event_object(mont,t,d,state,track)
-                else:anim.add_animation_notify_event_object(mont,t,notify,track)
-    fx['notify'](mont,cls,start,duration,tag_name)
-
 def make_variant(m,source_profiles):
     donor = load(base+m.source)
     original = g(donor,'montage')
     clips = {g(s,'anim_reference') for s in segments(original)}
     src, = clips
-    clip = copy_asset(src,motions+m.name)
+    clip = load(motions+m.name)
+    assert assets.get_metadata_tag(clip,'SpellbladeDonor') == src.get_path_name(), m.name
     mont = copy_asset(original,montages+m.name)
     attack = copy_asset(donor,attacks+m.name)
     put(attack,'attack_tag',tag('Attack.Spellblade.'+m.name))
@@ -335,7 +253,6 @@ def make_variant(m,source_profiles):
         cost=assets.load_blueprint_class('/Game/DataAssetSets/AttackDefinition/Spellblade/GroundPulse/GE_GroundPulse_Cost')
         assert cost
         put(attack,'node_cost_effect',cost)
-    root_curve(m,clip,src)
     if m.name in LUNAR_NAMES:
         from SpellbladeLunar import author
         return author(m,attack,mont,clip,fx,profiles+m.name,particle_path,travel,burst)
@@ -368,7 +285,7 @@ def make_variant(m,source_profiles):
     else:
         arrival=m.start+.44*(m.stop-m.start)
     cues.append(fx['cue'](burst,particle_path+discharge(m),'WORLD',location=(54,0,-17)))
-    timed_cue(mont,arrival,.06,burst)
+    fx['sweep_window'](mont,arrival,burst,.06)
     import CombatMotionDetails
     CombatMotionDetails.bind(m.name,cues)
     profile = fx['profile'](profiles+m.name,cues)
@@ -456,7 +373,7 @@ def timing(nodes, write):
 def charge_notify(mont,verify=False):
     from SpellbladeCataclysm import GATHER
     cls=u.Project_JAnimNotifyState_CombatPresentationCue
-    if not verify:timed_cue(mont,.19,1.742,GATHER)
+    if not verify:fx['sweep_window'](mont,.19,GATHER,1.742)
     rows=[(t,d) for t,d,c in fx['events'](mont,cls) if key(g(c,'cue_tag'))==GATHER]
     assert len(rows)==1 and abs(rows[0][0]-.19)<.002 and abs(rows[0][1]-1.742)<.002,mont
 
@@ -545,24 +462,49 @@ def wire_graph():
             edges[k]=row
         put(node,'transitions',list(edges.values()))
     timing(nodes,True)
-    rows(cps,'attack_presentations',table)
+    rows(cps,'attack_presentations',ordered_presentations(nodes.values(),table))
     # The kit exceeds the initial warm set. Reserve only the selected attack on the owner.
     if not g(cps,'prefetch_selected_attack'):
         put(edit(cps),'prefetch_selected_attack',True)
     wire_inputs()
 
+def check_path(attack, write=False, refresh=False):
+    label = attack.get_name()
+    spec = g(attack, 'hit_spec')
+    if g(spec, 'use_canonical_blade_tip_offset'):
+        assert blade_tip.distance(g(spec, 'canonical_blade_tip_offset')) <= .001, (label, 'stale tip offset')
+    montage = g(attack, 'montage')
+    windows = fx['events'](montage, u.Project_JAnimNotifyState_MeleeHit) if montage else []
+    enabled = g(g(attack, 'melee_trajectory'), 'enabled')
+    assert enabled == bool(windows), (label, 'missing or unexpected trajectory', len(windows))
+    if not enabled:
+        assert not g(attack, 'additional_melee_trajectories'), (label, 'orphaned additional window')
+        return
+    bake = lib.bake_canonical_melee_trajectory
+    result = json.loads(bake(attack, mesh, write, write))
+    if not result['preflight_success'] or (write and not result['executed']):
+        raise RuntimeError((label, result.get('reason')))
+    expected = trajectory['stamps'](result)
+    assert len(expected) == len(windows), (label, 'incomplete melee window set')
+    if refresh and expected != trajectory['saved_stamps'](attack):
+        u.log('CARD_REBAKE ' + label)
+        result = json.loads(bake(attack, mesh, True, True))
+        assert result['executed'] and result['saved'], (label, result.get('reason'))
+    assert expected == trajectory['saved_stamps'](attack), (label, 'stale melee window')
+
+
 def check_base_paths(refresh=False):
+    # BASE_RATES is a tuning subset. It excludes air attacks and authoring
+    # donors that can be copied by new branches. Check every stored window.
     from SpellbladeRoutes import BASE_RATES
-    for name,rate in BASE_RATES.items():
-        a=load(base+name)
-        assert abs(g(a,'play_rate')-rate)<.001,name
-        if not g(g(a,'melee_trajectory'),'enabled'):continue
-        result=json.loads(lib.bake_canonical_melee_trajectory(a,mesh,False,False))
-        assert result['preflight_success'],(name,result.get('reason'))
-        if refresh and result['source_stamp']!=g(g(a,'melee_trajectory'),'source_stamp'):
-            result=json.loads(lib.bake_canonical_melee_trajectory(a,mesh,True,True))
-            assert result['executed'] and result['saved'],(name,result.get('reason'))
-        assert result['source_stamp']==g(g(a,'melee_trajectory'),'source_stamp'),name
+    prefix = base.rsplit('/', 1)[-1]
+    sources = {a.get_name().removeprefix(prefix): a for a in contact['longblade_sources']()}
+    assert set(BASE_RATES) <= sources.keys()
+    for name, attack in sources.items():
+        if name in BASE_RATES:
+            assert abs(g(attack, 'play_rate') - BASE_RATES[name]) < .001, name
+        check_path(attack, refresh=refresh)
+
 
 def verify(write=False):
     if not write:
@@ -576,6 +518,8 @@ def verify(write=False):
     assert sum(len(g(n,'transitions')) for n in nodes.values())==877
     assert sum('TagName=' in g(n,'start_input_tags').export_text() for n in nodes.values())==62
     assert len(nodes)==len(g(combo,'nodes'))==len(table)==len(g(cps,'attack_presentations'))
+    ordered = ordered_presentations(nodes.values(), g(cps, 'attack_presentations'))
+    assert [key(g(row, 'attack_tag')) for row in ordered] == list(table), 'Stale presentation prefetch order'
     cmd_map={key(g(r,'command_tag')):r for r in g(commands,'commands')}
     bindings=[key(g(r,'input_tag')) for field in ('chords','direct_skill_bindings') for r in g(mapping,field)]
     grants=next(row for row in g(style,'inline_abilities') if 'Command.Spellblade.Primary' in row.export_text())
@@ -599,6 +543,7 @@ def verify(write=False):
             if name=='Ward' and target=='Flashpoint':
                 edge,=[r for r in g(nodes[name],'transitions') if key(g(r,'input_tag'))=='Command.Spellblade.'+command]
                 assert 'State.Combat.GuardConfirmed' in g(edge,'required_owner_tags').export_text()
+    owner_paths={}
     for name,n in nodes.items():
         a=g(n,'attack_definition')
         assert g(a,'seam_action')==getattr(u.Project_JCombatSeam,seam_action(name)),name
@@ -611,12 +556,20 @@ def verify(write=False):
         if name not in names and (name in EXITS or seam_action(name)!='NONE'):
             assert lib.validate_combat_asset(a),name
         p=table[key(g(a,'attack_tag'))]
+        owner_paths[name]=motion_packages(a,p)
         if not write:
             assert p==load(profiles+name), name
             CombatMotionDetails.bind(name,g(p,'cues'),verify=True)
+            if '-KitCheck' in args:
+                import LunarBursts
+                LunarBursts.impact(name,a,g(p,'cues'),fx,verify=True)
             if name in ('Finisher','Nightfall'):charge_notify(g(a,'montage'),True)
             observed={key(g(event,'cue_tag')) for _,_,event in fx['events'](g(a,'montage'),u.Project_JAnimNotifyState_CombatPresentationCue)}
             declared={key(g(c,'cue_tag')) for c in g(p,'cues')}
+            if not MOTION[name].uses_blade:
+                assert fx['weapon_trail'] not in observed | declared, name
+                assert not any(g(c,'sampled_blade_length_cm') or
+                               g(c,'niagara_system') == load(fx['trail']) for c in g(p,'cues')), name
             # Some donor montages deliberately suppress optional weapon trails
             # (e.g. AirHeavy). Check both directions for owned movement/cast cues.
             owned={travel,burst}
@@ -681,16 +634,10 @@ def verify(write=False):
         if m.name in LUNAR_NAMES:
             from SpellbladeLunar import verify_lunar
             verify_lunar(m,a,p,fx)
-        if g(g(a,'melee_trajectory'),'enabled') and (not write or m in selected):
-            result=json.loads(lib.bake_canonical_melee_trajectory(a,mesh,write,write))
-            if not result['preflight_success'] or (write and not result['executed']):
-                lib.validate_combat_asset(a)
-                raise RuntimeError((m.name,result.get('reason')))
-            if not write and '-RefreshTrajectories' in args and result['source_stamp']!=g(g(a,'melee_trajectory'),'source_stamp'):
-                u.log('CARD_REBAKE '+m.name)
-                result=json.loads(lib.bake_canonical_melee_trajectory(a,mesh,True,True))
-                assert result['executed'] and result['saved'],(m.name,result.get('reason'))
-            assert result['source_stamp']==g(g(a,'melee_trajectory'),'source_stamp'),m.name
+        elif '-KitCheck' in args:
+            fx['fit_arrival'](m,a,g(p,'cues'),verify=True)
+        if not write or m in selected:
+            check_path(a, write=write, refresh=not write and '-RefreshTrajectories' in args)
         assert lib.validate_combat_asset(a),m.name
         report[m.name]=dict(input=m.keys,montage=mont.get_name(),next=len(g(n,'transitions')))
     for item in (mapping,commands,combo,cps,style):
@@ -707,8 +654,27 @@ def verify(write=False):
         for item in last:
             if item.get_path_name() in pending:
                 assert assets.save_loaded_asset(item,False),item
+    contacts = {}
+    # A full graph rebuild still has the donor's brush here. Eclipse installs
+    # the per-variant mesh and duration in the next authoring step. Fitting
+    # against the temporary donor profile can produce false mismatches and
+    # place the server contact on a style that is about to be replaced.
+    if write:
+        u.log('ART_RESULT Next: restore Eclipse styles, run -FitBladeContacts and then -KitCheck')
+    if '-FitBladeContacts' in args or '-KitCheck' in args:
+        from CombatBladeContact import calibrate
+        from EclipseBrush import style_for
+        variants = {m.name:m for m in MOVES}
+        def entries():
+            for name,node in nodes.items():
+                attack = g(node,'attack_definition')
+                profile = table[key(g(attack,'attack_tag'))]
+                yield attack, profile, *style_for(name, variants.get(name))
+        def refresh(attack):
+            check_path(attack,refresh=True)
+        contacts = calibrate(entries(),fx,refresh=refresh if '-FitBladeContacts' in args else None)
     result=dict(moves=report,nodes=len(nodes),edges=sum(len(g(n,'transitions')) for n in nodes.values()),write=write,
-                timing=timing(nodes,False))
+                timing=timing(nodes,False),packages=owner_paths,blade_contacts=contacts)
     Path(os.environ['PROJECT_J_HUNT_PACK_REPORT']).write_text(json.dumps(result,indent=2))
     u.log(f"ART_RESULT {len(nodes)} nodes, {result['edges']} transitions")
 
@@ -716,9 +682,11 @@ if __name__=='__main__':
     args=u.SystemLibrary.get_command_line().split()
     only='-TimingOnly' in args and '-KitCheck' not in args
     look='-VisualPass' in args
-    assert '-KitCheck' not in args or not {'-RefreshTrajectories','-RebakeBase','-VisualPass'}.intersection(args)
+    assert '-KitCheck' not in args or not {'-RefreshTrajectories','-RebakeBase','-VisualPass','-FitBladeContacts'}.intersection(args)
     assert not look or not only
-    write=not only and not look and not {'-KitCheck','-RebakeBase','-RefreshTrajectories'}.intersection(args)
+    write=not only and not look and not {'-KitCheck','-RebakeBase','-RefreshTrajectories','-FitBladeContacts'}.intersection(args)
+    for move in selected:
+        validate_motion(move,load(motions+move.name))
     if not write:check_base_paths('-RebakeBase' in args)
     if only:
         timing({source_key(n):n for n in g(combo,'nodes')},True)
@@ -726,6 +694,7 @@ if __name__=='__main__':
     if write: wire_graph()
     verify(write)
     if '-KitCheck' in args:
+        runpy.run_path(str(HERE/'Refine-SpellbladeRootMotion.py'),run_name='__main__')
         from CombatEffectPolicy import run as verify_effects
         verify_effects()
     if write or look:

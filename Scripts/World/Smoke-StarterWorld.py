@@ -33,6 +33,22 @@ except Exception:
     restore_play_settings()
     raise
 
+entry={}
+
+def entry_clearance(world,character):
+    # S00 is nearly level. A valid trace by itself can miss a pawn that floats
+    # until its first movement input. Check both worlds against their own terrain.
+    position=character.get_actor_location()
+    hit=unreal.SystemLibrary.line_trace_single_for_objects(
+        world,position,position-unreal.Vector(0,0,500),
+        [unreal.ObjectTypeQuery.ECC_WORLD_STATIC],True,[character],unreal.DrawDebugTrace.NONE,True)
+    values=hit.to_tuple() if hit else None
+    assert values and values[0] and isinstance(values[9],unreal.LandscapeProxy),('Missing S00 landscape',world.get_name())
+    capsule=character.get_component_by_class(unreal.CapsuleComponent)
+    gap=position.z-values[4].z-capsule.get_scaled_capsule_half_height()
+    assert 1.8<=gap<=2.6,('Unexpected PlayerStart clearance (cm)',world.get_name(),gap)
+    return gap
+
 def smoke(dt):
     global phase,began,changed,clear_lux,rain_lux
     worlds=unreal.EditorLevelLibrary.get_pie_worlds(True)
@@ -75,16 +91,15 @@ def smoke(dt):
             assert len(unreal.GameplayStatics.get_all_actors_of_class(game,unreal.PlayerStart))==1,'Duplicate runtime PlayerStart'
             assert pawn.get_actor_location().z>-1000,'Pawn fell through startup terrain'
             location=pawn.get_actor_location()
-            ignore=[a for a in unreal.GameplayStatics.get_all_actors_of_class(game,unreal.Actor) if not isinstance(a,unreal.LandscapeProxy)]
-            hit=unreal.SystemLibrary.line_trace_single(game,location+unreal.Vector(0,0,300),location-unreal.Vector(0,0,500),unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,True,ignore,unreal.DrawDebugTrace.NONE,True)
-            values=hit.to_tuple() if hit else None
-            assert values and values[0],'No loaded Landscape collision beneath PlayerStart pawn'
-            assert 0<location.z-values[4].z<250,'Pawn is not supported near the terrain'
+            entry['initial_floor_gap_cm']=entry_clearance(game,pawn)
             if network:
                 client_pawn=unreal.GameplayStatics.get_player_pawn(presentation,0);assert client_pawn
                 assert isinstance(client_pawn,unreal.Project_JPlayerCharacter), 'Unexpected client pawn type'
                 assert not client_pawn.has_authority()
-                assert (client_pawn.get_actor_location()-location).length()<150,'Server/client spawn mismatch'
+                entry['client_initial_floor_gap_cm']=entry_clearance(presentation,client_pawn)
+                entry['spawn_delta_cm']=(client_pawn.get_actor_location()-location).length()
+                # This fixture has one stationary pawn and no camera-relative movement.
+                assert entry['spawn_delta_cm']<1.,('Server/client spawn mismatch',entry)
             clear_lux=light.get_editor_property('intensity');assert clear_lux>10000,clear_lux
             if weather_deferred:
                 if now-began<10:return
@@ -94,7 +109,7 @@ def smoke(dt):
                 assert all('S00_'+name in labels for name in house_names),'Missing streamed starting buildings'
                 groups=[c for a in authored for c in a.get_components_by_class(unreal.HierarchicalInstancedStaticMeshComponent)]
                 assert groups and sum(c.get_instance_count() for c in groups)>1000,'Missing runtime foliage instances'
-                report=dict(passed=True,pawn_spawned=True,pawn_position_cm=list(location.to_tuple()),player_start_count=1,landscape_support=True,starting_buildings_loaded=8,runtime_hism_groups=len(groups),runtime_instances=sum(c.get_instance_count() for c in groups),one_world_state=True,one_environment=True,preparation_uses_world_definition=True,weather_changed=False,performance_measured=False,scope='Standalone S00 spawn and saved corridor rendering/physics only; no remote network, HLOD, navigation or high speed acceptance')
+                report=dict(entry,passed=True,pawn_spawned=True,pawn_position_cm=list(location.to_tuple()),player_start_count=1,landscape_support=True,starting_buildings_loaded=8,runtime_hism_groups=len(groups),runtime_instances=sum(c.get_instance_count() for c in groups),one_world_state=True,one_environment=True,preparation_uses_world_definition=True,weather_changed=False,performance_measured=False,scope='Standalone S00 spawn and saved corridor rendering/physics only; no remote network, HLOD, navigation or high speed acceptance')
                 (out/report_name).write_text(json.dumps(report,indent=2),encoding='utf-8')
                 unreal.log('STARTER_CORRIDOR_PIE_SMOKE_PASS '+json.dumps(report))
                 unreal.unregister_slate_post_tick_callback(smoke_handle);restore_play_settings();return
@@ -111,7 +126,7 @@ def smoke(dt):
         assert state.get_rain()<.01
         assert presentation_state.get_rain()<.01
         assert math.isclose(light.get_editor_property('intensity'),clear_lux,rel_tol=.02)
-        report=dict(passed=True,one_world_state=True,one_environment=True,player_start_count=1,pawn_spawned=True,clear_sun_lux=clear_lux,rain_sun_lux=rain_lux,rain_transition_and_recovery=True,preparation_uses_world_definition=True,pawn_position_cm=list(pawn.get_actor_location().to_tuple()),scope='Single local authority PIE at PlayerStart; no remote multiplayer, flight/pop-in, navigation, or performance acceptance')
+        report=dict(entry,passed=True,one_world_state=True,one_environment=True,player_start_count=1,pawn_spawned=True,clear_sun_lux=clear_lux,rain_sun_lux=rain_lux,rain_transition_and_recovery=True,preparation_uses_world_definition=True,pawn_position_cm=list(pawn.get_actor_location().to_tuple()),scope='Single local authority PIE at PlayerStart; no remote multiplayer, flight/pop-in, navigation, or performance acceptance')
         if network:report.update(scope='One in-process dedicated server and one client PIE; no separate machine, flight/pop-in, navigation, or performance acceptance',server_and_client_spawn_agree=True,replicated_rain_consumed_by_client=True)
         (out/report_name).write_text(json.dumps(report,indent=2),encoding='utf-8')
         unreal.log('STARTER_WORLD_PIE_SMOKE_PASS '+json.dumps(report))

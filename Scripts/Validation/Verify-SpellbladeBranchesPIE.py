@@ -1,5 +1,8 @@
 """Exercise the new branches with fresh, physical key edges in PIE.
 -BranchShots captures a handful of representative contact poses, never a recording.
+-Cardinal -CardinalRecovery samples the final rendered stance on the flat fixture.
+-Cardinal -CardinalTransfer moves at the first grounded return.
+-Cardinal -CardinalTrail checks attached sword emitters through body strikes and combo exits.
 """
 from pathlib import Path
 import json
@@ -195,6 +198,18 @@ if contacts:
     assert network and cardinal
     import SpellbladeContact
     tests=[c[:2] for c in SpellbladeContact.CASES]
+recovery='-CardinalRecovery' in args
+transfer='-CardinalTransfer' in args
+trails='-CardinalTrail' in args
+if trails:
+    assert cardinal and not (network or recovery or transfer) and '-UseFixedTimeStep' in args and '-nullrhi' not in args
+    import SpellbladeTrail
+    tests=[case[:2] for case in SpellbladeTrail.CASES]
+if recovery or transfer:
+    assert not (recovery and transfer)
+    assert cardinal and not network and '-UseFixedTimeStep' in args and '-BranchTerrain' not in args
+    import SpellbladeRecovery
+    tests=SpellbladeRecovery.CASES if recovery else [c[:2] for c in SpellbladeRecovery.TRANSFERS]
 review='-BranchTerrain' in args and not network
 if review:
     from SpellbladePreviewSurface import make_surfaces
@@ -284,6 +299,7 @@ def run(*params):
         mats={k:u.new_object(u.PhysicalMaterial,outer=floor,name=k) for k in terrain}
     mana=u.get_default_object(u.load_asset('/Game/DataAssetSets/AttackDefinition/Spellblade/GroundPulse/GE_GroundPulse_Cost').generated_class()).get_editor_property('modifiers')[0].get_editor_property('attribute')
     def resource():return round(u.AbilitySystemLibrary.get_float_attribute(auth,mana)[0],1)
+    trail_tags=SpellbladeTrail.trail_tags() if trails else None
     for index,(keys,expected) in enumerate(tests):
         if review:
             key=('Grass','Stone','Dirt')[index%3]
@@ -311,6 +327,10 @@ def run(*params):
         presses=[]
         down=[]
         steps=list(zip(keys.split(),expected.split(),strict=True))
+        trail=SpellbladeTrail.Probe(p,index,step,trail_tags) if trails else None
+        probe=None
+        if recovery:probe=SpellbladeRecovery.Probe(p,steps[-1][1],step)
+        if transfer:probe=SpellbladeRecovery.MovementProbe(p,step,edge,*SpellbladeRecovery.TRANSFERS[index][2:])
         start=p.get_actor_location()
         release=-1
         press=6
@@ -380,6 +400,8 @@ def run(*params):
                     pos=camera.get_camera_location()
                     report['cameras'][label]=[pos.to_tuple(),p.get_actor_location().to_tuple()]
                     cmd(f'shot -nosuffix filename="{out.with_name(out.stem+"-"+label+".png").as_posix()}"')
+            if trail:trail.sample(observed)
+            if probe and len(observed)==len(steps):probe.sample()
             if observed and i>begin+4 and not anim.is_any_montage_playing():break
             if len(observed)<len(steps) and i>press+(215 if network else ticks(2.2)):break
             yield
@@ -390,6 +412,16 @@ def run(*params):
         delta=p.get_actor_location()-start
         report['branches'].append(dict(keys=keys,observed=observed,authority=accepted,delta=delta.to_tuple(),server_delta=(auth.get_actor_location()-start_auth).to_tuple(),presses=presses,trace=trace,mana=(before,resource())))
         if contacts:lane.finish(report,report['branches'][-1])
+        if trail:
+            for _ in range(ticks(.16)):
+                yield
+                trail.sample(observed)
+            trail.finish(report['branches'][-1],report['misses'])
+        if probe:
+            for _ in range(ticks(2.1)):
+                yield
+                probe.sample()
+            probe.finish(report['branches'][-1],report['misses'])
         targets=expected.split()
         if targets[-1]=='!':targets.pop()
         if observed!=targets or rejected or len(accepted)!=len(targets) or any(

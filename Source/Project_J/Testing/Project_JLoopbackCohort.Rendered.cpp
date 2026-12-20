@@ -265,14 +265,13 @@ void AProject_JCohortController::PlayerTick(float DeltaTime)
 				if (Sample.bVerifyRemoteCloak && Mesh->GetFName() == TEXT("Cloak") && bNativeActive &&
 					Mesh->UsesNativeClothCadenceForTest())
 				{
-					const TCHAR* Expected = bLocal
-						? TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_cloak.SK_Spellblade_cloak")
-						: TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_cloak_remote.SK_Spellblade_cloak_remote");
-					if (Asset->GetPathName() == Expected)
-					{
-						if (bLocal) ++Sample.OwnerOriginalCloaks;
-						else ++Sample.RemoteProxyCloaks;
-					}
+					const auto* Template = Cast<UProject_JModularMeshComponent>(Mesh->GetArchetype());
+					const auto* Original = !Mesh->ClientPresentationMesh.IsNull() ? Mesh->ClientPresentationMesh.Get()
+						: (Template ? Template->GetSkeletalMeshAsset() : nullptr);
+					if (bLocal && Mesh->HasRemotePresentationVariant() && Asset == Original && !Mesh->IsUsingRemotePresentationMesh())
+						++Sample.OwnerOriginalCloaks;
+					if (!bLocal && Asset != Original && Mesh->IsUsingRemotePresentationMesh())
+						++Sample.RemoteProxyCloaks;
 				}
 				if (*It == LocalAvatar && Sample.bVerifyClothRestore && !Sample.bClothRestoreRequested)
 				{

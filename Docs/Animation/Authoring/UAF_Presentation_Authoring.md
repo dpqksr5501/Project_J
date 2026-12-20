@@ -5,8 +5,8 @@
 몸체와 갈아입는 장비를 함께 추가할 때는 [슬롯·표시 파츠·충돌 형상의 관계](../Architecture/Character_Pose_Equipment_And_Physics_2026-12-15.md)를 먼저 확인한다. 몸체 공통 컨트롤러는 `UProject_JBodyAnimInstance`다. [외형 제작과 후보 실측](../Architecture/Pose_Owner_And_Wardrobe_2026-12-15.md)에서 교체 부위, 장비가 가릴 영역, 홍채·체형 채널과 실물 검사 범위를 확인한다.
 
 1. **호환 골격은 직접 평가를 우선한다.** Blender에서 리깅할 때 기준 골격의 루트, 본 이름·부모·순서, 기준 자세, 본 축, 단위·스케일을 대조한다. 트위스트·IK·보조 본과 손발 접점, 소켓을 확인한다. 가져온 뒤 실제 Skeleton과 호환 설정을 확인하고 기본 자세와 이동·급회전·점프·착지·장비 전환·양손 공격을 비교한다. 이름 일치만으로 호환 처리를 강제하지 않는다. [Epic의 Skeleton 공유 기준](https://dev.epicgames.com/documentation/en-us/unreal-engine/skeletons-in-unreal-engine)
-2. **직접 경로**에서는 리더의 `ABP_Player_Master`가 포즈 이력과 Chooser를 사용한다. 현재 Spellblade는 리더에 `ABP_Spellblade_Body` 후처리를 두고 의상은 리더 포즈를 따른다. 몸체 후처리가 필요하다는 이유로 같은 캐릭터에 리타겟 복사 단계를 추가하지 않는다. 의상 전용 본이 필요하면 리더에 대응하는 본과 실제 평가 소유자를 먼저 확인한다.
-3. **새 플레이어 몸체**는 UE5 공유 본의 부모·축·바인드, 필요한 소켓과 LOD, 손발 목표를 제작 단계에서 확인한다. 호환되지 않으면 임포트나 오프라인 제작 단계에서 수정한다. 캐릭터의 기본 Mesh가 보이는 몸체이며 포즈를 한 번 생성한다. [현재 연결과 검증](../../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)을 따른다.
+2. **직접 경로**에서는 리더의 `ABP_Player_Master`가 포즈 이력과 Chooser를 사용한다. 현재 [스펠블레이드](Spellblade_Calista.md)는 의상까지 포함한 `CharacterMesh0`에서 `ABP_Spellblade_Body` 후처리를 한 번 평가한다. 몸체 후처리가 필요하다는 이유로 같은 캐릭터에 리타겟 복사 단계를 추가하지 않는다. 의상 전용 본이 필요하면 리더에 대응하는 본과 실제 평가 소유자를 먼저 확인한다.
+3. **새 플레이어 몸체**는 UE5 공유 본의 부모·축·바인드, 필요한 소켓과 LOD, 손발 목표를 제작 단계에서 확인한다. 호환되지 않으면 임포트나 오프라인 제작 단계에서 수정한다. 캐릭터의 기본 Mesh가 보이는 몸체이며 포즈를 한 번 생성한다. [현재 연결과 검증](Spellblade_Calista.md)을 확인한다. [2026-12-15 군중 보고](../../Performance/Reports/ProjectJ_Direct_Body_And_Crowd_2026-12-15.md)는 이전 의상 구성에서 측정했다.
 
 각 경로에서 같은 카메라와 LOD로 접지·손 미끄러짐·노티파이·루트 이동을 확인한다. 그래프 검사와 실제 선택 확인 순서는 [두 경로 분석](../../Performance/Reports/ProjectJ_MMO_Animation_GT_2026-12-14.md)에 있다.
 
@@ -76,6 +76,8 @@ Project J의 플레이어 기본값은 `ProjectJ.Animation.UAFBlendStack 3`이�
 전용 서버와 먼 원격 LOD는 이 포즈 보정을 건너뛴다. 권위 코드는 기존 Mover 인계, 콤보 창, GAS 종료와 쿨다운을 사용한다. `ProjectJ.Animation.AttackRecoveryPose 0`으로 같은 애니메이션을 대조할 수 있다. 마스터 그래프 연결은 `-run=Project_JSpellbladePolish -PrepareAttackRecoveryPoseGraph`로 읽거나 `-Apply`로 설치한다. 기존 마스터를 중앙 보관소에 보존한 뒤 컴파일과 새 프로세스에서의 연결을 확인한다.
 
 스펠블레이드 29개와 대검 11개의 등록 몽타주가 공용 복귀를 통과했다. 두 직업의 실제 입력으로 수집한 정지·이동·반전 A/B는 32건이다. 대검 기본 1타의 복귀 중 상체 프레임당 최대 회전은 37.15°에서 29.67°, 스펠블레이드 T의 낮은 발볼 수평 이동은 24.05cm에서 21.41cm로 줄었다. 스펠블레이드 기본 1타의 원본 상체 급회전은 남아 있다. 입력 타이밍 비교와 카탈로그 결과는 `Saved/Validation/SharedStagedRecovery_20261205`에 있고, 같은 조건의 프레임 원자료는 중앙 보관소의 `02_Measurements`와 복원 명세에 있다. 전용 서버와 다수 플레이어가 참여하는 교전은 런타임 검증 범위에 포함하지 않았다.
+
+위 2026-12-05의 29개 스펠블레이드 공격과 복귀 수치는 교체 전 표본이다. 현재 입력 범위는 [전투 세트](Spellblade_CombatKit.md), 새 외형에서의 비교 방법은 [검증 절차](Spellblade_Calista.md)를 따른다.
 
 ## 선택한 에셋 점검
 

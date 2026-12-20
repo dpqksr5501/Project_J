@@ -46,6 +46,10 @@ struct FProject_JAppearanceRegion
 	UPROPERTY(EditAnywhere) FName Part;
 	/** Empty for a whole modular follower. Use an explicit slot on the pose owner. */
 	UPROPERTY(EditAnywhere) FName MaterialSlot;
+	/** A fitted garment section is visible only while its item is presented. */
+	UPROPERTY(EditAnywhere) FName RequiredEquipment;
+	/** A seam stays covered by skin until all adjacent coverage regions are occupied. */
+	UPROPERTY(EditAnywhere) TArray<FName> HideWhenAllCovered;
 };
 
 USTRUCT(BlueprintType)
@@ -149,6 +153,7 @@ private:
 		TWeakObjectPtr<USkeletalMeshComponent> Part;
 		TWeakObjectPtr<USkeletalMesh> Mesh;
 		int32 Slot, LOD;
+		bool operator==(const FHidden&) const = default;
 	};
 	struct FMorph
 	{
@@ -169,7 +174,8 @@ private:
 	bool Validate(const FProject_JAppearanceSnapshot& Snapshot) const;
 	void Cancel();
 	void Stop();
-	void RestoreDetails();
+	void RestoreDetails(bool bRestoreCoverage = true);
+	void ApplyCoverage(const TSet<FName>& Covered);
 	void RestoreParts();
 	void Commit(uint64 Revision);
 	USkeletalMeshComponent* ResolvePart(FName Key) const;

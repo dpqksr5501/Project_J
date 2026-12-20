@@ -3,11 +3,47 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sys
 import unreal as u
 
 os.environ["PROJECT_J_DIRECTED_MAP"]="/Game/ThirdPerson/Lvl_ThirdPerson"
-base=runpy.run_path(str(Path(__file__).with_name("Verify-DirectedSkillEffectsPIE.py")))
+HERE=Path(__file__).resolve().parent
+base=runpy.run_path(str(HERE/"Verify-DirectedSkillEffectsPIE.py"))
 report=base["report"]
+
+
+def first_cut_samples():
+    """Use the visible body of the arc independently of the server capsules.
+
+    The three floor sockets are minima of UV bins. One can be the last
+    millimetre of a tapered tip. Adding a fixed sideways distance can then
+    land on the *other* side of the same slash.
+    """
+    authoring=HERE.parent/"Authoring"
+    sys.path.insert(0,str(authoring))
+    try:
+        from EclipseBrush import BREADTH, style_for
+        from ForwardSlashAssets import cutting_strips, STROKE_SECTIONS
+    finally:
+        sys.path.pop(0)
+    guide=json.loads((authoring/"BladeArcGuides.json").read_text())["Light01"][0]
+    _,motif=style_for("Light01",None)
+    strip=cutting_strips("Dawn",guide,1,breadth=BREADTH[motif])
+    quarter=STROKE_SECTIONS//4
+    return [u.Vector(*strip[i*quarter*3+1][2]) for i in range(5)]
+
+
+def cut_probes(fx,samples):
+    left,inside,mid,opposite,right=[
+        u.MathLibrary.transform_location(fx.get_world_transform(),p) for p in samples]
+    chord=right-left
+    chord.z=0.
+    assert chord.length()>300.,chord
+    outside=chord*(170./chord.length())
+    # Two independent positives, controls outside both ends and beyond the front.
+    forward=u.Vector(chord.y,-chord.x,0.)
+    if forward.dot(mid-(left+right)*.5)<0:forward=forward*-1.
+    return [inside,opposite,left-outside,right+outside,mid+forward*(220./forward.length())]
 
 
 def run(world,pawn,pc):
@@ -31,6 +67,7 @@ def run(world,pawn,pc):
     def stats(a):
         s=a.get_editor_property("strike_stats")
         return [s.get_editor_property("hit_count"),s.get_editor_property("last_damage")]
+    samples_on_blade=first_cut_samples()
     floor=1300.
     box(u.Vector(4000,3000,floor-50.),u.Vector(64,55,1))
     assert pawn.teleport(u.Vector(3700,3000,floor+105.),u.Rotator())
@@ -41,6 +78,7 @@ def run(world,pawn,pc):
     for key,asset in (("Attack_LMB","SM_Eclipse_Light01_0_edge"),("Interact","NS_Free_Magic_Hit1"),("Skill_G","NS_Free_Magic_Attack2")):
         row=report["attacks"][key]={}
         offset=None
+        cut_offsets=[]
         layouts=["calibrate","contact"]
         if key=="Skill_G":layouts.append("wall")
         if key=="Interact":layouts.append("extension")
@@ -58,7 +96,9 @@ def run(world,pawn,pc):
                     d.z=0.
                     point=origin+b+d*(71./d.length())
                 if layout=="wall":objects.append(box(u.Vector(point.x-70.,point.y,floor+145),u.Vector(.18,2.0,2.9)))
-                for x,y in ((point.x,point.y),(point.x,point.y+530)):
+                locations=[origin+delta for delta in cut_offsets] or [point,point+u.Vector(0,530,0)]
+                for location in locations:
+                    x,y=location.x,location.y
                     a=spawn(dummy,u.Transform(location=u.Vector(x,y,floor+88)))
                     objects.append(a)
                     targets.append(a)
@@ -79,8 +119,15 @@ def run(world,pawn,pc):
                         found=True
                         released_at=now()
                         if key=="Attack_LMB":
-                            points=[fx.get_socket_location("ArcFloor"+s) for s in ("Start","Middle","End")]
-                            point=max((p for p in points if p.z < floor+160),key=lambda p:(p-origin).length())
+                            points=cut_probes(fx,samples_on_blade)
+                            point=points[0]
+                            projected=[p-origin for p in points]
+                            if not cut_offsets:
+                                cut_offsets=projected
+                            else:
+                                # Check that a displaced attack did not move away from the fixture.
+                                assert all((a-b).length()<12. for a,b in zip(projected,cut_offsets)), projected
+                            row["probes_cm"]=[p.to_tuple() for p in projected]
                         elif key=="Skill_G":point=fx.get_world_location()+pawn.get_actor_forward_vector()*135.
                         else:point=fx.get_world_location()
                         if offset is None:offset=point-origin
@@ -101,7 +148,8 @@ def run(world,pawn,pc):
             for a in objects:a.destroy_actor()
             yield from wait(2.5)
     for key,row in report["attacks"].items():
-        assert row["contact"]["damage"]==[[1,10.],[0,0.]],(key,row)
+        expected=([[1,10.]]*2+[[0,0.]]*3 if key=="Attack_LMB" else [[1,10.],[0,0.]])
+        assert row["contact"]["damage"]==expected,(key,row)
     assert report["attacks"]["Interact"]["extension"]["damage"]==[[1,10.],[0,0.]],report["attacks"]["Interact"]
     assert report["attacks"]["Skill_G"]["wall"]["damage"][0][0]==0,report["attacks"]["Skill_G"]
     pulse=u.load_asset("/Game/DataAssetSets/AttackDefinition/Spellblade/GroundPulse/GA_Spellblade_GroundPulse")

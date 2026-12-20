@@ -576,27 +576,27 @@ void AProject_JPlayerCharacter::RefreshRemotePresentationParts()
 
 void AProject_JPlayerCharacter::ApplyPrototypeStartingEquipment()
 {
-	if (!HasAuthority() || !PrototypeStartingWeapon || !GetPlayerState())
+	if (!HasAuthority() || !GetPlayerState())
 	{
 		return;
 	}
 
 	UProject_JEquipmentManagerComponent* ResolvedEquipmentManager = ResolveEquipmentManagerForRuntime();
-	if (!ResolvedEquipmentManager)
+	const bool bInventoryBacked = !PrototypeStartingArmor.IsEmpty() || !PrototypeStartingSpareEquipment.IsEmpty();
+	if (!ResolvedEquipmentManager || (bInventoryBacked && ResolvedEquipmentManager->GetOwner() != GetPlayerState()))
 	{
-		UE_LOG(LogProjectJPlayer, Warning, TEXT("Prototype starting weapon was not equipped: no EquipmentManager is available. Owner=%s Weapon=%s"),
+		if (!PrototypeStartingWeapon && !bInventoryBacked) return;
+		UE_LOG(LogProjectJPlayer, Warning, TEXT("No EquipmentManager for starting equipment. Owner=%s Weapon=%s"),
 			*GetName(), *GetNameSafe(PrototypeStartingWeapon));
 		return;
 	}
 
-	if (ResolvedEquipmentManager->bPersistentProfileBound || ResolvedEquipmentManager->GetEquippedItemInSlot(EProject_JEquipmentSlot::Weapon))
+	if (!ResolvedEquipmentManager->InitializeStartingEquipment(PrototypeStartingWeapon, PrototypeStartingArmor,
+		PrototypeStartingSpareEquipment))
 	{
-		return;
+		UE_LOG(LogProjectJPlayer, Warning, TEXT("Starting equipment rejected. Owner=%s Weapon=%s Armor=%d Spares=%d"),
+			*GetName(), *GetNameSafe(PrototypeStartingWeapon), PrototypeStartingArmor.Num(), PrototypeStartingSpareEquipment.Num());
 	}
-
-	ResolvedEquipmentManager->EquipItem(PrototypeStartingWeapon);
-	UE_LOG(LogProjectJPlayer, Log, TEXT("Prototype starting weapon equipped. Owner=%s Weapon=%s"),
-		*GetName(), *GetNameSafe(PrototypeStartingWeapon));
 }
 
 void AProject_JPlayerCharacter::Tick(float DeltaTime)
@@ -1760,8 +1760,18 @@ bool AProject_JPlayerCharacter::IsCombatOutroBlendingIn() const
 
 float AProject_JPlayerCharacter::GetCombatWeaponLayerWeight() const
 {
-	return CombatIntroComponent && CombatIntroComponent->IsPlayingOutro()
-		? CombatIntroComponent->GetOutgoingPoseWeight() : 1.f;
+	if (CombatIntroComponent && CombatIntroComponent->IsPlayingOutro())
+	{
+		return CombatIntroComponent->GetOutgoingPoseWeight();
+	}
+	// Local transitions and remote cosmetic montages share the same pose source.
+	// A late replicated state can start a cosmetic draw without an intro flag.
+	const auto* Anim = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (IsCombatIntroPlaying() || (bReplicatedCombatModePresentation && Anim && Anim->GetCurrentActiveMontage()))
+	{
+		return UProject_JCombatIntroComponent::GetIncomingPoseWeight(Anim, GetEffectiveCombatIntroMontage());
+	}
+	return 1.f;
 }
 
 bool AProject_JPlayerCharacter::CanToggleCombatMode() const

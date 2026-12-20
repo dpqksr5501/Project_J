@@ -3,6 +3,7 @@
 // Read-only authored fixture shared by CPU and real-socket validation. It spawns
 // the Blueprint itself, including its construction script and visual followers.
 #include "Tests/Project_JMoverFrameFixture.h"
+#include "Testing/Project_JStartingInventoryFixture.h"
 #include "AIController.h"
 #include "Components/CapsuleComponent.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
@@ -39,11 +40,18 @@ inline const TCHAR* AvatarClassPath()
 	return TEXT("/Game/Character_BPs/Spellblade/BP_Spellblade.BP_Spellblade_C");
 }
 
-inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, AProject_JPlayerState* State, const FVector& Location, bool bSimulate = false, bool bAdmitNativeSpawn = false, FString* OutSpawnFailure = nullptr)
+// The network and combo comparison fixtures intentionally put the same
+// greatsword on every body. Job QA must exercise real starting equipment.
+enum class ELoadout : uint8 { ComparisonGreatsword, AvatarDefault };
+
+inline AProject_JPlayerCharacter* SpawnWithLoadout(UWorld* World, AController* Controller, AProject_JPlayerState* State,
+	const FVector& Location, ELoadout Loadout, bool bSimulate, bool bAdmitNativeSpawn = false, FString* OutSpawnFailure = nullptr)
 {
 	UClass* Class = LoadClass<AProject_JPlayerCharacter>(nullptr, AvatarClassPath());
-	auto* Item = LoadObject<UProject_JEquipmentItemDefinition>(nullptr, TEXT("/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.DA_Greatsword_Equip"));
-	if (!Class || !Item || !World || !Controller || !State)
+	const bool bComparison = Loadout == ELoadout::ComparisonGreatsword;
+	auto* Item = bComparison ? LoadObject<UProject_JEquipmentItemDefinition>(nullptr,
+		TEXT("/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip.DA_Greatsword_Equip")) : nullptr;
+	if (!Class || (bComparison && !Item) || !World || !Controller || !State)
     { if(bAdmitNativeSpawn && OutSpawnFailure) *OutSpawnFailure=TEXT("spawn.required_input_missing");return nullptr; }
     const TStrongObjectPtr<UWorld> KeepWorld(bAdmitNativeSpawn?World:nullptr);
     const TStrongObjectPtr<AController> KeepController(bAdmitNativeSpawn?Controller:nullptr);
@@ -97,6 +105,9 @@ inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, 
 	if (!Player)
     { if(bAdmitNativeSpawn && OutSpawnFailure) *OutSpawnFailure=FString::Printf(TEXT("spawn.native_actor_creation_rejected requested=%s admitted=%s"),*Location.ToString(),*SpawnLocation.ToString());return nullptr; }
     const TStrongObjectPtr<AProject_JPlayerCharacter> KeepPlayer(bAdmitNativeSpawn?Player:nullptr);
+#if !UE_BUILD_SHIPPING
+	if (bComparison) { FProjectJStartingInventoryFixture::UseComparisonLoadout(*Player); }
+#endif
 	if (World->GetNetMode() != NM_Standalone)
 	{
 		// The AOI NPC workload uses clusters 200m apart; both owned player actors
@@ -141,11 +152,33 @@ inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, 
             return Reject(TEXT("owner_changed_during_state_publication"));
     }
 	Controller->Possess(Player);
-	State->GetEquipmentManagerComponent()->UnequipSlot(EProject_JEquipmentSlot::Weapon);
-	State->GetEquipmentManagerComponent()->EquipItem(Item);
+	auto* Equipment = State->GetEquipmentManagerComponent();
+	if (bComparison)
+	{
+		Equipment->UnequipSlot(EProject_JEquipmentSlot::Weapon);
+		Equipment->EquipItem(Item);
+	}
+	else
+	{
+		const auto* Equipped = Equipment ? Equipment->GetEquippedItemInSlot(EProject_JEquipmentSlot::Weapon) : nullptr;
+		if (!Equipped || !Equipped->CombatStyleDefinition || !Equipped->WeaponPresentationProfile ||
+			Player->GetCurrentCombatStyle() != Equipped->CombatStyleDefinition.Get() ||
+			Player->GetCurrentWeaponPresentationProfile() != Equipped->WeaponPresentationProfile.Get())
+		{
+			if (OutSpawnFailure) *OutSpawnFailure = TEXT("spawn.avatar_default_equipment_mismatch");
+			Player->Destroy();
+			return nullptr;
+		}
+	}
 	// Static standalone diagnostics prescribe a frame. Real socket fixtures use Mover simulation.
 	if (!bSimulate && World->GetNetMode()==NM_Standalone && !ProjectJ::Tests::PublishMoverFrame(Player,MOVE_None)) { Player->Destroy(); return nullptr; }
 	return Player;
+}
+
+inline AProject_JPlayerCharacter* Spawn(UWorld* World, AController* Controller, AProject_JPlayerState* State,
+	const FVector& Location, bool bSimulate = false, bool bAdmitNativeSpawn = false, FString* OutSpawnFailure = nullptr)
+{
+	return SpawnWithLoadout(World, Controller, State, Location, ELoadout::ComparisonGreatsword, bSimulate, bAdmitNativeSpawn, OutSpawnFailure);
 }
 
 }

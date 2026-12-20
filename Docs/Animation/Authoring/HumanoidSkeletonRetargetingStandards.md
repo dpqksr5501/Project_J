@@ -75,9 +75,9 @@ UEFN 호환 직접 재생은 Idle에서 상완 벌어짐을 좁게 만들었고,
 
 검증된 기본 몸체에 공용 마스터 ABP를 직접 연결한다. 추가 얼굴·헤어·치마·망토 본이 있으면 공유 본과 별도 계산이 필요한 본을 나누고, 의상 및 접촉 계산의 소유자를 한 곳으로 정한다.
 
-Spellblade는 보이는 기본 몸체에서 `ABP_Player_Master`를 직접 재생하고 `ABP_Spellblade_Body` Post Process로 손 접촉과 헤어·치마를 평가한다. Head·의상 8개는 이 최종 포즈를 공유하고 망토만 독립 vertex cloth를 계산한다. 얼굴 가중 본 44개는 유지하며 별도 표정 제작을 뜻하지 않는다. 체형 차이는 그 자체로 리타깃 필수 조건이 아니다. 공통 발 Rig의 초기 transform은 실제 메시에서 가져오고, 독립 무기 궤적은 손 보정 전 포즈를 사용한다. `PrepareCompatibleBody`가 옮긴 정확한 blend profile 이름·본별 factor·montage slot은 보존한다. 실제 에셋과 검증 범위는 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md)를 따른다.
+[칼리스타 스펠블레이드](Spellblade_Calista.md)는 갑옷·망토가 포함된 기본 몸체에서 `ABP_Player_Master`를 직접 재생한다. `ABP_Spellblade_Body` 후처리는 손 접촉과 머리·망토 보조 움직임을 한 번 평가한다. 체형 차이만으로 실시간 리타깃을 결정하지 않는다. 공통 발 Rig의 초기 transform은 실제 메시에서 가져오고, 독립 무기 궤적은 손 보정 전 포즈를 사용한다. `PrepareCompatibleBody`가 옮긴 blend profile 이름·본별 factor·montage slot은 보존한다. 실제 에셋과 검증 범위는 [플레이어 마스터](../../Architecture/Runtime/Player_Character_Master.md)를 따른다.
 
-USkeleton reference pose와 실제 SkeletalMesh bind pose를 원본 export의 예상값과 함께 비교한다. 공유 Skeleton을 쓰는 다른 체형의 mesh bind 길이는 의도적으로 다를 수 있으므로 수치 일치를 일괄 요구하지 않는다. 이번 제공 패키지에서는 전용 대상의 reference/bind 불일치를 조사해 실제 메시를 지정한 IKRigController와 UE→FBX→Blender 왕복 비교 후 reference pose를 갱신했다. 이 사례를 공용 Skeleton의 reference를 각 메시마다 덮으라는 지침으로 사용하지 않는다. [직접 비교 자료](../../../SourceArt/Characters/Spellblade/UE5/README.md)는 높이·발 기울기·팔 길이와 importer의 말단 표시 축 한계를 구분한다. 호환 Skeleton 옵션이나 그래프 선택·재생 시계만으로 접지를 승인하지 않고 실제 부츠/몸체 표면과 측면 화면도 확인한다.
+USkeleton의 기준 자세와 실제 SkeletalMesh의 바인드를 원본 export 값과 함께 비교한다. 공유 골격의 다른 체형은 본 길이가 다를 수 있다. 칼리스타는 전용 골격에서 팔·손가락 축을 맞춘 후 원본 바인드 위치와 IK 체인을 검사했다. 공유 Skeleton의 기준 자세는 개별 메시를 위해 덮어쓰지 않는다. 높이·발 기울기·팔 길이는 DCC가 말단 축을 표시하는 방식과 구분하고, 실제 부츠와 몸체 표면, 측면 화면으로 접지를 확인한다.
 
 분리 장비는 `UProject_JEquipmentItemDefinition.PoseMode`로 선택한다.
 

@@ -72,6 +72,11 @@ bool FProjectJUIDragIdentityTest::RunTest(const FString &)
 		Model->EquipmentEntries
 			.FindByPredicate([](const auto &Entry) { return Entry->Slot == EProject_JEquipmentSlot::Head; })
 			->Get();
+	TestTrue(TEXT("Equipped inventory copy identifies the equipment window"),
+			 Model->BuildTooltip(Row).ToString().Contains(NSLOCTEXT("ProjectJUI", "WornBagTooltip", "현재 장착 중 · 장비 창에서 해제할 수 있습니다.").ToString()));
+	TestTrue(TEXT("The actual equipment slot offers unequip"),
+			 Model->BuildTooltip(EquipmentRow).ToString().Contains(NSLOCTEXT("ProjectJUI", "EquipmentSlotTooltip", "현재 장착 중 · 우클릭 또는 더블클릭으로 해제").ToString()));
+	TestFalse(TEXT("The bag copy still cannot bypass the slot lock"), Model->Activate(Row));
 	auto *Drag = DuplicateObject<UProject_JInventoryEntry>(EquipmentRow, Model);
 	TestTrue(TEXT("Second item replaces slot"), Model->Equip(Second.InstanceId, EProject_JEquipmentSlot::Head));
 	TestFalse(TEXT("Frozen drag cannot remove replacement"), Model->CanDrop(Drag, EProject_JEquipmentSlot::None, true));

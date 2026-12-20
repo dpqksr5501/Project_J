@@ -29,7 +29,8 @@ def run(w, pawn, pc):
         edge(key,False)
     def shot(name):
         file=base["output"].with_name(base["output"].stem+"-"+name+".png")
-        u.SystemLibrary.execute_console_command(w,f'HighResShot 1 filename="{file.as_posix()}"',pc)
+        # High-res dummy frames break the physical-root hit window's adjacent-frame check.
+        u.SystemLibrary.execute_console_command(w,f'shot -nosuffix filename="{file.as_posix()}"',pc)
     def spawn(cls,location,rotation=u.Rotator()):
         tm=u.Transform(location=location, rotation=rotation)
         a=game.call_method("BeginDeferredActorSpawnFromClass",(w,cls,tm,u.SpawnActorCollisionHandlingMethod.ALWAYS_SPAWN))
@@ -107,8 +108,9 @@ def run(w, pawn, pc):
     damage=u.get_default_object(u.load_asset("/Game/GEs/GE_TestDamege").generated_class())
     attr=damage.get_editor_property("modifiers")[0].get_editor_property("attribute")
     def hp(a):return u.AbilitySystemLibrary.get_float_attribute(a,attr)[0]
-    # Keep a large, level, empty area available for all root-motion combos.
-    slab=u.Transform(location=u.Vector(4000,3000,1250),scale=u.Vector(34,34,1))
+    # The chained dashes, recovery cases and elbow all advance along +X.
+    # Keep them on one surface without resetting Mover between cases.
+    slab=u.Transform(location=u.Vector(4000,3000,1250),scale=u.Vector(120,34,1))
     cube=game.call_method("BeginDeferredActorSpawnFromClass",(w,u.StaticMeshActor.static_class(),slab,u.SpawnActorCollisionHandlingMethod.ALWAYS_SPAWN))
     cube.static_mesh_component.set_mobility(u.ComponentMobility.MOVABLE)
     cube.static_mesh_component.set_static_mesh(u.load_asset("/Engine/BasicShapes/Cube"))
@@ -177,7 +179,7 @@ def run(w, pawn, pc):
                     if not entry["health"] or entry["health"][-1][1]!=val:entry["health"].append([round(t,3),val])
                     for i,mark in enumerate((.27,.38,.49,.62)):
                         if t>=mark and i not in captured:
-                            shot("Twin"+str(i+1))
+                            shot(f"{name}-pulse{i+1}")
                             captured.add(i)
                             break
                 elif meshes and not captured and t>=entry["arcs"][0]+.065:
@@ -222,8 +224,21 @@ def run(w, pawn, pc):
         report["buffs"][key]=dict(jump_cm=round(peak,1),max_head_frame_deg=round(max(steps,default=0),1),aura=bool(active))
         flush()
         yield from wait(6.)
-    # Compare no movement, then movement beginning *during* recovery.
+    # A montage can leave the active map while DefaultSlot is still posing
+    # the character. Sample that fade too, before the handoff weight resets.
+    mover=pawn.get_mover()
+    combo=pawn.get_current_combat_style().get_editor_property("combo_definition")
+    attacks=[n.get_editor_property("attack_definition") for n in combo.get_editor_property("nodes")]
+    recovery=report["recovery"]={}
+    def drive():
+        press("Move",u.Vector(0,1,0))
+        press("MoveIntent_Forward")
+    def approved():
+        return anim.get_editor_property("PlayerCharacterProperties").get_editor_property("InputAcceleration").length2d()>1.e-4
+
     for clip,moving in (("BasicCut01",False),("BasicCut01",True),("Bash1",False),("Bash1",True)):
+        case=clip+("-move" if moving else "-idle")
+        assert mover.is_on_ground() and not anim.is_any_montage_playing(),case
         if clip=="Bash1":
             edge("CapsLock",True)
             yield from wait(.08)
@@ -232,15 +247,59 @@ def run(w, pawn, pc):
         else:
             press("Attack_LMB")
         m=yield from await_montage(clip)
-        meta=next((x for x in u.AnimationLibrary.get_meta_data(m) if isinstance(x,u.Project_JMontageLocomotionHandoff)),None)
+        attack,=[a for a in attacks if a.get_editor_property("montage")==m]
+        locked=attack.get_editor_property("lock_locomotion_during_action")
+        meta,=[x for x in u.AnimationLibrary.get_meta_data(m) if isinstance(x,u.Project_JMontageLocomotionHandoff)]
+        start=meta.get_editor_property("recovery_start")
+        assert 0<=start<m.get_play_length(),(case,start)
+        entry=recovery[case]=dict(attack=attack.get_name(),locked=locked,start=start,
+                                  fade_frames=0,inputs=0,approved=0,post_approved=0)
         samples=[]
-        while anim.get_current_active_montage()==m:
-            pos=anim.montage_get_position(m)
-            if moving and meta and meta.get_editor_property("recovery_start")<=pos<meta.get_editor_property("recovery_start")+.22:press("Move",u.Vector(0,1,0))
-            samples.append(round(anim.get_editor_property("graph_recovery_locomotion_weight"),3))
+        began=None
+        deadline=now()+6.
+        while True:
+            active=anim.get_current_active_montage()
+            slot=anim.blueprint_get_slot_montage_local_weight("DefaultSlot")
+            assert now()<deadline and mover.is_on_ground(),(case,pawn.get_actor_location(),slot)
+            assert active is None or active==m,(case,active)
+            if active is None:
+                if slot<=1.e-5:break
+                entry["fade_frames"]+=1
+            elif began is None and anim.montage_get_position(m)>=start:
+                began=now()
+                anchor=pawn.get_actor_location()
+            if began is not None:
+                if moving and (locked or now()-began<.22):
+                    drive()
+                    entry["inputs"]+=1
+                entry["approved"]+=int(approved())
+            samples.append(anim.get_editor_property("graph_recovery_locomotion_weight"))
             yield
-        report.setdefault("recovery",{})[clip+("-move" if moving else "-idle")]=dict(start=meta.get_editor_property("recovery_start") if meta else None,max=max(samples,default=0),end=samples[-1])
-        yield from wait(1.2)
+        assert began is not None and entry["fade_frames"] and samples,(case,entry)
+        released=now()
+        exit_pos=pawn.get_actor_location()
+        entry.update(max=max(samples),end=samples[-1],during_cm=(exit_pos-anchor).length2d())
+        # A locked travel attack must suppress held steering until completion,
+        # then resume from the same held input without a second key edge.
+        while now()-released<.35:
+            assert mover.is_on_ground() and not anim.get_current_active_montage(),case
+            if moving and locked:drive()
+            entry["post_approved"]+=int(approved())
+            yield
+        entry["post_cm"]=(pawn.get_actor_location()-exit_pos).length2d()
+        flush()
+        if moving:
+            assert entry["inputs"]>0,(case,entry)
+            if locked:
+                assert entry["max"]<.01 and not entry["approved"],(case,entry)
+                assert entry["post_approved"] and entry["post_cm"]>1.,(case,entry)
+            else:
+                assert entry["end"]>.75 and entry["approved"] and entry["during_cm"]>1.,(case,entry)
+        else:
+            assert entry["max"]<.01 and not entry["approved"] and not entry["post_approved"],(case,entry)
+        yield from wait(.85)
+        assert mover.is_on_ground() and anim.get_editor_property("graph_recovery_locomotion_weight")<.01,case
+    assert {r["locked"] for r in recovery.values()}=={True,False},recovery
     yield from elbow()
     row=report["attacks"]["Q"]["Twin2"]
     assert row["slash_system"]==slash_path and len(row["slash_instances"])==row["max_slashes"]==1 and not row["arcs"],row
@@ -250,8 +309,6 @@ def run(w, pawn, pc):
     assert len(row["health"])==5 and abs(row["health"][0][1]-row["health"][-1][1]-10.)<.01,row["health"]
     assert all(v["arcs"] for v in report["attacks"]["E"].values())
     assert all(v["jump_cm"]>100 and v["aura"] for v in report["buffs"].values()),report["buffs"]
-    for clip in ("BasicCut01","Bash1"):
-        assert report["recovery"][clip+"-idle"]["max"]<.01 and report["recovery"][clip+"-move"]["end"]>.75,report["recovery"]
     report["passed"]=True
 
 

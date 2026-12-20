@@ -87,6 +87,8 @@ struct FProject_JAttackRecoveryOwnership
 	uint32 StyleCacheKey = 0;
 	float UpperPhase = 0.f;
 	bool bFinished = false;
+	// Independent of upper-body grip ownership. Published only for a fully planted solve.
+	int32 PlantedVisit = INDEX_NONE;
 
 	bool IsCurrent(const FProject_JAttackRecoveryFrame& Frame) const
 	{

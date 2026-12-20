@@ -62,6 +62,8 @@ public class Project_J : ModuleRules
 			PrivateDependencyModuleNames.Add("UnrealEd"); // Request deferred PIE shutdown from the completed loopback fixture.
 			PrivateDependencyModuleNames.Add("AnimationBudgetAllocator");
 			PrivateDependencyModuleNames.Add("Project_JAnimationNodes");
+			// Build the transient Chaos garment for the editor-only interactor lifecycle test.
+			PrivateDependencyModuleNames.AddRange(new string[] { "Project_JCharacterEditor", "SkeletalMeshUtilitiesCommon" });
 			PrivateDependencyModuleNames.Add("AnimationBlueprintLibrary"); // Public read-only notify copy API for editor diagnostics.
 			PrivateDependencyModuleNames.AddRange(new string[] { "PoseSearch", "Chooser", "BlendStack", "IKRig", "AnimGraphRuntime" });
 		}

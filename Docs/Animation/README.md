@@ -26,8 +26,9 @@ UE 5.9의 원거리 비전투 주민은 배치 액터 또는 전용 클래스에
 | Manny 공용 모션·Quinn·비표준 골격·추가 망토 뼈 | [스켈레톤 제작 기준](Authoring/HumanoidSkeletonRetargetingStandards.md) |
 | 몸체별 손 보정·소켓·무기 부착·양손 파지 | [무기 파지와 손 접촉](Authoring/Weapon_Hand_Contact_System.md) |
 | 공격·캐스팅 후 순수 런타임 생체역학 회복·다직업 무충돌 구조 | [공격·캐스팅 후 순수 런타임 회복](Architecture/Post_Attack_Biomechanical_Recovery.md) |
-| Spellblade 이름·장비 이주, 독립 무기 본·스킨과 보존 ID | [Spellblade 제작·이주 기록](Authoring/Spellblade_Migration_2026-11-01.md) |
-| 새 Spellblade 전투 모션, 몽타주, 상체 BS의 검토 경로와 원본 대응 | [Spellblade 전투 에셋 검토](Authoring/Spellblade_CombatKit.md) |
+| 현행 칼리스타 몸체, 원본 라이브러리, 무기·접촉과 성능 검증 | [칼리스타 제작과 검증](Authoring/Spellblade_Calista.md) |
+| 이전 패키지 이름과 저장 ID | [Spellblade 제작·이주 기록](Authoring/Spellblade_Migration_2026-11-01.md) |
+| 스펠블레이드 동작 선택, 선입력, 타격 창과 베이크 | [Spellblade 전투 에셋 검토](Authoring/Spellblade_CombatKit.md) |
 | Spellblade와 Basic 대검의 실제 BP·스킬·입력, 대시 카메라와 복귀 상태 | [Spellblade 스킬 인계](Authoring/Spellblade_Skill_Handoff.md) |
 | 메시·의상·장비의 기존 LOD 보존과 제작 | [LOD 제작](Authoring/Mesh_LOD_Authoring.md) |
 | 골격 Family와 몸체 Body 프로필의 역할·수명 | [리타깃 프로필](Architecture/Runtime_Retarget_Profiles_2026-10-13.md) |

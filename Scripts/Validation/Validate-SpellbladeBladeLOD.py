@@ -11,7 +11,7 @@ import traceback
 import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from PlayerLocomotionRegression import local_inputs, prepare_open_floor
+from PlayerLocomotionRegression import local_inputs, prepare_open_floor, starting_weapon_ready
 
 report_path = Path(os.environ['PROJECT_J_BLADE_LOD_REPORT']).resolve()
 log_path = Path(os.environ['PROJECT_J_BLADE_LOD_LOG']).resolve()
@@ -147,6 +147,9 @@ def tick(_dt):
             if now < 2.:
                 return
             assert 'Spellblade' in pawn.get_class().get_name(), pawn.get_class().get_name()
+            if not starting_weapon_ready(pawn, now, 'WeaponGroundProbe_Tip'):
+                return
+            report['weapon_ready_seconds'] = now
             restore_floor = prepare_open_floor(world, pawn)
             camera_arm = pawn.get_component_by_class(u.SpringArmComponent)
             assert camera_arm

@@ -115,6 +115,17 @@ void UProject_JCombatIntroComponent::ReleaseOutroSourcePose(UAnimMontage* Montag
 	PublishState();
 }
 
+float UProject_JCombatIntroComponent::GetIncomingPoseWeight(const UAnimInstance* Anim, const UAnimMontage* Montage)
+{
+	// The linked combat layer sits below the weapon slot. Publishing it at full
+	// weight as soon as the draw starts would expose a frame of armed idle.
+	// The slot masks its base as it blends in. Once it fades out the base must
+	// stay armed, even if the owning player has not completed the draw yet.
+	const auto* Instance = Anim && Montage ? Anim->GetActiveInstanceForMontage(Montage) : nullptr;
+	if (!Instance || Instance->IsStopped() || Instance->GetBlendTime() <= UE_SMALL_NUMBER) { return 1.f; }
+	return FMath::Square(FMath::Clamp(Instance->GetWeight(), 0.f, 1.f));
+}
+
 float UProject_JCombatIntroComponent::GetOutgoingPoseWeight() const
 {
 	const auto* Source = IsBlendingIntoOutro() ? Project_J::Movement::FindPoseSource(MontageOwner.Get()) : nullptr;

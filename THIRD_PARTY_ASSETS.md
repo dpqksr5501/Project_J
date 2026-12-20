@@ -1,8 +1,8 @@
 # 외부 에셋과 라이선스
 
-초기 조사 **2026-11-01** · 공개 반영 범위 갱신 **2026-12-11** · [프로젝트 소개](README.md) · [정확한 검토 경로](Docs/Reference/Asset_Review_Paths_2026-11-01.md) · [에셋 기여 안내](CONTRIBUTING.md#에셋-출처와-제출-조건)
+초기 조사 **2026-11-01** · 스펠블레이드 교체 **2026-12-20** · [프로젝트 소개](README.md) · [경로 부록](Docs/Reference/Asset_Review_Paths_2026-11-01.md) · [기여 안내](CONTRIBUTING.md)
 
-Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 문서는 원 제작자·취득 출처·이용 조건과 실제 공개 상태를 구분해 기록한다. 현재는 수익화를 목적으로 하지 않는 학습·기술 연구·포트폴리오 프로젝트이며, 일부 콘텐츠는 향후 적절한 권리를 확보한 에셋으로 교체할 계획이다.
+Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 원 제작자·취득 출처·용도별 조건과 과거 공개 상태를 구분한다. 캐릭터 한 직업을 교체한 사실만으로 프로젝트 전체의 출품·배포 권리를 판단할 수 없다.
 
 **추출 캐릭터의 공개 Git/LFS 재배포 허락은 미확인이다.** 출처 표시·비상업적 목적·향후 교체 계획은 이용 허락을 대신하지 않는다. 아래 기록은 권리 확인 현황이며, 모든 외부 콘텐츠가 허가되었거나 침해에 해당한다는 판정이 아니다.
 
@@ -26,12 +26,12 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 | ID · 콘텐츠 | 경로·출처 | 권리 확인과 다음 조치 |
 | --- | --- | --- |
-| **A01 · Spellblade 캐릭터·의상·연관 무기** | `Content/Characters/Spellblade/`, `Content/Spellblade/`, `Content/Weapons/Spellblade/`, `SourceArt/Characters/Spellblade/UE5/`, `SourceArt/Weapons/Spellblade/`. 원 게임 **Black Desert**, 원 권리자 **Pearl Abyss**, 추출·업로드 **P3DM `:Dim0s`**. 작성자가 출처 대응 확인 | **`Needs Review`**. [Dark Knight 게시물](https://p3dm.ru/files/characters/human/19623-dark-knight.html)은 `Personal use only`로 표시. 원 권리자의 외부 게임 사용·public Git/LFS 재배포 허락은 미확인. 향후 배포용 콘텐츠의 교체 또는 별도 허락 우선 검토 |
+| **A01 · 현재 스펠블레이드** | `Content/Characters/Spellblade/`, `Content/IdaFaber/`. [Dark Knight Girl Calista – Game Ready](https://www.cgtrader.com/3d-models/character/woman/dark-knight-girl-calista-game-ready), Ida Faber. [독립 무기](SourceArt/Weapons/Calista/README.md)는 Project J 제작 | 사용자가 구매한 UE 패키지. 기본 의상, 갑옷과 분리 구역, 해당 장비의 아이콘에도 구매본을 썼다. CGTrader 상품의 Royalty Free License (no AI) 표시와 구매 당시 증빙을 함께 보관한다. 원본과 파생 편집 에셋의 공개 배포는 승인된 것으로 간주하지 않는다. |
 | **A02 · Wyvern** | `Content/Mount_Assets/Wyvern/`의 모델·모션·텍스처. 작성자가 구매 사실 확인 | **`Unverified`**. 판매자·상품 URL·취득일과 약관 필요. 구매 사실만으로 원본 공개 권한을 확인할 수 없음 |
 | **A03 · Epic 샘플 유래 모션·캐릭터·제작 자원** | `Content/Characters/Mannequins/`, `UEFN_Mannequin/`, `UE5_Mannequins/`, `Content/GASP58Native/`, `Content/Misc/`. [라이브러리 기록](Docs/Animation/Authoring/Player_Animation_Library.md)은 Epic Game Animation Sample과 기존 프로젝트 라이브러리를 출처로 설명. [공식 상품](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) | **`Needs Review`**. 취득 당시 조건과 개별 파일 출처 확인. 조회한 상품 페이지의 License terms는 `-`여서 적용 조건을 확정하지 못함. Examples·별도 Licensed Content·UE-Only 등의 적용 여부 구분 |
 | **A04 · 비활성 모션 원본 ZIP** | `Archives/AnimationSources/UEFN_2026-10-21/Originals.zip`, `Archives/AnimationSources/Neutral_2026-10-22/Originals.zip`. [보관 안내](Archives/AnimationSources/README.md)와 각 manifest에 원본 package·지문 기록 | **`Needs Review`**. 복원용 원본의 공개 조건 확인. ZIP·LFS·Content 밖 보관도 같은 검토 대상 |
 | **A05 · Foley·오디오** | `Content/GASP58Native/Audio/`, `Content/Audio/Foley/`, `Content/Audio/Mix/`. [연결 기록](Docs/Animation/Diagnostics/GASP_Foley_Investigation_2026-10-08.md)은 샘플 음원 사용 설명 | **`Needs Review`**. 개별 음원·MetaSound·mix의 원저작자와 원본/수정본·빌드·영상 조건 확인 |
-| **A06 · 전투·탑승 모션** | `Content/Anim_Assets/Spellblade/`, `Content/Anim_Assets/Great_Sword/`, `Content/Anim_Assets/Riding/`, `Content/Spellblade/Animation/` | **`Unverified`**. 클립별 원본 라이브러리와 이용 조건 필요. 캐릭터와 같은 출처로 일괄 분류하지 않음 |
+| **A06 · 직업 전투 모션과 기타 동작** | `Content/Anim_Assets/Spellblade/`. [Combat Master Combat Anims Bundle](https://www.fab.com/listings/188e48e2-75e8-478d-9128-4723d09aa669)과 [시퀀스별 출처](Docs/Animation/Authoring/Data/SpellbladeCombatKit/MotionProvenance.json) | 사용자 라이브러리의 UE5 Manny 동작으로 교체했다. Fab 거래 내역과 해당 라이선스를 보관한다. 별도 대검, 탑승, 공용 이동과 기타 동작은 각 취득처를 따로 확인한다. |
 | **A07 · Basic 대검** | `SourceArt/Weapons/Greatsword/Basic/`, `Content/Weapons/Greatsword/Basic/`. [제작 기록](SourceArt/Weapons/Greatsword/Basic/README.md)은 제공된 GothicGreatsword_MMO FBX·텍스처를 입력으로 설명 | **`Unverified`**. 최초 제작·취득 경로와 권리 정보 필요. A01의 연관 무기와 별도 장비 |
 | **A08 · SlashTrail** | `Content/SlashTrail_SoftTofu/` | **`Unverified`**. 원 상품·제작자·취득 조건 필요. Niagara뿐 아니라 재질·리본/노이즈 텍스처도 확인 |
 | **A09 · 템플릿·맵·미디어** | `Content/ThirdPerson/`, `Content/Input/Touch/`, `Content/Level/`, `Content/World/MainWorld/`, `Content/__ExternalActors__/`, `Content/__ExternalObjects__/`, `Docs/Media/ProjectJ_Video_Thumbnail.jpg`와 비교 이미지 | **`Needs Review`**. 템플릿·프로젝트 저작·외부 파생 자원을 구분. 맵·blend의 포함 데이터, 영상·이미지의 외부 아트·상표·음원도 해당 조건 확인 |
@@ -41,20 +41,28 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
-### 2026-12-11 공개 브랜치와 제작 에셋
+### 2026-12-20 스펠블레이드 교체와 배포 범위
 
-프로젝트 작성자는 Spellblade와 Winger를 학습·기술 검증용으로 사용하고, 이 실험용 에셋을 포함한 빌드를 유료 배포할 계획이 없다고 안내했다. 공개 Git/LFS에 편집 가능한 파일을 두는 권리와 무료 테스트 패키지를 배포하는 권리는 원 권리자 및 취득 조건별로 확인한다. 현재 공개 브랜치에서 접근 가능한 파일도 해당 권리 상태를 따로 기록한다.
+- 프로젝트 코드의 라이선스는 Ida Faber의 모델·텍스처, 해당 모델에서 파생된 편집 패키지와 외부 애니메이션에 적용되지 않는다. 저장소 접근권이나 Git LFS 다운로드만으로 독립 사용·재배포 권한이 생기지 않는다. 편집 가능한 에셋의 공개 재배포에 대한 별도 허락은 확인되지 않았다. [CGTrader 약관 21A.5–6](https://www.cgtrader.com/pages/terms-and-conditions)
+- 구매 원본의 거래 내역과 라이선스는 비공개로 보관한다. 통합 게임에서 모델을 분리해 쓸 수 없도록 합리적인 보호 조치를 취하고 학습 데이터로 사용하지 않는다. [CGTrader 약관 21A.3, 21B.1](https://www.cgtrader.com/pages/terms-and-conditions)
+- [Fab 표준 라이선스](https://www.fab.com/eula)는 프로젝트에 포함된 사용과 편집 가능한 에셋 자체의 재배포를 구분한다. 팀이 접근할 때는 같은 프로젝트에서 필요한 권한과 실제 이용 조건을 확인한다.
+- 장검·검집·장식의 제작 원본은 `SourceArt/Weapons/Calista/`에 있다. 이전 외형, 무기와 직업 동작의 편집 원본을 새 제작 입력으로 사용하지 않는다. [교체 내용과 검증](Docs/Animation/Authoring/Spellblade_Calista.md)
+- `Content/IdaFaber`는 로컬에서 관리한다. 기존 경로에 저장한 캐릭터·동작도 유료 에셋에서 유래한다. 공개 Git이나 LFS에 일괄 푸시하지 않는다. 경로를 무시해도 이미 추적 중인 파일은 보호되지 않는다. 이전 공개 이력, 공모전의 편집 파일 제출 조건과 다른 에셋은 독립적으로 검토한다.
+
+### 2026-12-11 당시 공개 브랜치와 제작 에셋
+
+이 절은 교체 전 공개 상태에 대한 기록이다. 당시 사용한 실험용 캐릭터의 출처와 원격 Git/LFS 이력을 남긴다. 현재 칼리스타 모델과 새 모션에는 위 교체 기록을 적용한다.
 
 | 범위 | 공개 상태와 이용 조건 |
 | --- | --- |
-| Spellblade·Winger | 전환 직전의 공개 `main`과 공개 `5.9` 양쪽에 캐릭터 에셋이 있었다. 출처·권리 상태와 패키지 배포 검토는 아래 A01·A10 세부 기록을 따른다. |
+| 이전 Spellblade·Winger | 당시 공개 `main`과 `5.9`에 캐릭터 에셋이 있었다. 이전 Spellblade에 대한 출처와 검토 범위는 아래 이력에 있다. Winger는 별도 검토 대상이다. |
 | 기존 공개 `5.9` 사냥·필드 보스·전투 이펙트 | Stickman, Armored Stone Golem, MountainDragon과 Free Magic Niagara의 파일은 공개 `5.9`에 이미 포함돼 있다. 각 팩의 공개 소스 배포 권리 상태는 위 항목과 배포 전 점검을 따른다. |
 | 검은맥 광산의 제작 원본과 연결된 맵 | 5.9 통합분에 `Content/Scene_OldMine/`, `Content/minotaur1/`, `Content/Maps/BlackveinMine/`이 포함된다. Old Mine과 Minotaur는 Fab의 Personal/Professional 라이선스 선택으로 취득하는 팩이다. 편집 가능한 원본의 공개 Git/LFS 재배포 허락은 미확인이다. [Old Mine](https://www.fab.com/listings/dc4dc139-f3a3-4375-875f-d1831506953e) · [Minotaur](https://www.fab.com/listings/c3477017-eb74-49f9-953c-552d7639384c) |
 | 회피·Zap 제작 에셋 | 5.9 통합분에 회피 런타임, 제작 스크립트와 외부 텍스처를 포함한 `Content/Effects/ProjectJ/Combat/Spellblade/Dodge/`, `Content/Effects/ProjectJ/Combat/Shared/Textures/` 및 `Content/Effects/ProjectJ/Combat/Shared/Zap/` 패키지가 있다. 편집 가능한 텍스처의 공개 Git/LFS 재배포 허락은 출처별로 확인해야 한다. [Spellblade 제작 기록](Docs/Animation/Authoring/Spellblade_CombatKit.md) |
 
 [Fab 표준 라이선스 안내](https://www.fab.com/eula?lang=en)는 프로젝트에 통합한 콘텐츠의 배포와 제작 협업자에게 공유하는 범위를 설명한다. 무료로 취득한 팩도 원본을 독립적으로 재배포하는 조건은 별도다.
 
-### Black Desert 콘텐츠의 출처와 사용 범위
+### 이전 Black Desert 콘텐츠의 출처와 공개 이력
 
 원 게임은 [Black Desert](https://www.kr.playblackdesert.com/)이며 관련 게임 콘텐츠의 권리는 Pearl Abyss에 있다. Project J는 Pearl Abyss가 제작·승인·후원한 공식 프로젝트가 아니다. 원본 모델·텍스처 제작과 프로젝트에서 수행한 리깅·IK·내보내기·리타기팅·런타임 통합을 구분한다.
 
@@ -114,7 +122,7 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 ## 5. GitHub 공개 상태와 과거 이력
 
-2026-11-01 GitHub 조회에서 `dpqksr5501/Project_J`는 **public**, 기본 브랜치는 `main`이었다. 현재 로컬 이름은 Spellblade지만 원격에서 확인한 캐릭터 이름은 GreatSword다. 정확한 현존/이전 경로와 로컬 Git blob 표본은 [경로 부록](Docs/Reference/Asset_Review_Paths_2026-11-01.md#원격-공개-관측과-로컬-git-blob-표본)에 있다.
+2026-11-01 GitHub 조회 당시 `dpqksr5501/Project_J`는 public이고 기본 브랜치는 `main`이었다. 당시 원격에서 확인한 캐릭터 이름은 GreatSword다. [당시 Git blob 표본](Docs/Reference/Asset_Review_Paths_2026-11-01.md#원격-공개-관측과-로컬-git-blob-표본)을 참고한다.
 
 | 공개 경로 | 관측 내용 |
 | --- | --- |
@@ -161,7 +169,7 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 이 �
 
 - Wyvern·환경·VFX·모션 팩의 공식 상품 URL, 취득 시점과 적용 약관.
 - Basic 대검 제작 입력의 최초 제작·취득 경로와 권리 정보.
-- A01의 현재 사용·public Git/LFS 재배포에 대한 공식 적용 근거 또는 별도 허락.
+- 이전 A01 에셋의 공개 이력 처리와 현행 Calista·Fab 구매 증빙, 공모전 제출물의 편집 가능 범위.
 - 근거 미확인 파일의 공개 범위, 허락 문의·교체 우선순위, 허용되는 독립 백업 위치.
 
 개별 허락을 요청할 때는 원 권리자나 권한 있는 대리인에게 **외부 MMORPG에 통합한 원본·수정본을 public GitHub/Git LFS에서 다운로드·clone·fork할 수 있는 형태로 제공한다**는 점과 수정 범위·기간·배포 용도를 구체적으로 알린다. 서면 근거를 보관하고 미확인 항목을 갱신한다. 모든 작업에 별도 장부를 추가할 필요는 없으며 이 문서와 기존 제작 기록을 활용한다.

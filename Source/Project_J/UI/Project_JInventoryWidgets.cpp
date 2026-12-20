@@ -123,6 +123,8 @@ TSharedRef<SWidget> UProject_JItemWidget::RebuildWidget()
 			QuantitySlot->SetVerticalAlignment(VAlign_Bottom);
 			ItemLockLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ItemLockLabel"));
 			ItemLockLabel->SetFont(Font);
+			ItemLockLabel->SetShadowOffset(FVector2D(1.f, 1.f));
+			ItemLockLabel->SetShadowColorAndOpacity(FLinearColor::Black);
 			ItemLockLabel->SetVisibility(ESlateVisibility::HitTestInvisible);
 			auto *LockSlot = Overlay->AddChildToOverlay(ItemLockLabel);
 			LockSlot->SetHorizontalAlignment(HAlign_Left);
@@ -183,34 +185,48 @@ void UProject_JItemWidget::Render()
 	if (ItemFrame) ItemFrame->SetBrushColor(IsListItemSelected() ? FLinearColor(0.18f, 0.32f, 0.42f) :
 		(bCompactTile ? ItemCellColor : PanelColor));
 	const FText SlotLabel = ProjectJ::UI::EquipmentSlotLabel(Entry->Slot);
-	const FText State = Entry->Item.bIsEquipped ? NSLOCTEXT("ProjectJUI", "Equipped", "장착")
-						: Entry->Item.bIsLocked ? NSLOCTEXT("ProjectJUI", "Locked", "잠김")
-												: FText::GetEmpty();
-	if (ItemLabel)
+	const FSoftObjectPath Desired =
+		Entry->Item.ItemDef ? Entry->Item.ItemDef->Icon.ToSoftObjectPath() : FSoftObjectPath();
+	const bool bChanged = IconRequest.Select(Desired);
+	if (bChanged && ItemIcon)
+	{
+		ItemIcon->SetBrushFromTexture(nullptr);
+		ItemIcon->SetVisibility(ESlateVisibility::Hidden);
+	}
+	if (ItemLabel && bCompactTile)
+	{
+		// A recycled row's old brush must not suppress the fallback while the
+		// new icon streams. Equipment from a set often shares the same prefix.
+		const bool bLoaded = ItemIcon && ItemIcon->GetBrush().GetResourceObject();
+		if (bLoaded) ItemLabel->SetText(FText::GetEmpty());
+		else if (!Entry->Item.ItemDef || !SlotLabel.IsEmpty()) ItemLabel->SetText(SlotLabel);
+		else ItemLabel->SetText(FText::FromString(ItemName(Entry).ToString().Left(2)));
+	}
+	else if (ItemLabel)
+	{
+		const FText State = Entry->Item.bIsEquipped ? NSLOCTEXT("ProjectJUI", "Equipped", "장착")
+							: Entry->Item.bIsLocked ? NSLOCTEXT("ProjectJUI", "Locked", "잠김")
+													: FText::GetEmpty();
 		ItemLabel->SetText(
 			Entry->bEquipmentEntry
 				? FText::Format(NSLOCTEXT("ProjectJUI", "SlotRow", "{0}  ·  {1}"), SlotLabel, ItemName(Entry))
 				: FText::Format(NSLOCTEXT("ProjectJUI", "ItemRow", "{0}  ×{1}  {2}"), ItemName(Entry),
 								FText::AsNumber(Entry->Item.StackCount), State));
-	if (bCompactTile && ItemLabel)
-		ItemLabel->SetText(!Entry->Item.ItemDef					? SlotLabel
-						   : (!ItemIcon || !ItemIcon->GetBrush().GetResourceObject()) ? FText::FromString(ItemName(Entry).ToString().Left(2))
-																: FText::GetEmpty());
+	}
 	if (ItemQuantityLabel)
 		ItemQuantityLabel->SetText(Entry->Item.StackCount > 1 ? FText::AsNumber(Entry->Item.StackCount)
 															  : FText::GetEmpty());
 	if (ItemLockLabel)
-		ItemLockLabel->SetText(Entry->Item.bIsLocked ? FText::FromString(TEXT("L")) : FText::GetEmpty());
-	SetToolTipText(Entry->Model.IsValid() ? Entry->Model->BuildTooltip(Entry) : FText::GetEmpty());
-	const FSoftObjectPath Desired =
-		Entry->Item.ItemDef ? Entry->Item.ItemDef->Icon.ToSoftObjectPath() : FSoftObjectPath();
-	if (!IconRequest.Select(Desired)) { return; }
-	if (ItemIcon)
 	{
-		ItemIcon->SetBrushFromTexture(nullptr);
-		ItemIcon->SetVisibility(ESlateVisibility::Hidden);
+		// An equipped copy is reserved by its slot. Distinguish it from an
+		// ordinary item lock and refresh both fields on a recycled tile.
+		const bool bWorn = Entry->Item.bIsEquipped;
+		ItemLockLabel->SetText(bWorn ? NSLOCTEXT("ProjectJUI", "WornBadge", "E")
+			: Entry->Item.bIsLocked ? NSLOCTEXT("ProjectJUI", "LockedBadge", "L") : FText::GetEmpty());
+		ItemLockLabel->SetColorAndOpacity(FSlateColor(bWorn ? FLinearColor(0.33f, 1.f, 0.76f) : FLinearColor::White));
 	}
-	if (Desired.IsNull()) { return; }
+	SetToolTipText(Entry->Model.IsValid() ? Entry->Model->BuildTooltip(Entry) : FText::GetEmpty());
+	if (!bChanged || Desired.IsNull()) { return; }
 	IconRequest.Load(this, [WeakThis = TWeakObjectPtr<UProject_JItemWidget>(this), Desired](UTexture2D* Texture, uint64 Generation)
 	{
 		if (auto* Self = WeakThis.Get(); Self && Self->ItemIcon)

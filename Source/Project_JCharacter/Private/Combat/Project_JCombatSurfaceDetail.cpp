@@ -21,6 +21,9 @@
 #include "NiagaraSystem.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/PhysicsSettings.h"
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -82,6 +85,38 @@ namespace
         const float Data[] = {Now,Life,Color.A,0.f,Color.R,Color.G,Color.B,1.f,Tint.R,Tint.G,Tint.B,Tint.A};
         Mesh->SetCustomPrimitiveDataFloatArray(0,MakeArrayView(Data));
         Mesh->SetVisibility(true);
+    }
+
+    // Snapshots share the skin asset, but visibility is per component, per LOD.
+    // The echo can render a different LOD from the pawn. Copy only the resolved
+    // slot masks, never the component's skin weights or other LOD resources.
+    bool SyncEchoMaterialVisibility(const USkeletalMeshComponent& Part, UPoseableMeshComponent& Echo)
+    {
+        checkSlow(Part.GetSkinnedAsset() && Part.GetSkinnedAsset() == Echo.GetSkinnedAsset());
+        Echo.InitLODInfos();
+        bool bChanged = false;
+        for (int32 LOD = 0; LOD < Echo.LODInfo.Num(); ++LOD)
+        {
+            auto& Mask = Echo.LODInfo[LOD].HiddenMaterials;
+            if (Part.LODInfo.IsValidIndex(LOD) && !Part.LODInfo[LOD].HiddenMaterials.IsEmpty())
+            {
+                const auto& SourceMask = Part.LODInfo[LOD].HiddenMaterials;
+                if (Mask == SourceMask) continue;
+                Mask = SourceMask;
+            }
+            else
+            {
+                // A fresh wearer may never have called ShowMaterialSection.
+                if (Mask.IsEmpty()) continue;
+                Mask.Reset();
+            }
+            bChanged = true;
+        }
+        // FSkeletalMeshObject::InitLODInfos takes the whole snapshot at proxy
+        // creation. Rebuild once for a changed batch instead of enqueuing a
+        // complete mask for each slot. Unregistered echoes get it on register.
+        if (bChanged && Echo.IsRegistered()) Echo.MarkRenderStateDirty();
+        return bChanged;
     }
 }
 
@@ -362,6 +397,7 @@ double UProject_JCombatSurfaceSubsystem::Capture(AActor& Source, USkeletalMeshCo
             for (int32 Index=0; Index<Ghost->GetNumMaterials(); ++Index) Ghost->SetMaterial(Index,EchoMaterial.Get());
         }
         if (Ghost->LeaderPoseComponent.Get()!=Leader) Ghost->SetLeaderPoseComponent(Leader);
+        SyncEchoMaterialVisibility(*Part, *Ghost);
         Ghost->SetWorldTransform(Part->GetComponentTransform());
         if (!Ghost->IsRegistered())
         {
@@ -554,3 +590,52 @@ void UProject_JCombatSurfaceSubsystem::Scatter(const AActor& Source,const FHitRe
     Volume(Fragments.Get(),FTransform(FRotationMatrix::MakeFromZX(Hit.ImpactNormal,Axis).ToQuat(),Hit.ImpactPoint,
         FVector(Scale,Scale,Scale*(.55f+Hardness*.95f))),Response,Tint,.39f,Viewed(Source));
 }
+
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJPoseEchoVisibilityTest, "ProjectJ.Combat.PoseEcho.MaterialVisibility",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FProjectJPoseEchoVisibilityTest::RunTest(const FString&)
+{
+    // No render resources, live world or project assets are needed for the per-LOD contract.
+    auto MakeSkin = [](int32 Slots)
+    {
+        auto* Skin = NewObject<USkeletalMesh>();
+        Skin->GetMaterials().SetNum(Slots);
+        Skin->AddLODInfo();
+        Skin->AddLODInfo();
+        return Skin;
+    };
+    auto* Skin = MakeSkin(3);
+    auto* Body = NewObject<USkeletalMeshComponent>();
+    auto* Next = NewObject<USkeletalMeshComponent>();
+    auto* Echo = NewObject<UPoseableMeshComponent>();
+    Body->SetSkinnedAssetAndUpdate(Skin);
+    Next->SetSkinnedAssetAndUpdate(Skin);
+    Echo->SetSkinnedAssetAndUpdate(Skin);
+    Body->ShowMaterialSection(1, INDEX_NONE, false, 0);
+    Body->ShowMaterialSection(2, INDEX_NONE, false, 1);
+    TestTrue(TEXT("Initial coverage is copied"), SyncEchoMaterialVisibility(*Body, *Echo));
+    TestTrue(TEXT("LOD coverage stays independent"), !Echo->IsMaterialSectionShown(1, 0) &&
+        Echo->IsMaterialSectionShown(1, 1) && Echo->IsMaterialSectionShown(2, 0) && !Echo->IsMaterialSectionShown(2, 1));
+    TestFalse(TEXT("An identical capture needs no render update"), SyncEchoMaterialVisibility(*Body, *Echo));
+    Body->ShowMaterialSection(2, INDEX_NONE, true, 1);
+    TestFalse(TEXT("An existing echo remains frozen until reuse"), Echo->IsMaterialSectionShown(2, 1));
+    SyncEchoMaterialVisibility(*Body, *Echo);
+    TestTrue(TEXT("Same-mesh unequip restores only the released slot"),
+        Echo->IsMaterialSectionShown(2, 1) && !Echo->IsMaterialSectionShown(1, 0));
+    SyncEchoMaterialVisibility(*Next, *Echo);
+    TestTrue(TEXT("A wearer with no masks clears prior coverage"), Echo->IsMaterialSectionShown(1, 0));
+
+    // Same LOD count, different asset and material table. InitLODInfos alone
+    // retains the previous arrays in this case.
+    SyncEchoMaterialVisibility(*Body, *Echo);
+    auto* Gear = MakeSkin(2);
+    Next->SetSkinnedAssetAndUpdate(Gear);
+    Echo->SetSkinnedAssetAndUpdate(Gear);
+    Next->ShowMaterialSection(0, INDEX_NONE, false, 1);
+    SyncEchoMaterialVisibility(*Next, *Echo);
+    TestTrue(TEXT("A recycled modular part takes its own slots"),
+        Echo->IsMaterialSectionShown(1, 0) && !Echo->IsMaterialSectionShown(0, 1) && Echo->IsMaterialSectionShown(1, 1));
+    return !HasAnyErrors();
+}
+#endif

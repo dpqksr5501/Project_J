@@ -76,14 +76,25 @@ FString UProject_JPlayerLocomotionLibrary::InspectSecondaryMotionAsset(
     TSet<FName> DynamicOwners;
     TMap<const UPhysicsAsset*, int32> GraphAssets;
     const FName Enable = GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance, bEnableSecondaryMotion);
+    const FName Garment = GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance, bEnableGarmentMotion);
     for (auto* Body : Bodies)
     {
         const auto Row = MakeShared<FJsonObject>(); Rows.Add(MakeShared<FJsonValueObject>(Row));
         Row->SetStringField(TEXT("node"), Body->GetPathName());
         const auto* Pin = Body->FindPin(TEXT("bAlphaBoolEnabled"));
         const auto* Variable = Pin && Pin->LinkedTo.Num() == 1 ? Cast<UK2Node_VariableGet>(Pin->LinkedTo[0]->GetOwningNode()) : nullptr;
+        const FName Binding = Variable ? Variable->VariableReference.GetMemberName() : NAME_None;
         bool bGate = Body->Node.AlphaInputType == EAnimAlphaInputType::Bool && Pin && !Body->HasBinding(TEXT("bAlphaBoolEnabled")) &&
-            Variable && Variable->VariableReference.IsSelfContext() && Variable->VariableReference.GetMemberName() == Enable;
+            Variable && Variable->VariableReference.IsSelfContext() && (Binding == Enable || Binding == Garment);
+        if (Binding == Garment)
+        {
+            if (Defaults->GarmentMotionSlots.IsEmpty()) Error(TEXT("Garment motion requires explicit sections."));
+            for (const FName Slot : Defaults->GarmentMotionSlots)
+                if (Slot.IsNone() || !Mesh->GetMaterials().ContainsByPredicate(
+                    [Slot](const FSkeletalMaterial& M){ return M.MaterialSlotName == Slot; }))
+                    Error(FString::Printf(TEXT("Unresolved garment simulation slot: %s"), *Slot.ToString()));
+        }
+        Row->SetBoolField(TEXT("uses_garment_visibility"), Binding == Garment);
         for (const TCHAR* Name : {TEXT("Alpha"), TEXT("AlphaCurveName")})
             if (const auto* Other = Body->FindPin(Name); (Other && !Other->LinkedTo.IsEmpty()) || Body->HasBinding(Name)) bGate = false;
         Row->SetBoolField(TEXT("shared_bool_alpha_binding"), bGate);

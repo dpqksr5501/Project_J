@@ -24,6 +24,22 @@ def read_json(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
+def body_lod_histogram(rows):
+    # Archived captures predate the fourth LOD. Each body contributes once,
+    # independently of how many visible equipment parts the avatar carries.
+    keys = ['body_lod0', 'body_lod1', 'body_lod2']
+    if 'body_lod3' in rows[0]:
+        keys.append('body_lod3')
+    values = {key: set() for key in keys}
+    for row in rows:
+        bins = {key: int(row[key]) for key in keys}
+        if min(bins.values()) < 0 or sum(bins.values()) != int(row['actors']):
+            raise ValueError(f"Body LOD counts do not match {row['actors']} actors: {bins}")
+        for key, count in bins.items():
+            values[key].add(count)
+    return {key: sorted(counts) for key, counts in values.items()}
+
+
 def summarize(root):
     manifest = read_json(root/'manifest.json')
     verification = read_json(root/'verification.json')
@@ -55,8 +71,7 @@ def summarize(root):
         phases[name] = {key: stats([float(r[key]) for r in measured]) for key in METRICS}
         phases[name]['rendered_bodies'] = sorted({int(r['rendered_actors']) for r in measured})
         phases[name]['rendered_weapons'] = sorted({int(r['weapon_rendered']) for r in measured})
-        phases[name]['body_lods'] = {key: sorted({int(r[key]) for r in measured})
-                                     for key in ('body_lod0','body_lod1','body_lod2')}
+        phases[name]['body_lods'] = body_lod_histogram(measured)
     return dict(run=root.name, actors=count, weapon_visible=visible, phases=phases,
                 frames_sha256=hashlib.sha256((root/'frames.csv').read_bytes()).hexdigest(),
                 peak_process_memory=process, manifest=manifest)

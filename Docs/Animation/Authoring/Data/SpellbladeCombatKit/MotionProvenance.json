@@ -1,512 +1,1237 @@
 {
-  "retargeter": "/Game/Spellblade/Animation/CombatKit/RTG_SpellbladeLegacy_to_Manny_CombatKit.RTG_SpellbladeLegacy_to_Manny_CombatKit",
-  "candidates": [
-    {
-      "role": "AirLight",
-      "source": "pdw_05_00_att_jumpatt_00.fbx",
-      "group": "Aerial",
-      "sha256": "069f8fc82d91cb607d8b85ea89449addad005ed16adda033958034b720198ac7",
-      "duration_s": 5.666667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Aerial/AS_SpellbladeKit_AirLight.AS_SpellbladeKit_AirLight",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 171,
-      "length": 5.666666507720947
-    },
-    {
-      "role": "AirHeavy",
-      "source": "pdw_05_01_att_skill_explosion_2jump_00.fbx",
-      "group": "Aerial",
-      "sha256": "cc99de3f132e7b88282c5c0f62e240396a7d2cb9e769607751b226babf7ee4fb",
-      "duration_s": 3.233333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Aerial/AS_SpellbladeKit_AirHeavy.AS_SpellbladeKit_AirHeavy",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 98,
-      "length": 3.2333333492279053
-    },
-    {
-      "role": "Draw",
-      "source": "pdw_01_01_stand_weapon_out_00.fbx",
-      "group": "Equipment",
-      "sha256": "45cc13b82b49fb7fa7c3cab3978cc5b9034dbf5ec648d279cba9fd9e114abd75",
-      "duration_s": 2.266667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Equipment/AS_SpellbladeKit_Draw.AS_SpellbladeKit_Draw",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 69,
-      "length": 2.2666666507720947
-    },
-    {
-      "role": "Sheathe",
-      "source": "pdw_01_01_stand_weapon_in_00.fbx",
-      "group": "Equipment",
-      "sha256": "12e1961435b02686799ac751e3dfacec472ddb29a30a090b92e5ffe69ac333d4",
-      "duration_s": 2.133333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Equipment/AS_SpellbladeKit_Sheathe.AS_SpellbladeKit_Sheathe",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 65,
-      "length": 2.133333444595337
-    },
-    {
-      "role": "ReadyIdle",
-      "source": "pdw_05_01_stand_idle_00.fbx",
-      "group": "Locomotion",
-      "sha256": "bfaa50f7fbad68ab268b0aa674b23ec53be1a672236864df9cd8a11dd98d6d9b",
-      "duration_s": 1.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_ReadyIdle.AS_SpellbladeKit_ReadyIdle",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 45,
-      "length": 1.4666666984558105
-    },
-    {
-      "role": "ReadyForward",
-      "source": "pdw_05_01_move_run_f_00.fbx",
-      "group": "Locomotion",
-      "sha256": "a4b39ca17603f7f5258f83e3718fdb6b8833cb2592178e4af2ca9dd2c061cfad",
-      "duration_s": 0.9,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_ReadyForward.AS_SpellbladeKit_ReadyForward",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 28,
-      "length": 0.8999999761581421
-    },
-    {
-      "role": "ReadyBackward",
-      "source": "pdw_05_01_move_run_b_00.fbx",
-      "group": "Locomotion",
-      "sha256": "27836d95ad4481aa811e411c4b11a747a3fc8633661df73b552d819a519f7289",
-      "duration_s": 1.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_ReadyBackward.AS_SpellbladeKit_ReadyBackward",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 45,
-      "length": 1.4666666984558105
-    },
-    {
-      "role": "ReadyLeft",
-      "source": "pdw_05_01_move_run_l_00.fbx",
-      "group": "Locomotion",
-      "sha256": "574ea73bfeda90a1ddcd7b9ff4549dc9659e0f3dfe6e3515a6fe8322d9aa9e5a",
-      "duration_s": 0.9,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_ReadyLeft.AS_SpellbladeKit_ReadyLeft",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 28,
-      "length": 0.8999999761581421
-    },
-    {
-      "role": "ReadyRight",
-      "source": "pdw_05_01_move_run_r_00.fbx",
-      "group": "Locomotion",
-      "sha256": "3c9ddb9a6f1395ad2ac7097a204b7835cd3944c107f71cbc0208667173d70c2f",
-      "duration_s": 0.9,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_ReadyRight.AS_SpellbladeKit_ReadyRight",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 28,
-      "length": 0.8999999761581421
-    },
-    {
-      "role": "JumpUp",
-      "source": "pdw_05_01_move_jump_f_a_00.fbx",
-      "group": "Locomotion",
-      "sha256": "7d2c0226c9f47b6734acfb38fa321770d589cecefd7ea8ac754aaae801791ace",
-      "duration_s": 0.566667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_JumpUp.AS_SpellbladeKit_JumpUp",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 18,
-      "length": 0.5666666626930237
-    },
-    {
-      "role": "JumpLoop",
-      "source": "pdw_05_01_move_jump_f_b_00.fbx",
-      "group": "Locomotion",
-      "sha256": "82ccb69275da92ff622a00a5a869752978b66426124da06a45854d9e0848bfe9",
-      "duration_s": 0.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_JumpLoop.AS_SpellbladeKit_JumpLoop",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 15,
-      "length": 0.46666666865348816
-    },
-    {
-      "role": "JumpLand",
-      "source": "pdw_05_01_move_jump_f_c_00.fbx",
-      "group": "Locomotion",
-      "sha256": "b0525398e45da1107bff2ef347dfa299fd69a0e8add724acc7c8c912795795d6",
-      "duration_s": 0.5,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/AS_SpellbladeKit_JumpLand.AS_SpellbladeKit_JumpLand",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 16,
-      "length": 0.5
-    },
-    {
-      "role": "Light01",
-      "source": "pdw_05_01_att_skill_comboatt_01.fbx",
-      "group": "Melee",
-      "sha256": "4f0af2ecfb83b8829d3a6604e77f44267cdef12e2d5b550b23743061d0642ba6",
-      "duration_s": 3.633333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_Light01.AS_SpellbladeKit_Light01",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 110,
-      "length": 3.633333444595337
-    },
-    {
-      "role": "Light02",
-      "source": "pdw_05_01_att_skill_comboatt_02.fbx",
-      "group": "Melee",
-      "sha256": "da9003ecb48e0f9ae804da28e4ebd8fcf09f4d3bc71bcf1b688c606b467ba45e",
-      "duration_s": 6.5,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_Light02.AS_SpellbladeKit_Light02",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 196,
-      "length": 6.5
-    },
-    {
-      "role": "Light03",
-      "source": "pdw_05_01_att_skill_comboatt_03.fbx",
-      "group": "Melee",
-      "sha256": "a6417948f80102b8247aba4d8abbf85c7f6c040c399121fd464745c6cacc0b54",
-      "duration_s": 2.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_Light03.AS_SpellbladeKit_Light03",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 75,
-      "length": 2.4666666984558105
-    },
-    {
-      "role": "Light04",
-      "source": "pdw_05_01_att_skill_comboatt_04.fbx",
-      "group": "Melee",
-      "sha256": "1917783906b91aa6df04d20e6b2f39123d5c1cc2638754505f2400a971f1385b",
-      "duration_s": 3.933333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_Light04.AS_SpellbladeKit_Light04",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 119,
-      "length": 3.933333396911621
-    },
-    {
-      "role": "RightAttack",
-      "source": "pdw_01_01_att_normal_stand_01.fbx",
-      "group": "Melee",
-      "sha256": "d7e00809e430cf0738ad24a307f06b5de9f644c0b7f00759cfe8c9556b31b71b",
-      "duration_s": 3.733333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_RightAttack.AS_SpellbladeKit_RightAttack",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 113,
-      "length": 3.7333333492279053
-    },
-    {
-      "role": "Kick",
-      "source": "pdw_01_01_att_kick_01.fbx",
-      "group": "Melee",
-      "sha256": "dba6717f3d225a17d35363283e5065c6bb6036c3c1b6304f4ac6a12bf637914d",
-      "duration_s": 0.966667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_Kick.AS_SpellbladeKit_Kick",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 30,
-      "length": 0.9666666388511658
-    },
-    {
-      "role": "SprintAttack",
-      "source": "pdw_01_01_att_rundash_00.fbx",
-      "group": "Melee",
-      "sha256": "8cd5ce681a32aabfc173df7819c5e799b8af2335b1fb18c153d70a871dfe8291",
-      "duration_s": 3.933333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_SprintAttack.AS_SpellbladeKit_SprintAttack",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 119,
-      "length": 3.933333396911621
-    },
-    {
-      "role": "ShortDash",
-      "source": "pdw_01_01_att_shotdash_elbow_00.fbx",
-      "group": "Melee",
-      "sha256": "41045a9781275f481fae0f8719d4f2fee6448aeebe342e745420863828d2323e",
-      "duration_s": 3.3,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Melee/AS_SpellbladeKit_ShortDash.AS_SpellbladeKit_ShortDash",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 100,
-      "length": 3.299999952316284
-    },
-    {
-      "role": "Light04Recovery",
-      "source": "pdw_05_01_att_skill_comboatt_04_return.fbx",
-      "group": "Recovery",
-      "sha256": "0f32312a9bf5fdc180d76a38686810e33f41d289c06b64033427c6aa33aa83ef",
-      "duration_s": 3.666667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Recovery/AS_SpellbladeKit_Light04Recovery.AS_SpellbladeKit_Light04Recovery",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 111,
-      "length": 3.6666667461395264
-    },
-    {
-      "role": "QuickSkill",
-      "source": "pdw_01_01_att_skill_crossatt_01.fbx",
-      "group": "Skill",
-      "sha256": "d21059699b901289359c2239938e66d08af38ab60407002eb01fb7fada24cb1a",
-      "duration_s": 3.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_QuickSkill.AS_SpellbladeKit_QuickSkill",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 105,
-      "length": 3.4666666984558105
-    },
-    {
-      "role": "GroundSkill",
-      "source": "pdw_01_01_att_skill_ground_att_01.fbx",
-      "group": "Skill",
-      "sha256": "b01e2c69d6e795ead7c8338173bf29a12bf3447a0d388afc985855a1a66b84e1",
-      "duration_s": 4.4,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_GroundSkill.AS_SpellbladeKit_GroundSkill",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 133,
-      "length": 4.400000095367432
-    },
-    {
-      "role": "ChargeStart",
-      "source": "pdw_01_01_att_skill_charging_start_00.fbx",
-      "group": "Skill",
-      "sha256": "0f1d8bb7adbc90b0af392f3bd7d78b594c1b3b56325172a06378091c8e0f4122",
-      "duration_s": 0.833333,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_ChargeStart.AS_SpellbladeKit_ChargeStart",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 26,
-      "length": 0.8333333134651184
-    },
-    {
-      "role": "ChargeLoop",
-      "source": "pdw_01_01_att_skill_charging_ing_00.fbx",
-      "group": "Skill",
-      "sha256": "6304b13b0a3355d939127c21c689bd65bd3618e9a264c802028430bf8e89a112",
-      "duration_s": 1.966667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_ChargeLoop.AS_SpellbladeKit_ChargeLoop",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 60,
-      "length": 1.9666666984558105
-    },
-    {
-      "role": "ChargeRelease",
-      "source": "pdw_01_01_att_skill_charging_att_00.fbx",
-      "group": "Skill",
-      "sha256": "6e92976f5a2f2d6a48aba25e03b0ca7b1ce3e5a4f96e962f3ae7983ead44e752",
-      "duration_s": 3.8,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_ChargeRelease.AS_SpellbladeKit_ChargeRelease",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 115,
-      "length": 3.799999952316284
-    },
-    {
-      "role": "Buff",
-      "source": "pdw_01_01_att_skill_buff_00.fbx",
-      "group": "Skill",
-      "sha256": "2dba4b463c988d720f6fd4f60b6d92af48fce4d868ded99d38ad0b69645a72ee",
-      "duration_s": 3.4,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_Buff.AS_SpellbladeKit_Buff",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 103,
-      "length": 3.4000000953674316
-    },
-    {
-      "role": "CastLeft",
-      "source": "pdw_05_00_att_skill_stand_magic_l_00.fbx",
-      "group": "Skill",
-      "sha256": "91f94c65b0a303afc7744763a995c9e1a6d6256479b485d50ee545619bfbd8a3",
-      "duration_s": 5.366667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_CastLeft.AS_SpellbladeKit_CastLeft",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 162,
-      "length": 5.366666793823242
-    },
-    {
-      "role": "CastRight",
-      "source": "pdw_05_00_att_skill_stand_magic_r_00.fbx",
-      "group": "Skill",
-      "sha256": "0d367a67614166914f620ef8cf4df08eae021a8277a71b13b44c1089c5240d2e",
-      "duration_s": 5.466667,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_CastRight.AS_SpellbladeKit_CastRight",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 165,
-      "length": 5.4666666984558105
-    },
-    {
-      "role": "Finisher",
-      "source": "pdw_01_01_att_skill_finish_00.fbx",
-      "group": "Skill",
-      "sha256": "35bd8c540f6076dec6d875e1b4c89e958ec9c3a79653cfc99a3b5aa92de61f79",
-      "duration_s": 8.0,
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Skill/AS_SpellbladeKit_Finisher.AS_SpellbladeKit_Finisher",
-      "skeleton": "/Game/Characters/Mannequins/Meshes/SK_Mannequin.SK_Mannequin",
-      "sampled_keys": 241,
-      "length": 8.0
-    }
-  ],
-  "connected_to_gameplay": false,
-  "source_folder": "Greatsword_A",
-  "status": "review",
-  "montages": [
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Aerial/AM_SpellbladeKit_AirLight.AM_SpellbladeKit_AirLight",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Aerial/AM_SpellbladeKit_AirHeavy.AM_SpellbladeKit_AirHeavy",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Equipment/AM_SpellbladeKit_Draw.AM_SpellbladeKit_Draw",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Equipment/AM_SpellbladeKit_Sheathe.AM_SpellbladeKit_Sheathe",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light01.AM_SpellbladeKit_Light01",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light02.AM_SpellbladeKit_Light02",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light03.AM_SpellbladeKit_Light03",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light04.AM_SpellbladeKit_Light04",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_RightAttack.AM_SpellbladeKit_RightAttack",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Kick.AM_SpellbladeKit_Kick",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_SprintAttack.AM_SpellbladeKit_SprintAttack",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_ShortDash.AM_SpellbladeKit_ShortDash",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Recovery/AM_SpellbladeKit_Light04Recovery.AM_SpellbladeKit_Light04Recovery",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_QuickSkill.AM_SpellbladeKit_QuickSkill",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_GroundSkill.AM_SpellbladeKit_GroundSkill",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_ChargeStart.AM_SpellbladeKit_ChargeStart",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_ChargeLoop.AM_SpellbladeKit_ChargeLoop",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_ChargeRelease.AM_SpellbladeKit_ChargeRelease",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_Buff.AM_SpellbladeKit_Buff",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_CastLeft.AM_SpellbladeKit_CastLeft",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_CastRight.AM_SpellbladeKit_CastRight",
-    "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_Finisher.AM_SpellbladeKit_Finisher"
-  ],
-  "blend_space": {
-    "asset": "/Game/Animation_Logic/BSs/Spellblade/CombatKit/BS_Spellblade.BS_Spellblade",
-    "axes": [
-      {
-        "name": "Direction",
-        "min": -180.0,
-        "max": 180.0
-      },
-      {
-        "name": "Speed",
-        "min": 0.0,
-        "max": 700.0
-      }
-    ],
-    "sample_count": 10,
-    "status": "connected",
-    "connected_to_gameplay": true,
-    "consumer": "/Game/Animation_Logic/ABPs/Spellblade/ABP_Spellblade"
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Aerial/AS_Spellblade_Longblade_AirHeavy": {
+    "role": "AirHeavy",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "976a344ad25266c5a790b802f960764dcfdbeae7f493e79191cc8d8cc16a3c1a"
   },
-  "direct_ground_sequences": {
-    "target_mesh": "/Game/Spellblade/Meshes/SK_Spellblade_Complete.SK_Spellblade_Complete",
-    "retargeter": "/Game/Spellblade/Animation/CombatKit/RTG_SpellbladeLegacy_to_DirectKit.RTG_SpellbladeLegacy_to_DirectKit",
-    "root_policy": "Bake planar translation to zero, preserve authored height and rotation, disable root-motion extraction and Force Root Lock.",
-    "clips": [
-      {
-        "role": "Light01",
-        "source": "pdw_05_01_att_skill_comboatt_01.fbx",
-        "sha256": "4f0af2ecfb83b8829d3a6604e77f44267cdef12e2d5b550b23743061d0642ba6",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Melee/AS_SpellbladeDirect_Light01.AS_SpellbladeDirect_Light01",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light01.AM_SpellbladeKit_Light01",
-        "lowest_ball_cm": -7.184
-      },
-      {
-        "role": "Light02",
-        "source": "pdw_05_01_att_skill_comboatt_02.fbx",
-        "sha256": "da9003ecb48e0f9ae804da28e4ebd8fcf09f4d3bc71bcf1b688c606b467ba45e",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Melee/AS_SpellbladeDirect_Light02.AS_SpellbladeDirect_Light02",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light02.AM_SpellbladeKit_Light02",
-        "lowest_ball_cm": -1.538
-      },
-      {
-        "role": "Light03",
-        "source": "pdw_05_01_att_skill_comboatt_03.fbx",
-        "sha256": "a6417948f80102b8247aba4d8abbf85c7f6c040c399121fd464745c6cacc0b54",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Melee/AS_SpellbladeDirect_Light03.AS_SpellbladeDirect_Light03",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_Light03.AM_SpellbladeKit_Light03",
-        "lowest_ball_cm": -1.9
-      },
-      {
-        "role": "RightAttack",
-        "source": "pdw_01_01_att_normal_stand_01.fbx",
-        "sha256": "d7e00809e430cf0738ad24a307f06b5de9f644c0b7f00759cfe8c9556b31b71b",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Melee/AS_SpellbladeDirect_RightAttack.AS_SpellbladeDirect_RightAttack",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Melee/AM_SpellbladeKit_RightAttack.AM_SpellbladeKit_RightAttack",
-        "lowest_ball_cm": -2.182
-      },
-      {
-        "role": "QuickSkill",
-        "source": "pdw_01_01_att_skill_crossatt_01.fbx",
-        "sha256": "d21059699b901289359c2239938e66d08af38ab60407002eb01fb7fada24cb1a",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Skill/AS_SpellbladeDirect_QuickSkill.AS_SpellbladeDirect_QuickSkill",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_QuickSkill.AM_SpellbladeKit_QuickSkill",
-        "lowest_ball_cm": -2.08
-      },
-      {
-        "role": "ChargeRelease",
-        "source": "pdw_01_01_att_skill_charging_att_00.fbx",
-        "sha256": "6e92976f5a2f2d6a48aba25e03b0ca7b1ce3e5a4f96e962f3ae7983ead44e752",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Skill/AS_SpellbladeDirect_ChargeRelease.AS_SpellbladeDirect_ChargeRelease",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_ChargeRelease.AM_SpellbladeKit_ChargeRelease",
-        "lowest_ball_cm": -3.52
-      },
-      {
-        "role": "Finisher",
-        "source": "pdw_01_01_att_skill_finish_00.fbx",
-        "sha256": "35bd8c540f6076dec6d875e1b4c89e958ec9c3a79653cfc99a3b5aa92de61f79",
-        "sequence": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/Skill/AS_SpellbladeDirect_Finisher.AS_SpellbladeDirect_Finisher",
-        "montage": "/Game/Anim_Assets/Spellblade/Animations/Sword/Montage/CombatKit/Skill/AM_SpellbladeKit_Finisher.AM_SpellbladeKit_Finisher",
-        "lowest_ball_cm": -1.674
-      }
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Aerial/AS_Spellblade_Longblade_AirLight": {
+    "role": "AirLight",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack3",
+    "sha256": "19da8b312f35641f6aaf167a383804ff93727cc64d7bec5aa38db97b3a88a366"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Afterstep": {
+    "role": "Afterstep",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Skill/AS_DGS_Skill_E",
+    "sha256": "f7109a3e165c6a398b28bb794fc9a33defe82cc24b3f242fb1e65a47bbdbba1d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Backlash": {
+    "role": "Backlash",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_B3_RM",
+    "sha256": "fdf231bd0f4eee38f485695782bbb6480ec02f6a05d230af18514b680fe9ae99"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Bash1": {
+    "role": "Bash1",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB1",
+    "sha256": "502f50fd542dc0120e1a1e0be6a2a8af0811714f72d94ff9de659964e8537e2a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_BlackSun": {
+    "role": "BlackSun",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB4",
+    "sha256": "5f9f2c3330b9332275e5b8486ee633d5123b58189f1fb7e75248f57c239faf62",
+    "bladeTrailSeconds": [
+      0.59,
+      0.78
     ]
   },
-  "longblade_active_additions": [
-    {
-      "role": "ReadyIdle",
-      "source": "pdw_01_01_stand_idle_02.fbx",
-      "sha256": "9fb90b63a3edde867107ca67462b5646e2d6a20cc5bd54ee91e5f301795edb8b",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/Longblade/AS_LongbladeArmedIdle02.AS_LongbladeArmedIdle02"
-    },
-    {
-      "role": "ReadyForward",
-      "source": "pdw_01_01_move_run_f_00.fbx",
-      "sha256": "fb4f78b1c9996e1cd2dced940f7ff592a336d1bd02eccfd35925ab07dc3ad97c",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/Longblade/AS_LongbladeReadyForward.AS_LongbladeReadyForward"
-    },
-    {
-      "role": "ReadyBackward",
-      "source": "pdw_01_01_move_run_b_00.fbx",
-      "sha256": "f30901d9c747ddb406fe22d3b247c3ddc57884a3ca1fbcf8772812fbc9c5b52f",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/Longblade/AS_LongbladeReadyBackward.AS_LongbladeReadyBackward"
-    },
-    {
-      "role": "ReadyLeft",
-      "source": "pdw_01_01_move_run_l_00.fbx",
-      "sha256": "7951e213c99453d85c7e52866b500f8f172e83ebae4ebf90ac61faa181424c5d",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/Longblade/AS_LongbladeReadyLeft.AS_LongbladeReadyLeft"
-    },
-    {
-      "role": "ReadyRight",
-      "source": "pdw_01_01_move_run_r_00.fbx",
-      "sha256": "6db224570efbf112777be43c3b68caccaab69cb5cdd3191a4340366408a6fdbb",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/Locomotion/Longblade/AS_LongbladeReadyRight.AS_LongbladeReadyRight"
-    },
-    {
-      "role": "BasicCut01",
-      "source": "pdw_01_01_att_normal_01.fbx",
-      "sha256": "fa0e237a8f7b5b2b0d7bf90515e26de6cf3e0978949ed3d52d1c7add59b19c68",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_BasicCut01.AS_SpellbladeDirect_BasicCut01"
-    },
-    {
-      "role": "BasicCut02",
-      "source": "pdw_01_01_att_normal_02.fbx",
-      "sha256": "8941039e3f7aafa535be3a83681af224910ba86e3cfa1d5261164f75a5fc2f3a",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_BasicCut02.AS_SpellbladeDirect_BasicCut02"
-    },
-    {
-      "role": "BasicCut03Ground",
-      "source": "pdw_01_01_att_normal_r_02.fbx",
-      "sha256": "4814dc02d547cda26c02ae52141968f40c2f4862df1d7038ccc6c5761791bc32",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_BasicCut03Ground.AS_SpellbladeDirect_BasicCut03Ground"
-    },
-    {
-      "role": "QuickFollow",
-      "source": "pdw_01_01_att_skill_crossatt_02.fbx",
-      "sha256": "548193660c29feaaf48e48faefe50643834ff7c8e8922e0b6246c2c05996d38d",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_QuickFollow.AS_SpellbladeDirect_QuickFollow"
-    },
-    {
-      "role": "ChordLunge",
-      "source": "pdw_01_01_att_skill_lunge_00.fbx",
-      "sha256": "656a1f57ef4150cb146d20d58332366978d7c821fae9757a292e40e580255d59",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_ChordLunge.AS_SpellbladeDirect_ChordLunge"
-    },
-    {
-      "role": "MovementDash",
-      "source": "pdw_01_01_att_move_dash_ing_01.fbx",
-      "sha256": "53296b655dc5bc0b347fbc90e8c4e6820a58f215290dbb4d2d0d1bca54c3f9f7",
-      "asset": "/Game/Anim_Assets/Spellblade/Animations/Sword/CombatKit/Sequences/DirectBody/CombatRevision/AS_SpellbladeDirect_MovementDash.AS_SpellbladeDirect_MovementDash"
-    }
-  ]
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_BreakL": {
+    "role": "BreakL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash6",
+    "sha256": "b3db218955da46b1f5d9f340deadd141244703382a4e61eaee44aa1680acca19",
+    "bladeTrailSeconds": [
+      0.391667,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_BreakR": {
+    "role": "BreakR",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C1_RM",
+    "sha256": "b17eb5fe2cc33932c30c2b0b6b6912764936e348508f7a5ac7372c064cffc2c5",
+    "bladeTrailSeconds": [
+      0.375,
+      0.52
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Breakout": {
+    "role": "Breakout",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_B03_RM",
+    "sha256": "582fc2578d8c7690509f8b28519494dd69cec191604da1384141e8e6e2c9e099"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Chase": {
+    "role": "Chase",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_B02_RM",
+    "sha256": "689111000bc200979265da0bb6aeae1a4fecfe093efc6ae96bdbf6e95ad45460",
+    "bladeTrailSeconds": [
+      0.591667,
+      0.74
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ChordLunge": {
+    "role": "ChordLunge",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab4",
+    "sha256": "0dc84d62e46770a22b77dff730fe88af5a98e8219ee68914d247a6e79e92db20",
+    "bladeTrailSeconds": [
+      0.52,
+      0.69
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Collapse": {
+    "role": "Collapse",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_A3_RM",
+    "sha256": "e89307247b5458a2904435b7ccf276ea69285848b7e4a86ddce924b7bb690777",
+    "bladeTrailSeconds": [
+      0.426667,
+      0.535
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Converge": {
+    "role": "Converge",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash2",
+    "sha256": "1100ce82fea106456591a753c68ae3ee5e60bf9fa32c3bda5632f275488c868e",
+    "bladeTrailSeconds": [
+      0.4,
+      0.516666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Corona": {
+    "role": "Corona",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB4",
+    "sha256": "db0670389b3143c18c748d13041d1ccd0311935026f0de9e4b034ab267ead61a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Crescent": {
+    "role": "Crescent",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo2",
+    "sha256": "ee5802b31254b413342a417404eb4c721997a2b713b5f1ee0614acd18fad697d",
+    "bladeTrailSeconds": [
+      0.375,
+      0.52
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_CrossBack": {
+    "role": "CrossBack",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA2",
+    "sha256": "684396961eb248e58b9b9d0ec0c1847abd46a60433b22e14715d26dd7a13ef1b",
+    "bladeTrailSeconds": [
+      0.358334,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Crossing": {
+    "role": "Crossing",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash3",
+    "sha256": "5ffafccabee0efee467cf1378595e9968eb3c4b80f4a653e82291ed18836b96a",
+    "bladeTrailSeconds": [
+      0.375,
+      0.54
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Dawn": {
+    "role": "Dawn",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo1_1",
+    "sha256": "854a0ad2b45645258d096aea6994f385152b28c297909dac8030a42d41c5227d",
+    "bladeTrailSeconds": [
+      0.616667,
+      0.7
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Downstroke": {
+    "role": "Downstroke",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash4",
+    "sha256": "45e0c06b67b090043b66a55cbcbde3ebaf5207e679203bdd441b367d5d14de6f",
+    "bladeTrailSeconds": [
+      0.483334,
+      0.66
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_DrawL": {
+    "role": "DrawL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_A3_RM",
+    "sha256": "98636dc63647776064f6633599f2719bba5f299ba581254ba125970e46ace49c",
+    "bladeTrailSeconds": [
+      0.398334,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_DrawR": {
+    "role": "DrawR",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_C2_RM",
+    "sha256": "3ecd664bc8649b19ba5cb9dabdddafdf9a18cdd43440f97f41f1cfffed9fa1f1",
+    "bladeTrailSeconds": [
+      0.388334,
+      0.513333
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Dusk": {
+    "role": "Dusk",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C2_RM",
+    "sha256": "227107d1e297171aafad838043d18784a76026cfc18b370b615302574bb34b58"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Ebb": {
+    "role": "Ebb",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_B2_RM",
+    "sha256": "7951a7c54ae3b99a43ca9ec6087d050dee97e11f263c479a11c9b770c5ebf03b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Eclipse": {
+    "role": "Eclipse",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo2_3",
+    "sha256": "0469629d6907abf7371db84cda61b3ffc4929a4bab9c448ff92a84f7f9eb034c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Emerge": {
+    "role": "Emerge",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash4",
+    "sha256": "2a7d9f4aa748b03de738c8d0ab7ba06e425ba048cc7c8a3132c70913de8c196a",
+    "bladeTrailSeconds": [
+      0.415,
+      0.481666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Fade": {
+    "role": "Fade",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_E1_RM",
+    "sha256": "70696a35ebc63787a1267c8c29e2365bfaa442bfb6eff297d06f2bfaa8dc7b8c",
+    "bladeTrailSeconds": [
+      0.4,
+      0.55
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FallingStar": {
+    "role": "FallingStar",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash1",
+    "sha256": "1b7bfb2debc16cc628e84f82716ec7ff73980db5f6c0e8f52c42da76b96bd74b",
+    "bladeTrailSeconds": [
+      0.5,
+      0.65
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FinalEdge": {
+    "role": "FinalEdge",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB5",
+    "sha256": "563cd4a8d03672e1d232042ba6279fb27964760e5c11d364905225264ca06ce7"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FlankL": {
+    "role": "FlankL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo3_1",
+    "sha256": "e3a50b90f363ae5466dd230a40d629ffbd9a643ee313858403e308685a43c4cc"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FlankR": {
+    "role": "FlankR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash1",
+    "sha256": "af0817fd0e034b579dd06e8131c352037ff6794759ab9a156cea2d44b40415b1"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Flash": {
+    "role": "Flash",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_C_RM",
+    "sha256": "7e6854133d2ab2c6d60e250206c6b80e3fb98bf04f07a6b7587e8deb785bf191"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Flashpoint": {
+    "role": "Flashpoint",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash2",
+    "sha256": "94fc66e6a6b0cd24e173f161a662405dcf91161cd700a91cad9460e5d7d190ea",
+    "bladeTrailSeconds": [
+      0.36,
+      0.476666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Fold": {
+    "role": "Fold",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo4",
+    "sha256": "cd01bbaa6c6c0230c916c38346c7933c055c13186aa821cf1c3ca541867cd68e",
+    "bladeTrailSeconds": [
+      0.4,
+      0.543333
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FootL": {
+    "role": "FootL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo2_1",
+    "sha256": "f4c6bd29958d9eb5766660afee3418b9e5c8dd34ad99b1b55fb6840a8629aaa4",
+    "bladeTrailSeconds": [
+      0.366667,
+      0.52
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_FootR": {
+    "role": "FootR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo2_2",
+    "sha256": "bf972db725f48c8404d72d233630e2ed0c8479c77104e817e9e37cb19e1e4bd0",
+    "bladeTrailSeconds": [
+      0.361667,
+      0.453333
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Fork": {
+    "role": "Fork",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_A03_RM",
+    "sha256": "c7db3abf0f5e8bff3732d17dc9c020bfa9a94b4724cf91deccfd3ceb39ee316f",
+    "bladeTrailSeconds": [
+      0.575,
+      0.72
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ForkL": {
+    "role": "ForkL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_A03_RM",
+    "sha256": "f88ba0f5560a0f79d5946f293b57f41722dc5798ea7cc04d3e600bc1134a06ed"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Gate": {
+    "role": "Gate",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash3",
+    "sha256": "13e3411fa63f83a145d7319937fabf3966b6645ba8b395d30087c9ebcdf288a4",
+    "bladeTrailSeconds": [
+      0.491667,
+      0.66
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Glide": {
+    "role": "Glide",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "f6da0d6bb06c92a9cd8f0516a4448daad295a802613131f562b963ec842b1957"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_GroundGush": {
+    "role": "GroundGush",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboC2",
+    "sha256": "3f06ba41a337d6343fcb94cff5535e090fca4a0ee86e6a440cfcc98171b65c6f",
+    "bladeTrailSeconds": [
+      0.606667,
+      0.73
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Gyre": {
+    "role": "Gyre",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo5",
+    "sha256": "de14db2da17871c980085ae6b821a10d250c8fe24b42347fd02b002f2a947c64"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HalfMoon": {
+    "role": "HalfMoon",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash2",
+    "sha256": "f4a5d7d3b3f0f649b770b979437e1f21e2d23e1a810c05edb1dd069f761b63cc"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HaloL": {
+    "role": "HaloL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA3",
+    "sha256": "77c157bcecf04e2955584d38dc71c9a1520c94cd22cf7825284604cdd4202804"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HaloR": {
+    "role": "HaloR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash4",
+    "sha256": "3228857b995859489fed808c5872d551998364d7753f2fc0ade8ec06f957f950"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Hammer": {
+    "role": "Hammer",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_B3_RM",
+    "sha256": "f70d087c4207187b5ca827a09bc307cbda6db1e663bbcfe7e246aa4cfb65cb57",
+    "bladeTrailSeconds": [
+      0.561667,
+      0.71
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HollowThrust": {
+    "role": "HollowThrust",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab4",
+    "sha256": "2911fde0bb5290f590839d8134683d0054a60877c82d099767ed2069db7e1891",
+    "bladeTrailSeconds": [
+      0.516667,
+      0.63
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HookL": {
+    "role": "HookL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_D1_RM",
+    "sha256": "95c87ca11331841579b42f587c2a89d6832d23089061eab0175e180d089560f9",
+    "bladeTrailSeconds": [
+      0.493334,
+      0.65
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_HookR": {
+    "role": "HookR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo5",
+    "sha256": "39012ea9768ac880ae6c5c47b0d997490f7f3d1ffcb42f605d64dcb86f33c104",
+    "bladeTrailSeconds": [
+      0.483334,
+      0.65
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Horizon": {
+    "role": "Horizon",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "df8deaf647eda7a542e16691df063ce73c72391fe83842d640df65ac82f68fa9"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_KickMoon": {
+    "role": "KickMoon",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_C3_RM",
+    "sha256": "81f42ff4afe81a6b11b1ded073974ee0c2a6de657531cac9e138dcd8e69a3905"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_LongNight": {
+    "role": "LongNight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB3",
+    "sha256": "847ba7cb2beb641c5f7657b7f082dcca29ccab9f4463b8ed1c559a7ce586385f",
+    "bladeTrailSeconds": [
+      0.583334,
+      0.75
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Mirror": {
+    "role": "Mirror",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash2",
+    "sha256": "ac8c4cb74b81bb2ad62271aeb9d538adc44c11fce96498c898e1f108ce3a948b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_MistIn": {
+    "role": "MistIn",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo1_1",
+    "sha256": "009be5fb05c7f8edf8d2d6bb325ee0814114f945bf36884ba14287f16bd0fb0c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_MistOut": {
+    "role": "MistOut",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Evade/Anim_SwordV2_Evade_Back",
+    "sha256": "eef4818f077147431c4276e605e98b96db238154ff4524a7d603d0654a1719ac"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Moonset": {
+    "role": "Moonset",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash2",
+    "sha256": "cc49e2bc9f6958e858e258fdf0b9c2a6025f2dd79d8de846d91391d57a91297b",
+    "bladeTrailSeconds": [
+      0.393334,
+      0.55
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Needle": {
+    "role": "Needle",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab2",
+    "sha256": "acd2b8f740e5ca836f7922da2f7baa7ad0f9812aba97383a3c6b943e6beca248"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_NeedleRain": {
+    "role": "NeedleRain",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab1",
+    "sha256": "9776048a616e0c9ff56d329c5f5c5a6c836105f44bbecd7b7f521e996d670881",
+    "bladeTrailSeconds": [
+      0.516667,
+      0.63
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Nightfall": {
+    "role": "Nightfall",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash7",
+    "sha256": "38caeff56291c4016707f7377c46ff130704566d8f2dc456d41d1fa2036028ef"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Orbit": {
+    "role": "Orbit",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash6",
+    "sha256": "357f21c375541d50786948661b77f197e270ec6636345a83e2be31e66abaa166"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Overtake": {
+    "role": "Overtake",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboC3",
+    "sha256": "b14a2cfe3e6632d081992be5acb777577ab8e9a0ea10bb105f46b8ce94f8cfcd"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Phantom": {
+    "role": "Phantom",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_A_RM",
+    "sha256": "0a4f56ff85a8184d1408b4649e02aecc2ee27c11bef0159f0c7c672afdfc90d0"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Pierce": {
+    "role": "Pierce",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab2",
+    "sha256": "2843cdc9253c8dbd713089929d8f925a8b09f33f1ca9566cfe2d7bc514916f1a",
+    "bladeTrailSeconds": [
+      0.516667,
+      0.66
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Pursuit": {
+    "role": "Pursuit",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA1",
+    "sha256": "ffa4d5819c8060ece117d970d86ba0e2411aff52ebaf8aa9b06be7ebb9d1d3b1"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_QuickFollow": {
+    "role": "QuickFollow",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo1_2",
+    "sha256": "506497784904f539dd6ad0afa7aa68536e69c736a92a1518cb0d0fbe5b5b0948",
+    "bladeTrailSeconds": [
+      0.45,
+      0.64
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Quiet": {
+    "role": "Quiet",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_D2_RM",
+    "sha256": "ca6b7aeb0a27f2b17dd446d2aa3ea39f3e71cd18a57b96531901353851f28163",
+    "bladeTrailSeconds": [
+      0.353334,
+      0.51
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_RailL": {
+    "role": "RailL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_C1_RM",
+    "sha256": "b004cadb1f3bfb128839f2abd58ae21a19e000aae27f104c5596cdb23af4487d",
+    "bladeTrailSeconds": [
+      0.391667,
+      0.54
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_RailR": {
+    "role": "RailR",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_B1_RM",
+    "sha256": "7e46ed955ad9048a2f46a3326295a49126eb85a0bdf4625fbe24be8ba3493b1d",
+    "bladeTrailSeconds": [
+      0.375,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_RakeL": {
+    "role": "RakeL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash3",
+    "sha256": "7827d41212fc3eb8b5ae0630635597f015dcd597b8309984de439970d0066425",
+    "bladeTrailSeconds": [
+      0.388334,
+      0.455
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_RakeR": {
+    "role": "RakeR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash5",
+    "sha256": "8d4493f79a7ee51c99489c925585e5865ac7d9a170f42f2d05f8066c25914ac2",
+    "bladeTrailSeconds": [
+      0.383334,
+      0.506666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_RearArc": {
+    "role": "RearArc",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo4",
+    "sha256": "5b6a8241a7db1e358223ec3a2ad62b86d267418d8dc9bb508c871dd97ab0999e",
+    "bladeTrailSeconds": [
+      0.366667,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Recall": {
+    "role": "Recall",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_B03_RM",
+    "sha256": "f5e8385636e5a75a71cfa62370a90cbeec84701725526620a479095fc056a880",
+    "bladeTrailSeconds": [
+      0.366667,
+      0.52
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Reflux": {
+    "role": "Reflux",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA2",
+    "sha256": "ded3d07fd3b789c1d8ad5fef2c5f7d9818afebf9586c5cf4cbeeb7c2f6f68b09",
+    "bladeTrailSeconds": [
+      0.41,
+      0.6
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Refract": {
+    "role": "Refract",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_B03_RM",
+    "sha256": "a592f0efc10bc56e802904a8de6301589dd35869e6d7e85db4a184a81213ff5a",
+    "bladeTrailSeconds": [
+      0.35,
+      0.5
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Reprise": {
+    "role": "Reprise",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo3",
+    "sha256": "0a5d3ba03360116467769978f4c0c4f9d10cc0309520ecb4c577a62ea7a54c05"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Reverse": {
+    "role": "Reverse",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D03_RM",
+    "sha256": "62505cfea3ba1a6865b44c473b7693807869c906f2fb4b9157c555f9d1845c91",
+    "bladeTrailSeconds": [
+      0.418334,
+      0.526666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Revolve": {
+    "role": "Revolve",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C1_RM",
+    "sha256": "fd34357c31ee6b194e3adf0389cdfe9dd39ada266f5552d0ff2461dd80bd4855"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Rift": {
+    "role": "Rift",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo3",
+    "sha256": "67099e63a3669504a9a6e1278b0693c4299e4205ca65168c0f09d82aa7481e7c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Riposte": {
+    "role": "Riposte",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab3",
+    "sha256": "c49cf3aa5fc7c05de960e3d3ee623602c3e1947d67d061b973174c2be4515947",
+    "bladeTrailSeconds": [
+      0.35,
+      0.46
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Rupture": {
+    "role": "Rupture",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB5",
+    "sha256": "79d2b31c15ffa963f993a1fc9a469c0bf991f013f04de7ecbf8a8c4e10e7889b",
+    "bladeTrailSeconds": [
+      0.605,
+      0.77
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Scatter": {
+    "role": "Scatter",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash1",
+    "sha256": "38e400b27f4cbb6bcc6890ec2c4b200ec794b00c7f8119d1b6d50f5ea237fff4"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ScatterStep": {
+    "role": "ScatterStep",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Skill/AS_DGS_Skill_E",
+    "sha256": "bca569c41aafa10865669666b61633410ae8571eed85c47682da59930551778d",
+    "bladeTrailSeconds": [
+      0.491667,
+      0.66
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Sever": {
+    "role": "Sever",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_A2_RM",
+    "sha256": "c5e24728486a66ac415bd421fc2390decf5fc08e91b8f86f5e88ec7d59f38f6c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ShadeL": {
+    "role": "ShadeL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_C1_RM",
+    "sha256": "14d070c69e24c40c499c5e563df35588dfa6d6c10c9b759d8c62bc04598b3705"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ShadeR": {
+    "role": "ShadeR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash5",
+    "sha256": "042f5c8c5d1246e3f8308c16e4fe6167bf2f537d29132e2f7a2b5620c027ca79"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Sheath": {
+    "role": "Sheath",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboC1",
+    "sha256": "3c9a83cd20da56123b7e3dcca182ff4ea9616161de5a8c71f14ec08761331663"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ShortDash": {
+    "role": "ShortDash",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "cd637402c217b06a0a4c69d281640eb8abcf24d55422f69011293a6085fda817"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Sidewind": {
+    "role": "Sidewind",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_C4_RM",
+    "sha256": "c18ae3feff0aff8ab42ab43880e681ee2981621dd13715000c09dc1b7201dab3",
+    "bladeTrailSeconds": [
+      0.391667,
+      0.55
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Skewer": {
+    "role": "Skewer",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_D2_RM",
+    "sha256": "4d046ad7371453c536d13432f765b3376ff8a7e19f05da4720574c7d4ccf08f7",
+    "bladeTrailSeconds": [
+      0.52,
+      0.69
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Skip": {
+    "role": "Skip",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash5",
+    "sha256": "58c89b7afb6523c7d381485edf615a4a93959bd21c1db955632d2f7664923142",
+    "bladeTrailSeconds": [
+      0.575,
+      0.72
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_SkyDivide": {
+    "role": "SkyDivide",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_JumpAttack2",
+    "sha256": "2e54f1656532b69eef68ccdfb41b52a8e9fe9f843b406f88dc045d6d04aac024"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Slipcut": {
+    "role": "Slipcut",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash2",
+    "sha256": "38957490238ece2619555cdb226574cb4a5d7e1e2652979834434c09add1fa2f"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Spiral": {
+    "role": "Spiral",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Skill/AS_DGS_Skill_F",
+    "sha256": "f1deddcd422b37951677eea9ffd43efef7ffaea0adcdf8219e3adf23ee8dc5b3",
+    "bladeTrailSeconds": [
+      0.358334,
+      0.52
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Split": {
+    "role": "Split",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash6",
+    "sha256": "0df6bc0d826bbbc490a2e8ab0bc8e8c03aa8a85dd95b2e85b19f0067bc8daed8"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_SprintAttack": {
+    "role": "SprintAttack",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash5",
+    "sha256": "d2a0a9b697c700a985a4922c87d5e734eb5b3a269d7214aded98a7bc5c0290fc"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_StarFall": {
+    "role": "StarFall",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D02_RM",
+    "sha256": "290de26569db7427fc5e937391b6790077473f629d2955c817298c9688cc60e9"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_StarRun": {
+    "role": "StarRun",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_A03_RM",
+    "sha256": "6fa9993f4534ef2bae03bcfa43c56353008b102574a6865378914ba302cc67a2"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Still": {
+    "role": "Still",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash3",
+    "sha256": "43c36518ea53d7a92b959337a3f8806cdf8fa86abdc52c72c6c0172dae909c01",
+    "bladeTrailSeconds": [
+      0.413334,
+      0.57
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Stitch": {
+    "role": "Stitch",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo1_2",
+    "sha256": "777b2cb8cbfa3d2a48a8f131faa405ce46f5963903b5ff244031752fc1c90147",
+    "bladeTrailSeconds": [
+      0.508334,
+      0.66
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Sundering": {
+    "role": "Sundering",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash2",
+    "sha256": "7657b9db24b01d9c8cec32f2450f6216396031d1ed1964b438751a8d34a74633",
+    "bladeTrailSeconds": [
+      0.41,
+      0.535
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Sweep": {
+    "role": "Sweep",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA3",
+    "sha256": "4362e49ea1bab2f1759d94bd34d6657c2cc40ae2fedb6adfb64ca0c058d4094a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_ThirdFlash": {
+    "role": "ThirdFlash",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Combo3",
+    "sha256": "6ed76ec9c35e0bbc827d8086673d5758c8b6f5947c8284eca71dd961e3396835",
+    "bladeTrailSeconds": [
+      0.35,
+      0.49
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Traverse": {
+    "role": "Traverse",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_Slash2",
+    "sha256": "8f239273933e1929d5ba1e9c88ddd3af37eaa64d9866a9f377e913fc266ae2df",
+    "bladeTrailSeconds": [
+      0.581667,
+      0.681666
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Turning": {
+    "role": "Turning",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash5",
+    "sha256": "828e0ea0fcb98aeb280b2e364f7682b35cc74e9985a83fb11089faf12aa19104"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Twin1": {
+    "role": "Twin1",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C1_RM",
+    "sha256": "ca0f7937711ebbb2116fe9cd7027676b43db605183ea450e81dc3c6f05190a9e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Undertow": {
+    "role": "Undertow",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_C_RM",
+    "sha256": "7020d8e57f4786150bf5fba1d33acd31f4688437460b2b422d29e04ff4784c23"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Vacate": {
+    "role": "Vacate",
+    "source": "/Game/CombatMasterBundle/Animations/PowerfulSword/Mannequin_UE5/RootMotion/Attack/ComboAttack/Anim_PS_Combo_C4_RM",
+    "sha256": "ff7bf66b195e7ce4b0b84aa166d7ce71228c7d0c67ff02d04b0aba7c175c4ca2",
+    "bladeTrailSeconds": [
+      0.483334,
+      0.64
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Vault": {
+    "role": "Vault",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo3_2",
+    "sha256": "2522f9237fc5a0f2e10f1534c819223cdfc4988352a1062d69623a4cd3a223b7"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_VeilL": {
+    "role": "VeilL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash6",
+    "sha256": "88909269e370d2c1a23329963bd30e43e7471b11f86a7642d58b4003f11cb019"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_VeilR": {
+    "role": "VeilR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash2",
+    "sha256": "ccf12e2d3f1be59a4f036b3388d97b6086f3e050b7d4b5057916f4dfd8cf77ac"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Void": {
+    "role": "Void",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/CommonAttack/Anim_SwordV2_HeavyAttack",
+    "sha256": "991ec3004400a359db7296ea178680a594f87fc59e843e941af787a356967ec5",
+    "bladeTrailSeconds": [
+      0.516667,
+      0.675
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Wake": {
+    "role": "Wake",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash2",
+    "sha256": "35dcc223c9bb1fd6c1423be4174514fb0ee77c5ad4c64d8107e05300a60c1f3a",
+    "bladeTrailSeconds": [
+      0.583334,
+      0.725
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_WakeWave": {
+    "role": "WakeWave",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboA2",
+    "sha256": "f0cde98ccf3143372eff6dbad2f11792be8c868a485140b2e5fb8b4d2aad6e67",
+    "bladeTrailSeconds": [
+      0.493334,
+      0.65
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Ward": {
+    "role": "Ward",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Block/AS_HK_Block",
+    "sha256": "c7baa9fe69e0184071fa9a93b95a227e1cd936892b06b10e814a812f810612cb"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_WeaveL": {
+    "role": "WeaveL",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo2",
+    "sha256": "1ab540a55b693355541d7089e939f76c5156fc0a13bed551d273f300c14ea93c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_WeaveR": {
+    "role": "WeaveR",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D_RM",
+    "sha256": "d2097462f69c45deb5e4609c47b1f2c07f1251349a544cfb6e973b87d40017c3"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_WindL": {
+    "role": "WindL",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_D1_RM",
+    "sha256": "9d33993dc3195c4279539463d26bc0a669a2de61d542b7ec7d4c4b53ce8179f7",
+    "bladeTrailSeconds": [
+      0.381667,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_WindR": {
+    "role": "WindR",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo3_2",
+    "sha256": "be069c1e473defce1379cc389c119e4457c102cf4054fb20d91367c0df4e8860",
+    "bladeTrailSeconds": [
+      0.375,
+      0.53
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Arts/AS_SB_Zenith": {
+    "role": "Zenith",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboC2",
+    "sha256": "2b4f9b5e73ef55c13a86c085682ae5eb0afb636d333424b3463044edfb40d4ee",
+    "bladeTrailSeconds": [
+      0.626667,
+      0.75
+    ]
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_BasicCut01": {
+    "role": "Direct_BasicCut01",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D01_RM",
+    "sha256": "611128d6e6691edfbadcb5c5c91c82e23279f490f3cc7ea7e03b18c5e56bf6c6"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_BasicCut02": {
+    "role": "Direct_BasicCut02",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D02_RM",
+    "sha256": "bb08cd6566a2148c36e4436a341e065c72d5055c4b97eaab2e1b41d7a5f1588c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_BasicCut03Ground": {
+    "role": "Direct_BasicCut03Ground",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D03_RM",
+    "sha256": "abe6d545d5fb5d08cc6c706651491183593a7659e492d66c7f7b84fa6cf589f6"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_ChordLunge": {
+    "role": "Direct_ChordLunge",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Stab4",
+    "sha256": "43697490e0b6127b7a3539484fed51ea9d819753c42b94c602f485409758b4fb"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_MovementDash": {
+    "role": "Direct_MovementDash",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Run_F_RM",
+    "sha256": "c01b698bff0a82ff379decf330298c2e7143288c02461fcae3348f0d3c2e8202"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/CombatRevision/AS_Spellblade_Longblade_Direct_QuickFollow": {
+    "role": "Direct_QuickFollow",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo1_2",
+    "sha256": "2ee37c100bd68be880e661c420e1048982cb00456d7f1638403c4906c129e39e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Equipment/AS_Spellblade_Longblade_Direct_Draw": {
+    "role": "Direct_Draw",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Equip/AS_DGS_GetSword",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "9ffd900a666951ab63cdac321bae8e73d6b4d29a1562413303aae58dfea46d05"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Equipment/AS_Spellblade_Longblade_Direct_Sheathe": {
+    "role": "Direct_Sheathe",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Equip/AS_DGS_PutSword",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "de5bc8a620796b37a0098e0a3d5420e7b81d9e18493bffd5f5f60d226a761d2e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Bash1": {
+    "role": "Bash1",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB1",
+    "sha256": "3cdacdc6c5aca76ef5afe6e5f654b604686de4709fb3d789e4147922ab98fd1d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Bash2": {
+    "role": "Bash2",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB2",
+    "sha256": "5dd95b91a7775ea183dea276b43c880357f38f3ad9bae2a1b026d464eb07bb09"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Bash3": {
+    "role": "Bash3",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB4",
+    "sha256": "4c4a480909196390ac85531d1bc0a43f7e0dc05cb1925c747b5e96fd75004b53"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Bash4": {
+    "role": "Bash4",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboB5",
+    "sha256": "bdc648b32f011d4690955628c9e8536576da5eebe834911c8568b23cd78fc84f"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_DownCutVertical": {
+    "role": "DownCutVertical",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_C02_RM",
+    "sha256": "a71855c73fa341e0d2ed8e0b4d6aad4f791960e35682a25525cd82aa7eccbee1"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Flurry4ReturnTravel": {
+    "role": "Flurry4ReturnTravel",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash6",
+    "sha256": "4ec9f6a0b8f84c9bb6eb9efe8d59623f268c5926ef635c60cfa58d59bbd7dcdb"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Flurry4Travel": {
+    "role": "Flurry4Travel",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash6",
+    "sha256": "e82a3d8d0afe883b6c3e8a0e9554162cdbbc49a3bc58a4c7f4d99ed06fcb8ea2"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_GroundGush": {
+    "role": "GroundGush",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/ComboAttack/AS_DGS_ComboC2",
+    "sha256": "cb083e2232c772b383753691138a47d814c4a029cb81ba0e56fd821331ec0893"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Twin1": {
+    "role": "Twin1",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C1_RM",
+    "sha256": "d68318cb353a780be8362426e023367ac5aa6a0e726743047116610877a2c5e9"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Expansion/AS_Spellblade_Longblade_Twin2": {
+    "role": "Twin2",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Attack/Anim_KT3_Combo_C2_RM",
+    "sha256": "d6e2faf0045d71d4b2ac5c9bdee0fd5cfd3041e7383579e63532b3c1d43a7a2e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_Light01": {
+    "role": "Direct_Light01",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Combo1",
+    "sha256": "429a32f1ac237043bcb37a04f02f4ac0f983e2c1a62030278ecccdfe1c397734"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_Light02": {
+    "role": "Direct_Light02",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Combo1",
+    "sha256": "255544a66e43e20be79a1dd40e49fd46dd4cc449fc553daa3395b93fa46e5bea"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_Light03": {
+    "role": "Direct_Light03",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV2/Manny_UE5/RootMotion/Attack/ComboAttack/Anim_SwordV2_Combo2_3",
+    "sha256": "06c4d96773d437c85b85c02427b14deb0174c4bfa93d4aee1df8e0ea7a71875b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_RightAttack": {
+    "role": "Direct_RightAttack",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_A1_RM",
+    "sha256": "44e37866ccbb0857a819e0101631a89b88fe5d0b9a6b78364452b6e36ddb6cec"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_ShortDash": {
+    "role": "Direct_ShortDash",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "56e18c83bb6b87666229dfbc262c7e6ec7948250d7fa6501703cb4a21b0156da"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_ShortDash_Travel": {
+    "role": "Direct_ShortDash_Travel",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "e48fc57cea5fbb3316d3342de0e6ed51c7bda41c7e67326fe7926e8182593b47"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Melee/AS_Spellblade_Longblade_Direct_SprintAttack": {
+    "role": "Direct_SprintAttack",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash5",
+    "sha256": "9cf82d8275668134c98b9a65074ad3dab3ee5bb735a0ad2b81b009e1d64f47be"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Cast_Buff": {
+    "role": "Cast_Buff",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Buff/AS_DGS_Buff",
+    "sha256": "8ea512d63f3d0878c92d53be09aa285b82d00c3ca1df06d92a44203a5d3fe82a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Cast_CastLeft": {
+    "role": "Cast_CastLeft",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Impact",
+    "sha256": "3437fb6c8c9df1429482b0a8d009cd544279916397dd7c23d075ee1e2a2e3669"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Cast_CastRight": {
+    "role": "Cast_CastRight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Intro/Anim_KT3_Intro_RM",
+    "sha256": "bac58c081ae336cc2e9e63e2461b6f0ac409c88d750c1ff0161d44165831195b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_Buff": {
+    "role": "Direct_Buff",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Buff/AS_DGS_Buff",
+    "sha256": "da078f7b6c1318741fdc4da8205a36858e8fb63e0a447739c8c507eeb42c523c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_CastLeft": {
+    "role": "Direct_CastLeft",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Impact",
+    "sha256": "fdc290f564522da84f14d06b08144b39cbf0854e1e5695237d0b7c8a73afdf18"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_CastRight": {
+    "role": "Direct_CastRight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Intro/Anim_KT3_Intro_RM",
+    "sha256": "55b3d5c5aea81943e7e0867347ccb1359112b0067fc927d8dc2a373ff7c76e18"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_ChargeRelease": {
+    "role": "Direct_ChargeRelease",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Combo1",
+    "sha256": "5099b08f8860249eee6d7fdfbda77e0c2555ec00f08416eb77e7ae32f28b3406"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_Finisher": {
+    "role": "Direct_Finisher",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash3",
+    "sha256": "369ad970baa9a41562e90f519828cc31d869ec7c5ffaffeb24c034460d56ba8b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/DirectBody/Skill/AS_Spellblade_Longblade_Direct_QuickSkill": {
+    "role": "Direct_QuickSkill",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B1_RM",
+    "sha256": "a4c58a5f52c21a46acc66d7cd2d17566d388be5af744bc59592c1c74a667fa80"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Equipment/AS_Spellblade_Longblade_Draw": {
+    "role": "Draw",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Equip/AS_DGS_GetSword",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "f5ee1f0c75f63a59221f192781b0702e4915a528199d5c25556ce651ebef3f2f"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Equipment/AS_Spellblade_Longblade_Sheathe": {
+    "role": "Sheathe",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Equip/AS_DGS_PutSword",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "caea3e235efeaee4fec390a5f5a6a54c5e1644ceea2fa6a417fb921800546c8b"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_JumpLand": {
+    "role": "JumpLand",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_C01_RM",
+    "sha256": "801c4340dbe621a2ae32a3f0e98945b0455e49086c9c4892c8441788cc647265"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_JumpLoop": {
+    "role": "JumpLoop",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_C01_RM",
+    "sha256": "338df3e140356fb1b809e43f67748f0402bec4f57e5161982c04a41d1f8284d6"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_JumpUp": {
+    "role": "JumpUp",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_C01_RM",
+    "sha256": "de4fc485e309d8397764b9021b6aee5e93812de27f816070b8cb4bba97915458"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_ReadyBackward": {
+    "role": "ReadyBackward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_B_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "cb51a87809b198e16c3db4a492910163281344b4e351c03b2531e0aafe8a5e78"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_ReadyForward": {
+    "role": "ReadyForward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_F_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "41b1c1d200491ac11b0951648509893e87f477ff3d58fb578b3cb2e69647cfa5"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_ReadyIdle": {
+    "role": "ReadyIdle",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Idle/Anim_DK2_Idle_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "d1017ad4724f4af673c45fb8fcd4204c969cf873b1a1581e22a4c810cabc6aee"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_ReadyLeft": {
+    "role": "ReadyLeft",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_L_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "bb90948ca6c9d57619c8de7c23c666c8b118a609d2231ab6c31f0fd3008d7b8d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/AS_Spellblade_Longblade_ReadyRight": {
+    "role": "ReadyRight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_R_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "3723665dec2d0b77bb359a3b3c3c06cd6224c1eb5e217aa3f24f6f16eeb4e7b7"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_ArmedIdle02": {
+    "role": "ArmedIdle02",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Idle/Anim_DK2_Idle_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "7cf18fa39d33364896bcbfaf62c007e4ddadd59a9e9441e0116292ebe493399f"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_ArmedIdle02_DirectBody": {
+    "role": "ArmedIdle02_DirectBody",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Idle/Anim_DK2_Idle_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "5c9dd9f36d93c465de672a2215d248b488cf2a0277f5f232cc12063ac78257e4"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_GuardReadyBackward": {
+    "role": "GuardReadyBackward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_B_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "90eacf996adaf4a67796cf1b8a0088c7fe5d81600b969c3c06b5a7c18623fb0a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_GuardReadyForward": {
+    "role": "GuardReadyForward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_F_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "47b3d6f7a5e44a416c3af4abe07a5dc40566ea6818d53e171aabd8ca3270a158"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_GuardReadyLeft": {
+    "role": "GuardReadyLeft",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_L_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "4c8069d8546e5381dfa1176350664cacce2bb35704fb8e9c6284e11cb686ddf0"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_GuardReadyRight": {
+    "role": "GuardReadyRight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_R_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "0ecee9495d4c0447b06810cf0719823547f5282878b4b1cc4830e8e21b2a5a79"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Guard_Forward": {
+    "role": "Guard_Forward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_F_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "594b66060bd6ba69a6ad10be49a9c2d7e322e7530a32c030c637393169037ed7"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Guard_Idle": {
+    "role": "Guard_Idle",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Idle/Anim_DK2_Idle_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B2_RM",
+    "sha256": "e237af3b7fb31df9d042d65bb1e06de021d3c1f67e8e7ed9c6a6b5e699b3ee6a"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Stance_Backward": {
+    "role": "Stance_Backward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_B_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "2cf460c62ea382fb4cb73aefaf9508f6d3f0f167526c2ed19cabcf2fb6e37e0d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Stance_Forward": {
+    "role": "Stance_Forward",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_F_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "8a61ef82f4a06b1842f6249acdac7e0c79ca0e72ca0e4deae18ed5706c1b8aef"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Stance_Left": {
+    "role": "Stance_Left",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_L_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "693f739d1b7eec3a3b0baf20cd953c4b05e947126341d30882c696bb183dc4eb"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Stance_Ready": {
+    "role": "Stance_Ready",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Idle/Anim_DK2_Idle_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "65ed8674bb638331a8069305da08ad552fb25eb5dfe82df8431c7e6c4f7d1678"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Locomotion/Guard/AS_Spellblade_Longblade_Stance_Right": {
+    "role": "Stance_Right",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Locomotion/Anim_DK2_Walk_R_RM",
+    "overlay": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_JumpAttack1",
+    "sha256": "597e2477aceeeb9af31536082f5d75b02bd6d841e79f8c89a85eed2e346125d5"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_Kick": {
+    "role": "Kick",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Kick1",
+    "sha256": "35a979808116c44b8ce5312ee2212c9b4d33bb89f6c0cf2f36a3cae5368bf92d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_Light01": {
+    "role": "Light01",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D01_RM",
+    "sha256": "7a5e818b5f6ddd801b2df84d9755ba92766d4ebbf2faf3d220fa331f87f2ec0e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_Light02": {
+    "role": "Light02",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D02_RM",
+    "sha256": "678f0b360e8dae73c935ec9bf3989deddb3ecf86601dcab80ec17acb8780d73d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_Light03": {
+    "role": "Light03",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_D03_RM",
+    "sha256": "2f88ab1c65a1aa275bb9a4267df891cf1c6cc835a01319bbbeb303e6b9c4253d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_Light04": {
+    "role": "Light04",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash6",
+    "sha256": "3f932b1804d7b1eed3b6baf871a7b4c4564830d23f254c7761aa42ba078b8826"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_RightAttack": {
+    "role": "RightAttack",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_A1_RM",
+    "sha256": "de3ce94d5ea45290e15bf57cc539a350ed834e70a8be83de98dd6b107c35e13e"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_ShortDash": {
+    "role": "ShortDash",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash8",
+    "sha256": "30f3b6800f838130940ef112ad8758b6d271051546fab87f7b548f6abdf0516d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Melee/AS_Spellblade_Longblade_SprintAttack": {
+    "role": "SprintAttack",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash5",
+    "sha256": "bc2bcd192fdaa895ec267ff1d969bbf718ae4fab62b5d1e1cb0f1f99067f4874"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Recovery/AS_Spellblade_Longblade_Light04Recovery": {
+    "role": "Light04Recovery",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Slash6",
+    "sha256": "e3e1634a8734a6e92bf94f9196ffedaa36481dc2bcc69348c2eccf18dccc0519"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_Buff": {
+    "role": "Buff",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicGreatSword/RootMotion/Manny_UE5/Buff/AS_DGS_Buff",
+    "sha256": "26edfb5a57ec587f4c16b2ba27d713c1887be504a4f32a2ed59661f9b6eb34a2"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_CastLeft": {
+    "role": "CastLeft",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Impact",
+    "sha256": "5a888e3074d907f19fe9ed7731f058c81ab5d4f6f4de0cd3be99c12ab2246959"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_CastRight": {
+    "role": "CastRight",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV3/Manny_UE5/RootMotion/Intro/Anim_KT3_Intro_RM",
+    "sha256": "405ae2831031601015a3d67ff963f649878f8df2829d2c164c392efe47d117c9"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_ChargeLoop": {
+    "role": "ChargeLoop",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Idle/Anim_HS1_Idle2",
+    "sha256": "741a9a1b6ba276a0f18245569082d96493dcb953e39c4fda5e3c090e4839a92c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_ChargeRelease": {
+    "role": "ChargeRelease",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Attack/Anim_HS1_Combo1",
+    "sha256": "faad21abf6e5158acef64180b038efe0f91f55b7cc66bb94991d99b8fb4ddc1d"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_ChargeStart": {
+    "role": "ChargeStart",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeSwordV1/Manny_UE5/RootMotion/Equip/Anim_HS1_RaiseWeapon",
+    "sha256": "7ca1ee6204932c92d0ac3627c7656c26e518990dcafc85998f7c79cb8020a344"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_Finisher": {
+    "role": "Finisher",
+    "source": "/Game/CombatMasterBundle/Animations/HandsomeKatana/Manny_UE5/RootMotion/Attack/AS_HK_Slash3",
+    "sha256": "3eae7d26577edeb19d08a568c62582792fe8c66a547c4253b4431e5577b5de39"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_GroundSkill": {
+    "role": "GroundSkill",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV1/Manny_UE5/RootMotion/Attack/Combo/Anim_DK_Combo_C02_RM",
+    "sha256": "d122bf4704d2a08a5f1d662b9c0e51ec3398dd2e2f3fddd9b0194026f232b52c"
+  },
+  "/Game/Anim_Assets/Spellblade/Animations/Sword/Longblade/Sequences/Skill/AS_Spellblade_Longblade_QuickSkill": {
+    "role": "QuickSkill",
+    "source": "/Game/CombatMasterBundle/Animations/DynamicKatanaV2/Manny_UE5/RootMotion/Attack/Combo/Anim_DK2_Combo_B1_RM",
+    "sha256": "fd4c3582d723dc0405c3ac86eb2b44f86f995b2d7f0f299c83f6111356fbc178"
+  }
 }

@@ -125,7 +125,7 @@ namespace ProjectJCombatPresentationDebug
 		return Pawn && Pawn->IsLocallyControlled();
 	}
 
-	static void StopComponent(UNiagaraComponent* Component, bool bImmediate, bool bFinishInPlace = false)
+	static void StopComponent(UNiagaraComponent* Component, bool bImmediate, bool bFinishInPlace)
 	{
 		if (!IsValid(Component)) { return; }
 		if (bFinishInPlace && !bImmediate)
@@ -644,7 +644,15 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 	{
 		Contact = GroundContact && GroundContact->State != FProject_JCombatCueGroundContact::Unset
 			? *GroundContact : ResolveCueGroundContact(CueValues);
-		if (Contact.State != FProject_JCombatCueGroundContact::HasSurface) { return; }
+		if (Contact.State != FProject_JCombatCueGroundContact::HasSurface)
+		{
+			if (ProjectJCombatPresentationDebug::IsEnabled())
+			{
+				UE_LOG(LogProjectJCombatPresentation, Log, TEXT("[CombatVFX] No ground contact. Owner=%s Attack=%s Cue=%s Placement=%d State=%d"),
+					*GetNameSafe(GetOwner()), *ActiveAttackTag.ToString(), *CueTag.ToString(), int32(CueValues.GroundPlacement), int32(Contact.State));
+			}
+			return;
+		}
 	}
 	// Sound-only cues play through the budgeted audio bridge without occupying Niagara/mesh slots.
 	if (!bHasVisual)
@@ -941,7 +949,10 @@ void UProject_JCombatPresentationComponent::PlayCueLocal(const FGameplayTag CueT
 		}
 		else if (IsValid(NiagaraComponent) && NiagaraComponent->PoolingMethod != ENCPoolMethod::FreeInPool)
 		{
-			ProjectJCombatPresentationDebug::StopComponent(NiagaraComponent, CueValues.bDestroyImmediatelyOnStop);
+			// Activate can synchronously retire this cue before it is registered.
+			// Keep the last trail points at the strike even on that cancellation path.
+			ProjectJCombatPresentationDebug::StopComponent(NiagaraComponent,
+				CueValues.bDestroyImmediatelyOnStop, CueValues.bFinishTrailInPlace);
 		}
 		return;
 	}
@@ -1429,6 +1440,12 @@ void UProject_JCombatPresentationComponent::PreloadVisualAssets()
 	if (!bPreloadVisuals && !bPreloadAudio) { return; }
 	TRACE_CPUPROFILER_EVENT_SCOPE(ProjectJ_CombatPresentation_Prefetch);
 	const auto* Player = Cast<AProject_JPlayerCharacter>(GetOwner());
+	if (Player && bPreloadVisuals)
+	{
+		// Equipment and effects share one FIFO. Admit the equipped class before
+		// speculative cues, without moving the actual swap ahead of cue retirement.
+		if (auto* Weapon = GetCachedWeaponPresentation()) { Weapon->PreloadEquippedClass(); }
+	}
 	const bool bRemote = Player && !Player->IsLocallyViewed() &&
 		!ProjectJ::Animation::IsLocalPlayerAvatar(Player);
 	auto* Assets = bRemote ? GetWorld()->GetSubsystem<UProject_JVisualAssetSubsystem>() : nullptr;

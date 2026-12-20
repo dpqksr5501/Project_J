@@ -1,23 +1,8 @@
-struct FExpansionSource
-{
-	const TCHAR* Name;
-	const TCHAR* Fbx;
-};
-
-constexpr FExpansionSource ExpansionSources[] = {
-	{TEXT("Bash1"), TEXT("pdw_01_01_att_skill_bash4combo_att_00")},
-	{TEXT("Bash2"), TEXT("pdw_01_01_att_skill_bash4combo_att_01")},
-	{TEXT("Bash3"), TEXT("pdw_01_01_att_skill_bash4combo_att_02")},
-	{TEXT("Bash4"), TEXT("pdw_01_01_att_skill_bash4combo_att_03")},
-	{TEXT("Twin1"), TEXT("pdw_05_01_att_skill_combo_01")},
-	{TEXT("Twin2"), TEXT("pdw_05_01_att_skill_combo_02")},
-	{TEXT("GroundGush"), TEXT("pdw_05_00_att_skill_groundgush_00")}
-};
-
 const FString ExpansionFolder = Sequences + TEXT("DirectBody/Expansion");
 
-void AuditTravelSequence(UAnimSequence& Clip, double Start, double End, const TCHAR* Label)
+bool AuditTravelSequence(UAnimSequence& Clip, double Start, double End, const TCHAR* Label)
 {
+	if (!Clip.GetSkeleton() || !FMath::IsFinite(Start) || !FMath::IsFinite(End) || End < Start) return false;
 	const auto& Reference = Clip.GetSkeleton()->GetReferenceSkeleton();
 	const FName Root = Reference.GetBoneName(0);
 	FAnimPoseEvaluationOptions Options;
@@ -27,100 +12,18 @@ void AuditTravelSequence(UAnimSequence& Clip, double Start, double End, const TC
 	for (double Time = Start; ; Time = FMath::Min(Time + .1, End))
 	{
 		UAnimPoseExtensions::GetAnimPoseAtTime(&Clip, Time, Options, Pose);
+		if (!Pose.IsValid()) return false;
 		const auto Read = [&Pose, &Reference](FName Bone)
 		{
 			return Reference.FindBoneIndex(Bone) != INDEX_NONE
 				? UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World).GetTranslation().ToCompactString() : FString(TEXT("-"));
 		};
-		const bool bLegacy = Reference.FindBoneIndex(TEXT("pelvis")) == INDEX_NONE;
 		UE_LOG(LogTemp, Display, TEXT("SpellbladeTravel %s %s %.3f %s Root=%s Pelvis=%s Left=%s Right=%s Enabled=%d"),
-			Label, *Clip.GetName(), Time, *Root.ToString(), *Read(Root), *Read(bLegacy ? TEXT("Bip01_Pelvis") : TEXT("pelvis")),
-			*Read(bLegacy ? TEXT("Bip01_L_Toe0") : TEXT("ball_l")), *Read(bLegacy ? TEXT("Bip01_R_Toe0") : TEXT("ball_r")),
+			Label, *Clip.GetName(), Time, *Root.ToString(), *Read(Root), *Read(TEXT("pelvis")),
+			*Read(TEXT("ball_l")), *Read(TEXT("ball_r")),
 			Clip.bEnableRootMotion);
 		if (Time >= End) { break; }
 	}
-}
-
-bool ImportExpansion(const FString& Params)
-{
-	FString SourceFolder;
-	if (!FParse::Value(*Params, TEXT("FbxRoot="), SourceFolder)) { return false; }
-	const bool bAudit = FParse::Param(*Params, TEXT("AuditTravel"));
-	auto* Legacy = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Spellblade_Woman"));
-	auto* Body = Asset<USkeletalMesh>(TEXT("/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader"));
-	auto* Rig = Asset<UIKRetargeter>(TEXT("/Game/Characters/Spellblade/Animation/Retarget/RTG_Spellblade_LegacyToCharacter"));
-	if (!Legacy || !Body || !Rig) { return false; }
-
-	FIKRetargetBatchOperationInputs Retarget;
-	Retarget.SourceMesh = Legacy;
-	Retarget.TargetMesh = Body;
-	Retarget.IKRetargetAsset = Rig;
-	Retarget.TargetPath = ExpansionFolder;
-	Retarget.Prefix = TEXT("AS_Spellblade_Longblade_");
-	Retarget.bIncludeReferencedAssets = false;
-	TArray<UAssetImportTask*> Tasks;
-	for (const auto& Source : ExpansionSources)
-	{
-		const FString Filename = FPaths::Combine(SourceFolder, FString(Source.Fbx) + TEXT(".fbx"));
-		if (!FPaths::FileExists(Filename)
-			|| (!bAudit && FPackageName::DoesPackageExist(ExpansionFolder / (Retarget.Prefix + Source.Name)))) { return false; }
-		auto* Task = NewObject<UAssetImportTask>();
-		auto* Options = NewObject<UFbxImportUI>(Task);
-		Options->bAutomatedImportShouldDetectType = false;
-		Options->MeshTypeToImport = FBXIT_Animation;
-		Options->bImportAsSkeletal = true;
-		Options->bImportMesh = false;
-		Options->bImportAnimations = true;
-		Options->Skeleton = Legacy->GetSkeleton();
-		Task->Filename = Filename;
-		Task->DestinationName = Source.Name;
-		Task->DestinationPath = Sequences + TEXT("SourceTransient/Expansion");
-		Task->Factory = NewObject<UFbxFactory>(Task);
-		Task->Options = Options;
-		Task->bAutomated = true;
-		Task->bSave = false;
-		Task->bReplaceExisting = false;
-		Tasks.Add(Task);
-	}
-	FAssetToolsModule::GetModule().Get().ImportAssetTasks(Tasks);
-	for (const auto* Task : Tasks)
-	{
-		const auto& Imported = Task->GetObjects();
-		auto* Sequence = Imported.Num() == 1 ? Cast<UAnimSequence>(Imported[0]) : nullptr;
-		if (!Sequence || Sequence->GetSkeleton() != Legacy->GetSkeleton()) { return false; }
-		if (bAudit) { AuditTravelSequence(*Sequence, 0., Sequence->GetPlayLength(), TEXT("Source")); }
-		Retarget.AssetsToRetarget.Emplace(Sequence);
-	}
-	if (bAudit) { return true; }
-	const auto Outputs = UIKRetargetBatchOperation::RunBatchRetarget(Retarget);
-	if (Outputs.Num() != UE_ARRAY_COUNT(ExpansionSources)) { return false; }
-	FAnimPoseEvaluationOptions Options;
-	Options.bShouldRetarget = false;
-	Options.OptionalSkeletalMesh = Body;
-	TArray<UAnimSequence*> SequencesToSave;
-	for (const auto& Output : Outputs)
-	{
-		auto* Clip = Cast<UAnimSequence>(Output.GetAsset());
-		if (!Clip || Clip->GetSkeleton() != Body->GetSkeleton()) { return false; }
-		SequencesToSave.Add(Clip);
-		for (double Time = 0.; Time <= Clip->GetPlayLength(); Time += .1)
-		{
-			FAnimPose Pose;
-			UAnimPoseExtensions::GetAnimPoseAtTime(Clip, Time, Options, Pose);
-			const auto Read = [&Pose](FName Bone)
-			{
-				return UAnimPoseExtensions::GetBonePose(Pose, Bone, EAnimPoseSpaces::World).GetTranslation();
-			};
-			UE_LOG(LogTemp, Display, TEXT("ExpansionPose %s %.2f R=%s L=%s FeetZ=%.1f/%.1f"),
-				*Clip->GetName(), Time, *Read(TEXT("hand_r")).ToCompactString(), *Read(TEXT("hand_l")).ToCompactString(),
-				Read(TEXT("ball_l")).Z, Read(TEXT("ball_r")).Z);
-		}
-	}
-	for (auto* Clip : SequencesToSave)
-	{
-		if (!Save(Clip)) { return false; }
-	}
-	UE_LOG(LogTemp, Display, TEXT("SPELLBLADE_EXPANSION_IMPORTED"));
 	return true;
 }
 
@@ -328,7 +231,7 @@ bool AuditAttackTravel(const UProject_JCombatStyleDefinition& Style)
 			{
 				auto* Clip = Cast<UAnimSequence>(Segment.GetAnimReference());
 				if (!Clip) { return false; }
-				AuditTravelSequence(*Clip, Segment.AnimStartTime, Segment.AnimEndTime, *Node.NodeTag.ToString());
+				if (!AuditTravelSequence(*Clip, Segment.AnimStartTime, Segment.AnimEndTime, *Node.NodeTag.ToString())) return false;
 			}
 		}
 	}
