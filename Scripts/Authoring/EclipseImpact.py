@@ -64,9 +64,10 @@ def geometry(shape):
                 # The far pair frames the flash, the lower pair cuts across it.
                 arc=math.sin(math.pi*t)
                 width=(1.+74.*arc+47.*t)*s
-                return ((1 if far else -1)*(242.-293.*t)+.54*width,
+                fold=(1.-abs(s))*arc*42.
+                return ((1 if far else -1)*(242.-293.*t)+.54*width-fold,
                         side*((481. if far else 387.)*(1.-t)-62.*t+.62*width),
-                        (303.-43.*lane)*(1.-t)+27.*arc+14.-.61*width)
+                        (303.-43.*lane)*(1.-t)+27.*arc+14.-.61*width+.54*fold)
             if slam:
                 # A low, asymmetric fan at the planted foot.
                 a=(-.27+.31*lane)*math.pi
@@ -91,7 +92,7 @@ def geometry(shape):
                 # Broad swept blades break away from the same impact.
                 angle=2.0944*i+(.19+1.01*t)*math.pi
                 r=138.+(429.-35.*i)*t+(s*97.+39.)*bulge
-                z=25.+(77.-13.*i)*bulge+49.*s*bulge
+                z=17.+(46.+27.*math.cos(4.*t+i))*bulge+17.*s*bulge
             elif slam:
                 angle=1.92*(t-.5)*(.89+i*.42)+.24*math.sin(2.*t)
                 r=242.+i*81.+(s*51.-11.)*bulge
@@ -100,6 +101,11 @@ def geometry(shape):
                 angle=math.pi*(.71*i+(.08+1.28*t)*(-1. if i%2 else 1.))
                 r=142.+(261.+41.*i)*t+(s*53.+23.)*bulge
                 z=19.+(27.+i*14.)*bulge+25.*s*bulge+8.*i
+            # Give each swept blade two distinct faces with a common spine.
+            # Twist the section as it rises. Leave the tips and reach intact.
+            ridge=(1.-abs(s))*bulge
+            z+=ridge*((78.-8.*i) if fall else 41. if crown else 29.)
+            r+=ridge*(16. if fall else 9.)
             x=math.cos(angle)*r
             if fall:
                 # Keep the near edge beyond the player even on a low camera.
@@ -111,7 +117,7 @@ def geometry(shape):
                 x/=1.+max(-x,0.)*.0026
                 if i==2:z-=.69*z*max(0.,-math.cos(angle))
             return x,math.sin(angle)*r,z
-        strip(4+i,26 if fall else 40,slash)
+        strip(4+i,18 if fall else 20,slash,spine=True)
     if fall:
         # Reuse the material's three short-lived core lanes. Each opens
         # from the contact into a different plane, leaving the caster clear.
@@ -124,14 +130,6 @@ def geometry(shape):
                         r*math.sin(angle)+w*math.cos(angle),
                         12.+(256.-51.*i)*t+66.*math.sin(t*math.pi)+w*.23)
             strip(7+i,7,plume)
-        for i in range(3):
-            def wave(t,s):
-                a=i*2.*math.pi/3.+1.67*t
-                shoulder=math.sin(math.pi*t)
-                r=275.+i%3*46.+174.*t+s*57.*shoulder
-                return (r*math.cos(a),r*math.sin(a),
-                        19.+(42.+s*32.)*shoulder)
-            strip(4+i,11,wave)
         # Separate slivers echo the split. Narrow tips and staggered lengths
         # avoid the flat, clipped ends of a wide translucent plane.
         for i in range(14):

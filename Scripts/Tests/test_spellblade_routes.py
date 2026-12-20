@@ -175,6 +175,22 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 self.assertTrue(0<=u<128. and 0<=v%2.<=1. and all(math.isfinite(x) for x in p))
                 if name!='Gather':self.assertGreaterEqual(p[-1],2.)
 
+    def test_ground_sweeps_have_raised_crests(self):
+        from EclipseImpact import GROUND, geometry
+        for shape in {row.shape for row in GROUND.values()}:
+            vertices, _ = geometry(shape)
+            for lane in range(4, 7):
+                with self.subTest(shape=shape, lane=lane):
+                    sections = {}
+                    for u, v, (_, _, z) in vertices:
+                        if int(u) == lane:
+                            sections.setdefault(u, {})[v % 2.] = z
+                    self.assertGreater(len(sections), 2)
+                    self.assertTrue(all(set(s) == {0., .5, 1.} for s in sections.values()))
+                    # A wide flat quad with a painted stripe has zero relief.
+                    relief = [s[.5] - (s[0.] + s[1.]) * .5 for s in sections.values()]
+                    self.assertGreater(max(relief), 8.)
+
     def test_nightfall_impact_keeps_caster_clear(self):
         from EclipseImpact import GROUND, geometry
         strike = GROUND['Nightfall']

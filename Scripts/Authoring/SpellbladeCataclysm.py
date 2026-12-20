@@ -73,26 +73,26 @@ IMPACT_TAIL="""[branch] if(lane<10.){
     }
     float s=lane-4.;
     float dt=t-.143*u-.021*s-(family>2.5?.114:.009);
-    float bevel=abs(v-.48-.11*n);
-    float cut=exp2(-bevel*30.);
+    // UV zero is the physical crest. Vary coverage and colour on each
+    // side, never the location of the edge or its silhouette.
     float pulse=exp2(-abs(u-3.5*dt)*5.);
-    float score=sin(u*83.+v*41.+n*9.+grit*4.);
-    float wash=saturate(.06+.67*n+.23*score+.38*grit);
-    float taper=smoothstep(0.,.084,u)*(1.-smoothstep(.79,1.,u));
-    float life=smoothstep(-.03,.039,dt)*(1.-smoothstep(.13,.47,dt));
-    float seam=exp2(-abs(v+.34)*28.);
-    float scratch=pow(saturate(wash*1.12),7.);
-    float3 rgb=black+tint*(.095*wash*wash+cut+seam*wash+.62*scratch)+white*(.34+pulse*1.85)*cut;
-    float opacity=saturate(.19+.88*wash+cut+seam-.83*dt);
-    if(family==2.){
-        // One brilliant edge and a broken brush tail. Erode from the
-        // inside. Leave the advancing tip in place as the stroke decays.
-        float fleck=grit*.62+n*.28+.13*score;
-        float tear=smoothstep(.09,.46,fleck+.43*pulse-.62*dt);
-        opacity*=lerp(tear,1.,cut*pulse);
-        taper*=1.-smoothstep(.63,.94,u);
-    }
-    return float4(rgb,taper*life*opacity*(1.-smoothstep(.43,.99,abs(v))));
+    float ridge=exp2(-abs(v)*48.);
+    float shoulder=exp2(-abs(v)*9.);
+    float fleck=.61*grit+.39*n;
+    float grain=smoothstep(.28,.69,fleck+.18*shoulder-.91*dt);
+    float tip=smoothstep(.02,.14,u)*(1.-smoothstep(.70,.96,u));
+    float life=smoothstep(-.03,.046,dt)*(1.-smoothstep(.105,.42,dt));
+    float silhouette=1.-smoothstep(.34,.96,abs(v));
+    // Hairline reflections run into the tip. Break up the trailing face
+    // in the surface texture, keeping the profile clear at grazing angles.
+    float fillet=exp2(-abs(v-.36+.29*u)*68.);
+    float glint=exp2(-abs(v+.37-.17*u)*57.);
+    float gleam=(fillet+.81*glint)*(.08+.49*grain+.21*pulse);
+    float planeTone=lerp(.14,.72,smoothstep(-.08,.08,v));
+    float3 shade=black+tint*(planeTone*(.024+.41*grain)+shoulder*(.14+.69*pulse));
+    float3 edge=white*(ridge*(.32+1.11*pulse)+gleam);
+    float coverage=saturate(.14+.69*grain+.9*shoulder+gleam-.63*dt);
+    return float4(shade+edge,tip*life*silhouette*coverage);
 }
 [branch] if(lane>=40.){
     float seed=frac(lane*.61803399);
@@ -312,13 +312,15 @@ def bind_ground(name,cues,verify):
     cues[index]=ground_cue(fx,name,tag)
     return True
 
-def build_impact(shape):
+def impact_mesh(shape, *, verify=False):
     if shape=='Ruin':
         mat=particles.material('M_EclipseRuin',RUIN_SHADER,True,mesh=True,ground_motion=RUIN_MOTION)
     else:
         mat=particles.material('M_EclipseFault',SHADER,True,mesh=True,ground_motion=MOTION)
-    mesh=art.save_mesh('SM_Eclipse'+shape,*geometry(shape),mat,particles.folder)
-    impact_system(shape,mesh)
+    return art.save_mesh('SM_Eclipse'+shape,*geometry(shape),mat,particles.folder,verify=verify)
+
+def build_impact(shape):
+    impact_system(shape,impact_mesh(shape))
 
 def build():
     gather=particles.material('M_EclipseGather',GATHER_SHADER,True,mesh=True)

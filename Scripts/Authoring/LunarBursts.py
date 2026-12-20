@@ -65,19 +65,9 @@ return float4(col,start*a*(1.-smoothstep(.34,.95,t))*gate);
 """
 
 def material():
-    name='M_LunarFront'
-    mat=art.existing(name,FOLDER)
-    if not mat:
-        mat=art.tools.create_asset(name,FOLDER,u.Material,u.MaterialFactoryNew())
-        return art.author_material(mat,SHADER)
-    node,=[x for x in art.editor.get_material_expressions(mat) if isinstance(x,u.MaterialExpressionCustom)]
-    if art.get(node,'code').strip()!=SHADER.strip():
-        mat.modify()
-        node.modify()
-        art.put(node,'code',SHADER)
-        assert not list(art.editor.recompile_material(mat))
-        art.save(mat)
-    return mat
+    from EclipseBrush import blade_material
+    return blade_material('M_LunarFront',FOLDER,SHADER)
+
 
 def _bake(name, surface, *, verify=False):
     from CombatEffectLOD import bake, screens

@@ -18,6 +18,32 @@ def stroke(source, motif, second):
             {'edge':.39, 'cross':.44, 'orbit':.56, 'rift':.51}[motif])
 
 
+# Each main edge samples this cutaway once. Tangential movement stays
+# inside the mesh; no vertex displacement, actor trail or extra cue.
+ENERGY_MAPS = (('VeinTex', '/Game/G-spot_Lab/MagicEnergyVFXShaderLitePack/Textures/T_MagicEnergy_Purple_01'),)
+FRONT_MAPS = (('BladeTex', '/Game/Knife_light/Texture/daoguang'),)
+
+
+def blade_material(name, folder, code):
+    """Melee and detached lunar strokes share a blade surface contract."""
+    import unreal as u
+    import ForwardSlashAssets as art
+    mat = art.existing(name, folder)
+    if not mat:
+        mat = art.tools.create_asset(name,folder,u.Material,u.MaterialFactoryNew())
+        return art.author_material(mat,code,surface_maps=ENERGY_MAPS)
+    node, = [n for n in art.editor.get_material_expressions(mat) if isinstance(n,u.MaterialExpressionCustom)]
+    changed = art.connect_surface_maps(mat,node,ENERGY_MAPS)
+    if art.get(node,'code').strip()!=code.strip() or changed:
+        mat.modify()
+        node.modify()
+        art.put(node,'code',code)
+        errors=list(art.editor.recompile_material(mat))
+        assert not errors,errors
+        art.save(mat)
+    return mat
+
+
 BODY="""
 float x=UV.x;
 float y=UV.y;
@@ -25,9 +51,12 @@ float t=age-x*.132;
 float2 uvInk=float2(x*1.62-age*.78,y*1.86);
 float4 smoke=Texture2DSampleGrad(HazeTex,HazeTexSampler,frac(uvInk),sparkDx*float2(1.42,1.86),sparkDy*float2(1.42,1.86));
 float grain=saturate(max(smoke.r,max(smoke.g,smoke.b))*smoke.a);
-float2 brushUV=float2(x*4.6-age*.96,y*9.2+grain*.56);
-float4 chips=Texture2DSampleGrad(PlumeTex,PlumeTexSampler,frac(brushUV),sparkDx*float2(4.025,9.2),sparkDy*float2(4.025,9.2));
-float breakup=saturate(max(chips.r,max(chips.g,chips.b))*chips.a);
+// The blue channel holds the violet filaments, green selects hot glints.
+// Replaces the second cloud lookup on blade faces only.
+float2 brushUV=float2(x*1.83-age*.89,y*1.46+.096*grain);
+float2 frequency=float2(1.83,1.46);
+float3 energy=Texture2DSampleGrad(VeinTex,VeinTexSampler,frac(brushUV),sparkDx*frequency,sparkDy*frequency).rgb;
+float breakup=saturate(energy.b*.61+energy.r*.39);
 float rim=abs(y-.795);
 float aa=clamp(.42*(abs(sparkDx.y)+abs(sparkDy.y)),.004,.055);
 float core=1.-smoothstep(.010,.030+aa,rim);
@@ -47,10 +76,17 @@ float rakeInk=abs(frac(y*8.4+x*(1.7+1.3*y)+.50*grain+.23*breakup)-.5);
 float tooth=1.-smoothstep(.018,.13+aa,rakeInk);
 float scratch=tooth*smoothstep(.08,.62,grain+breakup*.51)*smoothstep(.18,.61,y);
 brush*=lerp(.09+.84*breaks+.43*scratch,1.,saturate(halo*1.92));
-float3 ink=float3(.006,.0006,.015)+Tint.rgb*grain*grain*.092;
+// The dark bed makes the silhouette legible at midday. Bright filaments
+// split as the reflection races along the cut; the leading rim never warps.
+float bed=smoothstep(.11,.44,y)*(1.-smoothstep(.61,.79,y));
+float vein=smoothstep(.11,.61,breakup)*bed;
+float glint=smoothstep(.043,.55,energy.g)*bed*(.22+.78*pulse);
+float3 ink=float3(.006,.0006,.015)+Tint.rgb*grain*grain*.075;
+brush=max(brush,bed*(.56+.35*vein));
 float3 violet=Tint.rgb*((.56+breaks)*halo+threads*(.18+.64*grain)+.86*splinters+.52*scratch);
 float3 shine=float3(4.2,2.45,6.5)*(core*(.68+pulse*1.86)+splinters*(.21+.48*pulse)+scratch*breaks*.44);
-return float4(ink+(violet+shine)*(.09+flare),opacity*life*taper*max(brush,core));
+float3 pulseColor=Tint.rgb*vein*(.29+.81*pulse)+float3(4.3,1.8,5.2)*glint;
+return float4(ink+(violet+shine+pulseColor)*(.09+flare),opacity*life*taper*max(brush,core));
 """
 
 

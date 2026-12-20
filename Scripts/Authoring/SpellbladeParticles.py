@@ -82,16 +82,27 @@ float sweep=.19-.68*x*x+x*.19-.38*t;
 float d=p.y-sweep;
 float gate=smoothstep(-.86,-.31,1.98*t-x*.81-.19);
 float pointFade=1.-smoothstep(.46,.99,abs(x));
-float head=exp2(-6.*abs(x+1.-3.95*t));
-float edge=exp2(-49.*abs(d))*(.81+head);
-float bevel=exp2(-13.*abs(d+.04));
+// A brief specular pass over a recessed face. Keep negative space
+// where the crossed blades and the caster would meet in the middle.
+float travel=x+1.-3.95*t;
+float head=exp2(-6.*abs(travel));
+float aa=clamp(fwidth(d)*.67,.004,.044);
+float edge=1.-smoothstep(.003,.014+aa,abs(d));
+float bevel=exp2(-21.*abs(d+.035));
 float thread=exp2(-71.*abs(d+.31-.18*x));
-float split=exp2(-37.*abs(d-.22+.39*x*x));
-float fog=smoothstep(-.61,.0,d+n*.21-t*.24)*(1.-smoothstep(.01,.31,d));
-float3 violet=float3(.53,.045,2.8)*(bevel+thread)+float3(1.5,.13,3.4)*split;
-float3 gleam=float3(5.7,3.8,8.)*edge;
+float split=exp2(-49.*abs(d-.22+.39*x*x));
+float back=smoothstep(-.34,-.18,d)*(1.-smoothstep(-.057,.017,d));
+float nick=smoothstep(.14,.57,n+.17*head);
+float2 track=float2(.63+.94*travel,.5+1.34*(d+.106));
+float3 film=Texture2DSample(BladeTex,BladeTexSampler,saturate(track)).rgb;
+float flash=max(film.r,max(film.g,film.b))*back*smoothstep(0.,.11,track.x)
+            *(1.-smoothstep(.86,1.,track.x));
+float bed=back*(.19+.36*nick);
+float3 violet=float3(.53,.045,2.8)*(bevel+.78*thread*nick)+float3(1.5,.13,3.4)*split;
+float3 gleam=float3(5.7,3.8,8.)*(edge*(.47+1.13*head)+flash*.82);
 float fade=(1.-smoothstep(.32,.98,t))*pointFade*gate*(1.-smoothstep(.74,1.,abs(p.y)));
-return float4(float3(.009,.001,.021)+violet+gleam,fade*saturate(fog+edge+thread+split));
+float mask=saturate(bed+edge+flash+(.21+.53*nick)*(thread+split)+.49*bevel);
+return float4(float3(.009,.001,.021)+violet+gleam,fade*mask);
 """
 INK = """
 float2 p=UV*2.-1.;
@@ -120,7 +131,7 @@ def owned(name, kind, factory):
     return obj,True
 
 
-def material(name, code, grain=False, *, mesh=False, ground_motion=None):
+def material(name, code, grain=False, *, mesh=False, ground_motion=None, surface_maps=()):
     m, fresh = owned(name,u.Material,u.MaterialFactoryNew)
     # Own only this family of graphs. Rebuild their pin layout when adding
     # the ground deformation pass, leaving imported pack materials intact.
@@ -182,7 +193,8 @@ def material(name, code, grain=False, *, mesh=False, ground_motion=None):
         shader,=[n for n in custom_nodes if not ground_motion or art.get(n,'desc')=='Shading']
         if ground_motion:
             motion,=[n for n in custom_nodes if art.get(n,'desc')=='Ballistics']
-    changed=fresh or art.get(shader,'code').strip()!=code.strip()
+    graph_changed=art.connect_surface_maps(m,shader,surface_maps)
+    changed=fresh or graph_changed or art.get(shader,'code').strip()!=code.strip()
     if ground_motion and (fresh or art.get(motion,'code').strip()!=ground_motion.strip()):
         motion.modify()
         put(motion,'code',ground_motion)
@@ -260,6 +272,7 @@ float3 ice=float3(2.04,.38,4.35);
 float3 indigo=float3(.27,.03,1.47);
 float3 soot=float3(.004,.0005,.017);
 float aa=clamp(fwidth(v)*.57,.011,.16);
+float2 uvDx=ddx(float2(u,v)),uvDy=ddy(float2(u,v));
 [branch] if(lane>=20.){
     float travel=saturate((t-.064*seed)*(1.08+seed*.84));
     float head=.09+.89*travel*(2.-travel);
@@ -292,8 +305,18 @@ float edge=1.-smoothstep(.61,.99,abs(v));
     float mask=saturate(wash+.24*flakes+ridge)*edge*flay;
     float under=1.-smoothstep(.04,.41,abs(v+.41-.16*grain));
     float3 brush=soot+indigo*(.052*flakes+.13*scratch+.37*under*scratch);
+    // A travelling cutout rakes across the sheltered face. Sample inside
+    // this lane only. Keep the bright bevel at its authored UV position.
+    float2 track=float2(.45+(t*2.74+.06*seed-u)*.94,.5+(v-.29)*.72);
+    float4 film=Texture2DSampleGrad(BladeTex,BladeTexSampler,saturate(track),
+                                   uvDx*float2(-.94,.72),uvDy*float2(-.94,.72));
+    float gloss=max(film.r,max(film.g,film.b))*smoothstep(.0,.13,track.x)
+                *(1.-smoothstep(.84,1.,track.x));
+    float facet=smoothstep(-.57,.05,v)*(1.-smoothstep(.19,.48,v));
+    float stepLight=exp2(-18.*abs(v-.12))*flakes;
     float3 c=brush+ice*(.08*scratch+corona*(.29+.43*flakes))+snow*ridge*(.31+glint*1.42);
-    return float4(c,mask*wake*tail*tip*(lane<2.?1.:.79));
+    c=c*(1.-.53*facet)+ice*stepLight*(.16+.33*glint)+gloss*(ice*.68+snow*gloss*.46);
+    return float4(c,max(mask,.53*facet*flay)*wake*tail*tip*(lane<2.?1.:.79));
 }
 float split=exp2(-abs(.15+v+.09*grain)*14.);
 float loc=abs(.62-v);
@@ -306,13 +329,30 @@ return float4(rgb,mask*tear*edge*life*tail*tip*.74);
 """
 
 
+def front_material():
+    from EclipseBrush import FRONT_MAPS
+    return material('M_EclipseFront',FRONT,True,mesh=True,surface_maps=FRONT_MAPS)
+
+
+def shear_material():
+    from EclipseBrush import FRONT_MAPS
+    return material('M_EclipseShear',SHEAR,True,surface_maps=FRONT_MAPS)
+
+
+def front_mesh(shape,shader,*,verify=False):
+    from EclipseRelease import geometry
+    from CombatEffectLOD import bake,screens,source_radius
+    vertices,indices=geometry(shape)
+    mesh=art.save_mesh('SM_Eclipse'+shape,vertices,indices,shader,folder,verify=verify)
+    bake(mesh,[geometry(shape,lod) for lod in (1,2)],screens(source_radius(vertices)),verify=verify)
+    return mesh
+
+
 def directional_fronts(ink,needle,glass,flash):
-    from EclipseRelease import PROFILES,geometry
-    from CombatEffectLOD import bake,screens
-    shader=material('M_EclipseFront',FRONT,True,mesh=True)
+    from EclipseRelease import PROFILES
+    shader=front_material()
     for shape,r in PROFILES.items():
-        mesh=art.save_mesh('SM_Eclipse'+shape,*geometry(shape),shader,folder)
-        bake(mesh,[geometry(shape,lod) for lod in (1,2)],screens(mesh.get_bounds().sphere_radius))
+        mesh=front_mesh(shape,shader)
         tight=shape=='Pierce'
         z=69 if shape=='Dive' else 41
         wing={'SweepLeft':-1.,'SweepRight':1.}.get(shape,0.)
@@ -376,7 +416,7 @@ def build():
     ink=material('M_EclipseInk',INK,True)
     needle=material('M_EclipseNeedle',NEEDLE)
     flash=material('M_EclipseFlash',FLASH,True)
-    shear=material('M_EclipseShear',SHEAR,True)
+    shear=shear_material()
     glass=material('M_EclipseSplinter',SPLINTER)
     # SpawnPerUnit gates on owner velocity in this Niagara module. Leave headroom
     # for the fastest 30-34 m cuts, without emitting across teleport corrections.

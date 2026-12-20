@@ -6,6 +6,7 @@ One mesh per release carries the broken brush front, its rim and thrown shards.
 import math
 import random
 from typing import NamedTuple
+from BladeArcGuide import cross, delta, unit
 
 
 class Release(NamedTuple):
@@ -58,9 +59,20 @@ def geometry(shape,lod=0):
         for i in range(count+1):
             u=i/count
             j=len(vertices)
+            if width>2:
+                # Fold the existing vertices along the bright bevel. Use
+                # the local frame so a vertical cut gets the same relief as
+                # a low sweep. Mirrored trajectories reverse the handedness.
+                tangent=delta(point(min(1.,u+.01),0.),point(max(0.,u-.01),0.))
+                span=delta(point(u,1.),point(u,-1.))
+                normal=unit(cross(span,tangent))
+                lift=math.hypot(*span)*(-.15 if wing<0 else .15)
             for v in across:
-                x,y,z=point(u,v*2.-1.)
-                vertices.append((lane+.875*u,v,[x,y,z]))
+                p=list(point(u,v*2.-1.))
+                if 0.<v<1.:
+                    fold=lift*(1. if v==.77 else .43)
+                    p=[x+fold*n for x,n in zip(p,normal)]
+                vertices.append((lane+.875*u,v,p))
             if i<count:
                 for p in range(j,j+width-1):
                     indices.extend((p+k,) for k in (0,1,width,width,1,width+1))

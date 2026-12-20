@@ -93,7 +93,8 @@ FILAMENTS="""
 from EclipseBrush import BODY, BREADTH, fringe, stroke, style_for, ink_weight
 import LunarBursts
 
-def palette():
+def surface():
+    from EclipseBrush import blade_material
     # Share the old atlas sampling for vapor and sparks without editing
     # M_ForwardArc used by the Greatsword.
     split='[branch] if (UV.x > 1.5)'
@@ -102,19 +103,11 @@ def palette():
     # triangles in the same translucent draw.
     details=art.ARC_DETAILS.replace('fade * vapor','fade * vapor * smoothstep(.31,.66,UV.y)')
     shader=details.replace(split,FILAMENTS+split)+BODY
-    mat=art.existing('M_Eclipse',folder)
-    if not mat:
-        mat=art.tools.create_asset('M_Eclipse',folder,u.Material,u.MaterialFactoryNew())
-        art.author_material(mat,shader)
-    node,=[n for n in editor.get_material_expressions(mat) if isinstance(n,u.MaterialExpressionCustom)]
-    changed=get(node,'code').strip()!=shader.strip()
-    if changed:
-        mat.modify()
-        node.modify()
-        put(node,'code',shader)
-    errors=list(editor.recompile_material(mat))
-    assert not errors,errors
-    if changed:save(mat)
+    return blade_material('M_Eclipse',folder,shader)
+
+
+def palette():
+    mat=surface()
     result={}
     for style,color in dict(edge=(.63,.115,2.1),cross=(.86,.065,2.65),
                             orbit=(.54,.12,2.75),rift=(1.08,.055,2.15)).items():
