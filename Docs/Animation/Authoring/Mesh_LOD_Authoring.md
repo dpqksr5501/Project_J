@@ -48,7 +48,7 @@
 | 본 기반 움직임과 Cloth 충돌 | 파츠의 실제 Physics Asset, 시뮬레이션 본·앵커·충돌 조합과 Cloth 바인딩을 [보조 움직임 제작 기준](Secondary_Motion_Authoring.md)으로 점검한다. |
 | 전투 FX | 실제 공격에서 사용하는 `AttackPresentationProfile`의 큐를 열어 `Use Remote Spawn Budget`, Niagara System의 Effect Type 및 반복 효과 종료 정책을 확인한다. 생성 예산과 이미 활성화된 Niagara의 거리·수량 제한은 각각 확인한다. GameplayWarning은 기존 필수 경고 경로에서 검수한다. |
 
-모듈러 의상 예산은 Leader Pose가 있는 파츠를 대상으로 한다. [Winger](Winger_UE5_Export_2026-11-11.md#긴-뒤쪽-천의-chaos-cloth)는 메인 메시에서 LOD0의 Cloth와 LOD1·2의 해제를 확인한다. 칼리스타는 일체형 몸체의 모든 LOD에서 Cloth 바인딩이 비어 있어야 한다. [2026-11월 분리형 망토 200체 실측](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)은 당시 구성에 한정한다.
+모듈러 의상 예산은 Leader Pose가 있는 파츠를 대상으로 한다. 칼리스타는 일체형 몸체의 모든 LOD에서 Cloth 바인딩이 비어 있어야 한다. [2026-11월 분리형 망토 200체 실측](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)은 당시 구성에 한정한다.
 
 신규 BP를 검수할 때는 `Inspect-CharacterPresentationBudget.py`로 상속된 컴포넌트 템플릿의 메시 LOD, Cloth 예산 허용 플래그, `NoVisualBudget`을 한 번에 읽는다. 기본 Combat Presentation Set은 자동 검사한다. 장착·공격에 따라 고르는 Set 또는 Profile은 `ProjectJBudgetPresentations`에 쉼표로 구분해 지정한다. 보고서는 `Saved/PresentationBudgetInspection/<실행명>/report.json`에 저장된다. 에셋과 맵은 읽기 전용으로 연다.
 
@@ -58,8 +58,8 @@ $editor = 'C:/Program Files/Epic Games/UE_5.9/Engine/Binaries/Win64/UnrealEditor
 & $editor "$root/Project_J.uproject" -run=pythonscript -unattended -NullRHI -NoLiveCoding -nop4 `
     '-DisablePlugins=EditorToolset,AutomationTestToolset,ToolsetRegistry' `
     "-script=$root/Scripts/Authoring/Inspect-CharacterPresentationBudget.py" `
-    '-ProjectJBudgetRun=SpellbladeWingerReview' `
-    '-ProjectJBudgetBlueprints=/Game/Character_BPs/Spellblade/BP_Spellblade,/Game/Characters/Winger/Blueprints/BP_Winger' `
+    '-ProjectJBudgetRun=SpellbladeGreatswordReview' `
+    '-ProjectJBudgetBlueprints=/Game/Character_BPs/Spellblade/BP_Spellblade,/Game/Character_BPs/GreatSword/BP_Greatsword' `
     '-ProjectJBudgetPresentations=/Game/DataAssetSets/Presentation/Spellblade/Longblade/DA_AP_Spellblade_Longblade_SwordCues'
 ```
 

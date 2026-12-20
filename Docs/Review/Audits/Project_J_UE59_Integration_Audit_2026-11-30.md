@@ -8,7 +8,7 @@ Preview 2의 추가 실행은 [2026-12-01 로컬 후속](#2026-12-01-로컬-후�
 
 공개 통합은 UE 5.9.0 정식판 (CL 61469031)에서 검증한 원격 `5.9`의 게임 코드와 설정을 기준으로 한다. 이전 공개 `main`의 UE 5.8 기준점은 `c29fe2e5`다. 운영 데이터를 복구하거나 엔진을 되돌릴 때는 이전 커밋, 그에 맞는 엔진 및 클라이언트·서버 빌드, 확인된 데이터 백업을 함께 사용한다. [Epic 정식 릴리스](https://forums.unrealengine.com/t/unreal-engine-5-9-released/2880274) · [프로젝트 업그레이드 안내](https://dev.epicgames.com/documentation/unreal-engine/updating-projects-to-newer-versions-of-unreal-engine)
 
-- Winger의 Run/Sprint Blend Space 제작은 정식판의 `UBlendSpaceController`를 사용한다. 에디터 게임 월드의 지상 Pose Search는 비동기 인덱스 준비 뒤 선택을 시작한다. [Winger 제작 코드](../../../Source/Project_JCharacterEditor/Private/Authoring/Project_JAssetMigrationLibrary.Retarget.cpp) · [로코모션 구조](../../Animation/Architecture/Player_Locomotion_Architecture.md)
+- 에디터 게임 월드의 지상 Pose Search는 비동기 인덱스 준비 뒤 선택을 시작한다. [로코모션 구조](../../Animation/Architecture/Player_Locomotion_Architecture.md)
 - 엔진 설치본에는 Mover의 새 이동 효과 오버로드 등 API 차이가 있다. 공개 후보는 Preview 2 (CL 60738873) 기반의 프로젝트 Mover·NetworkPrediction을 함께 컴파일한다. 정식판의 순정 플러그인으로 교체할 때는 프로젝트 롤백·시계·Iris 변경을 다시 대조하고 접속 수명까지 검증한다. [Mover 패치](../../../Plugins/Mover/PROJECT_J_PATCH.md) · [NetworkPrediction 패치](../../../Plugins/NetworkPrediction/PROJECT_J_PATCH.md) · [Epic 5.9 변경 내역](https://dev.epicgames.com/documentation/unreal-engine/unreal-engine-5-9-release-notes)
 - Fab과 Semantic Search는 Editor 전용 선택 플러그인이다. Fab은 엔진과 동일한 빌드의 모듈을 사용하고, Semantic Search 제공자 설정은 에디터 사용자별로 관리한다. [프로젝트 설정](../../../Project_J.uproject)
 

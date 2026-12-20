@@ -47,4 +47,4 @@
 
 ## 이전 사례
 
-[2026-11-24 스펠블레이드 보조 움직임 검증](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)의 망토 Cloth 몸체 캡슐 16 → 10개와 머리카락 캡슐 49 → 5개는 이전 분리형 파츠의 측정값이다. 현재 머리카락·망토의 제작 목표로 재사용하지 않는다. 메시 자체에 Chaos Cloth를 사용하는 사례는 [Winger 제작](Winger_UE5_Export_2026-11-11.md#긴-뒤쪽-천의-chaos-cloth)을 참고한다.
+[2026-11-24 스펠블레이드 보조 움직임 검증](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)의 망토 Cloth 몸체 캡슐 16 → 10개와 머리카락 캡슐 49 → 5개는 이전 분리형 파츠의 측정값이다. 현재 머리카락·망토의 제작 목표로 재사용하지 않는다.

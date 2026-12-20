@@ -69,31 +69,6 @@ public:
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Physics")
     static int32 RemoveEmptyPhysicsAssetBodies(UPhysicsAsset* Asset);
 
-    /** Layer Winger motion over the body input pose. Optionally use phase-matched run and sprint samples. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
-    static bool InstallWingerWingMotions(UAnimBlueprint* Blueprint, USkeletalMesh* Target, const TArray<UAnimSequence*>& Motions,
-        UBlendSpace* RunBlend = nullptr, UAnimSequence* Sprint = nullptr);
-
-    /** Add bounded secondary motion to the existing weighted Winger cloth chains. Never saves. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
-    static bool InstallWingerClothMotion(UAnimBlueprint* Blueprint, USkeletalMesh* Target);
-
-    /** Connect Winger's partial torso inheritance to the existing wing pose. Never saves. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Authoring|Animation")
-    static bool InstallWingerWingInheritance(UAnimBlueprint* Blueprint, USkeletalMesh* Target);
-
-    /** Reskin the far LOD's wing branch to the first authored idle pose and remove its bones from that LOD. Never saves. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Asset Migration")
-    static FString BakeWingerFarWings(USkeletalMesh* Mesh, UAnimSequence* Idle);
-
-    /** Count bind transforms that differ between the Winger mesh and its separate Skeleton asset. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Asset Migration")
-    static int32 CountWingerBindDifferences(USkeletalMesh* Mesh);
-
-    /** Copy only the validated local bind transforms into Winger's own Skeleton. Never saves. */
-    UFUNCTION(BlueprintCallable, Category="Project J|Asset Migration")
-    static bool UpdateWingerSkeletonBind(USkeletalMesh* Mesh);
-
     /** Align offline UE5 IK markers to their baked FK limbs, preserving the root and weapon tracks. Never saves. */
     UFUNCTION(BlueprintCallable, Category="Project J|Asset Migration")
     static bool RepairOfflineLimbMarkers(UAnimSequence* Sequence, USkeletalMesh* Mesh);

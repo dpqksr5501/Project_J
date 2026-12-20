@@ -116,7 +116,6 @@
 | [스펠블레이드 스킬 구현·개선 인계](../Animation/Authoring/Spellblade_Skill_Handoff.md) | 제작 가이드 | Animation/Authoring/Spellblade_Skill_Handoff.md |
 | [Project J UAF 애니메이션 제작](../Animation/Authoring/UAF_Presentation_Authoring.md) | 제작 가이드 | Animation/Authoring/UAF_Presentation_Authoring.md |
 | [무기 파지와 손 접촉 통합 가이드](../Animation/Authoring/Weapon_Hand_Contact_System.md) | 통합 상세 가이드 | Animation/Authoring/Weapon_Hand_Contact_System.md |
-| [Winger UE5 제작과 플레이 검증](../Animation/Authoring/Winger_UE5_Export_2026-11-11.md) | 제작 가이드 | Animation/Authoring/Winger_UE5_Export_2026-11-11.md |
 | [마우스 회전 끊김 콘솔 진단](../Animation/Debug/Mouse_Turn_Trace_2026-10-06.md) | 구조·계약 | Animation/Debug/Mouse_Turn_Trace_2026-10-06.md |
 | [애니메이션 소스 수명과 Strafe 출발 점검 — 2026-10-23](../Animation/Diagnostics/Animation_Source_Review_2026-10-23.md) | 진단·수정 기록 | Animation/Diagnostics/Animation_Source_Review_2026-10-23.md |
 | [EarlyTransition 누락 복원 — 2026-10-10](../Animation/Diagnostics/EarlyTransition_Recovery_2026-10-10.md) | 진단·수정 기록 | Animation/Diagnostics/EarlyTransition_Recovery_2026-10-10.md |
@@ -126,7 +125,6 @@
 | [GASP Foley 재생 구조 조사 — 2026-10-08](../Animation/Diagnostics/GASP_Foley_Investigation_2026-10-08.md) | 진단·수정 기록 | Animation/Diagnostics/GASP_Foley_Investigation_2026-10-08.md |
 | [제자리 회전(TIP) 순간 튐 진단](../Animation/Diagnostics/Project_J_TIP_Visual_Pop_Trace_2026-09-24.md) | 진단·수정 기록 | Animation/Diagnostics/Project_J_TIP_Visual_Pop_Trace_2026-09-24.md |
 | [애니메이션 진단 기록](../Animation/Diagnostics/README.md) | 목차·문서 관리 | Animation/Diagnostics/README.md |
-| [Regina 골격·모션매칭 사전 점검](../Animation/Diagnostics/Regina_Skeleton_Review_2026-11-11.md) | 진단·수정 기록 | Animation/Diagnostics/Regina_Skeleton_Review_2026-11-11.md |
 | [무기 파지 재현·측정 기록 — 2026-10-02](../Animation/Diagnostics/Weapon_Grip_Trace_2026-10-02.md) | 진단·수정 기록 | Animation/Diagnostics/Weapon_Grip_Trace_2026-10-02.md |
 | [GASP ↔ Project_J Locomotion / State Controller 대응표](../Animation/Locomotion/GASP_ProjectJ_Locomotion_Parity.md) | 구조·계약 | Animation/Locomotion/GASP_ProjectJ_Locomotion_Parity.md |
 | [이동 애니메이션](../Animation/Locomotion/README.md) | 목차·문서 관리 | Animation/Locomotion/README.md |

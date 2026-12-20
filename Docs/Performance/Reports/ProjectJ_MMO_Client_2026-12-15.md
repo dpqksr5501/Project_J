@@ -12,7 +12,7 @@
 |---|---|---|---|
 | Greatsword | ABP_Player_Master | 생성 직후 없음 | 스타일·무기 프로필·진입 몽타주 있음 |
 | Spellblade | ABP_Player_Master | ABP_Spellblade_Body | 스타일·무기 프로필·진입 몽타주 있음 |
-| [Winger 시험 몸체](../../Animation/Authoring/Winger_UE5_Export_2026-11-11.md) | ABP_Winger | ABP_Winger_Wings | 생성 직후 세 항목 모두 없음 |
+| Winger 시험 몸체(당시 측정, 현재 제거) | ABP_Winger | ABP_Winger_Wings | 생성 직후 세 항목 모두 없음 |
 
 세 클래스가 공통 예산 리더와 Mover, 갱신 조정기, 플레이어 애니메이션 인스턴스를 사용하며 BP의 별도 게임 스레드 갱신 함수를 구현하지 않았음을 확인했다. 표시 메시가 리더인 Winger와 의상 뒤에 숨은 리더는 최적화 자격이 다르다. 의상과 후처리, 장착 스타일은 캐릭터별로 검사한다. 자산 패키지가 프로젝트 밖에 있거나 공통 BP를 상속하지 않으면 생성 시험의 대상이 아니다.
 
