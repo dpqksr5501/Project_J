@@ -14,22 +14,44 @@ from BladeArcGuide import cross,unit,interpolate
 
 PATHS=json.loads(Path(__file__).with_name('GreatswordBladePaths.json').read_text(encoding='utf8'))
 
+def bevel_path(points):
+    """Round sharp turns of the main crescent without delaying the blade tip."""
+    n=len(points)-1
+    yield 0.,points[0]
+    for j,(a,b,c) in enumerate(zip(points,points[1:],points[2:]),1):
+        incoming=tuple(y-x for x,y in zip(a,b))
+        outgoing=tuple(z-y for y,z in zip(b,c))
+        dot=sum(u*v for u,v in zip(incoming,outgoing))
+        if dot>=.97*hypot(*incoming)*hypot(*outgoing):
+            yield j/n,b
+            continue
+        # Quadratic corner cut inside the adjacent chords. Evaluate the same
+        # weights on the original phase, so later knots never shift in time.
+        for near,far in ((.27,.03),(.03,.27)):
+            yield (j+far-near)/n,tuple(y-near*u+far*v for y,u,v in zip(b,incoming,outgoing))
+    yield 1.,points[-1]
+
 
 class Cut:
+    lod=0
+
     def __init__(self,seed):
         self.v=[]
         self.f=[]
         self.rng=Random(seed*1009+317)
 
-    def tube(self,layer,points,radius,*,start=0.,end=1.):
+    def tube(self,layer,points,radius,*,start=0.,end=1.,crescent=False):
         # Parallel-transport a closed section around a curved path. One vertex
         # at each tip keeps the taper closed even at grazing camera angles.
+        phases=None
+        if crescent and not self.lod:
+            phases,points=zip(*bevel_path(points))
         steps=len(points)-1
         count=5 if layer==0 else 4
         first=len(self.v)
         prior=None
         for j,pt in enumerate(points):
-            s=j/steps
+            s=phases[j] if phases else j/steps
             axis=[b-a for a,b in zip(points[max(0,j-1)],points[min(steps,j+1)])]
             if hypot(*axis)<.0001:axis=[1.,0.,0.]
             axis=unit(axis)
@@ -42,7 +64,11 @@ class Cut:
             tip=j in (0,steps)
             for k in range(1 if tip else count):
                 a=k*2*pi/count+s*2.28
-                vertex=tuple(100*(p+scale*(u*sin(a)+n*cos(a))) for p,u,n in zip(pt,up,prior))
+                # Widen both axes of the closed section at every LOD. Only
+                # the near level needs the extra samples on the turning tips.
+                width,height=sin(a),cos(a)
+                if crescent:width,height=2.2*width,1.6*height
+                vertex=tuple(100*(p+scale*(u*width+n*height)) for p,u,n in zip(pt,up,prior))
                 self.v.append((layer+.875*(start+(end-start)*s),k/(count-1),vertex))
             if j:
                 for k in range(count):
@@ -187,7 +213,7 @@ class Cut:
                         d=min(d,1.35+(radius-1.35)*sin(pi*f)**.72)
                     h=.91+bank*(f-.5)*3+.53*sin(6*f+.61*k)+.19*k
                     path.append(point(f,d,max(.16,.18+(h-.18)*lift)))
-                self.tube(k,path,(.065,.019,.013)[k])
+                self.tube(k,path,(.065,.019,.013)[k],crescent=curve and k==0)
         self.band(6,segments,lambda s:(point(s,inner+span*.07,.052),point(s,radius,.08)))
         n=round(angle/(14 if ground else 19))+4
         for j in range(n):
@@ -691,11 +717,11 @@ def recipes():
 # Calibrate against the rendered size including that margin.
 HEAVE_SCREENS=(3.,2.38,1.82)
 
-def bake_levels(mesh,art,label):
-    from CombatEffectLOD import bake,screens
+def bake_levels(mesh,art,label,vertices):
+    from CombatEffectLOD import bake,screens,source_radius
     if art.i!=64 and mesh.get_num_triangles(0)<300:return False
     levels=[draw(art,label,i) for i in (1,2)]
-    radius=mesh.get_bounds().sphere_radius
+    radius=source_radius(vertices)
     padding=1850. if art.i in WAVES else 292.
     sizes=HEAVE_SCREENS if art.i==64 else screens(radius,padding)
     return bake(mesh,[(q.v,q.f) for q in levels],sizes)
@@ -708,7 +734,7 @@ def build():
         q=draw(m,label)
         assert len(q.v)<65535 and len(q.f)%3==0
         mesh=arc.save_mesh('SM_GS_'+label,q.v,q.f,wheel if m.i in WAVES else heave if m.i==64 else rim,MESHES)
-        bake_levels(mesh,m,label)
+        bake_levels(mesh,m,label,q.v)
 
 
 def load_fronts():

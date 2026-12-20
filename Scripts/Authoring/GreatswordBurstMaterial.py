@@ -6,6 +6,10 @@ FOLDER='/Game/Effects/ProjectJ/Combat/Greatsword'
 MATERIALS=FOLDER+'/Materials'
 PARTICLES=FOLDER+'/Particles'
 MESHES=FOLDER+'/Meshes'
+SURFACE_MAPS=(
+    ('ForgeTex','/Game/G-spot_Lab/MagicEnergyVFXShaderLitePack/Textures/T_MagicEnergy_Dark_02'),
+    ('FangTex','/Game/Knife_light/Texture/daoguang'),
+)
 
 # U selects a material. The 6 faces of each closed smoke proxy carry just
 # the local ray entry coordinate. No box face or billboard is itself shaded.
@@ -73,19 +77,26 @@ float2 gradX=ddx(flow),gradY=ddy(flow);
     float span=radius*radius-dot(mid,mid);
     if(span<=0.)return 0.;
     float dz=sqrt(span);
-    float density=0.,light=0.;
+    float density=0.,light=0.,veins=0.;
     // Three samples inside the sphere. Density lives in object space, so
     // orbiting the camera reveals parallax instead of an edge-on smoke card.
     [unroll] for(int j=-1;j<=1;j++){
         float3 pos=mid+ray*(dz*.62*j);
-        float drift=cut ? age*.66 : .0;
-        float loft=cut ? .13 : 1.;
+        float drift=cut ? age*.48 : .0;
+        float loft=cut ? .13 : .68;
         float2 a=pos.xy*float2(cut ? .31 : .42,.42)+float2(pos.z*.21+k-drift,pos.z*.54-age*.54*loft);
-        float2 b=pos.yz*.78+float2(-.35*pos.x+age*.42,.6*pos.x-k-age*.82*loft+drift);
+        // The narrow, incandescent core is a volume along the local stroke
+        // axis. Keep its cross-section on edge-on views and tilt the shear
+        // plane with the cut. A stomp pushes the core down into the impact.
+        float bevel=pos.z+(kind==2. ? .31 : .23*pos.y-.12*pos.x);
+        float2 b=float2(.19*pos.x+.21*pos.y-drift,.46*bevel-.23*age*loft);
         float4 n=Texture2DSampleLevel(HazeTex,HazeTexSampler,frac(a),1.);
-        float4 m=Texture2DSampleLevel(PlumeTex,PlumeTexSampler,frac(b+n.r*.22),1.5);
+        float4 m=Texture2DSampleLevel(ForgeTex,ForgeTexSampler,frac(b+float2(k,k*.78)+.062*n.r),1.5);
+        float core=saturate(1.-2.6*bevel*bevel-.96*pos.y*pos.y);
+        // Forge is a dark colour texture. Remap its linear red channel for
+        // coverage and reserve the unmodified peaks for fine incandescent veins.
         float turbulence=sin(dot(pos,float3(5.,-3.4,4.3))+7.*k+6.*n.r-3.5*age);
-        float f=.26+.85*n.r+.63*max(m.r,m.g)+.21*turbulence;
+        float f=.26+.85*n.r+.63*sqrt(saturate(m.r))+.21*turbulence;
         float d=saturate(.52+2.05*(f-.51)-.43*age-.27*pos.z);
         // Break up the trailing edge along the tangent, reusing both density
         // samples. The leading tip lasts longer than the shoulder of the cut.
@@ -93,14 +104,16 @@ float2 gradX=ddx(flow),gradY=ddy(flow);
         float edgeField=.56+.59*(f-.52)+.24*turbulence+.29*pos.x-.15*pos.z;
         d*=1.-smoothstep(edgeField-.10,edgeField+.15,tear)*saturate(tear*6.);
         density+=d;
-        light+=d*saturate(1.86*f-.44-.41*pos.z-1.03*age);
+        light+=d*saturate(1.86*f-.44-.41*pos.z-1.03*age)*(.84+.37*core);
+        veins+=d*core*saturate(3.8*m.g+.79*m.r-.34);
     }
-    float fade=smoothstep(.0,.085,age)*(1.-smoothstep(.4,cut ? .83 : .97,age));
-    float cover=saturate(density*.65*dz*dz);
+    float fade=smoothstep(.0,.062,age)*(1.-smoothstep(.37,cut ? .78 : .88,age));
+    float cover=saturate(density*.63*dz*dz);
     float fire=light/max(.94,density);
-    float3 c=lerp(float3(.005,.002,.003),float3(.052,.033,.031),saturate(mid.z+.27*k+.18));
-    c+=float3(1.09,.004,.009)*fire*fire*fire*(.25+1.14*k)*(1.-smoothstep(.17,.62,age));
-    return float4(c,alpha*cover*fade*distanceFade*.88);
+    float heat=1.-smoothstep(.17,.62,age);
+    float3 c=lerp(black,float3(.046,.005,.004),saturate(mid.z+.27*k+.18));
+    c+=heat*(float3(1.22,.004,.009)*fire*fire*fire*(.38+1.1*k)+float3(2.92,.21,.051)*veins*.49);
+    return float4(c,alpha*cover*fade*distanceFade*.87);
 }
 ${rock}
 [branch] if(mode==26.) {
@@ -124,7 +137,7 @@ ${rock}
     float streak=saturate(1.-abs(s-f)/(s>f ? .048 : tail))*(1.-d*d);
     float heat=pow(saturate(1.-d),3.);
     float tip=exp2(-36.*abs(s-f))*heat;
-    float3 chip=hot ? edge*(.53+1.31*heat)+float3(19.,5.7,.76)*tip : black+blood*.22*heat;
+    float3 chip=hot ? edge*(.53+1.31*heat)+float3(23.,8.7,1.72)*tip : black+blood*.22*heat;
     float fade=smoothstep(.0,.043,u)*(1.-smoothstep(.59,1.,u));
     return float4(chip,alpha*saturate(streak*1.71)*fade);
 }
@@ -144,7 +157,9 @@ if(mode==6.){
     float ash=exp2(-5.1*abs(q))*scar+.23*smoothstep(.18,.72,grain);
     float fade=smoothstep(.0,.13,t)*(1.-smoothstep(.39,.96,t));
     float lip=smoothstep(.0,.12,v)*smoothstep(.0,.13,1.-v);
-    return float4(float3(.018,.008,.006)+blood*.27*ash,alpha*soft*fade*lip*ash);
+    float ember=.34*exp2(-47.*abs(q))*smoothstep(.31,.68,scar)*(1.-smoothstep(.2,.53,t));
+    return float4(float3(.018,.008,.006)+blood*.29*ash+edge*ember,
+                  alpha*soft*fade*lip*saturate(ash+.57*ember));
 }
 // The flash moves along the blade. An ember core and two fine wakes can
 // follow different paths without drawing a solid face between them.
@@ -156,13 +171,18 @@ if(mode==5.){
     age=saturate((t-$sweep*s)*1.14);
 }
 float fade=1.-smoothstep(.22,.91,age);
-float ridge=pow(saturate(1.-abs(v-.5)*2.),2.);
+// Two opposing highlights wrap the closed section. A single UV-centred
+// highlight disappeared behind the red flank as the camera crossed the arc.
+float facet=abs(2.*frac(v*2.+.16*s)-1.);
+float ridge=facet*facet*facet;
 float front=exp2(-18.*abs(age-.083));
 float stripe=saturate(.12+.7*grain+.22*sin(48.*s+6.*g+7.*p-12.*t)+.37*spark);
-float hot=front*(.08+stripe*.81);
-float3 col=black+blood*(.35+.92*stripe)+edge*(1.22*ridge*stripe+.81*hot)
-    +float3(6.8,.27,.07)*hot*ridge;
-float glow=(mode==0.||mode==5.) ? 1. : mode==1. ? .37 : mode==4. ? .39 : .49;
+float2 tipUV=float2(.075+.82*s,.5+.29*(1.-facet)-.046);
+float steel=Texture2DSampleLevel(FangTex,FangTexSampler,tipUV,2.).r;
+float hot=front*(.18+stripe*.81);
+float3 col=black+blood*(.25+.74*stripe)+edge*(1.12*ridge*stripe+.56*hot)
+    +float3(10.8,1.21,.21)*steel*ridge*(.19+.94*hot);
+float glow=(mode==0.||mode==5.) ? 1. : mode==1. ? .41 : mode==4. ? .39 : .49;
 float broken=saturate(.07+stripe*1.31+.34*ridge+.47*front-1.5*age);
 float tail=mode==5. ? 1. : $decay;
 if(mode!=5.){
@@ -231,7 +251,7 @@ def ink_source(travelling,heave=False):
     return INK.substitute(phase=PHASE,rock=HEAVE_ROCK if heave else "",clock=HEAVE_CLOCK if heave else "",
                           ordinate="UV.x>=32. ? UV.y : UV.y-2.*stageCode" if heave else "UV.y",
                           envelope="step(0.,t)*" if heave else "",depth_range="1620.,3000.",
-                          onset=".225",sweep=".18",decay="1.-smoothstep(.07,.43,age)")
+                          onset=".225",sweep=".18",decay="1.-smoothstep(.095,.51,age)")
 
 
 ADVANCE="""
@@ -288,13 +308,16 @@ def shader(label,code):
     obj=arc.existing(name,MATERIALS)
     if obj:
         n,=[x for x in arc.editor.get_material_expressions(obj) if isinstance(x,u.MaterialExpressionCustom) and arc.get(x,'output_type')==u.CustomMaterialOutputType.CMOT_FLOAT4]
-        if arc.get(n,'code')!=code:
+        graph_changed=arc.connect_surface_maps(obj,n,SURFACE_MAPS)
+        if graph_changed or arc.get(n,'code')!=code:
             obj.modify()
+            n.modify()
             arc.put(n,'code',code)
             assert not list(arc.editor.recompile_material(obj)),name
             arc.save(obj)
         return obj
-    return arc.author_material(arc.tools.create_asset(name,MATERIALS,u.Material,u.MaterialFactoryNew()),code)
+    return arc.author_material(arc.tools.create_asset(name,MATERIALS,u.Material,u.MaterialFactoryNew()),
+                               code,surface_maps=SURFACE_MAPS)
 
 def materials():
     import unreal as u

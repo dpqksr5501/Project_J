@@ -1,5 +1,7 @@
 """Author only the Greatsword-only systems. Shared travel and Spellblade assets stay untouched.
 Use a rendering editor with -EnablePlugins=CascadeToNiagaraConverter,NiagaraToolsets.
+Pass -GSMaterialsOnly for a look pass without rebuilding meshes and emitters.
+Pass -GSFrontsOnly to refresh stale stroke meshes, LODs and their materials.
 """
 from pathlib import Path
 import sys,runpy
@@ -13,18 +15,18 @@ import GreatswordBursts as fronts
 # below replace the visible sprite outline, even on overlapping puffs.
 SMOKE="""
 float2 p=UV*2.-1.;
-float life=1.-smoothstep(.18,1.,Age);
+float life=1.-smoothstep(.12,.84,Age);
 float2 uv=p/(.63+.59*sqrt(Age+.01));
 float2 j=float2(Seed,frac(Seed*19.7));
 float n=Texture2DSample(Grain,GrainSampler,frac(uv*.32+j+float2(.07,Age*.18))).r;
 float f=Texture2DSample(Grain,GrainSampler,frac(uv*.71+j.yx+n*.26+float2(Age*.14,-Age*.27))).r;
 float h=Texture2DSample(Grain,GrainSampler,frac(uv*1.69+j-f*.2+Age*.16)).r;
 float d=length(uv)+.52*(n-.47)+.31*(f-.5)+.13*(h-.49);
-float cloud=smoothstep(.0,.48,.83-d-.27*Age)*(1.-smoothstep(.56,.98,length(p)));
+float cloud=smoothstep(.0,.35,.79-d-.41*Age)*(1.-smoothstep(.56,.98,length(p)));
 float lit=saturate(d*.77+.31*p.y+.56*f+.14*h-.19);
-float3 col=lerp(float3(.003,.0018,.0024),float3(.118,.079,.058),lit*lit);
-float fire=pow(saturate(f+.46*h-.14),3.)*(1.-smoothstep(.0,.62,Age));
-return float4(col+float3(.84,.041,.004)*fire*(.34+Seed),cloud*life*.73);
+float3 col=lerp(float3(.003,.0018,.0024),float3(.105,.029,.017),lit*lit);
+float fire=pow(saturate(f+.46*h-.14),4.)*(1.-smoothstep(.0,.49,Age));
+return float4(col+float3(2.47,.061,.009)*fire*(.34+Seed),cloud*life*.45);
 """
 DUST="""
 float2 p=UV*2.-1.;
@@ -34,12 +36,13 @@ float n=Texture2DSample(Grain,GrainSampler,frac(q*.27+j+float2(.03,.15)*Age)).r;
 float mid=Texture2DSample(Grain,GrainSampler,frac(q*.68+j.yx-float2(.124,.28)*Age+.30*n)).r;
 float grit=Texture2DSample(Grain,GrainSampler,frac(q*1.86-j+.27*mid+Age*.17)).r;
 float d=length(q)+.51*(n-.45)+.35*(mid-.51)+.13*(grit-.43);
-float fade=(1.-smoothstep(.21,.98,Age))*(1.-smoothstep(.59,.98,length(p)));
-float thick=saturate((.93-d-.14*Age)*2.04);
+float fade=(1.-smoothstep(.16,.88,Age))*(1.-smoothstep(.59,.98,length(p)));
+float thick=saturate((.89-d-.32*Age)*2.32);
 float scatter=saturate(.54*d+.24*n+.36*mid-.28*p.y+.21*Seed);
 float3 tint=lerp(float3(.035,.023,.02),float3(.43,.345,.249),scatter*scatter);
 float heat=exp2(-6.5*Age)*pow(saturate(mid+.28*grit),2.);
-return float4(tint+float3(1.34,.22,.05)*heat,fade*thick*.58);
+float sparks=smoothstep(.67,.93,grit)*smoothstep(.26,.59,mid);
+return float4(tint+float3(1.48,.21,.043)*heat+float3(7.6,2.1,.57)*heat*sparks,fade*thick*.36);
 """
 # A short flash has no hard star or ring silhouette.
 PULSE="""
@@ -66,21 +69,22 @@ float2 p=UV*2.-1.;
 // Fine hot lines contract to short sparks near the end of a flight.
 float trail=1.-.77*smoothstep(.08,.84,Age);
 p.y=(p.y+.32)/trail-.32;
-float w=.61-.23*p.y;
-float d=abs(p.x+.06*sin(p.y*3.))/w;
+float w=max(.08,.61-.23*p.y);
+float d=abs(p.x)/w;
 float h=exp2(-3.1*d-1.7*abs(p.y+.38));
 float alpha=(1.-smoothstep(.15,.95,Age))*exp2(-1.7*d)*(1.-smoothstep(.06,.96,abs(p.y)));
-float3 col=float3(2.46,.082,.008)+float3(18.,6.2,.82)*h*(1.-Age*.84);
+float3 col=float3(2.46,.082,.008)+float3(23.,8.6,1.64)*h*(1.-Age*.84);
 return float4(col,alpha);
 """
 CHIP="""
 float2 p=UV*2.-1.;
-float d=length(p*float2(1.,.83));
-float c=exp2(-4.3*d);
+float bevel=p.x+(.29-.56*Seed)*p.y;
+float d=max(abs(bevel)+.33*abs(p.y),abs(p.y-.19*p.x));
+float glint=exp2(-6.*abs(bevel-.16*p.y)-1.86*abs(p.y));
 float l=1.-smoothstep(.16,.95,Age);
-float3 fire=float3(2.8,.16,.021)+float3(15.,4.7,.62)*c;
-float3 ember=lerp(float3(.015,.006,.004),fire*l,smoothstep(.31,.59,Seed));
-return float4(ember,(1.-smoothstep(.18,.79,d))*l);
+float3 fire=float3(2.8,.16,.021)*(.34+.66*step(.0,bevel))+float3(16.,5.2,.86)*glint;
+float3 ember=lerp(float3(.015,.006,.004),fire*l,smoothstep(.29,.55,Seed));
+return float4(ember,(1.-smoothstep(.29,.71,d))*l);
 """
 
 
@@ -149,7 +153,7 @@ def heave_core(mat,system,flare):
     impact_core(system,'NS_GS_HeaveCore',glow,flare,.32)
 
 
-def make():
+def make(*,materials_only=False):
     # An isolated namespace reuses the project's Niagara authoring operations.
     def builder(folder):
         ops=runpy.run_path(str(HERE/'SpellbladeParticles.py'))['system'].__globals__
@@ -157,7 +161,6 @@ def make():
         return ops
     ops=builder(fronts.MATERIALS)
     mat=ops['material']
-    system=builder(fronts.PARTICLES)['system']
     ash=mat('M_GS_Coal',SMOKE,True)
     metal=mat('M_GS_Iron',CHIP)
     flare=mat('M_GS_Cinder',SPARK)
@@ -179,10 +182,16 @@ def make():
         return obj
     dust=earth('M_GS_Ochre')
     blast=earth('M_GS_Surge')
-    pulse=mat('M_GS_Glint',PULSE,True)
-    for surface in (ash,dust,blast,pulse):soften(surface,29. if surface!=pulse else 13.)
+    for surface in (ash,dust,blast):soften(surface,29.)
     billow(dust,139.)
     billow(blast,381.)
+    if materials_only:
+        fronts.materials()
+        u.log('GS_MATERIALS baked')
+        return
+    pulse=mat('M_GS_Glint',PULSE,True)
+    soften(pulse,13.)
+    system=builder(fronts.PARTICLES)['system']
     # SpawnPerUnit compares owner velocity. The fastest authored root sweep
     # reaches ~9,000 cm/s. Preserve a finite guard against discontinuities.
     travel=dict(duration=1.35,max_step=12000.)
@@ -264,4 +273,10 @@ def make():
     fronts.build()
     u.log('GS_PALETTE baked')
 
-if __name__=='__main__':make()
+if __name__=='__main__':
+    args=u.SystemLibrary.get_command_line().split()
+    if '-GSFrontsOnly' in args:
+        fronts.build()
+        u.log('GS_FRONTS baked')
+    else:
+        make(materials_only='-GSMaterialsOnly' in args)

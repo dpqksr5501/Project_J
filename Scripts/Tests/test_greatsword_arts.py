@@ -10,6 +10,15 @@ from GreatswordRoutes import ARTS, BOOK, STARTS, AIR, RINGS, WAVES, AREAS, MAX_E
 from GreatswordBursts import beats, recipes, draw, release
 
 class GreatswordTests(unittest.TestCase):
+    def test_screens_use_only_imported_base_geometry(self):
+        from CombatEffectLOD import source_radius
+        # Compare to imported LOD0. The reloaded mesh includes other LODs
+        # in its bounds and previously changed the stamp on a second build.
+        for label, radius in (('Arc360',697.5160941844201), ('Slash54',711.3414251063241)):
+            vertices=draw(recipes()[label],label).v
+            self.assertAlmostEqual(source_radius(vertices),radius,places=8)
+            self.assertEqual(source_radius(vertices),source_radius(vertices[::-1]))
+
     def test_render_plan(self):
         fronts=recipes()
         for m in ARTS:
@@ -169,6 +178,42 @@ class GreatswordTests(unittest.TestCase):
             if label in PATHS:
                 self.assertEqual(len(PATHS[label]),11,label)
                 self.assertTrue(any(int(u)==4 for u,_,_ in geo.v),label)
+
+    def test_crescent_section_and_phase(self):
+        from GreatswordBursts import Cut,bevel_path
+        points=[(0,0,0),(1,0,0),(2,0,0),(2,1,0),(2,2,0)]
+        path=list(bevel_path(points))
+        # One bent station splits. Straight parts and the two tips keep
+        # their original phase, even though their vertex indices changed.
+        self.assertEqual(len(path),len(points)+1)
+        self.assertEqual(path[:2],[(0.,points[0]),(.25,points[1])])
+        self.assertEqual(path[-2:],[(.75,points[-2]),(1.,points[-1])])
+        self.assertTrue(path[2][0]<.5<path[3][0])
+        self.assertTrue(all(1<x<=2 and 0<=y<1 and z==0 for _,(x,y,z) in path[2:4]))
+        for lod in range(3):
+            shape=Cut(0)
+            shape.lod=lod
+            shape.tube(0,points,.1,crescent=True)
+            self.assertEqual(len(shape.v),2+5*(3 if lod else 4))
+            self.assertEqual(shape.v[-1][0],.875)
+            # Both short and wide axes retain volume in distant LODs.
+            for _,_,p in shape.v[1:6]:
+                self.assertTrue(10.<math.dist(p,(100,0,0))<22.)
+
+    def test_stroke_texture_contract(self):
+        from GreatswordBurstMaterial import SURFACE_MAPS, ink_source
+        pins,paths=zip(*SURFACE_MAPS)
+        self.assertEqual(len(set(pins)),len(pins))
+        self.assertEqual(len(set(paths)),len(paths))
+        self.assertFalse(set(pins)&{'HazeTex','SparkTex','PlumeTex','Clock','UV','Tint','Timing'})
+        for travelling,heave in ((False,False),(True,False),(False,True)):
+            code=ink_source(travelling,heave)
+            self.assertNotIn('$',code)
+            for pin in pins:
+                self.assertIn(f'{pin},{pin}Sampler',code)
+            # Budget the existing three stations at two volume samples each.
+            volume=code.split('[unroll] for',1)[1].split('return float4',1)[0]
+            self.assertEqual(volume.count('Texture2DSample'),2)
 
     def test_volume_order_and_motion(self):
         from GreatswordBurstMaterial import SHEAR, BLAST, RECALL, face_v, ink_source, PHASE, SCATTER
