@@ -2,8 +2,26 @@
 import hashlib
 import json
 import math
+import struct
 
 STAMP='ProjectJ.CombatLOD.v1'
+
+def source_radius(vertices):
+    """Use the imported LOD0 bounds even after the editor loads other LODs.
+
+    ForwardSlashAssets.mesh_source writes float metres. Interchange converts
+    those to float centimetres before the mesh builds its double bounds.
+    """
+    xyz = struct.Struct('<fff')
+    def position(p):
+        metres = xyz.unpack(xyz.pack(*(x*.01 for x in p)))
+        return xyz.unpack(xyz.pack(*(x*100. for x in metres)))
+
+    points = [position(p) for _, _, p in vertices]
+    cx, cy, cz = [(min(axis)+max(axis))*.5 for axis in zip(*points)]
+    # Keep UE's XYZ addition order. The exact screen sizes enter the bake stamp.
+    return math.sqrt(max((x-cx)**2 + (y-cy)**2 + (z-cz)**2 for x,y,z in points))
+
 
 def screens(radius,padding=0.):
     # UE pads the sphere by the diagonal of the material displacement box.

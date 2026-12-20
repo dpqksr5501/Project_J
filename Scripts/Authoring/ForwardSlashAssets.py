@@ -250,6 +250,8 @@ def connect_texture(material, shader, path, input_name, y, previous):
     inputs = list(get(shader,"inputs"))
     sampler = (u.MaterialSamplerType.SAMPLERTYPE_COLOR if get(texture,"srgb")
                else u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+    if get(texture,'compression_settings')==u.TextureCompressionSettings.TC_MASKS:
+        sampler=u.MaterialSamplerType.SAMPLERTYPE_MASKS
     if any(str(get(entry,"input_name")) == input_name for entry in inputs):
         node, = [n for n in editor.get_material_expressions(material)
                  if isinstance(n,u.MaterialExpressionTextureObject) and get(n,"texture")
@@ -260,17 +262,30 @@ def connect_texture(material, shader, path, input_name, y, previous):
         put(node,"sampler_type",sampler)
         assert editor.connect_material_expressions(node,"",shader,input_name)
         return True
-    entry = u.CustomInput()
-    put(entry,"input_name",input_name)
-    put(shader,"inputs",inputs+[entry])
+    # Configure the source first. An automatic PostEditChange between
+    # creating the required pin and connecting it compiles a broken graph.
+    # Each caller recompiles the completed material before saving it.
+    material.modify()
+    shader.modify()
     node = editor.create_material_expression(material,u.MaterialExpressionTextureObject,-940,y)
     put(node,"texture",texture)
     put(node,"sampler_type",sampler)
+    entry = u.CustomInput()
+    put(entry,"input_name",input_name)
+    shader.set_editor_property("inputs",inputs+[entry],notify_mode=u.PropertyAccessChangeNotifyMode.NEVER)
     assert editor.connect_material_expressions(node,"",shader,input_name)
     return True
 
 
-def author_material(m, shader_code=ARC_SHADER):
+def connect_surface_maps(material, shader, surface_maps):
+    """Append optional per-style texture pins consistently on build and refresh."""
+    changed=False
+    for i,(key,path) in enumerate(surface_maps):
+        changed=connect_texture(material,shader,path,key,1110+190*i,None) or changed
+    return changed
+
+
+def author_material(m, shader_code=ARC_SHADER, *, surface_maps=()):
     put(m,"shading_model",u.MaterialShadingModel.MSM_UNLIT)
     put(m,"blend_mode",u.BlendMode.BLEND_TRANSLUCENT)
     put(m,"two_sided",True)
@@ -298,8 +313,10 @@ def author_material(m, shader_code=ARC_SHADER):
     connect_texture(m, shader, SPARK_TEXTURE, "SparkTex", 510, LEGACY_SPARK)
     connect_texture(m, shader, HAZE_TEXTURE, "HazeTex", 730, LEGACY_SMOKE)
     connect_texture(m, shader, PLUME_TEXTURE, "PlumeTex", 920, None)
+    connect_surface_maps(m,shader,surface_maps)
     connect_material_output(m, shader)
-    editor.recompile_material(m)
+    errors=list(editor.recompile_material(m))
+    assert not errors,errors
     save(m)
     return m
 

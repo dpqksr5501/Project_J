@@ -47,6 +47,15 @@ Project J에는 자체 코드와 외부 콘텐츠가 함께 들어 있다. 원 �
 
 전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
+### 2026-12-21 전투 검기 표면
+
+로컬 Fab 라이브러리에서 아래 텍스처 3개만 사용한다. 프로젝트 재질이 각 원본 경로를 직접 참조한다. 콘텐츠 사용권과 공개 Git/LFS에 추출 가능한 파일을 올릴 권리는 별도로 확인한다. [Fab 표준 라이선스 안내](https://www.fab.com/eula)는 프로젝트 협업자와의 공유 및 독립 에셋 재배포를 구분한다. 아래 파일의 공개 원본 배포 허가는 미확인이다. 이 기록은 외부 콘텐츠에 대한 재배포 허가를 부여하지 않는다.
+
+| Fab 상품 | 원본 패키지 | 프로젝트 최대 해상도 | 적용 |
+| --- | --- | ---: | --- |
+| [Niagara Slash](https://www.fab.com/listings/9baf4a11-d63a-4d9c-8ee1-bfedfd3eb696) | `/Game/Knife_light/Texture/daoguang` | 512 | 스펠블레이드 진행 방향·교차 검기, 대검 날의 섬광 |
+| [Magic Energy VFX Materials Lite Pack](https://www.fab.com/listings/5d240930-5cdf-4eed-b788-66483790e5fd) | `/Game/G-spot_Lab/MagicEnergyVFXShaderLitePack/Textures/T_MagicEnergy_Purple_01` 및 같은 폴더의 `T_MagicEnergy_Dark_02` | 각 1024 | 스펠블레이드 근접·공간 검기 내부와 대검의 암색 결 |
+
 ### 2026-12-20 스펠블레이드 교체와 배포 범위
 
 - 프로젝트 코드의 라이선스는 Ida Faber의 모델·텍스처, 해당 모델에서 파생된 편집 패키지와 외부 애니메이션에 적용되지 않는다. 저장소 접근권이나 Git LFS 다운로드만으로 독립 사용·재배포 권한이 생기지 않는다. 편집 가능한 에셋의 공개 재배포에 대한 별도 허락은 확인되지 않았다. [CGTrader 약관 21A.5–6](https://www.cgtrader.com/pages/terms-and-conditions)
