@@ -1623,8 +1623,133 @@ const partySnapshot = () => result(`SELECT pj_party_view(character_id) AS result
     WHERE char_name='PartyTest2'`, []);
 const persistedRoster = await partySnapshot();
 assert.equal(persistedRoster.group.members.length, 8);
+
+// Schema 037 is opt-in. Direct inserts stay available to external provisioners.
+const starterOwner = id(37001), starterHero = id(37002), externalHero = id(37003);
+const createStarter = (owner = starterOwner, hero = starterHero, name = 'Starter hero', job = 'Spellblade') =>
+    result('SELECT pj_create_character_with_starter_kit($1,$2,$3,$4) AS result', [owner, hero, name, job]);
+const starterInventory = (hero = starterHero, epoch = '1') => result('SELECT pj_online_inventory($1,$2) AS result', [hero, epoch]);
+const starterPrincipal = 'nakama:' + starterOwner;
+const starterLogin = async () => {
+    const lease = { zone: 'Outfit', channel: 1, worker: id(37006), endpoint: '127.0.0.1:7798', population: 0, capacity: 8, draining: false };
+    assert.equal((await pingWorld(lease)).status, 'OK');
+    const ticket = await result('SELECT pj_issue_world_login($1,$2,$3,$4) AS result',
+        [starterPrincipal, starterHero, lease.zone, lease.channel]);
+    assert.equal(ticket.status, 'OK');
+    const login = await redeemWorld(ticket.ticket, {zone: lease.zone, channel: lease.channel, worker: lease.worker});
+    assert.equal(login.status, 'OK');
+    assert.equal(login.character, starterHero);
+    return login;
+};
+assert.equal(await result(`SELECT NOT prosecdef AND NOT EXISTS (
+    SELECT FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) WHERE grantee = 0 AND privilege_type = 'EXECUTE'
+    ) AS result FROM pg_proc WHERE oid = 'pj_create_character_with_starter_kit(uuid,uuid,text,text)'::regprocedure`, []), true);
+
+// Fail on the last piece. Neither the new account nor any partial inventory may survive.
+const provision = () => db.transaction(async tx => {
+    await tx.query('INSERT INTO pj_accounts(account_id, external_sub) VALUES ($1,$2)', [starterOwner, starterPrincipal]);
+    const created = await tx.query('SELECT pj_create_character_with_starter_kit($1,$2,$3,$4) AS hero',
+        [starterOwner, starterHero, 'Starter hero', 'Spellblade']);
+    assert.equal(created.rows[0].hero, starterHero);
+});
+await db.exec("ALTER TABLE pj_inventory_items ADD CONSTRAINT reject_spare CHECK (definition_id <> 'Spellblade.Calista.HalfMantle')");
+await assert.rejects(provision(), /reject_spare/);
+await db.exec('ALTER TABLE pj_inventory_items DROP CONSTRAINT reject_spare');
+assert.equal(await result(`SELECT NOT EXISTS (SELECT FROM pj_accounts WHERE account_id = $1)
+    AND NOT EXISTS (SELECT FROM pj_characters WHERE character_id = $2)
+    AND NOT EXISTS (SELECT FROM pj_inventory_items WHERE owner_character_id = $2) AS result`, [starterOwner, starterHero]), true);
+await assert.rejects(createStarter(), { code: '22023' });
+await provision();
+assert.equal((await starterInventory()).status, 'CONFLICT'); // Creating the character does not open a session.
+const firstLogin = await starterLogin();
+assert.equal(firstLogin.epoch, '1');
+const starter = await starterInventory();
+assert.deepEqual(firstLogin.items, starter.items);
+assert.equal(starter.status, 'OK');
+assert.equal(starter.class, 'Spellblade');
+assert.equal(starter.inventory_revision, '1');
+assert.equal(new Set(starter.items.map(i => i.id)).size, 7);
+for (const i of starter.items) assert.match(i.id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+assert.deepEqual(starter.items.map(({id, ...fields}) => fields), [
+    ['Spellblade.Starter', 1], ['Spellblade.Calista.Chest', 3], ['Spellblade.Calista.Hands', 4],
+    ['Spellblade.Calista.Legs', 5], ['Spellblade.Calista.Feet', 6], ['Spellblade.Calista.Back', 8],
+    ['Spellblade.Calista.HalfMantle', 0]
+].map(([definition, equipped_slot], order) => ({definition, equipped_slot, order, scope: 'CHAR_INV', count: 1, version: 1, level: 1})));
+await assert.rejects(createStarter(), { code: '23505' });
+await assert.rejects(createStarter(account, starterHero, 'Other owner'), { code: '23505' });
+await assert.rejects(createStarter(starterOwner, externalHero), { code: '23505' });
+await assert.rejects(createStarter(starterOwner, externalHero, 'External hero', 'Unknown'), { code: '22023' });
+await assert.rejects(createStarter(starterOwner, '00000000-0000-0000-0000-000000000000', 'Invalid'), { code: '22023' });
+await assert.rejects(db.transaction(async tx => {
+    await tx.query("UPDATE pj_accounts SET status = 'SUSPENDED' WHERE account_id = $1", [starterOwner]);
+    await tx.query("SELECT pj_create_character_with_starter_kit($1,$2,'External hero','Spellblade')", [starterOwner, externalHero]);
+}), /An active account is required/);
+await assert.rejects(db.transaction(async tx => {
+    await tx.exec('ALTER TABLE pj_characters ALTER COLUMN inventory_capacity SET DEFAULT 6');
+    await tx.query("SELECT pj_create_character_with_starter_kit($1,$2,'External hero','Spellblade')", [starterOwner, externalHero]);
+}), /Incomplete starter inventory/);
+assert.deepEqual(await starterInventory(), starter);
+
+// Empty and externally provisioned characters must never be repaired on read, retry or migration replay.
+await exec(`INSERT INTO pj_characters(character_id,account_id,char_name,class_id,session_epoch)
+    VALUES ($1,$2,'External hero','Greatsword',1)`, [externalHero, starterOwner]);
+// Changing an existing character's job cannot open the new-character grant path.
+await exec("UPDATE pj_characters SET class_id = 'Spellblade' WHERE character_id = $1", [externalHero]);
+await assert.rejects(createStarter(starterOwner, externalHero, 'External hero'), { code: '23505' });
+assert.deepEqual((await starterInventory(externalHero)).items, []);
+await exec(`INSERT INTO pj_inventory_items(item_instance_id,owner_character_id,owner_scope,definition_id,slot_index,equipped_slot)
+    VALUES ($1,$2,'CHAR_INV','Spellblade.Starter',0,1)`, [id(37004), externalHero]);
+const unequip = await result('SELECT pj_online_equipment_edit($1,$2) AS result', [id(37005), {
+    character_id: starterHero, session_epoch: '1', item: starter.items[1].id, definition: 'Spellblade.Calista.Chest',
+    version: 1, slot: 3, equip: false
+}]);
+assert.equal(unequip.status, 'COMMITTED');
+const beforeSwap = await starterInventory();
+assert.equal(beforeSwap.items[1].equipped_slot, 0);
+assert.equal(beforeSwap.inventory_revision, '2');
+
+// A stale swap and a failure after clearing the old back slot must both keep
+// ownership, equipment and revisions intact. Retrying the same key can commit.
+const [cloak, mantle] = starter.items.slice(5);
+const swap = { character_id: starterHero, session_epoch: '1', item: mantle.id, definition: mantle.definition,
+    version: mantle.version, slot: 8, equip: true, expected_slot_item: cloak.id };
+const swapSQL = 'SELECT pj_online_equipment_edit($1,$2) AS result';
+const swapKey = id(37007);
+assert.equal((await result(swapSQL, [swapKey, {...swap, expected_slot_item: mantle.id}])).status, 'CONFLICT');
+assert.deepEqual(await starterInventory(), beforeSwap);
+await assert.rejects(db.transaction(async tx => {
+    await tx.exec(`ALTER TABLE pj_inventory_items ADD CONSTRAINT reject_mantle_equip
+        CHECK (definition_id <> 'Spellblade.Calista.HalfMantle' OR equipped_slot IS NULL)`);
+    await tx.query(swapSQL, [swapKey, swap]);
+}), /reject_mantle_equip/);
+assert.deepEqual(await starterInventory(), beforeSwap);
+assert.equal((await result(swapSQL, [swapKey, swap])).status, 'COMMITTED');
+assert.equal((await result(swapSQL, [swapKey, swap])).status, 'REPLAYED');
+const swapped = await starterInventory();
+assert.equal(swapped.inventory_revision, '3');
+assert.deepEqual(swapped.items, starter.items.map((item, order) =>
+    ({...item, equipped_slot: [1, 0, 4, 5, 6, 0, 8][order]})));
+const advancement = await result('SELECT pj_online_advancement($1,$2) AS result', [id(37008), {
+    character_id: starterHero, session_epoch: '1', class: starter.class,
+    expected_profile_revision: swapped.profile_revision, advancement: 'Test.Specialization'
+}]);
+assert.equal(advancement.status, 'COMMITTED');
+const persistedStarter = await starterInventory();
+assert.deepEqual(persistedStarter.items, swapped.items);
+assert.equal(persistedStarter.inventory_revision, swapped.inventory_revision);
+await db.exec(await readFile(new URL('037_character_starter_kit.sql', migrations), 'utf8'));
+
 await db.close();
 db = new PGlite(testDataPath);
+await assert.rejects(createStarter(), { code: '23505' });
+const relogin = await starterLogin();
+assert.equal(relogin.epoch, '2');
+assert.deepEqual(relogin.items, persistedStarter.items);
+assert.deepEqual(await starterInventory(starterHero, relogin.epoch), persistedStarter);
+assert.equal((await result(swapSQL, [swapKey, swap])).status, 'CONFLICT');
+await assert.rejects(createStarter(starterOwner, externalHero, 'External hero'), { code: '23505' });
+assert.deepEqual((await starterInventory(externalHero)).items.map(i => i.id), [id(37004)]);
+console.log('Starter equipment and spare, atomic creation and swap rollback, class changes, GUIDs and no regrant after relogin passed');
 assert.deepEqual(await partySnapshot(), persistedRoster);
 console.log('Opt-in party roster RPC, invitations, transfers, session replacement, replay, revisions, restart and tombstones passed');
 await db.close();
