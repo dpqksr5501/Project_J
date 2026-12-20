@@ -31,15 +31,20 @@ def geometry(shape):
     # and .875 per strip to stay inside a single half-precision UV tile.
     layer = {'Fault':0, 'Anvil':1, 'Crown':2, 'Ruin':3}[shape]
     vertices,indices=[],[]
-    def strip(tile,count,frame):
+    def strip(tile,count,frame,*,spine=False):
+        # Anchor a bright centre line on real edges. Interpolating the UV
+        # across a tapered quad otherwise kinks the line at each diagonal.
+        columns=(0.,.5,1.) if spine else (0.,1.)
+        stride=len(columns)
         for i in range(count+1):
             t=i/count
             j=len(vertices)
-            for s in (0.,1.):
+            for s in columns:
                 x,y,z=frame(t,2.*s-1.)
                 vertices.append((tile+t*.875,s,[x,y,max(z,2.)]))
             if i<count:
-                indices.extend((j+k,) for k in (0,1,2,2,1,3))
+                for offset in range(stride-1):
+                    indices.extend((j+offset+k,) for k in (0,1,stride,stride,1,stride+1))
 
     # Negative space between the blades is intentional. These large strokes
     # need to read as a different action even in the absence of sparks.
@@ -55,7 +60,13 @@ def geometry(shape):
                 # Two pairs of inward-falling cuts meet near the impact.
                 side=-1. if lane%2 else 1.
                 far=lane<2
-                return (1 if far else -1)*(231.-303.*t)+48.*s,side*((392. if far else 311.)-436.*t+s*(34.+81.*t)),(446.-68.*lane)*(1.-t)+10.
+                # Keep the impact in view at the long casting distance.
+                # The far pair frames the flash, the lower pair cuts across it.
+                arc=math.sin(math.pi*t)
+                width=(1.+74.*arc+47.*t)*s
+                return ((1 if far else -1)*(242.-293.*t)+.54*width,
+                        side*((481. if far else 387.)*(1.-t)-62.*t+.62*width),
+                        (303.-43.*lane)*(1.-t)+27.*arc+14.-.61*width)
             if slam:
                 # A low, asymmetric fan at the planted foot.
                 a=(-.27+.31*lane)*math.pi
@@ -66,7 +77,7 @@ def geometry(shape):
                                 (173,-35,-264,123),(221,185,23,130))[lane]
             w=(1.-t**1.28)*width*s
             return dx*t+(w if lane==3 else w*.18),dy*t+(w*.22 if lane==3 else w),height*t
-        strip(lane,15,fissure)
+        strip(lane,6 if fall else 15,fissure,spine=fall)
 
     for i in range(3):
         def slash(t,s):
@@ -77,10 +88,10 @@ def geometry(shape):
                 r=(304.+56.*i)*(1.22-.78*t if i==0 else .46+.76*t)+(s*(73.-8.*i)+9.)*bulge
                 z=19.+(373. if i==0 else 53. if i==1 else 111.)*t+54.*s*bulge+21.*math.sin(3.*t+i)
             elif fall:
-                # Concentric shock rushes out across the ground below the X.
-                angle=2.0944*i+(.42+1.16*t)*math.pi
-                r=95.+(419.-41.*i)*t+(s*62.+14.)*bulge
-                z=17.+31.*bulge+17.*s*bulge
+                # Broad swept blades break away from the same impact.
+                angle=2.0944*i+(.19+1.01*t)*math.pi
+                r=138.+(429.-35.*i)*t+(s*97.+39.)*bulge
+                z=25.+(77.-13.*i)*bulge+49.*s*bulge
             elif slam:
                 angle=1.92*(t-.5)*(.89+i*.42)+.24*math.sin(2.*t)
                 r=242.+i*81.+(s*51.-11.)*bulge
@@ -90,6 +101,9 @@ def geometry(shape):
                 r=142.+(261.+41.*i)*t+(s*53.+23.)*bulge
                 z=19.+(27.+i*14.)*bulge+25.*s*bulge+8.*i
             x=math.cos(angle)*r
+            if fall:
+                # Keep the near edge beyond the player even on a low camera.
+                x/=1.+max(-x,0.)*.00042
             if crown:
                 # Preserve the silhouette on both sides while folding the
                 # camera-side branch back into the target. A straight
@@ -97,7 +111,39 @@ def geometry(shape):
                 x/=1.+max(-x,0.)*.0026
                 if i==2:z-=.69*z*max(0.,-math.cos(angle))
             return x,math.sin(angle)*r,z
-        strip(4+i,40,slash)
+        strip(4+i,26 if fall else 40,slash)
+    if fall:
+        # Reuse the material's three short-lived core lanes. Each opens
+        # from the contact into a different plane, leaving the caster clear.
+        for i in range(3):
+            def plume(t,s):
+                angle=2.0944*i+.82*t
+                r=(205.+44.*i)*t
+                w=s*(1.-t*t)*131.
+                return (r*math.cos(angle)-w*math.sin(angle),
+                        r*math.sin(angle)+w*math.cos(angle),
+                        12.+(256.-51.*i)*t+66.*math.sin(t*math.pi)+w*.23)
+            strip(7+i,7,plume)
+        for i in range(3):
+            def wave(t,s):
+                a=i*2.*math.pi/3.+1.67*t
+                shoulder=math.sin(math.pi*t)
+                r=275.+i%3*46.+174.*t+s*57.*shoulder
+                return (r*math.cos(a),r*math.sin(a),
+                        19.+(42.+s*32.)*shoulder)
+            strip(4+i,11,wave)
+        # Separate slivers echo the split. Narrow tips and staggered lengths
+        # avoid the flat, clipped ends of a wide translucent plane.
+        for i in range(14):
+            def spray(t,s):
+                a=2.399963*i
+                base=37.+(i*37)%126
+                r=base+t*(171.+(i*73)%369)
+                w=(1.-t)*s*(11.+i%5*5.)
+                return (r*math.cos(a)-w*math.sin(a),
+                        r*math.sin(a)+w*math.cos(a),
+                        20.+t*(92.+(i*109)%253)+w*.58)
+            strip(7+i%3,2,spray)
     if crown:
         # The 3 windings leave space down the middle. Light it from the
         # point of impact, then tear the core into tapered streams.
@@ -108,20 +154,22 @@ def geometry(shape):
                 b=t*(148.+27.*i)
                 return b*math.cos(a)-w*math.sin(a), b*math.sin(a)+w*math.cos(a), t*(254.-44.*i)+5.
             strip(7+i,5,vent)
-    for i in range(56):
+    for i in range(38 if fall else 56):
         a=1.72*math.sin(2.399963*i) if slam else 2.399963*i
         reach=rng.uniform(235.,620.)
         base=rng.uniform(23.,193.)
         peak=rng.uniform(47.,256.) if i%3 else rng.uniform(152.,420.)
         if slam:peak*=.51
         if crown:peak*=1.21
+        if fall:reach*=1.19
         width=rng.uniform(2.,4.6) if i%8>=3 else rng.uniform(4.,10.)
+        if fall:width*=1.85
         def lance(t,s):
             r=base+(reach-base)*t
             h=18.+t*(peak+79.)-t*t*119.
             drift=t*(231. if crown else 64. if slam else 118.)+s*width
             return r*math.cos(a)-drift*math.sin(a),r*math.sin(a)+drift*math.cos(a),h
-        strip(10+i%8,2 if i%2 else 1,lance)
+        strip(10+i%8,2 if i%2 and not fall else 1,lance)
     # Broken converging fissures with off-centre roots. Orient each vertex
     # across the local path, so corners stay sealed even from a low camera.
     def crack(i,root,a,reach,w,steps):
@@ -183,6 +231,26 @@ def geometry(shape):
                     y=width*(2.*v-1.)
                     vertices.append((tile+.875*u,v,xyz(u*42.+y*tilt,y,height*u)))
             indices.extend((j+k,) for k in (0,1,2,2,1,3))
+    if fall:
+        # 24 small moving patches, each carrying a broken spray of sparks.
+        # Their initial radius and launch azimuth agree with the WPO lanes.
+        for i in range(24):
+            a=(60+i)*2.399963
+            dx,dy=math.cos(a),math.sin(a)
+            radius=62.+(i*47)%130
+            def embers(t,s):
+                along=radius+47.*t
+                across=s*(34.+(i*29)%36)
+                return (along*dx-across*dy,along*dy+across*dx,10.+102.*t)
+            strip(100+i,1,embers)
+        # A low, ground-projected fan broken into sectors for slope fitting.
+        for i in range(16):
+            a=i*math.pi/8.
+            j=len(vertices)
+            for angle,r in ((a,0.),(a,342.),(a+math.pi/8.,342.)):
+                x,y=r*math.cos(angle),r*math.sin(angle)
+                vertices.append((124.+.875*(.5+x/684.),.5+y/684.,[x,y,4.]))
+            indices.extend(((j,),(j+2,),(j+1,)))
     assert len(indices)//3<=1024
     return [(u,v+2.*layer,xyz) for u,v,xyz in vertices],indices
 

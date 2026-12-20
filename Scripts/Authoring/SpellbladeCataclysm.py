@@ -18,20 +18,21 @@ LIFETIME={'Fault':.68, 'Crown':.93, 'Ruin':.83, 'Anvil':.52}
 # The local frame follows the resolved floor normal. Lanes 0-3 open a split
 # above the contact, 4-9 cross the ground, 10-17 throw splinters outward.
 # Lanes 18-39 reveal the fracture. 40-75 are stone chips, 76-99 are dust.
-MOTION="""
+MOTION_HEADER="""
 // The renderer already owns the release clock. Ballistic splinters and
 // wind-blown dust each keep a rigid local launch vector, even on a slope.
 float lane=floor(UV.x);
 if (lane<40.) return float3(0.,0.,0.);
 float seed=frac(lane*.61803399);
-float mist=step(76.,lane);
+"""
+MOTION_CHIPS="""float mist=step(76.,lane);
 float angle=(lane-40.)*2.399963;
 float progress=saturate((Age-.013-.115*frac(lane*.47873))*(1.18+.71*seed-.16*mist));
 float r=progress*(2.-progress)*(116.+seed*207.);
 float z=lerp(progress*(1.-progress)*(143.+472.*seed),progress*(31.+69.*seed),mist);
 return TransformLocalVectorToWorld(Parameters,float3(r*cos(angle),r*sin(angle),z));
 """
-SHADER="""
+IMPACT_INPUTS="""
 float lane=floor(UV.x);
 float u=frac(UV.x)/.875;
 float family=floor(UV.y*.5);
@@ -43,7 +44,8 @@ float grit=Texture2DSample(Grain,GrainSampler,frac(float2(u*11.+t*.6,v*1.3+lane*
 float3 black=float3(.009,.001,.028);
 float3 tint=family>2.5?float3(.33,.12,2.54):family>1.5?float3(1.23,.09,2.86):float3(.76,.05,2.7);
 float3 white=float3(6.2,3.2,8.);
-[branch] if(lane<4.){
+"""
+SPLIT="""[branch] if(lane<4.){
     float dt=t-u*(family>2.5?.118:family>1.5?.238:.135)-.017*lane;
     float intensity=family>2.5?.73:family>.5&&family<1.5?.48:1.;
     float edge=abs(v+.36*(n-.5)+.37*(grit-.5));
@@ -56,7 +58,8 @@ float3 white=float3(6.2,3.2,8.);
     return float4(black+tint*(n*n*.26+ridge*.80+flame)+white*(spine*.58+.75*flash*flame)*intensity,
         saturate(mask+flame+spine)*life*(1.-smoothstep(.78,1.,u)));
 }
-[branch] if(lane<10.){
+"""
+IMPACT_TAIL="""[branch] if(lane<10.){
     [branch] if(lane>=7.){
         float dt=t-u*.19-(lane-7.)*.026;
         float life=smoothstep(-.035,.052,dt)*(1.-smoothstep(.12,.59,dt));
@@ -135,6 +138,65 @@ float3 glass=lerp(black,tint*.46,step(.0,v));
 float3 color=lane<14.?glass+rim*tint*.66:lerp(tint,white,rim*(1.-progress));
 return float4(color,mask*life);
 """
+
+MOTION = MOTION_HEADER + MOTION_CHIPS
+RUIN_MOTION = MOTION_HEADER + """
+if(lane>=124.) return float3(0.,0.,0.);
+if(lane>=100.){
+    float phase=saturate((Age-.075-.16*frac(lane*.47873))*(1.46+.44*seed));
+    float angle=(lane-40.)*2.399963;
+    float radius=(315.+142.*seed)*phase*(2.-phase);
+    float h=(206.+730.*frac(lane*.8191))*phase*(1.-phase);
+    return TransformLocalVectorToWorld(Parameters,float3(radius*cos(angle),radius*sin(angle),h));
+}
+""" + MOTION_CHIPS
+
+SHADER = IMPACT_INPUTS + SPLIT + IMPACT_TAIL
+
+# Only Ruin carries late spark lanes. Keep a straight cutting edge
+# while dark material fragments and peels away from it.
+RUIN_SHADER = IMPACT_INPUTS + """
+[branch] if(lane<4.) {
+    float dt=t-.105*u-.012*lane;
+    float crest=exp2(-abs(dt-.103)*10.);
+    float life=smoothstep(-.036,.038,dt)*(1.-smoothstep(.17,.53,dt));
+    float axis=v-.07*(n-.5);
+    float edge=exp2(-37.*abs(axis));
+    float halo=exp2(-5.*abs(axis));
+    float filament=exp2(-49.*abs(v+.32+.065*grit));
+    float grain=.56*grit+.44*n;
+    float chip=smoothstep(.23,.65,grain+.32*halo-.77*saturate(dt));
+    float silhouette=(1.-smoothstep(.38,.99,abs(v)))*smoothstep(.0,.116,u);
+    float3 ink=black+tint*(.024+grain*.12+halo*crest*.91);
+    float3 light=white*(edge*(.62+1.45*crest)+filament*chip*.64);
+    return float4(ink+light,life*silhouette*saturate(chip+.86*halo+filament));
+}
+[branch] if(lane>=124.) {
+    float2 p=float2(2.*u-1.,v);
+    float r=length(p);
+    float front=1.-exp2(-12.*t);
+    float edge=r+.17*(grit-.5)+.25*(n-.5);
+    float soot=(1.-smoothstep(.21,.94,edge+.36*t))*(1.-smoothstep(.65,.94,r));
+    float rim=exp2(-22.*abs(edge-.69*front));
+    float fade=smoothstep(.008,.13,t)*(1.-smoothstep(.39,.9,t));
+    float3 bloom=tint*rim*exp2(-3.*t)+white*exp2(-8.*r-15.*t);
+    return float4(black+bloom,fade*soot*.94);
+}
+[branch] if(lane>=100.) {
+    float seed=frac(.61803399*lane);
+    float phase=saturate((t-.075-.16*frac(lane*.47873))*(1.46+.44*seed));
+    float2 grid=float2(u,(v+1.)*.5)*float2(2.,3.);
+    float hash=frac(dot(floor(grid),float2(.38197,.71828))+seed);
+    float2 q=frac(grid)-.5;
+    q+=float2(hash-.5,frac(hash*5.29)-.5)*.42;
+    float d=abs(q.x+.32*q.y*(seed-.5))+.61*abs(q.y);
+    float hot=1.-smoothstep(.006,.048+.069*hash,d);
+    float glow=exp2(-19.*d);
+    float fade=smoothstep(.015,.11+.14*hash,phase)*(1.-smoothstep(.22+.43*hash,.92,phase));
+    float3 spark=lerp(float3(1.7,.22,5.6),white,hot)*(.53+.84*hash-.46*phase);
+    return float4(spark,saturate(hot+glow)*fade);
+}
+""" + IMPACT_TAIL
 
 # One attached mesh fixed to a socket, automatically retired if the
 # montage is interrupted. Shader time is Niagara particle age.
@@ -250,14 +312,20 @@ def bind_ground(name,cues,verify):
     cues[index]=ground_cue(fx,name,tag)
     return True
 
+def build_impact(shape):
+    if shape=='Ruin':
+        mat=particles.material('M_EclipseRuin',RUIN_SHADER,True,mesh=True,ground_motion=RUIN_MOTION)
+    else:
+        mat=particles.material('M_EclipseFault',SHADER,True,mesh=True,ground_motion=MOTION)
+    mesh=art.save_mesh('SM_Eclipse'+shape,*geometry(shape),mat,particles.folder)
+    impact_system(shape,mesh)
+
 def build():
-    mat=particles.material('M_EclipseFault',SHADER,True,mesh=True,ground_motion=MOTION)
     gather=particles.material('M_EclipseGather',GATHER_SHADER,True,mesh=True)
     mesh=art.save_mesh('SM_EclipseGather',*charge_geometry(),gather,particles.folder)
     particles.system('NS_EclipseGather',[],detail=('Gather',mesh,1.79))
     for shape in dict.fromkeys(i.shape for i in GROUND.values()):
-        mesh=art.save_mesh('SM_Eclipse'+shape,*geometry(shape),mat,particles.folder)
-        impact_system(shape,mesh)
+        build_impact(shape)
 
 def impact_system(shape,mesh):
     ink,needle,glass,flash=[art.existing('M_Eclipse'+n,particles.folder) for n in ('Ink','Needle','Splinter','Flash')]
@@ -266,21 +334,24 @@ def impact_system(shape,mesh):
     flash_size,span,lift,speed,sparks={
         'Fault':((615,295),150.,913.,1455.,71),
         'Crown':((805,447),103.,1313.,1635.,100),
-        'Ruin':((904,297),148.,1170.,1735.,107),
+        'Ruin':((1210,492),152.,1275.,2100.,160),
         'Anvil':((681,186),165.,607.,1320.,57),
     }[shape]
+    ruin=shape=='Ruin'
+    shards=56 if ruin else 39
+    dust=23 if ruin else 19
     particles.system(name,[
         ('Flash',flash,.21,flash_size,dict(duration=.1,count=1,velocity=(0,0,13),
             align_velocity=False,spread=((-8,-13,35),(8,13,57)))),
-        ('Shatter',glass,.58,(17,41),dict(duration=.1,count=39,lifetime_min=.22,
+        ('Shatter',glass,.69 if ruin else .58,(29,63) if ruin else (17,41),dict(duration=.1,count=shards,lifetime_min=.22,
             velocity=(0,0,1),cone=(span,lift),size_min=(4,11),spread=((-125,-112,0),(77,112,18)))),
-        ('Spatter',needle,.36,(6,104),dict(duration=.1,count=sparks,lifetime_min=.11,
+        ('Spatter',needle,.36,(8,139) if ruin else (6,104),dict(duration=.1,count=sparks,lifetime_min=.11,
             velocity=(0,0,1),cone=(span,speed),size_min=(1,13),spread=((-139,-164,1),(125,164,27)))),
-        ('Fallout',ink,.6,(224,133),dict(duration=.1,count=19,lifetime_min=.28,
+        ('Fallout',ink,.71 if ruin else .6,(319,217) if ruin else (224,133),dict(duration=.1,count=dust,lifetime_min=.28,
             velocity=(0,0,1),cone=(162.,409.),size_min=(81,53),align_velocity=False,
             spread=((-197,-221,7),(165,221,38)))),
     ],detail=(EMITTER,mesh,LIFETIME[shape]))
-    u.log(f'ART_RESULT {name} {sparks+59} sprites and a ground-fitted mesh with 60 ballistic details')
+    u.log(f'ART_RESULT {name} {1+sparks+shards+dust} sprites and a ground-fitted mesh')
 
 if __name__=='__main__':
     build()

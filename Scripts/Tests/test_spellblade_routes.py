@@ -175,6 +175,25 @@ class SpellbladeRoutesTest(unittest.TestCase):
                 self.assertTrue(0<=u<128. and 0<=v%2.<=1. and all(math.isfinite(x) for x in p))
                 if name!='Gather':self.assertGreaterEqual(p[-1],2.)
 
+    def test_nightfall_impact_keeps_caster_clear(self):
+        from EclipseImpact import GROUND, geometry
+        strike = GROUND['Nightfall']
+        self.assertEqual([key for key, row in GROUND.items() if row.shape == strike.shape], ['Nightfall'])
+        vertices, _ = geometry(strike.shape)
+        # The bright planes must stay forward of the final 1.15 m step.
+        front = [strike.distance + p[0]*strike.scale for u, _, p in vertices if 4 <= u < 10]
+        self.assertGreater(min(front), 115.)
+        self.assertEqual({int(u) for u, _, _ in vertices if 7 <= u < 10}, {7, 8, 9})
+        # Only the Ruin material decodes these delayed spark patches.
+        for shape in {row.shape for row in GROUND.values()}:
+            points, _ = geometry(shape)
+            patches = [int(u) for u, _, _ in points if 100. <= u < 124.]
+            self.assertEqual(patches, [i for i in range(100, 124) for _ in range(4)]
+                             if shape == strike.shape else [])
+            imprint = [p for u, _, p in points if 124. <= u < 125.]
+            self.assertEqual(len(imprint), 48 if shape == strike.shape else 0)
+            self.assertTrue(all(z == 4. for x, y, z in imprint))
+
     def test_release_families(self):
         from EclipseRelease import PROFILES
         effects={m.name:discharge(m) for m in MOVES}
