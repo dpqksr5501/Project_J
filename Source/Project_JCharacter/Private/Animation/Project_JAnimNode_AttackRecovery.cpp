@@ -108,6 +108,8 @@ void FProject_JAnimNode_AttackRecovery::ResetRecoveryState()
 void FProject_JAnimNode_AttackRecovery::ResetPresentationState()
 {
 	ResetRecoveryState();
+	ReturnOwner = BlendRecipient = INDEX_NONE;
+	RemainingReturn = 0.f;
 	bHasCachedIdle = false;
 	bHasCachedIdleHeadCS = false;
 	IdleCacheCooldown = 0.f;
@@ -1462,6 +1464,56 @@ void FProject_JAnimNode_AttackRecovery::CaptureAnchor(const FPoseContext& Output
 	Duration = UpperDuration = LowerProgress = UpperProgress = 0.f;
 }
 
+void FProject_JAnimNode_AttackRecovery::RememberRecoveryPose(const FCompactPose& Pose)
+{
+	ReturnPose.SetNumUninitialized(UpperJointCount + 3 + 6);
+	ForReturnJoints([&](FCompactPoseBoneIndex Joint, int32 Role)
+	{
+		if (Joint == INDEX_NONE) return;
+		ReturnPose[Role] = {FQuat4f(Pose[Joint].GetRotation()), FVector3f(Pose[Joint].GetTranslation())};
+	});
+	ReturnOwner = Frame.Visit;
+	BlendRecipient = INDEX_NONE;
+	RemainingReturn = 1.f;
+}
+
+void FProject_JAnimNode_AttackRecovery::BlendInterruptedReturn(FCompactPose& Pose)
+{
+	if (ReturnOwner == INDEX_NONE) return;
+	if (Frame.Visit == ReturnOwner && Frame.bSettle && !Frame.bInterrupted && !Frame.bWeaponOwnsGrip) return;
+	if (Frame.IncomingVisit == INDEX_NONE || Frame.IncomingVisit == ReturnOwner ||
+		Frame.bInterrupted || Frame.bWeaponOwnsGrip || Frame.bSettle || !FMath::IsFinite(Frame.IncomingWeight) ||
+		(BlendRecipient != INDEX_NONE && BlendRecipient != Frame.IncomingVisit))
+	{
+		ReturnOwner = INDEX_NONE;
+		return;
+	}
+	// The slot is already blending the new action. Fade just the missing local correction
+	// over that blend, without restarting recovery or modifying root motion, curves or notifies.
+	RemainingReturn = FMath::Min(RemainingReturn, 1.f - Frame.IncomingWeight);
+	if (!FAnimWeight::IsRelevant(RemainingReturn))
+	{
+		ReturnOwner = INDEX_NONE;
+		return;
+	}
+	const bool bFirst = BlendRecipient == INDEX_NONE;
+	BlendRecipient = Frame.IncomingVisit;
+	ForReturnJoints([&](FCompactPoseBoneIndex Joint, int32 Role)
+	{
+		if (Joint == INDEX_NONE) return;
+		FTransform& Live = Pose[Joint];
+		auto& Offset = ReturnPose[Role];
+		if (bFirst)
+		{
+			Offset.Rotation = (Offset.Rotation * FQuat4f(Live.GetRotation()).Inverse()).GetNormalized();
+			Offset.Position -= FVector3f(Live.GetTranslation());
+		}
+		const FQuat Delta = FQuat::Slerp(FQuat::Identity, FQuat(Offset.Rotation), RemainingReturn);
+		Live.SetRotation((Delta * Live.GetRotation()).GetNormalized());
+		Live.AddToTranslation(FVector(Offset.Position) * RemainingReturn);
+	});
+}
+
 void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 {
 	SourcePose.Evaluate(Output);
@@ -1536,6 +1588,7 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 	}
 
 	// 2. Handle DefaultSlot Attack Recovery (Pure Runtime Biomechanical Recovery)
+	BlendInterruptedReturn(Output.Pose);
 	if (Frame.Visit == INDEX_NONE || Frame.bInterrupted)
 	{
 		ResetRecoveryState();
@@ -1569,9 +1622,14 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 	}
 	if ((LowerProgress >= 1.f && UpperProgress >= 1.f && !bArmsNeedCatchup) || bRecoveryBypassedAlreadyIdle)
 	{
+		ReturnOwner = INDEX_NONE;
 		PoseOwnership = {Frame.Visit, Frame.StyleCacheKey, 1.f, true};
 	}
-	else if (PoseOwnership.Visit != INDEX_NONE)
+	else
+	{
+		RememberRecoveryPose(Output.Pose);
+	}
+	if (!PoseOwnership.bFinished && PoseOwnership.Visit != INDEX_NONE)
 	{
 		const UE::Anim::FAttributeId Id(RecoveryUpperPhaseAttribute, FCompactPoseBoneIndex(0));
 		Output.CustomAttributes.FindOrAdd<FNonBlendableFloatAnimationAttribute>(Id)->Value = PoseOwnership.UpperPhase;

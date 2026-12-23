@@ -276,6 +276,57 @@ FString UProject_JPlayerLocomotionLibrary::CreateSurfaceClothing(USkeletalMesh* 
 	FString Text; FJsonSerializer::Serialize(Result, TJsonWriterFactory<>::Create(&Text)); return Text;
 }
 
+bool UProject_JPlayerLocomotionLibrary::LimitCapeTravel(USkeletalMesh* Mesh, float WaistZ, float HemZ, float BackLimit, float HemLimit)
+{
+	if (!Mesh || (GEditor && GEditor->PlayWorld) || !FMath::IsFinite(WaistZ) || !FMath::IsFinite(HemZ) ||
+		!FMath::IsFinite(BackLimit) || !FMath::IsFinite(HemLimit) || WaistZ <= HemZ || BackLimit < 0.1f || HemLimit < BackLimit)
+		return false;
+	const auto& Assets = Mesh->GetMeshClothingAssets();
+	auto* Cloth = Assets.Num() == 1 ? Cast<UClothingAssetCommon>(Assets[0]) : nullptr;
+	if (!Cloth || Cloth->GetOuter() != Mesh || Cloth->LodData.IsEmpty()) return false;
+
+	// Preflight every physical LOD before modifying any. Keep authored pins and tighter limits.
+	TArray<FPointWeightMap*> Masks;
+	bool bChanged = false;
+	auto Limit = [=](float Z)
+	{
+		const float T = FMath::Clamp((WaistZ - Z) / (WaistZ - HemZ), 0.f, 1.f);
+		return FMath::Lerp(BackLimit, HemLimit, T * T * (3.f - 2.f * T));
+	};
+	for (auto& Lod : Cloth->LodData)
+	{
+		FPointWeightMap* Mask = nullptr;
+		for (auto& Map : Lod.PointWeightMaps)
+		{
+			if (!Map.bEnabled || Map.CurrentTarget != static_cast<uint8>(EWeightMapTargetCommon::MaxDistance)) continue;
+			if (Mask) return false;
+			Mask = &Map;
+		}
+		const auto& Points = Lod.PhysicalMeshData.Vertices;
+		if (!Mask || Points.IsEmpty() || Mask->Values.Num() != Points.Num()) return false;
+		for (int32 I = 0; I < Points.Num(); ++I)
+		{
+			if (!FMath::IsFinite(Mask->Values[I]) || !FMath::IsFinite(Points[I].Z)) return false;
+			bChanged |= Mask->Values[I] > Limit(Points[I].Z);
+		}
+		Masks.Add(Mask);
+	}
+	if (!bChanged) return true;
+	const FScopedTransaction Transaction(NSLOCTEXT("ProjectJ", "LimitCapeTravel", "Limit cape travel"));
+	Mesh->Modify();
+	Cloth->Modify();
+	for (int32 L = 0; L < Masks.Num(); ++L)
+	{
+		const auto& Points = Cloth->LodData[L].PhysicalMeshData.Vertices;
+		auto& Values = Masks[L]->Values;
+		for (int32 I = 0; I < Points.Num(); ++I)
+			Values[I] = FMath::Min(Values[I], Limit(Points[I].Z));
+	}
+	Cloth->ApplyParameterMasks(true);
+	Mesh->MarkPackageDirty();
+	return true;
+}
+
 bool UProject_JPlayerLocomotionLibrary::RefreshSurfaceClothing(USkeletalMesh* Mesh)
 {
 	if (!Mesh || (GEditor && GEditor->PlayWorld)) return false;

@@ -29,6 +29,11 @@ public:
     static bool PrepareCalistaBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation, UAnimBlueprint* PostProcess,
         UPhysicsAsset* Hair, UPhysicsAsset* Mantle);
 
+    /** Prepare an imported compatible body with explicit accessory-only simulation bones. */
+    UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
+    static bool PrepareFullCapeBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation, UAnimBlueprint* PostProcess,
+        UPhysicsAsset* Hair, UPhysicsAsset* Mantle, const TArray<FName>& HairBones, const TArray<FName>& MantleBones);
+
     /** Offline surface correspondence. Read source faces in their exact MeshDescription order. */
     UFUNCTION(BlueprintCallable, Category="Project J|Authoring")
     static bool ReadOutfitSurface(USkeletalMesh* Mesh, TArray<FVector>& Positions,

@@ -184,8 +184,9 @@ void UProject_JBodyAnimInstance::SetCombatMode(bool bInCombatMode)
 FProject_JHandGripCalibration UProject_JBodyAnimInstance::GetHandGripCalibration() const
 {
 	check(IsInGameThread());
-	if (const auto* Profile = GetResolvedHandGripProfile()) return Profile->Calibration;
-	return Project_J::Animation::ResolveHandGripCalibration(Cast<APawn>(TryGetPawnOwner()), HandGripProfile);
+	// Asset inspection runs on the class default object, which has no mesh outer.
+	return Project_J::Animation::ResolveHandGripCalibration(
+		HandGripProfile || IsTemplate() ? nullptr : TryGetPawnOwner(), HandGripProfile);
 }
 
 FAnimInstanceProxy* UProject_JBodyAnimInstance::CreateAnimInstanceProxy()
@@ -197,6 +198,7 @@ const UProject_JHandGripProfile* UProject_JBodyAnimInstance::GetResolvedHandGrip
 {
 	check(IsInGameThread());
 	if (HandGripProfile) return HandGripProfile;
+	if (IsTemplate()) return nullptr;
 	const auto* Player = Cast<AProject_JPlayerCharacter>(TryGetPawnOwner());
 	const auto* Profile = Player ? Player->GetCharacterAnimProfile() : nullptr;
 	return Profile ? Profile->HandGripProfile.Get() : nullptr;

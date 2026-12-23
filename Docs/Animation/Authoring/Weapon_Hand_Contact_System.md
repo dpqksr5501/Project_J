@@ -1,5 +1,40 @@
 # 무기 파지와 손 접촉 통합 가이드
 
+## 공용 리그와 몸체 경계
+
+2026-12-23 저장본에서 세 직업 모두 `BP_Player_Master`를 상속하며 `ABP_Player_Master`를 직접 재생한다. 마스터가 이동·직업 레이어·몽타주를 합성한다. 손가락 관절은 이 포즈의 일부다. 손목을 무기 목표에 맞추는 보정은 장착 방식과 체형에 따라 달라진다.
+
+| 몸체 | 실제 메시 본 수 | 접촉 경로 |
+| --- | ---: | --- |
+| 대검 Dark Knight | 89 | Manny 골격을 사용하는 경량 메시. 기존 양손 동작과 `HandGrip_R/L`을 사용하며 별도 몸체 후처리가 없다. |
+| 스펠블레이드 Calista | 151 | 몸체 후처리에서 공용 접촉 리그와 칼리스타 전용 손바닥·무기 프로필을 사용한다. |
+| 어쌔신 | 205 | 동일한 접촉 리그를 사용한다. 맨손에는 칼리스타의 무기 프로필을 강제하지 않는다. |
+
+공용 `/Game/Animation_Logic/IK/IK_Player_Contact`의 기준 메시만 Manny로 정했다. 런타임 호환성은 각 실제 메시에서 판정한다. `IK_ProjectJ_Manny`는 리타깃용이며 풀 바디 솔버의 반복·당김 설정이 달라 접촉 리그와 구분한다. 몸체별 후처리 ABP는 대상 골격·머리카락·망토 물리가 달라 유지한다.
+
+2026-12-24에 두 기존 리그의 솔버 설정, 목표별 오프셋, 참조를 확인하고 UE의 에셋 통합 기능으로 정리했다. `IK_Spellblade_Contact`와 `IK_Assassin_Contact` 경로에는 공용 리그로 연결되는 리디렉터만 남아 있다. 두 몸체의 후처리 ABP가 공용 리그를 직접 참조하는지 패키지 의존성까지 검사한다. 칼리스타 전용 리타깃 리그 두 개는 각각 29개와 22개 체인을 유지한다.
+
+새로 설치할 때 `InstallDirectBodyContactIK`에 실제 메시를 전달한다. 기존 노드를 교체할 때 `BindDirectBodyContactIK(Blueprint, Rig, Body, true)`를 호출한다. 에디터에서 RigDefinitionAsset만 교체하면 UE가 목표를 Manual로 재생성한다. `hand_l/r`은 `ik_hand_l/r`을, `foot_l/r`은 각 입력 발을 사용하고, 공용 리그와 양팔은 `bHasActiveHandContact`에 연결한다. 새 프로세스의 `-run=pythonscript`에서 [Verify-PlayerContact](../../../Scripts/Validation/Verify-PlayerContact.py)로 세 BP와 실제 저장된 연결을 검사한다.
+
+## 공격 복귀 도중 새 몽타주 진입
+
+이전 동작이 끝나도 복귀 노드가 자세를 보정하는 동안 새 행동이 들어올 수 있다. 복귀 제어권은 즉시 넘긴다. 새 동작의 첫 평가에서 이전 출력과 새 입력의 관절별 차이를 구해 새 몽타주 개별 가중치가 올라가는 만큼 줄인다. 루트 이동·히트 시각·곡선·노티파이는 그대로 둔다. 기존 복귀가 활성인 근거리 몸체만 자세 버퍼를 사용한다. 장비, 골격 구성, 가시성 단계에 따른 비활성화와 취소 시 이전 보정을 재사용하지 않는다.
+
+2026-12-23 고정 60Hz PIE에서 [스펠블레이드 입력 검사](../../../Scripts/Validation/Verify-SpellbladeArtsPIE.py)에 `-NoKitShots -CheckAttackEntries`를 적용한다. 12개 관절의 부모 기준 회전 차이를 기록한다. 4,131프레임에서 몽타주 진입 46곳의 처음 두 프레임 중 한 관절이라도 45도를 넘은 구간은 26곳에서 0곳으로 줄었다. 진입 최대값은 155.7도에서 10.1도로 줄었다. 빠른 베기 중간의 회전과 구분한다. 45도는 이 재현의 비교 기준이며 모든 기술에 적용하는 회전 상한이 아니다.
+
+### 2026-12-24 저장본 재검증
+
+UE 5.9에서 `-RenderOffscreen -UseFixedTimeStep -FPS=60`으로 각 PIE를 별도 프로세스에서 실행했다. 대검과 스펠블레이드는 `PROJECT_J_HUNT_PACK_REPORT`를 실행별 JSON 경로로 지정하고 `passed`, `misses`, `error`를 함께 확인한다.
+
+| 검사 | 확인한 결과 |
+| --- | --- |
+| [스펠블레이드](../../../Scripts/Validation/Verify-SpellbladeArtsPIE.py) | 기술 20개와 연계 검사 통과. 진입 46곳 중 첫 두 프레임의 최대 변화 10.076도, Rift 오른손 1.998도. 수정 전과 기술별 기록의 X·Y 이동 차이 최대 0cm |
+| [대검](../../../Scripts/Validation/Verify-GreatswordArtsPIE.py) | 동작·연계·이동·타격 24개 사례 통과. 이전 플레이어의 장비를 해제한 뒤 조종 대상을 교체하자 칼리스타의 납도 소켓을 찾는 경고가 재현되지 않았다. PIE 준비 절차만 변경했다. |
+| [어쌔신](Assassin_Body.md) | 맨손 이동과 후처리 8개 검사 통과. 전용 무기·스킬은 미연결 |
+| UE 자동화 | `ProjectJ.Animation.BiomechanicalRecovery` 5개와 `ProjectJ.Animation.Budget.PlayerSources`, `ProjectJ.Crowd.OptimizationDefaults` 통과. 같은 장비에서의 연계, 취소, 장비 변경을 구분했다. |
+
+이 결과는 로컬 PIE와 자동 검사 범위다. 모든 동작 중간 프레임의 시각 품질, 실제 전직 시 장비 교체, 패키지 빌드와 원격 다중 접속 비용은 별도 검증 대상이다.
+
 ## 칼리스타 장검의 제작 기준
 
 2026-12-20 [칼리스타 교체](Spellblade_Calista.md) 이후 `BP_Spellblade`의 표시 몸체는 `CharacterMesh0`의 `SK_Spellblade_Leader` 하나다. `ABP_Player_Master`를 직접 재생하고 `ABP_Spellblade_Body`에서 손 접촉과 머리카락·망토를 보정한다. 대검 직업의 소켓과 스펠블레이드의 장검 소켓은 각각 해당 무기 프로필에서 확인한다.
@@ -14,7 +49,7 @@
 
 [장검과 검집 제작](../../../SourceArt/Weapons/Calista/README.md)에서 무기 원점과 접촉점의 차이를 확인한다. 캐릭터의 본 축이나 손가락을 변경하면 [기준 자세 보정](../../../Scripts/Authoring/CalistaBind.py), [측정값](../../../Scripts/Authoring/CalistaGrip.py), [메시 소켓 작성](../../../Scripts/Authoring/Fit-CalistaGrip.py) 순서로 원인을 좁힌다. 손목·손가락의 축, 스킨 가중치, 기준 자세 자체의 문제는 [리깅 단계](Character_Rigging_And_UE5_Postprocess_Playbook.md#후처리-추가-전-원인과-통과-조건)에서 먼저 고친다.
 
-`HandContactGoals`가 현재 포즈에서 접촉 가중치를 적용하고 `IK_Spellblade_Contact`와 두 Guided 노드가 몸통·팔을 보정한다. 두 Guided 노드는 `bHasActiveHandContact`로 활성화하고 `ik_hand_r/l` 기준의 목표를 읽는다. 같은 가중치를 팔 노드에 다시 곱하거나 직전 프레임의 손 위치를 목표로 되먹이면 접촉이 늦어질 수 있다.
+`HandContactGoals`가 현재 포즈에서 접촉 가중치를 적용하고 `IK_Player_Contact`와 두 Guided 노드가 몸통·팔을 보정한다. 두 Guided 노드는 `bHasActiveHandContact`로 활성화하고 `ik_hand_r/l` 기준의 목표를 읽는다. 같은 가중치를 팔 노드에 다시 곱하거나 직전 프레임의 손 위치를 목표로 되먹이면 접촉이 늦어질 수 있다.
 
 ### 확인한 범위
 
@@ -73,7 +108,7 @@
 CharacterMesh0 / SK_Spellblade_Leader
   → ABP_Player_Master
   → ABP_Spellblade_Body
-      → HandContactGoals → IK_Spellblade_Contact → Guided 오른팔·왼팔
+      → HandContactGoals → IK_Player_Contact → Guided 오른팔·왼팔
       → RigidBody 머리카락·망토
 ```
 

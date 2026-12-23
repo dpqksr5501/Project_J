@@ -50,6 +50,10 @@ struct FProject_JAttackRecoveryFrame
 	/** Live DefaultSlot montage weight [0..1]; used to mask sped-up montage tails with CachedIdle (zero sword pop!). */
 	float MontageSlotWeight = 0.f;
 
+	// Individual blend-in, independent of a fading montage sharing the slot.
+	int32 IncomingVisit = INDEX_NONE;
+	float IncomingWeight = 0.f;
+
 	/** Invalidation key for CachedIdle whenever combat style/weapon changes. */
 	uint32 StyleCacheKey = 0;
 

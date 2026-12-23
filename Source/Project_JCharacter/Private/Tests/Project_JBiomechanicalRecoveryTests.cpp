@@ -431,6 +431,41 @@ bool FProjectJAttackRecoveryTransitionsTest::RunTest(const FString&)
 	TestTrue(TEXT("Disabling presentation clears both clocks and all cached pose state"),
 		Node.CapturedVisit == INDEX_NONE && Node.UpperProgress == 0.f && !Node.bHasCachedIdle);
 
+	Node.Frame = {};
+	Node.Frame.Mode = 1;
+	// Publish the new equipment identity before seeding its outgoing pose.
+	Node.Frame.StyleCacheKey = 3;
+	Evaluate(.016f);
+	Node.Frame.Visit = 21;
+	Output.ResetToRefPose();
+	const FQuat Base = Output.Pose[WristIndex].GetRotation();
+	const FQuat Turn(FVector::UpVector, 2.6);
+	Output.Pose[WristIndex].SetRotation(Turn * Base);
+	Node.RememberRecoveryPose(Output.Pose);
+	Node.Frame.Visit = Node.Frame.IncomingVisit = 22;
+	Evaluate(.016f);
+	TestTrue(TEXT("The incoming attack starts at the displayed wrist without inheriting the old grip"),
+		Output.Pose[WristIndex].GetRotation().Equals(Turn * Base, .0001) && Node.PoseOwnership.Visit == INDEX_NONE);
+	Node.Frame.IncomingWeight = .5f;
+	Evaluate(.016f);
+	TestTrue(TEXT("Only the remaining correction follows incoming montage weight"),
+		Output.Pose[WristIndex].GetRotation().Equals(FQuat(FVector::UpVector, 1.3) * Base, .0001));
+	Node.Frame.IncomingWeight = 1.f;
+	Evaluate(.016f);
+	TestTrue(TEXT("Full ownership removes the correction"), Node.ReturnOwner == INDEX_NONE &&
+		Output.Pose[WristIndex].GetRotation().Equals(Base));
+	Node.RememberRecoveryPose(Output.Pose);
+	Node.Frame.Visit = Node.Frame.IncomingVisit = INDEX_NONE;
+	Evaluate(.016f);
+	TestEqual(TEXT("Cancellation cannot leave an offset for the next action"), Node.ReturnOwner, INDEX_NONE);
+	Node.Frame.Visit = 23;
+	Node.RememberRecoveryPose(Output.Pose);
+	Node.Frame.Visit = Node.Frame.IncomingVisit = 24;
+	Node.Frame.IncomingWeight = .1f;
+	++Node.Frame.StyleCacheKey;
+	Evaluate(.016f);
+	TestEqual(TEXT("Changing equipment invalidates an outgoing pose before blending"), Node.ReturnOwner, INDEX_NONE);
+
 	TestEqual(TEXT("Passive catch starts at the evaluated phase"), EvaluatePassiveGripScale(.85f, .85f), 0.f);
 	TestEqual(TEXT("Passive catch reaches full weight at 99 percent"), EvaluatePassiveGripScale(.85f, .99f), 1.f);
 	TestTrue(TEXT("An intermediate pose has a partial catch"), EvaluatePassiveGripScale(.85f, .92f) > .45f

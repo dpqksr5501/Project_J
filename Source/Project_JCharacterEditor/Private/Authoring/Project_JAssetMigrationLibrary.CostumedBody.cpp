@@ -210,7 +210,7 @@ static bool BuildDetail(USkeletalMesh* Mesh)
     {
         int32 Count = 0;
         for (const auto& Section : Level.RenderSections) Count += Section.NumTriangles;
-        UE_LOG(LogTemp, Display, TEXT("Calista body: %d triangles, %d sections, %d required bones"),
+        UE_LOG(LogTemp, Display, TEXT("%s: %d triangles, %d sections, %d required bones"), *Mesh->GetName(),
             Count, Level.RenderSections.Num(), Level.RequiredBones.Num());
         if (Count <= 0 || Count >= Last) return false;
         Last = Count;
@@ -221,7 +221,7 @@ static bool BuildDetail(USkeletalMesh* Mesh)
 // Hair and mantle have independent solver gates in the post-process graph.
 // Anchor to existing kinematic joints. Only simulate the weighted strands,
 // never the head, shoulder or combat bones. All dimensions are bind-pose cm.
-static bool BuildChains(USkeletalMesh* Mesh, UPhysicsAsset* Asset, bool Hair)
+static bool BuildChains(USkeletalMesh* Mesh, UPhysicsAsset* Asset, bool Hair, const TArray<FName>& ChainBones, bool bFullCape)
 {
     const auto& Ref = Mesh->GetRefSkeleton();
     TArray<FTransform> World;
@@ -259,6 +259,19 @@ static bool BuildChains(USkeletalMesh* Mesh, UPhysicsAsset* Asset, bool Hair)
     }
     if (!Hair)
     {
+        if (bFullCape)
+        {
+            // A full back panel spans the belt and both hip pouches. Guard its
+            // width in the local solver without adding simulated bodies.
+            const int32 Hip = Ref.FindBoneIndex(TEXT("pelvis"));
+            auto& Geometry = Asset->SkeletalBodySetups[Bodies.FindChecked(TEXT("pelvis"))]->AggGeom;
+            auto& Belt = Geometry.SphylElems.AddDefaulted_GetRef();
+            const FVector Across = World[Hip].InverseTransformVectorNoScale(FVector::ForwardVector);
+            Belt.Center = World[Hip].InverseTransformVectorNoScale(FVector(0., -10., 1.));
+            Belt.Rotation = FQuat::FindBetweenNormals(FVector::UpVector, Across).Rotator();
+            Belt.Radius = 11.f;
+            Belt.Length = 30.f;
+        }
         // Follow the animated legs during a deep cut or sprint. These shapes
         // live only in the mantle's local solver, never in gameplay collision.
         auto GuardLeg = [&](FName Joint, FName End, float Radius)
@@ -288,9 +301,12 @@ static bool BuildChains(USkeletalMesh* Mesh, UPhysicsAsset* Asset, bool Hair)
         const FName Bone = Ref.GetBoneName(I);
         const FString Name = Bone.ToString();
         const bool Front = Name.StartsWith(TEXT("hair_front_"));
-        if (!(Hair ? (Front || Name.StartsWith(TEXT("hair_back_"))) : Name.StartsWith(TEXT("cloak_"))) ||
-            !Active.Contains(I)) continue;
-        const int32 Parent = Ref.GetParentIndex(I);
+        if (!ChainBones.Contains(Bone) || !Active.Contains(I)) continue;
+        // The fitted upper panel follows the spine via skin weights. The free hem
+        // hinges at the waist, independent of the upper body's attack rotation.
+        const int32 SkeletalParent = Ref.GetParentIndex(I);
+        const bool WaistAnchor = bFullCape && !ChainBones.Contains(Ref.GetBoneName(SkeletalParent));
+        const int32 Parent = WaistAnchor ? Ref.FindBoneIndex(TEXT("pelvis")) : SkeletalParent;
         const FName ParentName = Ref.GetBoneName(Parent);
         const bool Anchor = !Bodies.Contains(ParentName);
         if (Anchor) Add(Parent, false, 1.f, FVector::ZeroVector);
@@ -308,7 +324,7 @@ static bool BuildChains(USkeletalMesh* Mesh, UPhysicsAsset* Asset, bool Hair)
         Joint.SetLinearXLimit(LCM_Locked, 0);
         Joint.SetLinearYLimit(LCM_Locked, 0);
         Joint.SetLinearZLimit(LCM_Locked, 0);
-        const float Swing = Hair ? (Front ? 9.f : 12.f) : (Anchor ? 23.f : 15.f);
+        const float Swing = Hair ? (Front ? 9.f : 12.f) : (Anchor || WaistAnchor ? 23.f : 15.f);
         Joint.SetAngularSwing1Limit(ACM_Limited, Swing);
         Joint.SetAngularSwing2Limit(ACM_Limited, Swing);
         Joint.SetAngularTwistLimit(ACM_Limited, Hair ? 5.f : 8.f);
@@ -490,17 +506,27 @@ bool UProject_JAssetMigrationLibrary::BuildOutfitSections(USkeletalMesh* Mesh, U
     return true;
 }
 
-bool UProject_JAssetMigrationLibrary::PrepareCalistaBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation,
-    UAnimBlueprint* PostProcess, UPhysicsAsset* Hair, UPhysicsAsset* Mantle)
+static bool PrepareBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation, UAnimBlueprint* PostProcess,
+    UPhysicsAsset* Hair, UPhysicsAsset* Mantle, const TArray<FName>& HairBones, const TArray<FName>& MantleBones,
+    bool bRepairCalista)
 {
     if ((GEditor && GEditor->PlayWorld) || !Mesh || !Foundation || Mesh == Foundation ||
         !PostProcess || !PostProcess->GeneratedClass || !Hair || !Mantle || Hair == Mantle ||
         !Mesh->GetSkeleton() || Mesh->GetSkeleton() != PostProcess->TargetSkeleton ||
         Mesh->GetSkeleton() == Foundation->GetSkeleton() || !Foundation->GetPhysicsAsset() ||
         Hair == Foundation->GetPhysicsAsset() || Mantle == Foundation->GetPhysicsAsset()) return false;
+    if (!Foundation->GetSkeleton() || HairBones.IsEmpty() || MantleBones.IsEmpty()) return false;
     const auto& Ref = Mesh->GetRefSkeleton();
-    for (const FName Required : { FName("hair_back_01_mid"), FName("cloak_01_l"), FName("cloak_01_r") })
-        if (Ref.FindBoneIndex(Required) == INDEX_NONE) return false;
+    TSet<FName> Selected;
+    for (const auto* Chain : { &HairBones, &MantleBones })
+    {
+        for (const FName Bone : *Chain)
+        {
+            if (Ref.FindBoneIndex(Bone) <= 0 || Selected.Contains(Bone) ||
+                Foundation->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Bone) != INDEX_NONE) return false;
+            Selected.Add(Bone);
+        }
+    }
     if (!UProject_JPlayerLocomotionLibrary::PrepareCompatibleBody(Foundation, Mesh)) return false;
     auto* Skeleton = Mesh->GetSkeleton();
     Skeleton->Modify();
@@ -518,7 +544,32 @@ bool UProject_JAssetMigrationLibrary::PrepareCalistaBody(USkeletalMesh* Mesh, US
     Mesh->Modify();
     Mesh->SetPhysicsAsset(Foundation->GetPhysicsAsset());
     Mesh->SetPostProcessAnimBlueprint(PostProcess->GeneratedClass.Get());
-    if (!ProjectJ::Calista::RemoveRepeatedFaces(Mesh) || !ProjectJ::Calista::BuildDetail(Mesh)) return false;
-    return ProjectJ::Calista::BuildChains(Mesh, Hair, true) &&
-           ProjectJ::Calista::BuildChains(Mesh, Mantle, false);
+    if ((bRepairCalista && !ProjectJ::Calista::RemoveRepeatedFaces(Mesh)) || !ProjectJ::Calista::BuildDetail(Mesh)) return false;
+    return ProjectJ::Calista::BuildChains(Mesh, Hair, true, HairBones, false) &&
+           ProjectJ::Calista::BuildChains(Mesh, Mantle, false, MantleBones, !bRepairCalista);
+}
+
+bool UProject_JAssetMigrationLibrary::PrepareFullCapeBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation,
+    UAnimBlueprint* PostProcess, UPhysicsAsset* Hair, UPhysicsAsset* Mantle,
+    const TArray<FName>& HairBones, const TArray<FName>& MantleBones)
+{
+    return PrepareBody(Mesh, Foundation, PostProcess, Hair, Mantle, HairBones, MantleBones, false);
+}
+
+bool UProject_JAssetMigrationLibrary::PrepareCalistaBody(USkeletalMesh* Mesh, USkeletalMesh* Foundation,
+    UAnimBlueprint* PostProcess, UPhysicsAsset* Hair, UPhysicsAsset* Mantle)
+{
+    if (!Mesh) return false;
+    const auto& Ref = Mesh->GetRefSkeleton();
+    for (const FName Required : { FName("hair_back_01_mid"), FName("cloak_01_l"), FName("cloak_01_r") })
+        if (Ref.FindBoneIndex(Required) == INDEX_NONE) return false;
+    TArray<FName> HairBones, MantleBones;
+    for (int32 I = 1; I < Ref.GetRawBoneNum(); ++I)
+    {
+        const FName Bone = Ref.GetBoneName(I);
+        const FString Name = Bone.ToString();
+        if (Name.StartsWith(TEXT("hair_front_")) || Name.StartsWith(TEXT("hair_back_"))) HairBones.Add(Bone);
+        if (Name.StartsWith(TEXT("cloak_"))) MantleBones.Add(Bone);
+    }
+    return PrepareBody(Mesh, Foundation, PostProcess, Hair, Mantle, HairBones, MantleBones, true);
 }

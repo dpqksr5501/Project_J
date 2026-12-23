@@ -45,6 +45,33 @@
 - 전체 프레임, 게임 스레드의 Cloth 완료 대기, 머리카락/Cloth 작업 시간, 실제 샘플 수와 메모리 여유를 기록한다. 병렬 작업 시간을 더해 화면 프레임을 추정하지 않는다. 변동 폭이 큰 구간이나 승격 판단에 중요한 차이는 반복 비교한다.
 - 선택형 `ProjectJ.ClothBudget.PauseOptInRemote`는 해당 의상 컴포넌트에서 `bAllowClothExecutionBudget`을 허용한 경우에만 적용된다. 허용 전에는 원격에서 기본 포즈로 블렌드될 때의 실루엣·몸 관통, 공격·회전·착지 중 시각 결과, 모드 해제 후 시뮬레이션 재개를 확인한다. 장식이 공격 방향이나 경고를 전달하면 계속 작동하도록 둔다.
 
+## 대검과 어쌔신 망토
+
+- 대검의 `SK_DarkKnight_Mantle`과 `SK_DK_Mantle_Remote`에는 같은 관성 제한과 높이별 Max Distance 상한을 사용한다. 등판이 스킨 포즈를 따라오도록 하고 자락 쪽으로 부드럽게 풀어 준다. 각 물리 LOD에서 기존 고정점과 더 작은 상한을 보존한다. 상한을 키워 복원하려면 보정 전 마스크에서 다시 제작한다. 로컬 연속 충돌 검사(CCD)와 원격 이산 검사, 기존 몸체 프록시, 반복 및 서브스텝 설정을 유지한다.
+- [어쌔신](Assassin_Body.md)의 `Cloth_11`은 어깨를 보존하고 등판은 척추와 골반에 맞춰 스키닝한다. 허리에서 자락으로 갈수록 하단 9본으로 웨이트를 넘긴다. 상체가 비틀릴 때 자락 전체가 가슴 회전에 끌려가지 않도록 물리 앵커와 후처리 RigidBody의 기준을 골반에 둔다. 월드 지오메트리 충돌은 끈다.
+- UE 에디터를 닫고 `UnrealEditor-Cmd.exe`에 프로젝트 경로와 `-run=pythonscript -script=<절대경로>/Scripts/Authoring/Prepare-PlayerCapes.py -nullrhi -unattended -nop4`를 전달한다. 한쪽만 제작할 때는 `-GreatswordOnly` 또는 `-AssassinOnly`를 붙인다. 패키지 저장은 `-SavePlayerCapes`로 명시한다. 이 스크립트의 길이와 높이는 해당 메시의 바인드 포즈(cm)에 한정한다.
+- 로컬 PIE 회귀에는 `-ExecutePythonScript=<절대경로>/Scripts/Validation/Verify-PlayerCapesPIE.py -UseFixedTimeStep -FPS=60 -RenderOffscreen -unattended -nop4 -nosound`를 사용한다. 대검은 `-GreatswordCape`를 추가한다. 저품질 검사는 `-FPS=60`을 `-FPS=30 -CapeLow30`으로 바꿔 이펙트 품질만 0으로 설정한다. `-CapeShots`는 선택이다. 종료 코드와 `Saved/CapeCheck`의 직업별 JSON에서 parts, checks, flags, cvars를 함께 확인한다.
+- 진단은 대기·질주·후진 후 대검의 실제 G01·G64·G08 입력을 사용한다. 어쌔신은 공용 골격에 G01·G64를 직접 재생해 회전 부하만 확인한다. 1/15초 간격으로 골반부터 척추 방향으로 높이 −6~40cm에 있는 폭 반경 15cm, 깊이 반경 11cm의 타원 기둥 안에 들어온 물리 입자 또는 스킨 정점을 합산한다. 중심부는 반경 8cm다. 동일 정점의 중복 표본을 포함하고 메시 표면의 실제 교차 횟수와 다르다. 정점 읽기가 작업 완료를 기다리므로 이 검사의 시간을 성능 비교에 사용하지 않는다.
+
+### 2026-12-23 로컬 PIE 결과
+
+표의 값은 넓은 영역과 그중 중심부에 들어간 누적 표본 수다. 대검은 182시점, 어쌔신은 140시점을 검사했다. 60fps에서는 이펙트 품질 2를 사용했다.
+
+| 대상 | 60fps 변경 전 | 60fps 저장 후 | 30fps 이펙트 0 저장 후 |
+| --- | ---: | ---: | ---: |
+| 대검 | 430 / 11 | 1 / 0 | 5 / 0 |
+| 어쌔신 | 3264 / 909 | 0 / 0 | 0 / 0 |
+
+대검의 관성 제한만으로는 공격 중 침투가 남았다. 등판 4cm(Z 105 이상), 밑단 37cm(Z 30 이하)로 상한을 적용했다. 등판을 2cm로 더 조였을 때 60fps 강공격에서 넓은 영역 안에 3개가 잡혀 채택하지 않았다. 최종 60fps의 1개는 달리기, 30fps의 5개는 달리기 4개와 돌진 1개다. 어쌔신은 상체에 연결한 긴 체인이 회전시 불리해 하단을 분리했다.
+
+두 로컬 컴포넌트에서 환경·부착 자식·삼각형별 충돌, 강제 충돌 갱신과 병렬 천 작업 강제 대기가 꺼진 것을 확인했다. 대검 로컬 천 자체 충돌도 꺼져 있었다. 최저 이펙트에서 로컬 반복 상한 6, 원격 전체 품질 파츠 한도 0, 원격 경량 파츠 정지 정책 1을 확인했다. 테스트는 로컬 소유 캐릭터에 한정된다. 원격 전환, 실제 저사양 하드웨어와 다중 접속 성능은 별도 검증 대상이다.
+
+## 비용 판단 자료
+
+- [Epic의 RigidBody](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-rigid-body-in-unreal-engine) 기준으로 머리카락과 옷자락은 전용 Physics Asset에서 필요한 본만 계산한다. 몸체마다 월드 충돌을 추가하지 않는다.
+- [Chaos Cloth 설정](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Plugins/ChaosCloth/UChaosClothConfig)의 연속 충돌, 자체 충돌, 자체 교차는 독립 기능이다. 고속 이동용 로컬 CCD 유지를 자체 충돌 활성화로 해석하지 않는다. [NvCloth 제약 설명](https://nvidiagameworks.github.io/NvCloth/1.1/UserGuide/Index.html)과 [공개 솔버 구현](https://github.com/NVIDIAGameWorks/NvCloth/blob/master/NvCloth/src/SwSolverKernel.cpp)의 입자 이동 반경 개념을 대조했다. 이 프로젝트의 실행 솔버는 Chaos다.
+- [Dobbyn 외, Clothing the Masses](https://www.scss.tcd.ie/rachel.mcdonnell/papers/EG2006.pdf)는 군중에서 의상의 움직임과 표시 비용을 구분한 사례다. 이 프로젝트는 동적으로 공격이 연결되므로 미리 계산한 의상 재생으로 전환하지 않고 원거리 표현 예산을 유지한다. 논문의 수치를 프로젝트 성능으로 환산하지 않는다.
+
 ## 이전 사례
 
 [2026-11-24 스펠블레이드 보조 움직임 검증](../../Performance/Reports/ProjectJ_Spellblade_Secondary_Motion_2026-11-24.md)의 망토 Cloth 몸체 캡슐 16 → 10개와 머리카락 캡슐 49 → 5개는 이전 분리형 파츠의 측정값이다. 현재 머리카락·망토의 제작 목표로 재사용하지 않는다.

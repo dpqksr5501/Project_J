@@ -10,6 +10,7 @@
 #include "AnimGraphNode_LocalToComponentSpace.h"
 #include "AnimGraphNode_ComponentToLocalSpace.h"
 #include "Rig/IKRigDefinition.h"
+#include "Rig/IKRigProcessor.h"
 #include "Engine/SkeletalMesh.h"
 #include "EdGraph/EdGraph.h"
 #include "K2Node_VariableGet.h"
@@ -18,11 +19,106 @@
 #include "UObject/UnrealType.h"
 #include "Editor.h"
 
-bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprint* Blueprint,UIKRigDefinition* Rig)
+namespace
 {
- if ((GEditor && GEditor->PlayWorld) || !Blueprint || !Blueprint->TargetSkeleton || !Rig || !Rig->GetPreviewMesh() ||
-     Rig->GetPreviewMesh()->GetSkeleton()!=Blueprint->TargetSkeleton || !Blueprint->ParentClass ||
-     !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass())) return false;
+// The preview mesh belongs to the rig editor. Runtime initializes the processor with the actual body.
+bool BuildContactGoals(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig, USkeletalMesh* Body, TArray<FIKRigGoal>& Goals)
+{
+ if ((GEditor && GEditor->PlayWorld) || !Blueprint || !Blueprint->TargetSkeleton || !Rig || !Body ||
+     Body->GetSkeleton()!=Blueprint->TargetSkeleton || !Blueprint->ParentClass ||
+     !Blueprint->ParentClass->IsChildOf(UProject_JBodyAnimInstance::StaticClass()) ||
+     !FIKRigProcessor::IsIKRigCompatibleWithSkeleton(Rig,Body,nullptr)) return false;
+ TSet<FName> Required = {TEXT("hand_r"), TEXT("hand_l"), TEXT("foot_r"), TEXT("foot_l")};
+ TSet<FName> Names;
+ const auto& Ref=Body->GetRefSkeleton();
+ for(const auto* Goal:Rig->GetGoalArray())
+ {
+  if(!Goal || Goal->GoalName.IsNone() || Names.Contains(Goal->GoalName) || !Required.Remove(Goal->BoneName)) return false;
+  Names.Add(Goal->GoalName);
+  FIKRigGoal& Value=Goals.Emplace_GetRef(Goal->GoalName,Goal->BoneName);
+  Value.TransformSource=EIKRigGoalTransformSource::Bone;
+  Value.SourceBone.BoneName=Goal->BoneName==TEXT("hand_r")?FName(TEXT("ik_hand_r")):Goal->BoneName==TEXT("hand_l")?FName(TEXT("ik_hand_l")):Goal->BoneName;
+  if(Ref.FindBoneIndex(Value.BoneName)==INDEX_NONE || Ref.FindBoneIndex(Value.SourceBone.BoneName)==INDEX_NONE) return false;
+  Value.PositionAlpha=Value.RotationAlpha=1.f;
+ }
+ return Required.IsEmpty();
+}
+
+bool UsesActiveContact(const UEdGraphNode* Node)
+{
+ const auto* Pin=Node->FindPin(TEXT("bAlphaBoolEnabled"),EGPD_Input);
+ if(!Pin || Pin->LinkedTo.Num()!=1) return false;
+ const auto* Get=Cast<UK2Node_VariableGet>(Pin->LinkedTo[0]->GetOwningNode());
+ return Get && Get->VariableReference.GetMemberName()==GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,bHasActiveHandContact);
+}
+}
+
+bool UProject_JPlayerLocomotionLibrary::BindDirectBodyContactIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig, USkeletalMesh* Body, bool bApply)
+{
+ TArray<FIKRigGoal> Goals;
+ if(!BuildContactGoals(Blueprint,Rig,Body,Goals)) return false;
+ UAnimGraphNode_IKRig* Solve=nullptr;
+ UProject_JAnimGraphNode_HandContactGoals* Publish=nullptr;
+ TSet<FName> Arms;
+ TArray<UEdGraph*> Graphs;
+ Blueprint->GetAllGraphs(Graphs);
+ for(auto* Graph:Graphs) for(UEdGraphNode* Node:Graph->Nodes)
+ {
+  if(Node->IsA<UAnimGraphNode_RetargetPoseFromMesh>()) return false;
+  if(auto* IK=Cast<UAnimGraphNode_IKRig>(Node))
+  {
+   if(Solve || !UsesActiveContact(IK)) return false;
+   Solve=IK;
+  }
+  if(auto* Writer=Cast<UProject_JAnimGraphNode_HandContactGoals>(Node))
+  {
+   if(Publish || Writer->Node.PrimaryGoalBone.BoneName!=TEXT("ik_hand_r") ||
+      Writer->Node.SecondaryGoalBone.BoneName!=TEXT("ik_hand_l")) return false;
+   Publish=Writer;
+  }
+  if(auto* Guide=Cast<UProject_JAnimGraphNode_GuidedHandIK>(Node))
+  {
+   const auto& Arm=Guide->Node;
+   const bool Primary=Arm.ArmDefinitionSource==EProject_JGuidedArmDefinitionSource::PrimaryBodyProfile;
+   if(!UsesActiveContact(Guide) || Arm.AlphaInputType!=EAnimAlphaInputType::Bool || !Arm.bUseBoneSpaceEffector ||
+      Arm.ArmDefinitionSource==EProject_JGuidedArmDefinitionSource::NodeSettings || Arms.Contains(Arm.EffectorSpaceBoneName) ||
+      Arm.EffectorSpaceBoneName!=(Primary?TEXT("ik_hand_r"):TEXT("ik_hand_l"))) return false;
+   Arms.Add(Arm.EffectorSpaceBoneName);
+  }
+ }
+ auto* Property=FindFProperty<FStructProperty>(UAnimGraphNode_IKRig::StaticClass(),TEXT("Node"));
+ if(!Publish || !Solve || Arms.Num()!=2 || !Property || Property->Struct!=FAnimNode_IKRig::StaticStruct()) return false;
+ auto* Data=Property->ContainerPtrToValuePtr<FAnimNode_IKRig>(Solve);
+ if(Data->AlphaInputType!=EAnimAlphaInputType::Bool) return false;
+ if(!bApply)
+ {
+  if(Data->RigDefinitionAsset!=Rig || Data->Goals.Num()!=Goals.Num()) return false;
+  for(const FIKRigGoal& Goal:Goals)
+  {
+   const auto* Actual=Data->Goals.FindByPredicate([&Goal](const FIKRigGoal& G){return G.Name==Goal.Name;});
+   if(!Actual || Actual->BoneName!=Goal.BoneName || Actual->TransformSource!=Goal.TransformSource ||
+      Actual->SourceBone.BoneName!=Goal.SourceBone.BoneName || Actual->PositionAlpha!=1.f || Actual->RotationAlpha!=1.f) return false;
+  }
+  return true;
+ }
+ // Editing RigDefinitionAsset alone in UE recreates the goal list in Manual mode.
+ // Do not clobber explicitly connected goal pins on a custom graph.
+ for(auto* Pin:Solve->Pins)
+  if(Pin->Direction==EGPD_Input && !Pin->LinkedTo.IsEmpty() && Pin->PinName!=TEXT("Source") && Pin->PinName!=TEXT("bAlphaBoolEnabled")) return false;
+ Blueprint->Modify();
+ Solve->Modify();
+ Data->RigDefinitionAsset=Rig;
+ Data->Goals=MoveTemp(Goals);
+ Solve->ReconstructNode();
+ FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+ FKismetEditorUtilities::CompileBlueprint(Blueprint);
+ return Blueprint->Status!=BS_Error && BindDirectBodyContactIK(Blueprint,Rig,Body,false);
+}
+
+bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprint* Blueprint,UIKRigDefinition* Rig,USkeletalMesh* Body)
+{
+ TArray<FIKRigGoal> Goals;
+ if(!BuildContactGoals(Blueprint,Rig,Body ? Body : (Rig ? Rig->GetPreviewMesh() : nullptr),Goals)) return false;
  UAnimGraphNode_LinkedInputPose* Input=nullptr;UProject_JAnimGraphNode_GuidedHandIK* Guides[2]={};
  TArray<UEdGraph*> Graphs;Blueprint->GetAllGraphs(Graphs);
  for(auto* Graph:Graphs)for(UEdGraphNode* Node:Graph->Nodes)
@@ -41,17 +137,6 @@ bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprin
  }
  if(!Input || !Guides[0] || !Guides[1] || Guides[0]->GetGraph()!=Input->GetGraph() || Guides[1]->GetGraph()!=Input->GetGraph())return false;
  auto* Output=Input->FindPin(TEXT("Pose"),EGPD_Output);if(!Output || Output->LinkedTo.IsEmpty())return false;
- const auto& Ref=Blueprint->TargetSkeleton->GetReferenceSkeleton();
- for(const TCHAR* Name:{TEXT("ik_hand_r"),TEXT("ik_hand_l"),TEXT("hand_r"),TEXT("hand_l"),TEXT("foot_r"),TEXT("foot_l")})
-  if(Ref.FindBoneIndex(Name)==INDEX_NONE)return false;
- const auto& Goals=Rig->GetGoalArray();if(Goals.Num()!=4)return false;
- TSet<FName> GoalBones;
- for(const auto* Goal:Goals)
- {
-  if(!Goal || GoalBones.Contains(Goal->BoneName))return false;
-  GoalBones.Add(Goal->BoneName);
- }
- for(FName Name:{FName(TEXT("hand_r")),FName(TEXT("hand_l")),FName(TEXT("foot_r")),FName(TEXT("foot_l"))})if(!GoalBones.Contains(Name))return false;
  auto* Property=FindFProperty<FStructProperty>(UAnimGraphNode_IKRig::StaticClass(),TEXT("Node"));
  if(!Property || Property->Struct!=FAnimNode_IKRig::StaticStruct())return false;
  auto* Graph=Input->GetGraph();Blueprint->Modify();Graph->Modify();const auto Consumers=Output->LinkedTo;
@@ -64,12 +149,7 @@ bool UProject_JPlayerLocomotionLibrary::InstallDirectBodyContactIK(UAnimBlueprin
  auto* Local=NewObject<UAnimGraphNode_ComponentToLocalSpace>(Graph,NAME_None,RF_Transactional);Add(Local);
  auto* Solve=NewObject<UAnimGraphNode_IKRig>(Graph,NAME_None,RF_Transactional);
  auto* Data=Property->ContainerPtrToValuePtr<FAnimNode_IKRig>(Solve);Data->RigDefinitionAsset=Rig;Data->AlphaInputType=EAnimAlphaInputType::Bool;
- for(const auto* Goal:Goals)
- {
-  FIKRigGoal Value(Goal->GoalName,Goal->BoneName);Value.TransformSource=EIKRigGoalTransformSource::Bone;
-  Value.SourceBone.BoneName=Goal->BoneName==TEXT("hand_r")?FName(TEXT("ik_hand_r")):Goal->BoneName==TEXT("hand_l")?FName(TEXT("ik_hand_l")):Goal->BoneName;
-  Value.PositionAlpha=Value.RotationAlpha=1.f;Data->Goals.Add(Value);
- }
+ Data->Goals=MoveTemp(Goals);
  Add(Solve);
  FGraphNodeCreator<UK2Node_VariableGet> Creator(*Graph);auto* Active=Creator.CreateNode();
  Active->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UProject_JBodyAnimInstance,bHasActiveHandContact));Creator.Finalize();Added.Add(Active);

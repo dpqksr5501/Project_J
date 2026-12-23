@@ -43,6 +43,29 @@ private:
 
 	void ResetRecoveryState();
 	void ResetPresentationState();
+	void RememberRecoveryPose(const FCompactPose& Pose);
+	void BlendInterruptedReturn(FCompactPose& Pose);
+	// Allocated only when this avatar actually evaluates a return. Ordered by role, not LOD indices.
+	struct FReturnJoint
+	{
+		FQuat4f Rotation;
+		FVector3f Position;
+	};
+	TArray<FReturnJoint> ReturnPose;
+	int32 ReturnOwner = INDEX_NONE;
+	int32 BlendRecipient = INDEX_NONE;
+	float RemainingReturn = 0.f;
+	template<typename Func> void ForReturnJoints(Func&& Visit) const
+	{
+		int32 Role = 0;
+		for (const auto Joint : Joints) Visit(Joint, Role++);
+		Visit(Neck02Bone, Role++);
+		Visit(HeadBone, Role++);
+		if (!bHaveFeet) return;
+		Visit(Hip, Role++);
+		for (const auto& Leg : Legs)
+			for (const auto Joint : Leg) Visit(Joint, Role++);
+	}
 	void CaptureAnchor(const FPoseContext& Output);
 	void EvaluateRecovery(FPoseContext& Output);
 	void ApplyGroundedReturn(FCompactPose& OutPose, FCSPose<FCompactPose>& LiveTargetCS,

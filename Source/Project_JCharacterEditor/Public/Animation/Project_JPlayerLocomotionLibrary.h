@@ -36,7 +36,10 @@ public:
  static bool InstallFootClearance(UAnimBlueprint* Blueprint);
  /** Install current-input wrist goal publication, standard full-body contact IK and final arm refinement in a direct post process. Preserves input feet, blends contact alpha once, refuses retarget graphs/duplicate stages and PIE. Never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
- static bool InstallDirectBodyContactIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig);
+ static bool InstallDirectBodyContactIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig, USkeletalMesh* Body = nullptr);
+ /** Check an existing direct-body contact stage against the actual mesh. Optionally rebind the solver and its four bone goals together. Never saves. */
+ UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
+ static bool BindDirectBodyContactIK(UAnimBlueprint* Blueprint, UIKRigDefinition* Rig, USkeletalMesh* Body, bool bApply = false);
  /** Bind existing accessory nodes to the quality snapshot. An optional garment solver also checks section visibility. Never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool BindBodySecondaryMotion(UAnimBlueprint* Blueprint, UPhysicsAsset* GarmentPhysics = nullptr);
@@ -55,6 +58,9 @@ public:
  /** Create embedded Chaos clothing for each LOD0 section or the unique section using MaterialSlot. Higher LODs use their skinning. Refuses PIE/existing clothing; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static FString CreateSurfaceClothing(USkeletalMesh* Mesh, UPhysicsAsset* Collisions, float PinnedTopDepth=8.f, float TransitionDepth=25.f, float MaxDistance=70.f, FName MaterialSlot=NAME_None);
+ /** Cap a single cape's existing MaxDistance masks in bind-space cm, including reduced simulation LODs. Never saves. */
+ UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
+ static bool LimitCapeTravel(USkeletalMesh* Mesh, float WaistZ, float HemZ, float BackLimit, float HemLimit);
  /** Rebuild embedded cloth caches and section bindings after authoring. Refuses PIE or a non section-per-asset layout; never saves. */
  UFUNCTION(BlueprintCallable, Category="Project J|Player Locomotion Authoring")
  static bool RefreshSurfaceClothing(USkeletalMesh* Mesh);

@@ -1,4 +1,4 @@
-"""Refresh only the three retained Spellblade IK rigs using Unreal Python.
+"""Refresh only the two body-specific Spellblade retarget rigs using Unreal Python.
 
 Default is a read-only preflight. Pass -ApplyCalistaRigs to rebuild and save,
 then -VerifyCalistaRigs in a new editor process. Optional -CalistaRigContract=
@@ -14,8 +14,7 @@ import unreal as u
 
 ROOT = '/Game/Characters/Spellblade/'
 MESH = ROOT + 'Meshes/SK_Spellblade_Leader'
-RIGS = (ROOT + 'Animation/IK_Spellblade_Contact', ROOT + 'Animation/IK_Spellblade_UE5',
-        ROOT + 'Rigs/IK_Spellblade')
+RIGS = (ROOT + 'Animation/IK_Spellblade_UE5', ROOT + 'Rigs/IK_Spellblade')
 CONTENT = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_content_dir()))
 LEGACY = ('phy_anchor_hair_', 'phy_cloth_hair_', 'phy_anchor_skirt_', 'deform_chest_soft_', 'bip_weapon')
 
@@ -139,8 +138,12 @@ def main():
     if not (apply or verify_only):
         return
 
-    # Reassigning the same mesh invokes UE's Refresh Hierarchy. Preflight and
-    # verify all three rigs before allowing any package to be written.
+    # Reassigning the same mesh invokes UE's Refresh Hierarchy. Keep that operation
+    # confined to the two retarget rigs. The shared contact rig previews Manny.
+    contact = u.load_asset('/Game/Animation_Logic/IK/IK_Player_Contact')
+    post = u.load_asset(ROOT + 'Animation/ABP_Spellblade_Body')
+    require(u.Project_JPlayerLocomotionLibrary.bind_direct_body_contact_ik(post, contact, mesh, False),
+            'Invalid shared contact bindings. Run Verify-PlayerContact.py before refreshing retarget rigs.')
     for path, (_, controller) in rigs.items():
         if apply:
             require(controller.set_skeletal_mesh(mesh), f'{path}: refresh failed')

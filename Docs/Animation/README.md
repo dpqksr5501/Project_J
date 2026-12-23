@@ -4,6 +4,8 @@ Project J는 **Mover 이동, C++ 상태·선택 계산, 데이터 기반 포즈 
 
 플레이어 마스터와 링크드 ABP는 상태·재생·슬롯을 관리한다. 호환되는 이동·직업·공격·라이더 포즈는 UAF가 기본으로 평가하고 기존 노드는 폴백으로 연결돼 있다. [마스터의 평가 계약과 실측](Architecture/Player_Locomotion_Architecture.md#마스터-abp의-uaf-평가)을 따른다.
 
+[어쌔신 외형과 이동](Authoring/Assassin_Body.md)은 마스터 BP를 상속한 검증용 캐릭터다. 직업 선택·전용 무기·스킬은 아직 연결하지 않았다. [세 몸체의 손 접촉과 공격 전환](Authoring/Weapon_Hand_Contact_System.md#공용-리그와-몸체-경계)과 [대검·어쌔신 망토 제작](Authoring/Secondary_Motion_Authoring.md#대검과-어쌔신-망토)에서 실제 에셋 경로와 검증 방법을 확인할 수 있다.
+
 NPC는 모션매칭을 사용하지 않는다. 현재 `BP_NPC_Test`는 `ABP_NPC_Mover_Unarmed`를 사용하며 native 부모는 공통 `UProject_JCharacterAnimInstance`다. 게임 스레드가 Mover의 속도·방향·공중 상태를 수집하고, 애니메이션 갱신은 게시된 proxy 값만 읽는다. NPC는 APawn/Mover 기반이므로 ACharacter 캐스트나 CharacterMovement의 acceleration/falling 캐시를 재사용하지 않는다. 이동 pose는 실제 속도로 선택하고 simulated proxy에 로컬 입력이 있어야 한다고 가정하지 않는다.
 
 NPC 그래프는 기존 Unarmed의 동작·BlendSpace·전투 슬롯·Control Rig를 보존한 별도 자산이다. 원본 Unarmed와 플레이어 Master는 유지한다. 기존 `AssetMigrationLibrary.CreateNPCMoverUnarmed`는 이 선택한 템플릿을 새 경로에 복제하는 편집기 제작 도구이며 기본 dry-run이다. 다른 골격·보스·탈것 그래프를 일괄 변환하는 도구가 아니다. 새로운 NPC 표현도 같은 native snapshot 계약을 사용할 수 있지만 동작·골격·슬롯·접지·예산은 해당 콘텐츠에서 검증한다. [138차 실제 실행 범위](../Architecture/Planning/Project_J_MMO_Architecture_Work_2026-10-26.md#138차-npc-비모션매칭과-mover-실행-연결)를 따른다.

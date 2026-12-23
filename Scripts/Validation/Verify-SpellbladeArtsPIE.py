@@ -1,4 +1,7 @@
-"""Rendered, physical input regression. Use a fresh standalone PIE process."""
+"""Rendered, physical input regression. Use a fresh standalone PIE process.
+Add -CheckAttackEntries to -NoKitShots -UseFixedTimeStep -FPS=60 for continuity diagnostics.
+"""
+import math
 import os
 import runpy
 import json
@@ -203,4 +206,35 @@ def run(world,pawn,pc):
             yield from rest()
     restore()
     report['passed']=not report['misses']
-base['tick'].__globals__['run']=run
+
+def check_entries(world, pawn, pc):
+    """Observe the final mesh, including body IK. Keep diagnostics out of frame-time runs."""
+    mesh = pawn.get_mesh()
+    anim = mesh.get_anim_instance()
+    joints = ['pelvis', 'spine_03', 'spine_05', 'head', 'upperarm_l', 'upperarm_r',
+              'lowerarm_l', 'lowerarm_r', 'hand_l', 'hand_r', 'index_01_l', 'index_01_r']
+    assert all(mesh.does_socket_exist(bone) for bone in joints)
+    entries = report['entries'] = []
+    previous, last = None, ''
+    for frame, tick in enumerate(run(world, pawn, pc)):
+        montage = anim.get_current_active_montage()
+        name = montage.get_name() if montage else ''
+        if name and name != last:
+            entries.append(dict(montage=name, start=frame, samples=[]))
+        pose = [mesh.get_socket_transform(b, u.RelativeTransformSpace.RTS_PARENT_BONE_SPACE)
+                .rotation.to_tuple() for b in joints]
+        assert all(math.isfinite(x) for q in pose for x in q)
+        if previous and entries and frame - entries[-1]['start'] < 8:
+            def step(a, b):
+                dot = abs(sum(x*y for x, y in zip(a, b)))
+                return round(math.degrees(2 * math.acos(min(1., dot))), 3)
+            entries[-1]['samples'].append({b: step(x, y) for b, x, y in zip(joints, previous, pose)})
+        previous, last = pose, name
+        yield tick
+    # Fast strokes may be intentional. Report candidates without changing skill acceptance.
+    assert entries and all(len(row['samples']) >= 2 for row in entries)
+    report['entry_peak_degrees'] = max(max(frame.values()) for row in entries for frame in row['samples'][:2])
+
+
+base['tick'].__globals__['run'] = (check_entries if '-CheckAttackEntries' in u.SystemLibrary.get_command_line().split()
+                                   else run)

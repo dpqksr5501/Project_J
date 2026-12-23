@@ -3,7 +3,7 @@ from pathlib import Path
 import os,runpy,sys
 import unreal as u
 os.environ['PROJECT_J_DIRECTED_MAP']='/Game/ThirdPerson/Lvl_ThirdPerson'
-os.environ['PROJECT_J_HUNT_PACK_REPORT']=str(Path(u.Paths.project_saved_dir()).resolve()/'Logs'/'GS-PIE.json')
+os.environ.setdefault('PROJECT_J_HUNT_PACK_REPORT',str(Path(u.Paths.project_saved_dir()).resolve()/'Logs'/'GS-PIE.json'))
 base=runpy.run_path(str(Path(__file__).with_name('Verify-DirectedSkillEffectsPIE.py')))
 from PlayerLocomotionRegression import prepare_open_floor
 report=base['report']
@@ -25,13 +25,18 @@ def run(world, previous, pc):
         yield from wait(.05)
         for k in reversed(split):key(k,False)
     cls=u.load_asset('/Game/Character_BPs/GreatSword/BP_Greatsword').generated_class()
+    # The PIE PlayerState survives possession. Retire the previous class's equipment
+    # before it can request Calista's weapon_stow_r on the Dark Knight body.
+    equipment=pc.player_state.get_component_by_class(u.Project_JEquipmentManagerComponent)
+    for item in list(equipment.get_all_equipped_items()):
+        equipment.unequip_item(item)
+    assert not equipment.get_all_equipped_items()
     cmd('summon '+cls.get_path_name())
     pawn,=[p for p in u.GameplayStatics.get_all_actors_of_class(world,cls) if p!=previous]
     pc.possess(pawn)
     previous.set_actor_hidden_in_game(True)
     previous.set_actor_enable_collision(False)
-    pc.player_state.get_component_by_class(u.Project_JEquipmentManagerComponent).equip_item(
-        u.load_asset('/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip'))
+    equipment.equip_item(u.load_asset('/Game/DataAssetSets/Animation_Profiles/Equip/DA_Greatsword_Equip'))
     weapon=pawn.get_component_by_class(u.Project_JWeaponPresentationComponent)
     yield from wait(2.5)
     deadline=now()+14

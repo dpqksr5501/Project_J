@@ -260,6 +260,11 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 	AttackRecoveryFrame.Mode = 1;
 	AttackRecoveryFrame.ActorYawDeg = Player->GetActorRotation().Yaw;
 	AttackRecoveryFrame.MontageSlotWeight = 0.f;
+	const bool bIncoming = ActiveInstance && ActiveInstance->Montage &&
+		(ActiveInstance->Montage->IsValidSlot(TEXT("DefaultSlot")) ||
+		 ActiveInstance->Montage->IsValidSlot(Project_J::Animation::CastUpperBodySlot));
+	AttackRecoveryFrame.IncomingVisit = bIncoming ? ActiveInstance->GetInstanceID() : INDEX_NONE;
+	AttackRecoveryFrame.IncomingWeight = bIncoming ? ActiveInstance->GetWeight() : 0.f;
 	AttackRecoveryFrame.bCanCacheIdle = ActiveInstance == nullptr;
 	AttackRecoveryFrame.bWeaponOwnsGrip = WeaponComp && WeaponComp->OwnsAttackRecoveryGrip();
 

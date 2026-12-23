@@ -150,7 +150,7 @@ Edit Bone rest 변경, Pose transform, Object transform, Armature modifier의 bi
 
 ## 6. UE 후처리의 책임과 순서
 
-공통 마스터의 출력에 추가 처리가 필요할 때만 몸체 후처리를 연결한다. 칼리스타의 `CharacterMesh0`에는 `SK_Spellblade_Leader`가 한 개 있다. `ABP_Player_Master`에서 이동과 전투 레이어를 합성하고 같은 메시의 `ABP_Spellblade_Body`에서 손목 목표, `IK_Spellblade_Contact`, 양팔의 정밀 보정, 머리카락·망토 순으로 처리한다. 별도 밑창 보정이 필요한 몸체에서는 그 보정이 손의 기준 포즈를 바꾸는지 확인하고 필요하면 손 목표 계산 앞에 둔다. 의상에서 같은 보정을 되풀이하지 않는다.
+공통 마스터의 출력에 추가 처리가 필요할 때만 몸체 후처리를 연결한다. 칼리스타의 `CharacterMesh0`에는 `SK_Spellblade_Leader`가 한 개 있다. `ABP_Player_Master`에서 이동과 전투 레이어를 합성하고 같은 메시의 `ABP_Spellblade_Body`에서 손목 목표, `IK_Player_Contact`, 양팔의 정밀 보정, 머리카락·망토 순으로 처리한다. 별도 밑창 보정이 필요한 몸체에서는 그 보정이 손의 기준 포즈를 바꾸는지 확인하고 필요하면 손 목표 계산 앞에 둔다. 의상에서 같은 보정을 되풀이하지 않는다.
 
 - 공통 master의 이동 선택·Slot·전투/탑승 레이어·기존 시각 예산 계약을 유지한다.
 - 공통 발 Rig는 `bSetRefPoseFromSkeleton`으로 실제 owner mesh의 초기 transform/사지 길이를 사용한다. 기존 Rig의 editor default와 런타임 override가 둘 다 맞는지도 확인한다.
