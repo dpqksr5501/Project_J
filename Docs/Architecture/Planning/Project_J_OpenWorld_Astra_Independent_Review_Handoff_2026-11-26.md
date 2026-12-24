@@ -1,8 +1,10 @@
 # Project J 오픈월드·MMORPG Astra 독립 검증 인계
 
+> **과거 촬영 자료** 본문의 월드·HUD·원경 비교 캡처 경로는 당시 기록이다. 해당 파일은 2026-12-18 정리 목록에 있으며 현재 원본이 없다. 판정 근거와 재검사 조건은 본문을 참고한다. [다른 PC에서 확인할 수 있는 자료](../../Maintenance/PortableDocs.md)
+
 2026-11-26 · GPT‑6.2 Sol 작성 · GPT‑6.2 Astra 검증·설계 재검토
 
-프로젝트 루트 `C:/Users/I/Documents/GitHub/Project_J` · UE 5.8.4 Win64 Development · 개발자 1~2명, 로컬 PC 한 대, 유료 서비스 예산 없음
+[프로젝트 루트](../../../) · UE 5.8.4 Win64 Development · 개발자 1~2명, 로컬 PC 한 대, 유료 서비스 예산 없음
 
 [통합 인계](Project_J_OpenWorld_Project_Handoff.md)에서 전체 조사·설계·구현을 찾을 수 있다. 메인 월드를 교체하는 담당자는 [맵 신설·교체 절차](../../World/World_Map_Authoring_and_Replacement.md)에서 패키징·진입·저장 위치까지 확인한다.
 

@@ -1,0 +1,1160 @@
+{
+  "passed": true,
+  "map": "L_MainWorld",
+  "changes_saved": false,
+  "flight_enabled_only_in_pie": true,
+  "samples": [
+    {
+      "time_s": 0.258,
+      "position_cm": [
+        -93003.29983171257,
+        -93128.40699366819,
+        2378.9821385858736
+      ],
+      "speed_cm_s": 820.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 0.515,
+      "position_cm": [
+        -92714.85308630194,
+        -93023.42096416776,
+        2465.3181242530995
+      ],
+      "speed_cm_s": 1240.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 0.772,
+      "position_cm": [
+        -92377.32142171694,
+        -92900.56948513651,
+        2583.057727677022
+      ],
+      "speed_cm_s": 1471.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 1.027,
+      "position_cm": [
+        -92015.12848155554,
+        -92768.74203585643,
+        2715.085819921373
+      ],
+      "speed_cm_s": 1595.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 1.385,
+      "position_cm": [
+        -91541.82746197187,
+        -92596.47455288008,
+        2890.0961744123947
+      ],
+      "speed_cm_s": 1490.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 1.638,
+      "position_cm": [
+        -91154.96910732493,
+        -92455.66962691145,
+        3033.6904651795194
+      ],
+      "speed_cm_s": 1721.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 1.893,
+      "position_cm": [
+        -90763.84892621574,
+        -92313.3135229669,
+        3178.98695453744
+      ],
+      "speed_cm_s": 1732.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 2.149,
+      "position_cm": [
+        -90367.19132667879,
+        -92168.94196353997,
+        3326.378665721144
+      ],
+      "speed_cm_s": 1744.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 2.4,
+      "position_cm": [
+        -89975.35032990985,
+        -92026.32350415085,
+        3471.9923835611107
+      ],
+      "speed_cm_s": 1757.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 2.654,
+      "position_cm": [
+        -89581.18272965596,
+        -91882.8582303463,
+        3618.474248115823
+      ],
+      "speed_cm_s": 1755.0,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 2.911,
+      "position_cm": [
+        -89180.32886377045,
+        -91736.95935487341,
+        3767.4424790061607
+      ],
+      "speed_cm_s": 1757.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 3.387,
+      "position_cm": [
+        -88861.9353585098,
+        -91621.07359617486,
+        3885.7662661227514
+      ],
+      "speed_cm_s": 753.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 3.642,
+      "position_cm": [
+        -88523.1372588026,
+        -91497.76117245549,
+        4011.672961965821
+      ],
+      "speed_cm_s": 1499.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 3.9,
+      "position_cm": [
+        -88118.68901724182,
+        -91350.55405122603,
+        4161.977056878006
+      ],
+      "speed_cm_s": 1764.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 4.151,
+      "position_cm": [
+        -87728.24223114953,
+        -91208.44304302352,
+        4307.077825689604
+      ],
+      "speed_cm_s": 1756.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 4.41,
+      "position_cm": [
+        -87322.1465307923,
+        -91060.63629582997,
+        4457.994161620196
+      ],
+      "speed_cm_s": 1764.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 4.667,
+      "position_cm": [
+        -86922.28089128688,
+        -90915.09710534419,
+        4606.5952355188165
+      ],
+      "speed_cm_s": 1757.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 4.923,
+      "position_cm": [
+        -86520.8433723592,
+        -90768.98579753685,
+        4755.780463060837
+      ],
+      "speed_cm_s": 1761.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 5.174,
+      "position_cm": [
+        -86130.33453295204,
+        -90626.85220377478,
+        4900.904292591646
+      ],
+      "speed_cm_s": 1759.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 5.429,
+      "position_cm": [
+        -85732.01237475037,
+        -90481.8747945407,
+        5048.931766369073
+      ],
+      "speed_cm_s": 1759.0,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 5.686,
+      "position_cm": [
+        -85330.56435780297,
+        -90335.75966576666,
+        5198.12089526407
+      ],
+      "speed_cm_s": 1761.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 5.94,
+      "position_cm": [
+        -84933.80149372389,
+        -90191.34979317966,
+        5345.56889244173
+      ],
+      "speed_cm_s": 1759.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 6.196,
+      "position_cm": [
+        -84533.91384117966,
+        -90045.80259060295,
+        5494.178146991252
+      ],
+      "speed_cm_s": 1761.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 6.449,
+      "position_cm": [
+        -84137.15009547006,
+        -89901.39239712889,
+        5641.626471807065
+      ],
+      "speed_cm_s": 1764.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 6.704,
+      "position_cm": [
+        -83738.82428761483,
+        -89756.41365952975,
+        5789.655301896158
+      ],
+      "speed_cm_s": 1760.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 6.958,
+      "position_cm": [
+        -83343.62260405086,
+        -89612.57201018075,
+        5936.523121438691
+      ],
+      "speed_cm_s": 1757.0,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 7.213,
+      "position_cm": [
+        -82945.29679619562,
+        -89467.5932725816,
+        6084.551951527784
+      ],
+      "speed_cm_s": 1760.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 7.466,
+      "position_cm": [
+        -82548.53305048602,
+        -89323.18307910752,
+        6232.000276343597
+      ],
+      "speed_cm_s": 1766.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 7.724,
+      "position_cm": [
+        -82145.5210561939,
+        -89176.49870913313,
+        6381.770622252528
+      ],
+      "speed_cm_s": 1759.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 7.978,
+      "position_cm": [
+        -81750.31937262994,
+        -89032.65705978413,
+        6528.638441795061
+      ],
+      "speed_cm_s": 1757.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 8.232,
+      "position_cm": [
+        -81338.44430352292,
+        -88882.74679439285,
+        6626.289379557267
+      ],
+      "speed_cm_s": 1764.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 8.488,
+      "position_cm": [
+        -80913.1521778583,
+        -88727.95311978308,
+        6657.305380357071
+      ],
+      "speed_cm_s": 1775.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 8.743,
+      "position_cm": [
+        -80484.72939652995,
+        -88572.01997969803,
+        6666.96316538485
+      ],
+      "speed_cm_s": 1787.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 9.0,
+      "position_cm": [
+        -80051.62919749242,
+        -88414.38439879358,
+        6669.973509686854
+      ],
+      "speed_cm_s": 1794.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 9.25,
+      "position_cm": [
+        -79627.95987295485,
+        -88260.18137549023,
+        6670.8862161908555
+      ],
+      "speed_cm_s": 1801.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 9.508,
+      "position_cm": [
+        -79193.77241174484,
+        -88102.15006351813,
+        6671.177848801877
+      ],
+      "speed_cm_s": 1793.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 9.768,
+      "position_cm": [
+        -78752.5985054054,
+        -87941.57589347566,
+        6671.268002277116
+      ],
+      "speed_cm_s": 1802.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 10.019,
+      "position_cm": [
+        -78329.89604235295,
+        -87787.72477897354,
+        6671.294538536459
+      ],
+      "speed_cm_s": 1796.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 10.273,
+      "position_cm": [
+        -77900.36096982802,
+        -87631.38679800111,
+        6671.303005887433
+      ],
+      "speed_cm_s": 1797.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 10.525,
+      "position_cm": [
+        -77472.4773534026,
+        -87475.6498978921,
+        6671.305631968374
+      ],
+      "speed_cm_s": 1804.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 10.781,
+      "position_cm": [
+        -77041.18830525989,
+        -87318.67352200314,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1796.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 11.032,
+      "position_cm": [
+        -76614.96050833803,
+        -87163.53929090675,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1802.0,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 11.29,
+      "position_cm": [
+        -76180.26839754701,
+        -87005.32430150849,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1798.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 11.548,
+      "position_cm": [
+        -75743.88065017585,
+        -86846.49215086692,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 11.798,
+      "position_cm": [
+        -75321.02199964951,
+        -86692.58418877334,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1798.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 12.051,
+      "position_cm": [
+        -74893.08775142266,
+        -86536.82886019566,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1801.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 12.309,
+      "position_cm": [
+        -74456.69551848722,
+        -86377.99507694217,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 12.565,
+      "position_cm": [
+        -74023.68575316918,
+        -86220.39241121992,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 12.82,
+      "position_cm": [
+        -73590.67595424158,
+        -86062.78973326471,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1801.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 13.075,
+      "position_cm": [
+        -73161.37270440283,
+        -85905.542084318,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1797.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 13.328,
+      "position_cm": [
+        -72739.90419467764,
+        -85733.17509132651,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1798.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 13.58,
+      "position_cm": [
+        -72327.5148756247,
+        -85540.09199415325,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1804.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 13.833,
+      "position_cm": [
+        -71926.79030880718,
+        -85327.65293784809,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1796.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 14.139,
+      "position_cm": [
+        -71490.7744723543,
+        -85064.44145158837,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1663.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 14.391,
+      "position_cm": [
+        -71114.54377272724,
+        -84811.14080818077,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1802.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 14.647,
+      "position_cm": [
+        -70745.63135577922,
+        -84535.1053560274,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1796.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 14.907,
+      "position_cm": [
+        -70385.63421632646,
+        -84236.14355852357,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.6,
+      "flying": true,
+      "partition_complete": false
+    },
+    {
+      "time_s": 15.16,
+      "position_cm": [
+        -70050.44647809991,
+        -83927.92976411065,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1801.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 15.412,
+      "position_cm": [
+        -69732.17840878248,
+        -83604.79493407995,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1796.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 15.667,
+      "position_cm": [
+        -69426.79364564564,
+        -83262.19191796711,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1802.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 15.918,
+      "position_cm": [
+        -69142.26922085907,
+        -82908.98150879635,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1802.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 16.172,
+      "position_cm": [
+        -68874.48626063425,
+        -82540.69016042323,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1797.0,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 16.427,
+      "position_cm": [
+        -68623.4309972779,
+        -82156.49233052495,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 16.681,
+      "position_cm": [
+        -68392.78572879083,
+        -81761.7886620368,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1797.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 16.936,
+      "position_cm": [
+        -68181.31681077495,
+        -81354.45877787116,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1802.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 17.19,
+      "position_cm": [
+        -67985.3516169337,
+        -80941.3885699416,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1797.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 17.443,
+      "position_cm": [
+        -67790.78692037976,
+        -80529.64423000728,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1798.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 17.698,
+      "position_cm": [
+        -67594.6841628363,
+        -80114.64499379357,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1800.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 17.953,
+      "position_cm": [
+        -67398.58140529286,
+        -79699.64575757984,
+        6671.306147167278
+      ],
+      "speed_cm_s": 1799.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 18.207,
+      "position_cm": [
+        -67203.32391853553,
+        -79286.4353117687,
+        6660.905805391415
+      ],
+      "speed_cm_s": 1800.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 18.462,
+      "position_cm": [
+        -67007.57252620596,
+        -78872.17964641127,
+        6633.568875932582
+      ],
+      "speed_cm_s": 1800.5,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 18.717,
+      "position_cm": [
+        -66811.97078178178,
+        -78458.24067097304,
+        6600.789757529866
+      ],
+      "speed_cm_s": 1799.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 18.972,
+      "position_cm": [
+        -66616.42154019936,
+        -78044.41280381047,
+        6566.328413164591
+      ],
+      "speed_cm_s": 1803.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 19.228,
+      "position_cm": [
+        -66420.12234434574,
+        -77628.99785825265,
+        6531.209506903372
+      ],
+      "speed_cm_s": 1797.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 19.486,
+      "position_cm": [
+        -66222.29489281036,
+        -77210.34876673677,
+        6495.653256541061
+      ],
+      "speed_cm_s": 1801.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 19.744,
+      "position_cm": [
+        -66024.46908494842,
+        -76791.70315361781,
+        6460.046933362176
+      ],
+      "speed_cm_s": 1800.5,
+      "flying": true,
+      "partition_complete": false
+    },
+    {
+      "time_s": 20.003,
+      "position_cm": [
+        -65825.8770067847,
+        -76371.43593357218,
+        6424.287201379568
+      ],
+      "speed_cm_s": 1799.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 20.263,
+      "position_cm": [
+        -65626.51831239728,
+        -75949.54637454821,
+        6388.384757462741
+      ],
+      "speed_cm_s": 1797.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 20.513,
+      "position_cm": [
+        -65434.06055234026,
+        -75542.26080433177,
+        6353.723371126444
+      ],
+      "speed_cm_s": 1804.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 20.77,
+      "position_cm": [
+        -65237.002213315216,
+        -75125.23933451966,
+        6318.233173704653
+      ],
+      "speed_cm_s": 1801.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 21.029,
+      "position_cm": [
+        -65039.17710046686,
+        -74706.59519221171,
+        6282.6048803539925
+      ],
+      "speed_cm_s": 1798.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 21.289,
+      "position_cm": [
+        -64839.81845946799,
+        -74284.70574617041,
+        6246.700398656861
+      ],
+      "speed_cm_s": 1799.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 21.562,
+      "position_cm": [
+        -64629.7251210758,
+        -73840.09917327673,
+        6208.862598473249
+      ],
+      "speed_cm_s": 1801.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 21.82,
+      "position_cm": [
+        -64431.89999552563,
+        -73421.45500408855,
+        6173.234302834989
+      ],
+      "speed_cm_s": 1801.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 22.078,
+      "position_cm": [
+        -64234.84163338859,
+        -73004.43348536588,
+        6137.744101250721
+      ],
+      "speed_cm_s": 1796.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 22.328,
+      "position_cm": [
+        -64043.15061942822,
+        -72598.77052896896,
+        6103.22055881604
+      ],
+      "speed_cm_s": 1799.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 22.585,
+      "position_cm": [
+        -63845.32549316393,
+        -72180.12635826958,
+        6067.592263049171
+      ],
+      "speed_cm_s": 1801.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 22.845,
+      "position_cm": [
+        -63646.733602772394,
+        -71759.8595355935,
+        6031.825873099703
+      ],
+      "speed_cm_s": 1796.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 23.101,
+      "position_cm": [
+        -63449.675240635355,
+        -71342.83801687082,
+        5996.335671515435
+      ],
+      "speed_cm_s": 1804.4,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 23.355,
+      "position_cm": [
+        -63255.68393643553,
+        -70932.30710907745,
+        5961.397846918786
+      ],
+      "speed_cm_s": 1795.8,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 23.61,
+      "position_cm": [
+        -63060.15910255299,
+        -70518.53089430819,
+        5926.183833699718
+      ],
+      "speed_cm_s": 1799.7,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 23.901,
+      "position_cm": [
+        -62915.24068995507,
+        -70211.84968648195,
+        5900.0840345306
+      ],
+      "speed_cm_s": 1170.0,
+      "flying": true,
+      "partition_complete": false
+    },
+    {
+      "time_s": 24.156,
+      "position_cm": [
+        -62718.94906119611,
+        -69796.45075466367,
+        5864.7319215910065
+      ],
+      "speed_cm_s": 1802.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 24.412,
+      "position_cm": [
+        -62523.424187533914,
+        -69382.67445571149,
+        5829.517901207617
+      ],
+      "speed_cm_s": 1796.9,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 24.669,
+      "position_cm": [
+        -62325.59902102197,
+        -68964.03019983879,
+        5793.8895981921405
+      ],
+      "speed_cm_s": 1802.1,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 24.92,
+      "position_cm": [
+        -62133.90796806192,
+        -68558.36716090959,
+        5759.366048733617
+      ],
+      "speed_cm_s": 1796.2,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 25.178,
+      "position_cm": [
+        -61962.91954048828,
+        -68196.51571254959,
+        5728.571041115796
+      ],
+      "speed_cm_s": 1557.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 25.43,
+      "position_cm": [
+        -61768.92816836671,
+        -67785.98466101802,
+        5693.633204286437
+      ],
+      "speed_cm_s": 1803.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 25.685,
+      "position_cm": [
+        -61573.40326961294,
+        -67372.2083089662,
+        5658.419179384059
+      ],
+      "speed_cm_s": 1799.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 25.946,
+      "position_cm": [
+        -61374.044547494756,
+        -66950.31869125742,
+        5622.514683077333
+      ],
+      "speed_cm_s": 1798.6,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 26.204,
+      "position_cm": [
+        -61176.219354151035,
+        -66531.6743786024,
+        5586.886375229457
+      ],
+      "speed_cm_s": 1797.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 26.454,
+      "position_cm": [
+        -60984.52827590534,
+        -66126.01128616284,
+        5552.362821216985
+      ],
+      "speed_cm_s": 1799.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 26.709,
+      "position_cm": [
+        -60789.003375723405,
+        -65712.23493108866,
+        5517.148796057386
+      ],
+      "speed_cm_s": 1801.3,
+      "flying": true,
+      "partition_complete": true
+    },
+    {
+      "time_s": 26.962,
+      "position_cm": [
+        -60595.012005744145,
+        -65301.70388409076,
+        5482.21095961386
+      ],
+      "speed_cm_s": 1800.8,
+      "flying": true,
+      "partition_complete": true
+    }
+  ],
+  "start_cm": [
+    -93200.0,
+    -93200.0,
+    2348.75
+  ],
+  "peak_speed_cm_s": 1804.6,
+  "distance_cm": 43025.8,
+  "incomplete_samples": 3
+}

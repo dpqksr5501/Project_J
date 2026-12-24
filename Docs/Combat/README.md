@@ -31,6 +31,8 @@
 
 ## 전투 자료실을 함께 쓰는 방법
 
+다른 PC에서는 [문서와 이미지 준비](../Maintenance/PortableDocs.md)를 먼저 확인한다. 자료실이 없어도 [기술별 제작 예시](Authoring/CombatVFXComposition.md), [플레이 화면과 비교 기록](Authoring/SkillVFXTrials.md), [레퍼런스 관찰 요약](Authoring/CombatVFXDirection.md)으로 검토할 수 있다.
+
 접근 권한이 있는 환경에서는 Project_J 루트에서 `../MMO_Action_Reference/guides/00-start.md`를 열고 그 자료실의 `guides/01-direction.md`에서 확정된 방향을 확인한다. 웹 서버를 켜거나 매번 인계 파일을 받을 필요는 없다. 두 저장소는 독립적으로 갱신한다.
 
 | 필요한 판단 | 자료실에서 고를 근거 |

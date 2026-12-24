@@ -48,6 +48,8 @@
 
 ### 새 PC와 재색인
 
+[시연](../../../Scripts/Validation/CombatVFXPreview/README.md)에는 검기 두 팩과 Magic Aura의 [텍스처 네 개](../../../Scripts/Validation/CombatVFXPreview/Materials.json)를 사용한다. 폴더 이름을 보존하고 프로젝트 루트에서 `.\Scripts\Validation\CombatVFXPreview\Preview.ps1 -CheckOnly`로 확인한다. 네 번째 팩인 Shockwaves는 전체 라이브러리를 다시 색인할 때 준비한다. 문서의 비교 사진만 볼 때는 어떤 팩도 필요 없다.
+
 다운로드한 280 Sword Slashes 두 권의 각 `Content`에서 `Sword_Slashes`와 `Sword_Slashes_Vol_2`를 가져온다. 각 `Map`, `Splash`와 Vol. 1의 옛 리다이렉터 `Effects/Sword_Slash_01/Sword_Slash_01_01/NS_Sword_Slash_01.uasset`은 제외했다. Magic Aura의 중복된 폴더 이름 중 **안쪽** `MegaMagicVFXBundle/VFX`를 사용한다. Vefects에서는 `Easy_Shockwaves_VFX/Shared`와 `VFX`를 사용한다. 네 경로 모두 표의 패키지 루트에서 `/Game`이 프로젝트의 `Content`에 해당한다. 다운로드한 원본 압축본은 그대로 보관한다.
 
 네 팩이 준비된 상태에서 에디터를 닫고 프로젝트 루트의 PowerShell에서 아래 명령을 실행한다. 스크립트가 `Saved/Collections/PJ_VFX_*`와 CSV를 재생성한다. 직접 선별한 목록은 다른 이름의 컬렉션에 둔다. 다음 에디터 실행에서 로컬 컬렉션을 볼 수 있다. [색인 스크립트](../../../Scripts/Authoring/Index-CombatVFX.py)
