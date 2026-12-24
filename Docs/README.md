@@ -1,5 +1,7 @@
 # Project J 문서 시작점
 
+[다른 PC에서 문서와 사진 열기](Maintenance/PortableDocs.md) · [스킬 VFX 제작 시작](Combat/Authoring/CombatVFXTemplate.md)
+
 프로젝트 이해 → 작업할 주제 → 문서 종류 순서로 찾는다. 현재 구조·제작 규칙은 담당 기준 문서에, 변경 원인·실행 조건·검증 결과는 날짜별 보고서에 둔다.
 
 ## 현재 상태를 읽는 순서

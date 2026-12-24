@@ -27,8 +27,13 @@ Q1 약 1.265초다. 연결 구간을 애니메이션 후반에 작성한 기존 
 몽타주와 알림을 사용해서 LMB 연속, RMB 연속, Q 연속,
 LMB→RMB→RMB→RMB의 Q2 도달 및 취소 후 소유권 해제를 검사한다.
 
-읽기 전용 재점검: 에디터 콘솔에서
-`py "C:/Users/I/Documents/GitHub/Project_J/Scripts/Editor/Audit-GreatswordCombo.py"`.
+읽기 전용 재점검은 에디터의 Python 콘솔에서 [검사 스크립트](../../../Scripts/Editor/Audit-GreatswordCombo.py)를 실행한다.
+
+~~~python
+import runpy, unreal
+from pathlib import Path
+runpy.run_path(str(Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())) / "Scripts/Editor/Audit-GreatswordCombo.py"), run_name="__main__")
+~~~
 결과는 `Saved/Validation/Combo_20261010/AuthoredCombo.json`에 기록한다.
 
 ## 점검 중 확인된 별도 사항

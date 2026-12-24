@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,9 +18,10 @@ function makeCheckout(t) {
   fs.writeFileSync(path.join(checkout, 'Docs', '검증 결과 (1).md'), '');
   fs.writeFileSync(path.join(checkout, 'Saved', 'report.json'), '{}');
 
-  return markdown => {
+  return (markdown, setup) => {
     fs.writeFileSync(path.join(checkout, 'Docs', 'Guide.md'), markdown);
-    return spawnSync(process.execPath, [validator], {encoding: 'utf8'});
+    const args = setup?.(checkout) ?? [];
+    return spawnSync(process.execPath, [validator, ...args], {encoding: 'utf8'});
   };
 }
 
@@ -38,6 +39,37 @@ test('저장소 상대 링크와 공백이 있는 대상은 열 수 있다', t =
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /3 local links, 0 broken links/);
+});
+
+test('다른 폴더의 문서와 Git의 대소문자, 미등록 파일 및 커밋 원본을 구별한다', t => {
+  function fixture(cwd) {
+    const git = (...args) => execFileSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', ...args], {cwd});
+    git('init', '-q');
+    fs.writeFileSync(path.join(cwd, 'Scripts', 'README.md'), [
+      '[정상](../Docs/Guide.md?raw=1)',
+      '[다른 대소문자](../docs/Guide.md)',
+      '[사진]: ../Docs/local.txt',
+    ].join('\n'));
+    fs.writeFileSync(path.join(cwd, 'Docs', 'view.html'),
+      '<script>handlers[event.type](event)</script><img src="absent.png">');
+    git('add', '--', 'Docs', 'Scripts/README.md', 'README.md');
+    git('-c', 'user.email=qa@example.org', '-c', 'user.name=QA', 'commit', '--no-gpg-sign', '-qm', 'fixture');
+    fs.writeFileSync(path.join(cwd, 'Docs', 'local.txt'), 'local only');
+  }
+  for (const snapshot of [false, true]) {
+    const run = makeCheckout(t);
+    const result = run('', cwd => {
+      fixture(cwd);
+      if (!snapshot) return [];
+      fs.writeFileSync(path.join(cwd, 'Scripts', 'README.md'), '');
+      return ['--ref', 'HEAD'];
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stdout, /4 local links, 3 broken links/);
+    assert.match(result.stderr, /Scripts\/README.md:2 -> ..\/docs\/Guide.md/);
+    assert.match(result.stderr, /Scripts\/README.md:3 -> ..\/Docs\/local.txt/);
+    assert.match(result.stderr, /view.html:1 -> absent.png/);
+  }
 });
 
 test('누락된 파일과 로컬 PC에 의존하는 링크는 실패한다', t => {

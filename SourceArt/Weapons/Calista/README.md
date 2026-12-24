@@ -8,6 +8,10 @@
 - `T_CalistaSteel_BC.png`는 sRGB 기본색, `T_CalistaSteel_MRE.png`는 선형 R 금속성, G 거칠기, B 발광량이다. 둘 다 1024×1024이며 동일한 UV와 재질 슬롯 `M_CalistaSteel`을 쓴다. FBX에는 작업 PC의 이미지 경로를 넣지 않는다.
 - [CalistaWeaponImport.py](../../../Scripts/Authoring/CalistaWeaponImport.py)가 UE 5.9에서 두 텍스처, 머티리얼, 독립 스켈레톤과 네 메시를 `/Game/Weapons/Spellblade`에 만든다. 같은 경로의 다른 제작자가 만든 에셋에는 덮어쓰기를 거부한다.
 
+| 장검과 검집 | 손잡이와 가드 |
+|---|---|
+| ![칼리스타 장검과 검집의 비례](../../../Docs/Media/Review/CalistaWeaponPreview.png) | ![손잡이와 가드 확대](../../../Docs/Media/Review/CalistaWeaponGrip.png) |
+
 저장소 루트에서 실행한다. `-- --preview`를 생략하면 모델과 텍스처만 출력한다. 미리보기는 `Saved/CalistaWeaponPreview.png`, `Saved/CalistaWeaponGrip.png`에 기록한다.
 
 ```powershell
