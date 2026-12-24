@@ -33,6 +33,12 @@ Saved/
 /Content/IdaFaber/**/*.fbx
 /Content/IdaFaber/**/*.blend
 
+# Local VFX source packs. Preserve the vendor package paths for Unreal references.
+/Content/Sword_Slashes/
+/Content/Sword_Slashes_Vol_2/
+/Content/MegaMagicVFXBundle/
+/Content/Vefects/Easy_Shockwaves_VFX/
+
 # Logs and Autosaves
 *.log
 *.bak
