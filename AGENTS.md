@@ -9,6 +9,7 @@
 - 기존 사용자 변경사항과 관련 없는 파일은 수정하지 않는다.
 - 플레이어 애니메이션·직업·라이더 레이어를 변경할 때는 [UAF 제작·에이전트 작업 순서](Docs/Animation/Authoring/UAF_Presentation_Authoring.md)를 따른다.
 - 직업·스킬·연타·콤보·이동기·전투 VFX를 설계하거나 화면을 검수할 때는 Project_J 루트 기준 `../MMO_Action_Reference/guides/00-start.md`와 같은 자료실의 `guides/01-direction.md`를 먼저 읽는다. 동작이나 연출을 판단할 때는 자료실의 `data/visual.json` 또는 `data/records/`에서 해당 장면을 찾아 캡처와 영상 구간을 직접 확인한다. 서버와 ZIP은 필요 없다.
+- 전투 스킬 VFX는 [스킬 VFX 기본 템플릿](Docs/Combat/Authoring/CombatVFXTemplate.md)에서 시작한다. 연결된 선택 화면과 실패 사례를 실제로 열고, 공통 품질과 직업별 표현, 실험용 수치와 런타임 판정을 구분한다.
 - 사용자 선호와 개별 사례를 구별한다. 기술의 역할과 요청 범위에 맞는 특징만 적용하고 현재 구현은 이 저장소에서 확인한다. 자료실이나 미디어에 접근할 수 없으면 [전투 문서](Docs/Combat/README.md)를 따라 가능한 검토를 진행하고 확인하지 못한 부분을 밝힌다. 비공개 자료는 이 공개 저장소에 복사하지 않는다.
 
 ## 대규모 전투 최적화 보호

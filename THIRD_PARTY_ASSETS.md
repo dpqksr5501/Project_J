@@ -48,6 +48,10 @@
 
 전투용 파생 프로필은 `Content/DataAssetSets/Presentation/SkillEffects`, 자체 효과는 `Content/Effects/ProjectJ/Combat`에서 관리한다. Caps Lock+Q 후속만 Free Magic의 원형 Slash 원본을 직접 사용한다. 산악룡 제작은 `Content/QuadrapedCreatures/MountainDragon`의 메시와 모션을 사용하며 게임용 BP·ABP는 `Content/NPCs/FieldBosses/MountainDragon`에 있다. 해당 팩의 공개 원본 재배포 조건은 별도 확인 대상이다. [스킬 적용 현황](Docs/Combat/Reports/Hunting_Combat_Baseline_2026-12-03.md) · [산악룡의 파생 에셋](Docs/World/MountainDragon_FieldBoss.md)
 
+### 2026-12-24 로컬 전투 VFX 제작 재료
+
+사용자가 내려받은 280 Sword Slashes VFX Pack Vol. 1·2, Magic Aura VFX, Vefects Easy Shockwaves VFX를 로컬에서 색인했다. 검기 두 팩과 아우라 팩의 텍스처 4개를 대검 시각 QA에 사용했다. 원본 패키지와 로컬 컬렉션은 공개 저장소에서 제외한다. 판매처·개별 취득 조건 및 공개 원본 재배포 권한은 미확인이다. [재료별 경로와 설치·검증 기록](Docs/Combat/Authoring/CombatVFXLibrary.md)
+
 ### 2026-12-21 전투 검기 표면
 
 로컬 Fab 라이브러리에서 아래 텍스처 3개만 사용한다. 프로젝트 재질이 각 원본 경로를 직접 참조한다. 콘텐츠 사용권과 공개 Git/LFS에 추출 가능한 파일을 올릴 권리는 별도로 확인한다. [Fab 표준 라이선스 안내](https://www.fab.com/eula)는 프로젝트 협업자와의 공유 및 독립 에셋 재배포를 구분한다. 아래 파일의 공개 원본 배포 허가는 미확인이다. 이 기록은 외부 콘텐츠에 대한 재배포 허가를 부여하지 않는다.
