@@ -26,13 +26,15 @@
 
 ## 2. 캐릭터·구매 에셋·모션
 
+프로젝트 소유자 확인에 따르면 현재 사용하는 캐릭터 외형 에셋은 모두 Unreal Fab 제품이다. 검은사막 캐릭터 에셋은 더 이상 사용하지 않는다. 전투·UI 문서의 검은사막 사례는 연출과 화면 구성을 분석하기 위한 참고 자료다. 개별 상품과 취득 조건의 증빙은 아래 항목별 확인 상태를 따른다.
+
 일반 사냥 몬스터 두 팩은 2026-12-01 현재 계정의 Fab 라이브러리에서 Personal 보유를 확인하고 UE 5.9 Fab 도구로 UE 5.8 에셋 팩을 반입했다. 숲 정령 원본은 `Content/ROG_Creatures/Stickman`과 공용 의존성, 바위 골렘 원본은 `Content/StoneGolem`에 있다. 게임용 파생 BP·ABP·몽타주와 설정은 `Content/NPCs/Hunting`에서 관리한다. Stickman 판매 설명에는 무료 개인 사용 문구가 있다. 원본의 공개 Git/LFS 배포 권한은 미확인이다. [Atlant Games의 Stickman](https://www.fab.com/listings/d36ddd1b-8139-427d-8f8a-6a91469dc6b8) · [Alexander Lenski의 Armored Stone Golem](https://www.fab.com/listings/e40713f0-ebea-4f4d-ad9b-b577db4432d5)
 
 폴더는 관련 파일의 검토 범위다. 같은 폴더의 모든 파일을 동일 출처·라이선스로 분류한 것은 아니다. 현존 파일과 이전 경로는 [경로 부록](Docs/Reference/Asset_Review_Paths_2026-11-01.md)에 있다.
 
 | ID · 콘텐츠 | 경로·출처 | 권리 확인과 다음 조치 |
 | --- | --- | --- |
-| **A01 · 현재 스펠블레이드** | `Content/Characters/Spellblade/`, `Content/IdaFaber/`. [Dark Knight Girl Calista – Game Ready](https://www.cgtrader.com/3d-models/character/woman/dark-knight-girl-calista-game-ready), Ida Faber. [독립 무기](SourceArt/Weapons/Calista/README.md)는 Project J 제작 | 사용자가 구매한 UE 패키지. 기본 의상, 갑옷과 분리 구역, 해당 장비의 아이콘에도 구매본을 썼다. CGTrader 상품의 Royalty Free License (no AI) 표시와 구매 당시 증빙을 함께 보관한다. 원본과 파생 편집 에셋의 공개 배포는 승인된 것으로 간주하지 않는다. |
+| **A01 · 현재 스펠블레이드** | `Content/Characters/Spellblade/`, `Content/IdaFaber/`. Fab에서 취득한 Ida Faber의 Dark Knight Girl Calista – Game Ready. [독립 무기](SourceArt/Weapons/Calista/README.md)는 Project J 제작 | 기본 의상, 갑옷과 분리 구역, 해당 장비의 아이콘에도 구매본을 썼다. 개별 Fab 상품과 취득 당시 조건은 구매 기록으로 확인한다. 원본과 파생 편집 에셋의 공개 배포는 승인된 것으로 간주하지 않는다. |
 | **대검 캐릭터와 망토** | `Content/Developers/LocalDarkKnight/`, `Content/Characters/LocalDarkKnight/`. Fab에서 받은 `female_dark_knight_character.zip`과 `medieval_hooded_cloak.zip` 기반 | **`Needs Review`**. 캐릭터와 원거리 망토의 편집 가능한 파생 패키지 공개 재배포 허가는 미확인. 상품별 취득 조건을 확인한다. |
 | **A02 · Wyvern** | `Content/Mount_Assets/Wyvern/`의 모델·모션·텍스처. 작성자가 구매 사실 확인 | **`Unverified`**. 판매자·상품 URL·취득일과 약관 필요. 구매 사실만으로 원본 공개 권한을 확인할 수 없음 |
 | **A03 · Epic 샘플 유래 모션·캐릭터·제작 자원** | `Content/Characters/Mannequins/`, `UEFN_Mannequin/`, `UE5_Mannequins/`, `Content/GASP58Native/`, `Content/Misc/`. [라이브러리 기록](Docs/Animation/Authoring/Player_Animation_Library.md)은 Epic Game Animation Sample과 기존 프로젝트 라이브러리를 출처로 설명. [공식 상품](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) | **`Needs Review`**. 취득 당시 조건과 개별 파일 출처 확인. 조회한 상품 페이지의 License terms는 `-`여서 적용 조건을 확정하지 못함. Examples·별도 Licensed Content·UE-Only 등의 적용 여부 구분 |
