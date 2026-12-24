@@ -5,7 +5,7 @@
 >
 > 캐릭터 모델·애니메이션·텍스처·음향 등 외부 에셋은 각 권리자의 조건을 따릅니다. 권한 없이 다른 프로젝트에 복사하거나 과제·공모전·판매용 게임에 포함하거나 재배포하면 라이선스 위반 또는 저작권 침해가 될 수 있습니다. 개인 학습용이라도 해당 에셋의 조건을 확인하세요. [출처와 이용 조건 확인하기](THIRD_PARTY_ASSETS.md)
 >
-> **칼리스타 모델과 의상**은 Ida Faber의 [Dark Knight Girl Calista](https://www.cgtrader.com/3d-models/character/woman/dark-knight-girl-calista-game-ready)에서 가져왔습니다. 이 저장소는 해당 에셋에 대한 이용권을 부여하지 않습니다. [CGTrader 이용 조건](https://www.cgtrader.com/pages/terms-and-conditions)을 확인하고 필요한 권한을 별도로 확보하세요.
+> **칼리스타 모델과 의상**은 Unreal Fab에서 취득한 Ida Faber의 Dark Knight Girl Calista 제품입니다. [에셋 출처와 확인 범위](THIRD_PARTY_ASSETS.md)를 참고하고 구매 시 적용된 이용 조건을 확인하세요.
 >
 > **Third-party assets are excluded from the project's MIT license.** Access to this repository does not grant permission to reuse or redistribute those assets. See [third-party credits and terms](THIRD_PARTY_ASSETS.md).
 

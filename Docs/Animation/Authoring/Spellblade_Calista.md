@@ -9,7 +9,7 @@
 | 역할 | 실제 연결 |
 | --- | --- |
 | 플레이어 | `BP_Player_Master → BP_Spellblade`. `CharacterMesh0` 하나가 `/Game/Characters/Spellblade/Meshes/SK_Spellblade_Leader`를 그린다. |
-| 외형과 골격 | CGTrader Ida Faber의 Calista UE5 01, 전용 `SK_Spellblade_Character` 151본. 보이는 갑옷과 망토도 같은 메시다. 기본 속옷과 피부, 방어구 다섯 부위와 교체용 반망토는 [장비·가방 제작 지침](../../Gameplay/Authoring/ModularCharacterEquipmentGuide.md)을 따른다. 재질·텍스처의 런타임 의존성은 `/Game/IdaFaber` 아래 67개다. |
+| 외형과 골격 | Fab에서 취득한 Ida Faber의 Calista UE5 01, 전용 `SK_Spellblade_Character` 151본. 보이는 갑옷과 망토도 같은 메시다. 기본 속옷과 피부, 방어구 다섯 부위와 교체용 반망토는 [장비·가방 제작 지침](../../Gameplay/Authoring/ModularCharacterEquipmentGuide.md)을 따른다. 재질·텍스처의 런타임 의존성은 `/Game/IdaFaber` 아래 67개다. |
 | 이동 | `ABP_Player_Master`의 Pose History, Chooser와 기존 Motion Matching 데이터베이스를 사용한다. 전투 레이어는 `ABP_Spellblade`, 최종 후처리는 `ABP_Spellblade_Body`다. |
 | 전투 | `DA_Spellblade_Equip → DA_CombatStyle_Spellblade_Longblade`. 콤보 그래프·추가 능력과 연출 프로필이 실행 대상을 정한다. |
 | 무기 | `BP_Spellblade_Weapon`에 [프로젝트 제작 검·검집·장식](../../../SourceArt/Weapons/Calista/README.md)을 장착한다. 8본 무기와 몸체는 별개다. |
