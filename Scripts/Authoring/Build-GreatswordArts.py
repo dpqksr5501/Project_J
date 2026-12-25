@@ -5,7 +5,7 @@ import unreal as u
 
 HERE=Path(__file__).parent
 sys.path.insert(0,str(HERE))
-from GreatswordRoutes import ARTS, STARTS, raw, RINGS, AREAS, WAVES, LINES, CLIPS, MAX_ENDPOINT_CM, MAX_RADIUS_CM
+from GreatswordRoutes import ARTS, STARTS, blade_windows, raw, RINGS, AREAS, WAVES, LINES, CLIPS, MAX_ENDPOINT_CM, MAX_RADIUS_CM
 import GreatswordBursts as bursts
 fx=runpy.run_path(str(HERE/'Bind-SkillEffects.py'))
 load,g,put,tag,assets,anim=(fx[k] for k in ('load','prop','assign','tag','assets','anim'))
@@ -181,13 +181,6 @@ def drive(m,clip,src):
                 local=u.MathLibrary.quat_rotate_vector(root.rotation,tr.translation)
                 local.y-=max(0.,local.y-9.)*.94
                 tr.translation=u.MathLibrary.quat_unrotate_vector(root.rotation,local)
-            elif m.i==64 and b=='hand_r':
-                # Plant the real greatsword edge during the compression beat.
-                pin=clamp((q-.382)/.112)*clamp((.875-q)/.093)
-                if pin:
-                    hand=api.get_bone_pose(sample,b,u.AnimPoseSpaces.WORLD).rotation
-                    tilt=u.Rotator(roll=42.*pin,pitch=0.,yaw=-11.*pin).quaternion()
-                    tr.rotation=tr.rotation*(u.MathLibrary.quat_inversed(hand)*tilt*hand)
             elif weight and b in legs:
                 goal=api.get_bone_pose(lower,b,u.AnimPoseSpaces.LOCAL)
                 tr.rotation=u.MathLibrary.quat_slerp(tr.rotation,goal.rotation,weight)
@@ -387,6 +380,29 @@ def impact_cue(write):
     assert g(cdo,'impact_effect')==effect and key(g(cdo,'gameplay_cue_tag'))==IMPACT
 
 
+def blade_data(m):
+    result=[]
+    for intent,begin,touch,release,end,depth,off_hand in blade_windows(m):
+        result.append(parsed(u.Project_JBladeWindow,
+            f'(Intent={intent},Begin={begin},Touch={touch},Release={release},End={end},Depth={depth},OffHand={off_hand})'))
+    return result
+
+def blade_profile():
+    from WeaponContactHull import bake_profile
+    profile=edit(load(base+'Presentation/Greatsword/DA_Greatsword_Presentation'))
+    bake_profile(profile,load('/Game/Weapons/Greatsword/Basic/SM_Greatsword_Basic'))
+
+def refresh_blades():
+    # Narrow migration. Do not rebuild effects, routes, commands or server notifies.
+    blade_profile()
+    for m in ARTS:
+        a=load(root+'DA_Attack_GS_'+m.name)
+        if g(a,'blade_windows') or blade_windows(m):
+            put(edit(a),'blade_windows',blade_data(m))
+        if m.i==64:
+            src=load(motion+m.src)
+            drive(m,copy(src,motion+'Arts/AS_GS_'+m.name),src)
+
 def make(m,limits):
     mont=bake(m)
     a=copy(template,root+'DA_Attack_GS_'+m.name)
@@ -397,6 +413,7 @@ def make(m,limits):
         preserve_entry_heading=m.i in (33,34,71,72,75),frontal_guard_seconds=.55 if m.i==3 else 0.,
         resolve_health_fraction=.04 if m.weight==2 else 0.,
         cooldown_blocked_tags=parsed(u.GameplayTagContainer,tags(m.group) if m.cd else tags())).items():put(a,field,value)
+    put(a,'blade_windows',blade_data(m))
     contact(m,a,mont)
     if m.links:
         fx['notify'](mont,u.Project_JAnimNotifyState_ComboWindow,m.open,m.length-m.open-.038)
@@ -405,6 +422,7 @@ def make(m,limits):
     return a,profile
 
 def build():
+    blade_profile()
     impact_cue(True)
     limits=edit(fx['data'](root+'DA_GS_ContactLimits',u.Project_JContactLimits))
     put(limits,'max_endpoint_cm',float(MAX_ENDPOINT_CM))
@@ -472,8 +490,11 @@ def verify():
     assert len(grants)==1 and all('"'+raw(k)+'"' in grants[0].export_text() for k in STARTS)
     assert {key(g(x,'input_tag')) for section in ('chords','direct_skill_bindings') for x in g(mapping,section)}=={raw(k) for k in STARTS}
     total=0
+    profile=load(base+'Presentation/Greatsword/DA_Greatsword_Presentation')
+    assert 2<=len(g(profile,'contact_hull'))<=24 and g(profile,'contact_mesh')==load('/Game/Weapons/Greatsword/Basic/SM_Greatsword_Basic')
     for m,node,entry in zip(ARTS,nodes,g(cps,'attack_presentations')):
         a=g(node,'attack_definition')
+        assert [v.export_text() for v in g(a,'blade_windows')]==[v.export_text() for v in blade_data(m)],m.name
         mont=g(a,'montage')
         if m.i==34:
             assert abs(g(node,'buffer_start')-(m.open-.27*m.rate))<.001
@@ -552,7 +573,10 @@ def verify():
     u.log(f'GS_VERIFIED nodes={len(nodes)} transitions={sum(len(m.links) for m in ARTS)} contacts={total} keys={len(STARTS)}')
 
 if __name__=='__main__':
-    if not check:
+    refresh='-BladeContactsOnly' in u.SystemLibrary.get_command_line().split()
+    if not check and refresh:
+        refresh_blades()
+    elif not check:
         fronts=bursts.load_fronts()
         build()
     verify()
@@ -564,5 +588,6 @@ if __name__=='__main__':
         saves={**fx['dirty'],**pending}
         for obj in saves.values():
             if obj not in (style,mapping):assert assets.save_loaded_asset(obj,False),obj
-        for obj in [mapping,style]:assert assets.save_loaded_asset(obj,False),obj
+        if not refresh:
+            for obj in [mapping,style]:assert assets.save_loaded_asset(obj,False),obj
         u.log('GS_SAVED '+str(len(saves)))

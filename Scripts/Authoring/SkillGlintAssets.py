@@ -45,7 +45,7 @@ float localAge = Age - phase * (mode == 0 || mode == 3 || mode == 5 || mode >= 7
     float4 flash = Texture2DSampleGrad(FlashTex,FlashTexSampler,uv,sparkDx,sparkDy);
     float rays = max(flash.r,max(flash.g,flash.b))*flash.a;
     float life = smoothstep(0.,.06,localAge)*(1.-smoothstep(.24,.66,localAge));
-    return float4(lerp(float3(.29,.035,.49),float3(1.36,.50,2.02),rays),
+    return float4(lerp(float3(.23,.053,.52),float3(.8,1.37,3.45),rays),
                   life*saturate(ripple*(.27+.9*rays) + rays*(1.-smoothstep(.15,.87,radius))*.74));
 }
 [branch] if (mode == 8)
@@ -100,13 +100,15 @@ if (mode >= 5)
     float2 cell = float2((frac(UV.x)/.875-.5)*2 - saturate(localAge)*.55,(UV.y-.5)*2);
     float chip = pow(saturate(1-dot(cell,cell)),2.2);
     float fade = smoothstep(0,.045,localAge)*(1-smoothstep(.15,.43,localAge));
-    return float4(float3(2.55,.91,3.48),chip*fade*(.54+.40*mask));
+    return float4(lerp(float3(2.55,.91,3.48),float3(.67,2.91,4.52),saturate(phase*.16)),chip*fade*(.54+.40*mask));
 }
 float fade = smoothstep(0,.036,localAge)*(1-smoothstep(.16,.49,localAge));
 float brightness = mode == 2 ? .48 : 1;
 float2 center = (sparkUV-.5)*2;
 float softPin = pow(saturate(1-dot(center,center)),4.0);
-return float4(float3(3.34,1.64,4.48),fade*softPin*(.38+.56*mask)*brightness);
+float facet = exp2(-abs(center.x+.24*center.y)*17.-abs(center.y)*2.) * mask;
+return float4(lerp(float3(3.34,1.64,4.48),float3(.48,2.6,5.72),frac(.618*phase)),
+              fade*saturate(softPin*(.38+.56*mask)+.77*facet)*brightness);
 """
 
 
@@ -125,7 +127,7 @@ def detail_material():
         graph_changed = connect_masks(material, shader)
         if graph_changed or art.get(shader, "code").strip() != DETAIL_SHADER.strip():
             art.put(shader, "code", DETAIL_SHADER)
-            art.editor.recompile_material(material)
+            assert not list(art.editor.recompile_material(material))
             art.save(material)
         return material
 

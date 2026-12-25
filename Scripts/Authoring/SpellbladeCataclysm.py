@@ -32,6 +32,7 @@ float r=progress*(2.-progress)*(116.+seed*207.);
 float z=lerp(progress*(1.-progress)*(143.+472.*seed),progress*(31.+69.*seed),mist);
 return TransformLocalVectorToWorld(Parameters,float3(r*cos(angle),r*sin(angle),z));
 """
+ARC_MAPS=(('ArcCells','/Game/SlashTrail_SoftTofu/Resource/Texture/T_Electric_4x4_M'),)
 IMPACT_INPUTS="""
 float lane=floor(UV.x);
 float u=frac(UV.x)/.875;
@@ -41,6 +42,16 @@ float t=Age;
 float2 coord=float2(u*2.8-t*.84,v*.43+lane*.136);
 float n=Texture2DSample(Grain,GrainSampler,frac(coord)).r;
 float grit=Texture2DSample(Grain,GrainSampler,frac(float2(u*11.+t*.6,v*1.3+lane*.17))).r;
+// Heat fractures on the front only. Leave displaced terrain fragments and
+// their sampled local pigment alone. Inset each animated cell to avoid bleed.
+float arc=0.;
+[branch] if(lane<4.) {
+    float frameIndex=min(15.,floor(16.*saturate(t*1.62-.22*u)));
+    float2 cell=float2(fmod(frameIndex,4.),floor(frameIndex*.25));
+    float2 fuv=cell+.056+.888*float2(u,.5+.5*v);
+    float4 film=Texture2DSampleLevel(ArcCells,ArcCellsSampler,fuv*.25,1.);
+    arc=saturate(max(film.r,max(film.g,film.b))*.83+.17*film.a);
+}
 float3 black=float3(.009,.001,.028);
 float3 tint=family>2.5?float3(.33,.12,2.54):family>1.5?float3(1.23,.09,2.86):float3(.76,.05,2.7);
 float3 white=float3(6.2,3.2,8.);
@@ -55,7 +66,7 @@ SPLIT="""[branch] if(lane<4.){
     float life=smoothstep(-.04,.055,dt)*(1.-smoothstep(.18,.57,dt));
     float flash=exp2(-abs(dt-.08)*9.);
     float spine=exp2(-edge*37.)*(1.-smoothstep(.0,.23,dt));
-    return float4(black+tint*(n*n*.26+ridge*.80+flame)+white*(spine*.58+.75*flash*flame)*intensity,
+    return float4(black+float3(.37,1.61,3.7)*arc*flash+tint*(n*n*.26+ridge*.80+flame)+white*(spine*.58+.75*flash*flame)*intensity,
         saturate(mask+flame+spine)*life*(1.-smoothstep(.78,1.,u)));
 }
 """
@@ -125,7 +136,7 @@ IMPACT_TAIL="""[branch] if(lane<10.){
     float mask=saturate(.86-e*1.42+.54*gritMask-dt*1.27)*smoothstep(.06,.57,n+.22*grit+.16*(1.-u));
     float life=smoothstep(-.04,.02,dt)*(1.-smoothstep(.34,.78,dt+.31*gritMask));
     float pulse=exp2(-abs(dt-.02)*11.);
-    float3 seam=tint*(inner+.32*bevel)+white*(.46*pulse*inner+.26*pulse*bevel);
+    float3 seam=lerp(tint,float3(.18,.76,2.85),pulse)*(inner+.32*bevel)+white*(.46*pulse*inner+.26*pulse*bevel);
     return float4(black+seam,(1.-smoothstep(.84,.99,e))*life*mask);
 }
 float progress=saturate((t-.016*(lane-10.))*1.99);
@@ -167,7 +178,7 @@ RUIN_SHADER = IMPACT_INPUTS + """
     float grain=.56*grit+.44*n;
     float chip=smoothstep(.23,.65,grain+.32*halo-.77*saturate(dt));
     float silhouette=(1.-smoothstep(.38,.99,abs(v)))*smoothstep(.0,.116,u);
-    float3 ink=black+tint*(.024+grain*.12+halo*crest*.91);
+    float3 ink=black+tint*(.024+grain*.12+halo*crest*.91)+float3(.36,1.94,4.61)*arc*(.29+crest);
     float3 light=white*(edge*(.62+1.45*crest)+filament*chip*.64);
     return float4(ink+light,life*silhouette*saturate(chip+.86*halo+filament));
 }
@@ -209,7 +220,7 @@ float seed=frac(.618033*lane+.084);
 float t=Age;
 float surge=smoothstep(.03,.94,t);
 float3 purple=float3(.68,.058,2.19);
-float3 light=float3(6.,3.8,8.);
+float3 light=lerp(float3(.72,2.8,6.1),float3(6.,3.8,8.),surge);
 float2 tc=float2(s*1.71-t*1.62+lane*.24,.41*v+t*.27+seed);
 float n=Texture2DSample(Grain,GrainSampler,frac(tc)).r;
 [branch] if(lane>=56.){
@@ -314,9 +325,9 @@ def bind_ground(name,cues,verify):
 
 def impact_mesh(shape, *, verify=False):
     if shape=='Ruin':
-        mat=particles.material('M_EclipseRuin',RUIN_SHADER,True,mesh=True,ground_motion=RUIN_MOTION)
+        mat=particles.material('M_EclipseRuin',RUIN_SHADER,True,mesh=True,ground_motion=RUIN_MOTION,surface_maps=ARC_MAPS)
     else:
-        mat=particles.material('M_EclipseFault',SHADER,True,mesh=True,ground_motion=MOTION)
+        mat=particles.material('M_EclipseFault',SHADER,True,mesh=True,ground_motion=MOTION,surface_maps=ARC_MAPS)
     return art.save_mesh('SM_Eclipse'+shape,*geometry(shape),mat,particles.folder,verify=verify)
 
 def build_impact(shape):

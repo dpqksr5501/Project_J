@@ -32,7 +32,63 @@ def bevel_path(points):
     yield 1.,points[-1]
 
 
+# A recipe selects the response at the active beat, not a class-wide slash.
+# The independent glow on gathering, airborne and terrain-only beats is
+# painted in the material on their own existing UV islands.
+def blade_turn(points, fallback):
+    """Dominant yaw of the actor-local tip. Reject near-vertical or ambiguous swings."""
+    # Integrate projected swept area. A tip close to the grip has little
+    # leverage, so a wrap through +/-180 or a short recoil can't flip it.
+    cross_sum=energy=0.
+    for (x,y,z),(u,v,w) in zip(points,points[1:]):
+        cross_sum+=x*v-y*u
+        energy+=hypot(u-x,v-y,w-z)*.5*(hypot(x,y)+hypot(u,v))
+    if energy<1200. or abs(cross_sum)<.24*energy:return fallback
+    return 1 if cross_sum>0 else -1
+
+
+def downward(points):
+    """A dominant descending stroke has no meaningful left/right sweep."""
+    if len(points)<4 or blade_turn(points,0):
+        return False
+    peak=max(range(len(points)),key=lambda i:points[i][2])
+    drop=points[peak][2]-points[-1][2]
+    width=max(p[1] for p in points)-min(p[1] for p in points)
+    return peak<len(points)-2 and drop>110 and width<.8*drop
+
+
+def response(i,label,clip=None):
+    if label.startswith('Gather') or label=='Lift67' or i==64:
+        return None
+    if i in WAVES:return 'wave'
+    if i in RINGS:return 'annulus'
+    if label=='Split34' or i in (7,20,24,44,48,50,51,66,67,71):return 'pressure'
+    if i==70:return 'passage'
+    if i in LINES or i in (8,9,11,23,27,30,35,37,46,55,57,78,80,84,86):return 'cleave'
+    if downward(PATHS.get(label,())) or (clip=='V' and label in PATHS):return 'fall'
+    return 'sweep'
+
+
+# Number of folds, longitudinal subdivisions and relative thickness.
+# Paired contacts share the budget. Large rotations need more stations
+# along the arc, while a thrust is weighted toward the leading edge.
+def folds(i,kind,weight):
+    if i==90:return (0,0,0.)  # existing open crown already fills the budget
+    if i in (46,57):return (2,9,.62)
+    if i in (63,69):return (3,23,1.1)
+    if i in (4,12,21,36,49):return (3,40,1.24)
+    if i in (1,25,26,8):return (7,32,1.)
+    if kind=='wave':return (5,32,1.15)
+    if kind=='passage':return (3,26,.71)
+    if kind=='sweep':return (4+weight,30,.83+.19*weight)
+    if i in (6,19,30):return (4,26,1.18)
+    return (3+weight,28,.73+.21*weight)
+
+
 class Cut:
+    swing=0
+    vertical=False
+    surface=None
     lod=0
 
     def __init__(self,seed):
@@ -115,6 +171,7 @@ class Cut:
     def plume(self,point,angle,radius,*,swept=False,motion=0,progress=0.):
         # A closed proxy for a spherical volume. Face IDs reconstruct its
         # local coordinates in the material, avoiding a second UV channel.
+        if self.surface:radius*=.78 if swept else .89
         sector=round(angle*16/pi)%32
         arc=sector*pi/16
         dx,dy=cos(arc),sin(arc)
@@ -129,7 +186,7 @@ class Cut:
                 p.insert(axis,side)
                 x,y,z=(u*w*radius for u,w in zip(p,stretch))
                 coords=tuple(100*(a+b) for a,b in zip(point,(dx*x-dy*y,dy*x+dx*y,z)))
-                self.v.append((32+6*(sector+32*int(swept))+face+.75*s,face_v(motion,progress,v),coords))
+                self.v.append((32+6*(sector+32*int(swept))+face+.75*s,face_v(motion,progress,v)+(64 if self.surface else 0),coords))
             tri=(0,1,2,0,2,3) if (side>0)!=(axis==1) else (0,2,1,0,3,2)
             self.f.extend((start+i,) for i in tri)
 
@@ -187,6 +244,73 @@ class Cut:
                           z+lift*s*(1.7-1.35*s)+w*h*.82) for w in (-1,1))
         self.band(self.rng.randrange(18,26),4,along)
 
+    def crest(self, points, strength=1.):
+        """Ember folds in a transported local frame on the authored guide (metres)."""
+        # Counter-phased flanks leave gaps at the leading edge. The clock runs
+        # along the original point order, including a mirrored return strike.
+        count,runs,scale=folds(self.skill,self.surface,self.weight)
+        if not count:return
+        count=(count,min(4,(count+1)//2),min(2,(count+2)//3))[self.lod]
+        runs=(runs,max(6,runs//2),max(4,runs//4))[self.lod]
+        strength*=scale
+        for lane in range(count):
+            phase=lane*2.39+self.bank
+            width=(.52,.36,.31,.24,.14,.095,.078)[lane]*strength
+            start=(0.,.04,.17,.12,.015,.34,.08)[lane]
+            end=(1.,.89,.98,.78,.69,.93,.98)[lane]
+            for i in range(runs+1):
+                s=i/runs
+                u=start+s*(end-start)
+                f=u*(len(points)-1)
+                k=min(len(points)-2,int(f))
+                p,q=points[k:k+2]
+                x,y,h=(a+(b-a)*(f-k) for a,b in zip(p,q))
+                dx,dy=q[0]-p[0],q[1]-p[1]
+                length=max(.001,hypot(dx,dy))
+                roll=phase+u*(.48 if self.vertical else 2.94 if self.surface in ("wave","passage") else 5.1)
+                arch=sin(pi*s)**.74
+                radius=(.16+.076*lane)*strength
+                offset=radius*(.74+.26*arch)
+                idx=len(self.v)
+                for v in (0.,.5,1.):
+                    w=(2*v-1)*width*(.012+.988*arch)
+                    # Bend the flanks out of the plane around the unchanged hot
+                    # spine. At grazing angles this leaves a sliver of body.
+                    bevel=abs(w)*(.10 if lane%2==0 else -.10)
+                    dist=offset*cos(roll)+w*sin(roll+.7)+bevel*cos(roll+.7)
+                    z=h+offset*sin(roll)+w*cos(roll+.7)-bevel*sin(roll+.7)
+                    xyz=(x-dy/length*dist,y+dx/length*dist,max(.038,z))
+                    self.v.append((.875*s,2.+2.*lane+v,tuple(c*100 for c in xyz)))
+                if i:
+                    for m in (idx-3,idx-2):
+                        self.f.extend((b,) for b in (m,m+1,m+3,m+3,m+1,m+4))
+
+    def pressure(self, radius, inner=0., angle=360.):
+        """Outward and upward expanding lobes; no sweep or shared swing axis."""
+        # Keep rings hollow and a partial ground fan inside its sector.
+        small=self.skill in (58,67,75)
+        n,segments=(((5,3),(4,2),(3,2)) if small else
+                    ((7,3),(5,3),(4,2)) if self.skill in (7,66) else
+                    ((9,4),(6,3),(4,2)))[self.lod]
+        for j in range(n):
+            a=radians(angle)*((j+.5+.11*sin(5.7*j))/n-.5) if angle<360 else j*2*pi/n+.11*sin(5.7*j)
+            height=(1.6+2.25*(.5+.5*sin(j*2.41)))*(.82+.18*cos(a))
+            height*=.66 if inner else (1. if self.skill==24 else .77+.28*self.weight)
+            reach=(radius-inner)*(.17+.23*(.5+.5*cos(j*3.79)))
+            for i in range(segments+1):
+                t=i/segments
+                w=.12+(.58+.42*sin(j+1.))*sin(pi*t)**.68
+                d=inner+.16+reach*t**1.56
+                h=.04+height*t*(1.36-.36*t)
+                idx=len(self.v)
+                for v in (0.,.5,1.):
+                    y=w*(v*2-1)
+                    self.v.append((.875*t,18.+2*(j%4)+v,
+                                   (100*(d*cos(a)-y*sin(a)),100*(d*sin(a)+y*cos(a)),100*(h+.21*y))))
+                if i:
+                    for k in (idx-3,idx-2):
+                        self.f.extend((b,) for b in (k,k+1,k+3,k+3,k+1,k+4))
+
     def sweep(self,radius,angle,heading=0,center=0,*,inner=0,sign=1,bank=.2,ground=False,inward=False,recall=False,rooted=False):
         r=self.rng.uniform
         segments=max(17,round(angle/9.35))
@@ -198,6 +322,8 @@ class Cut:
         # tips. A ring keeps its hole and a slam stays close to the ground.
         curve=angle<240 and not ground
         lift=min(1.32,1.+.036*max(0.,span-4.))
+        flow=sign if ground or not self.swing else self.swing
+        reverse=flow!=sign
         if not ground:
             # A sweeping front with a short, offset returning thread. It never
             # closes a flat disc, including when the damage covers 360 degrees.
@@ -213,7 +339,16 @@ class Cut:
                         d=min(d,1.35+(radius-1.35)*sin(pi*f)**.72)
                     h=.91+bank*(f-.5)*3+.53*sin(6*f+.61*k)+.19*k
                     path.append(point(f,d,max(.16,.18+(h-.18)*lift)))
+                first=len(self.v)
+                if not k and self.surface=='sweep':
+                    self.crest(path,min(1.25,span/6.))
                 self.tube(k,path,(.065,.019,.013)[k],crescent=curve and k==0)
+                if reverse:
+                    # Reverse only the paint clock. The original point order,
+                    # transported section, position and triangle winding stay intact.
+                    for idx in range(first,len(self.v)):
+                        u,v,p=self.v[idx]
+                        self.v[idx]=(2*k+.875-u,v,p)
         self.band(6,segments,lambda s:(point(s,inner+span*.07,.052),point(s,radius,.08)))
         n=round(angle/(14 if ground else 19))+4
         for j in range(n):
@@ -222,9 +357,9 @@ class Cut:
             d=inner+span*(r(.37,.86) if ground else .42+.34*sin(pi*s)**.72+r(-.13,.12))
             h=r(.41,1.38) if ground else max(.25,.87+bank*(s-.5)*3+.47*sin(s*6.)+r(-.25,.44))
             radius3=min(2.72 if ground else 2.5,.36+span*r(.145,.265))*(.88 if ground else .73)
-            self.plume(point(s,d,h),a if ground else a+1.34*sign,radius3,swept=not ground,
+            self.plume(point(s,d,h),a if ground else a+1.34*flow,radius3,swept=not ground,
                        motion=RECALL if (inward or (recall and j%3==1)) else BLAST if ground else SHEAR,
-                       progress=(d-inner)/span if ground else s)
+                       progress=(d-inner)/span if ground else 1.-s if reverse else s)
             self.stone(point(s,d,.08),a+sign*r(.16,1.),r(.026,.107 if ground else .073))
             if ground and j%3==0:
                 # Separated lashes of energy rip away from the impact in
@@ -240,7 +375,7 @@ class Cut:
             s=r(.045,.955)
             a=radians(heading+sign*angle*(s-.5))
             d=inner+span*r(.34,.87)
-            theta=a+sign*r(.14,1.46)+(pi if inward else 0.)
+            theta=a+flow*r(.14,1.46)+(pi if inward else 0.)
             self.embers(point(s,d,r(.14,.63)),theta,min(4.6,span*r(.16,.54)),
                         r(.61,3.25 if ground else 2.4)*lift,r(.012,.038))
         # Grit flicks tangentially from the outer tip. Keep long arcs within
@@ -250,8 +385,60 @@ class Cut:
                 f=.49+j*.04
                 a=radians(heading+sign*angle*(f-.5))
                 h=.76+bank*(f-.5)*2.4+.31*sin(6*f)
-                self.embers(point(f,inner+span*(.51+.29*sin(pi*f)),max(.16,h)),a+sign*(1.05+.08*(j%5)),
+                self.embers(point(f,inner+span*(.51+.29*sin(pi*f)),max(.16,h)),a+flow*(1.05+.08*(j%5)),
                              min(3.1,span*.41)*(.59+.18*(j%4)),.14+.25*(j%5),.019+.005*(j%3))
+
+    def fall(self,points,radius,angle,heading):
+        # Sample the descending half in actor space. The silhouette follows
+        # the blade plane. The original sector still describes ground reach.
+        peak=max(range(len(points)),key=lambda j:points[j][2])
+        samples=points[max(0,peak-1):]
+        size=min(1.45,.88+.086*radius)
+        width=.01*(samples[-1][1]-samples[0][1])
+        side=1 if width>=0 else -1
+        entry=max(.16,min(1.42+.24*self.weight,1.79-abs(width)))
+        lift=max(0.,1.51-.01*samples[0][2])
+        line=[]
+        for j in range(25):
+            t=j/24
+            x,y,z=interpolate(samples,range(len(samples)),t*(len(samples)-1))
+            # Project the shoulder-to-tip tilt, then settle at the measured
+            # tip. Extra width is released at the entry, not at contact.
+            bend=sin(pi*t)
+            line.append((x*.01*size+.48*t+.52*bend,
+                         y*.01-side*(1.-t)*entry+side*.56*bend,
+                         .12+(.72+.01*z+lift*(1.-t))*(1.-t**2.5)+.29*bend))
+        if self.surface:
+            self.crest(line,.85+.11*self.weight)
+        self.tube(0,line,.043)
+        for side in (-1,1):
+            edge=[(x+side*.21*sin(i*pi/24),y+side*(.13+.23*sin(i*pi/24)),z)
+                  for i,(x,y,z) in enumerate(line)]
+            self.tube(1 if side<0 else 2,edge,.022)
+        # Short jets break out from the low end toward the sides. Never
+        # trace the edge of the sector as a second, horizontal sword.
+        self.band(6,24,lambda s:tuple((d*cos(radians(heading+angle*(s-.5))),
+                                      d*sin(radians(heading+angle*(s-.5))),z)
+                                     for d,z in ((radius*.07,.052),(radius,.08))))
+        hit=line[-1]
+        for j in range(14):
+            t=(j+.5)/14
+            theta=radians(heading+angle*(t-.5))
+            d=radius*(.34+.42*abs(sin(j*2.19)))
+            # Let the broken fronts fan out from one low flash. Alternating
+            # short/long fractures keep the terrain visible between them.
+            dx,dy=d*cos(theta)-hit[0],d*sin(theta)-hit[1]
+            a=atan2(dy,dx)
+            reach=hypot(dx,dy)
+            at=(hit[0]+dx*.26,hit[1]+dy*.26,.16+.11*sin(pi*t))
+            self.plume(at,a,min(1.1,.49+.12*reach),motion=BLAST,progress=.09+.29*t)
+            self.stone(at,a,.045)
+            self.embers(hit,a,reach,.52+.34*sin(j*1.82),.019)
+            if j%(5 if radius>18. else 2)==1:
+                lash=[(hit[0]+dx*u,hit[1]+dy*u,.09+(.29+.18*sin(j))*sin(pi*u))
+                      for u in (0.,.22,.47,.72,1.)]
+                self.tube(2,lash,.017)
+        self.sparks(hit,0.,16,1.04+.15*self.weight)
 
     def cleave(self,shape,power=1.,rise=False,grade=0.,reverse=False,paired=False):
         x,y,b,c,half=shape
@@ -272,7 +459,14 @@ class Cut:
                 side=(.58 if j==1 else -.53 if j==2 else .0)+.24*sin(5*s+j*.92)
                 h=power*(1.62 if rise else .91)*(1.43 if j==0 else .82)
                 z=.19+h*(sin(s*pi)**.73)*(.7+.64*(s if rise else 1-s))+max(0.,grade*(s-.5))
+                if self.vertical and not reverse:
+                    # Strike downward near the player, then carry only
+                    # a ground fracture to the end of the line.
+                    side=.59*side-min(.64,1.28/max(.15,half))*(1.-s)**3
+                    z=.13+max(0.,grade*(s-.5))+min(h,1.87)*(1.-s)**2*(1.14+.53*sin(s*2*pi))
                 path.append(lane(k,side*half,z))
+            if not j and self.surface=='cleave':
+                self.crest(path,min(1.28,half*.36))
             self.tube(j,path,(.046,.019,.016)[j])
         count=min(13 if paired else 19,8+int(length*.78))
         for j in range(count):
@@ -308,7 +502,9 @@ class Cut:
         def dust(s):
             X,Y=anchor(s)
             return (X+x,Y+y,.075),(X+dx,Y+dy,.094)
-        self.tube(0,[tuple(x+.63*sin(pi*j/24)*(y-x) for x,y in zip(*path(j/24))) for j in range(25)],.057)
+        spine=[tuple(x+.63*sin(pi*j/24)*(y-x) for x,y in zip(*path(j/24))) for j in range(25)]
+        if self.surface=='passage':self.crest(spine)
+        self.tube(0,spine,.057)
         self.band(6,24,dust)
         # Let the two crossing passes shed a short broken wake. Sample the
         # displacement curve instead of stretching smoke across the whole gap.
@@ -489,7 +685,9 @@ class Cut:
                 z=1.01+.58*s+.34*arc+.24*sin(s*3.+j)
             return (x,y,max(.1,z-.25*j))
         for j in range(3):
-            self.tube(j,[edge(k/12-1.,j) for k in range(25)],(.065,.027,.017)[j])
+            path=[edge(k/12-1.,j) for k in range(25)]
+            if not j and self.surface=='wave':self.crest(path)
+            self.tube(j,path,(.065,.027,.017)[j])
         count=19
         for j in range(count):
             s=((j+r(.07,.95))*2/count-1.)
@@ -572,6 +770,14 @@ class ReducedCut(Cut):
 def draw(m,label,lod=0):
     i=m.i
     q=Cut(i) if not lod or i==64 else ReducedCut(i,lod)
+    q.skill,q.weight=i,m.weight
+    q.swing=blade_turn(PATHS.get(label,()),0)
+    q.surface=SURFACES.get(label)
+    # A vertical cast can still launch a travelling wave or a return sweep.
+    # Apply the cut plane only to the actual blade, never to that payload.
+    strike=response(i,label,m.clip)
+    q.vertical=strike in ('fall','cleave') and (m.clip=='V' or downward(PATHS.get(label,())))
+    q.bank=0. if i in (1,25,26,8) else .32*sin(i*.86)+.15*m.weight
     boost=(.88,1.26,1.91)[m.weight]
     if i in WAVES:
         q.flying(WAVES[i][1],i)
@@ -579,6 +785,7 @@ def draw(m,label,lod=0):
         launch=label=='Split34'
         radius,angle,heading=BOOST_REAR if launch else BOOST_FINISH
         q.sweep(radius,angle,heading,ground=launch,bank=.11 if launch else -.34,sign=-1 if launch else 1)
+        if launch and q.surface:q.pressure(radius,angle=angle)
         if launch:
             q.crown(2.4,-1.45,height=2.65,count=12)
             for a in (-.61,-.33,.04,.28,.56):
@@ -608,6 +815,7 @@ def draw(m,label,lod=0):
     elif i in RINGS:
         a,b=RINGS[i]
         q.sweep(b,360,inner=a,ground=True,sign=-1 if i==68 else 1)
+        if q.surface:q.pressure(b,a)
         if i in (58,75):q.crown(b,0,a,6.2 if i==75 else 4.25,35)
     elif i==64:
         q.heave(lod)
@@ -615,8 +823,12 @@ def draw(m,label,lod=0):
         radius,angle,yaw,center=AREAS[i]
         ground=i in (7,20,24,44,48,50,51,66,67,71)
         sign=-1 if i in (4,25,32,33,48,81,88) or label=='Turn1' else 1
-        q.sweep(radius,angle,0,0,sign=sign,ground=ground,inward=i in (48,81),
-                recall=i in (20,50,51,90),bank=-.62 if i==88 else .39 if i in (1,17,49,90) else -.17)
+        if strike=='fall':
+            q.fall(PATHS[label],radius,angle,0)
+        else:
+            q.sweep(radius,angle,0,0,sign=sign,ground=ground,inward=i in (48,81),
+                    recall=i in (20,50,51,90),bank=-.62 if i==88 else .39 if i in (1,17,49,90) else -.17)
+        if q.surface=='pressure':q.pressure(radius,angle=angle)
         if i==67:
             # Flash at the blade, then asymmetric jets and broken radial
             # fissures. Keep the rear sector low so the landing remains visible.
@@ -658,7 +870,7 @@ def draw(m,label,lod=0):
             else:
                 q.crown(min(10.,radius*.8),0.,height={7:7.,20:8.,24:3.7,44:3.,50:5.4,51:4.5,66:8.5,71:4.8}[i])
         if i==21:
-            for y in (-8,0,8):q.sparks((13.,y,.24),0,25,2.,2.)
+            for y in (-8,0,8):q.sparks((13.,y,.24),0,13,2.,2.)
         q.sparks((1.,.15,.32),0,12 if i==67 else 17+8*m.weight,boost)
     elif i in LINES:
         length,width=LINES[i]
@@ -683,8 +895,11 @@ def draw(m,label,lod=0):
             yaw={41:-68,54:68,73:-68,65:-62,14:0,15:0}.get(i,0)
             x,y,ex,ey,cap=m.contacts[0][1][0]
             reach=max(4.1,width*.86,hypot(ex-x,ey-y)+cap*.61)
-            q.sweep(reach,{10:110,14:139,15:196,40:245,59:145,65:184,83:190}.get(i,134),
-                    yaw,rooted=i in (41,73),sign=-1 if i in (14,15,41,42,45,62,73,87) else 1,bank=.76 if i in (10,18,45,47) else .23)
+            angle={10:110,14:139,15:196,40:245,59:145,65:184,83:190}.get(i,134)
+            if strike=='fall':
+                q.fall(PATHS[label],reach,angle,yaw)
+            else:
+                q.sweep(reach,angle,yaw,rooted=i in (41,73),sign=-1 if i in (14,15,41,42,45,62,73,87) else 1,bank=.76 if i in (10,18,45,47) else .23)
             q.sparks((1.31,0,.25),radians(yaw),7,boost)
             if i in (41,73):
                 # The side blade points back into the path we just traversed.
@@ -711,20 +926,23 @@ def recipes():
     return out
 
 
+SURFACES={label:kind for label,m in recipes().items() if (kind:=response(m.i,label,m.clip))}
+
+
 # Projected mesh size, not caster distance. Wide ground attacks can still
 # reach the camera when their caster is in the remote one-shot budget.
 # The material's 964 cm displacement bound pads the renderer's sphere.
 # Calibrate against the rendered size including that margin.
 HEAVE_SCREENS=(3.,2.38,1.82)
 
-def bake_levels(mesh,art,label,vertices):
+def bake_levels(mesh,art,label,vertices,*,verify=False):
     from CombatEffectLOD import bake,screens,source_radius
     if art.i!=64 and mesh.get_num_triangles(0)<300:return False
     levels=[draw(art,label,i) for i in (1,2)]
     radius=source_radius(vertices)
     padding=1850. if art.i in WAVES else 292.
     sizes=HEAVE_SCREENS if art.i==64 else screens(radius,padding)
-    return bake(mesh,[(q.v,q.f) for q in levels],sizes)
+    return bake(mesh,[(q.v,q.f) for q in levels],sizes,verify=verify)
 
 
 def build():

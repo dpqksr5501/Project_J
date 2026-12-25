@@ -106,6 +106,9 @@ private:
  void UpdateAttackRecoveryPresentation(const FProject_JAnimThreadSafeData& Data, bool bDodgeTravel);
  UFUNCTION()
  void OnAttackRecoveryMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted);
+ TWeakObjectPtr<class UProject_JAttackDefinition> ObservedContactAttack;
+ TSharedPtr<const FProject_JBladeShape, ESPMode::ThreadSafe> CachedBladeShape;
+ TWeakObjectPtr<class UStaticMeshComponent> CachedBladePart;
  TWeakObjectPtr<UAnimMontage> ObservedRecoveryAsset;
  FObjectKey RecoveryStyle;
  FObjectKey RecoveryWeaponProfile;

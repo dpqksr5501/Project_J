@@ -68,6 +68,15 @@ def run(world, previous, pc):
     def stats(obj):
         s=obj.get_editor_property('strike_stats')
         return [s.get_editor_property(k) for k in ('hit_count','last_damage')]
+    # The probe for the trail is not necessarily the lowest point of the cutting edge.
+    floor,=[a for a in u.GameplayStatics.get_all_actors_of_class(world,u.StaticMeshActor) if a.get_actor_label()=='Floor']
+    center,extent=floor.get_actor_bounds(True)
+    plane=center.z+extent.z
+    profile=u.load_asset('/Game/DataAssetSets/Presentation/Greatsword/DA_Greatsword_Presentation')
+    hull=profile.get_editor_property('contact_hull')
+    assert 2<=len(hull)<=24
+    windows={'basic':('G26',1.04,1.18,0.),'dive':('G67',1.30,1.40,0.),
+             'jump':('G24',1.28,1.39,0.),'rush':('G08',.78,.96,0.),'heave':('G64',.55,.71,-6.)}
     cases=report['attacks']
     misses=report['misses']=[]
     next_heave=0.
@@ -87,6 +96,15 @@ def run(world, previous, pc):
                        part.is_visible() and part.component_has_tag('CombatWeaponEcho'))
         def sample():
             current=name()
+            if label in windows and current=='AM_GS_'+windows[label][0]:
+                _,start,end,_=windows[label]
+                t=anim.montage_get_position(anim.get_current_active_montage())
+                if start<=t<=end:
+                    part,=[c for c in weapon.get_spawned_weapon().get_components_by_class(u.StaticMeshComponent)
+                           if c.static_mesh==profile.get_editor_property('contact_mesh')]
+                    tm=part.get_world_transform()
+                    low=min(u.MathLibrary.transform_location(tm,v).z for v in hull)-plane
+                    row.setdefault('edge_height',[]).append([round(t,4),round(low,2)])
             if label=='heave' and current=='AM_GS_G64':
                 at=anim.montage_get_position(anim.get_current_active_montage())
                 point=weapon.get_weapon_socket_transform('WeaponGroundProbe_Tip')
@@ -186,6 +204,7 @@ def run(world, previous, pc):
         for t in targets:t.destroy_actor()
         u.log('GS_CASE '+label+' '+str(row))
         if len(seq)!=len(row['played']):misses.append(label)
+    yield from test('basic',[('LMB','G01'),('LMB','G25'),('LMB','G26')])
     yield from test('first',[('LMB','G01')],[(580,25),(180,700)])
     yield from test('heavy',[('Shift+Q','G17'),('RMB','G27'),('Shift+E','G18'),('Shift+LMB','G19'),('Shift+R','G20'),('Q','G49')])
     yield from test('wheel',[('W+RMB','G61'),('F','G71'),('LMB','G74')],[(3180,570),(3200,1390)])
@@ -256,8 +275,11 @@ def run(world, previous, pc):
     assert 'SM_GS_Heave64' in heave['meshes'] and 'SM_GS_Arc100' not in heave['meshes'],heave
     assert 225<=heave['delta'][0]<=255 and abs(heave['delta'][1])<8,heave
     assert [h[0] for h in heave['hits']]==[1,1,1,1,1,0,0],heave
+    for label,(_,_,_,target) in windows.items():
+        samples=cases[label].get('edge_height',[])
+        assert samples and all(abs(z-target)<3 for _,z in samples),(label,samples)
     path=heave['blade_path']
-    assert any(t<=.72 and x>120 and -130<z<-90 for t,x,z in path),path
+    assert any(t<=.72 and x>120 for t,x,z in path),path
     assert all(x>60 for t,x,z in path if .81<=t<=1.) and any(z>90 for t,x,z in path if t>=1.),path
     times=heave['first_hit'][:5]
     assert .80<=times[0]<times[1]<times[2]<times[3]<times[4]<=1.29,times

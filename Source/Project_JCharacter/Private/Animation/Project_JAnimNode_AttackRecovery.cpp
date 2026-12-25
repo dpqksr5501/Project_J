@@ -7,6 +7,7 @@
 #include "Animation/Project_JGuidedArmSolver.h"
 #include "Misc/MemStack.h"
 #include "TwoBoneIK.h"
+#include "Animation/Project_JBladeContact.h"
 
 using namespace Project_J::Animation;
 using namespace Project_J::Animation::BioRecovery;
@@ -32,6 +33,38 @@ namespace
 	{
 		const auto Parent = Pose.GetPose().GetParentBoneIndex(Bone);
 		return Parent != INDEX_NONE ? Pose.GetComponentSpaceTransform(Parent) : FTransform::Identity;
+	}
+
+	void ApplyBladeContact(FCompactPose& Pose, const FProject_JBladePlane& Plane, const TStaticArray<FLimb, 2>& Arms)
+	{
+		FCSPose<FCompactPose> CS;
+		CS.InitPose(Pose);
+		const int32 Side = Plane.bPrimaryLeft ? 0 : 1;
+		const auto Wrist = Arms[Side][2];
+		const FTransform Primary = CS.GetComponentSpaceTransform(Wrist);
+		const FQuat DeltaQ = BladeContactRotation(Plane, Primary);
+		if (DeltaQ.IsIdentity() || DeltaQ.ContainsNaN()) return;
+		const FQuat Parent = GetParentComponent(CS, Wrist).GetRotation();
+		Pose[Wrist].SetRotation((Parent.Inverse() * DeltaQ * Primary.GetRotation()).GetNormalized());
+
+		// Carry only the authored supporting hand. A free arm retains its FK pose.
+		if (Plane.OffHand <= UE_SMALL_NUMBER) return;
+		const auto& Arm = Arms[1 - Side];
+		const FTransform Shoulder = GetParentComponent(CS, Arm[0]);
+		FTransform Upper = CS.GetComponentSpaceTransform(Arm[0]);
+		FTransform Lower = CS.GetComponentSpaceTransform(Arm[1]);
+		FTransform Hand = CS.GetComponentSpaceTransform(Arm[2]);
+		const FQuat Carry = FQuat::Slerp(FQuat::Identity, DeltaQ, Plane.OffHand);
+		const FVector Goal = Primary.GetLocation() + Carry.RotateVector(Hand.GetLocation() - Primary.GetLocation());
+		const FVector Elbow = Lower.GetLocation();
+		const FVector Pole = FVector::VectorPlaneProject(Elbow - Upper.GetLocation(), (Goal - Upper.GetLocation()).GetSafeNormal());
+		if (Pole.IsNearlyZero()) return;
+		const FQuat Rotation = Carry * Hand.GetRotation();
+		AnimationCore::SolveTwoBoneIK(Upper, Lower, Hand, Upper.GetLocation() + Pole.GetSafeNormal()*100., Goal, false, 1., 1.);
+		Hand.SetRotation(Rotation.GetNormalized());
+		Pose[Arm[0]] = Upper.GetRelativeTransform(Shoulder);
+		Pose[Arm[1]] = Lower.GetRelativeTransform(Upper);
+		Pose[Arm[2]] = Hand.GetRelativeTransform(Lower);
 	}
 
 	void SolveLegIK(FCompactPose& Pose, const FTransform& HipCS, const FLimb& Leg,
@@ -1595,6 +1628,10 @@ void FProject_JAnimNode_AttackRecovery::Evaluate_AnyThread(FPoseContext& Output)
 		return;
 	}
 
+	if (bHaveArms && Frame.BladePlane.Shape && !Frame.bWeaponOwnsGrip && !Frame.bSettle)
+	{
+		ApplyBladeContact(Output.Pose, Frame.BladePlane, Arms);
+	}
 	if (!Frame.bSettle || Frame.bWeaponOwnsGrip || CapturedVisit != Frame.Visit)
 	{
 		// A skipped capture window seeds from the first evaluated source pose. Never reuse another visit's anchor.

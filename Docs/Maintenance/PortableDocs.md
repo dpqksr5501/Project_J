@@ -24,6 +24,12 @@ git lfs pull --include="Docs/**" --exclude=""
 
 2026-12-18 정리 목록과 대조한 과거 캡처 중 망토 비교 4장, 로그인 1장, 월드·HUD·패키지 비교 12장은 현재 원본을 확인할 수 없다. 해당 문서의 수치와 관찰 범위를 유지한다. 새로 촬영하면 기존 기록과 구별해 버전과 조건을 적는다.
 
+## 스킬 VFX 영상
+
+[기술별 도감](../Combat/Authoring/Media/Skills.html)은 같은 폴더의 All-Greatsword.mp4와 All-Spellblade.mp4를 사용한다. 적용표의 ID로도 각 구간을 열 수 있다.
+
+[게임 적용 기록](../Combat/Authoring/SkillVFXGameplay.md)에서 MP4를 바로 열거나 [장면별 재생기](../Combat/Authoring/Media/Review.html)를 로컬 브라우저에서 연다. GitHub의 HTML 소스 보기에서는 재생되지 않는다. Media 폴더 안의 HTML과 MP4는 상대 경로를 유지한다. 외부 서버나 사용자별 파일 경로가 필요 없다. MP4 대신 작은 텍스트가 보이면 위 Git LFS 명령으로 문서용 파일을 받는다.
+
 ## 게시 전 검사
 
 저장소 루트에서 Node.js로 실행한다. 첫 명령은 Git에 등록한 문서의 작업본을 검사한다. 두 번째는 특정 커밋에 포함된 문서와 경로만 읽는다. `HEAD` 대신 푸시한 원격 추적 브랜치를 넣어도 된다.

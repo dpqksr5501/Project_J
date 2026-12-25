@@ -22,23 +22,36 @@ float2 p=UV*2.-1.;
 float y=abs(p.y);
 float life=1.-smoothstep(.29,1.,Age);
 float taper=1.-smoothstep(.08+.74*Seed,1.,y);
-float w=(1.-y)*(.37+.53*Seed)*(1.-Age*.46);
+// Leave a slim bright leading point. Long sprites carry a much
+// quieter secondary glint instead of a solid taper over the whole life.
+float w=(1.-y)*(.25+.46*Seed)*(1.-Age*.56);
 float i=abs(p.x+.08*p.y);
 float core=1.-smoothstep(.025,w*.44+.032,i);
 float aura=exp2(-6.*i)*(1.-y);
-float3 col=lerp(float3(.65,.07,2.9),float3(5.6,3.4,8.),core*(1.-Age*.68));
+float3 tint=lerp(float3(.75,.089,2.84),float3(.084,.82,2.63),smoothstep(.43,.8,Seed));
+float3 col=lerp(tint,float3(4.16,4.7,8.),core*(1.-Age*.68));
+col+=float3(.56,1.27,2.8)*core*exp2(-14.*abs(Age-.54*Seed));
 float head=exp2(-12.*abs(p.y-.38)*(.4+Seed));
-return float4(col*(.47+.87*head+.33*Seed),life*saturate(core+aura*1.5)*taper);
+float fleck=exp2(-28.*abs(p.y+.13+.38*Age)-20.*abs(p.x-.27+.48*Seed));
+float shimmer=exp2(-16.*abs(Age-.14-.41*Seed));
+float alpha=saturate(core+aura*1.16+fleck*(.32+.56*shimmer));
+return float4(col*(.41+.86*head+.26*Seed+.22*fleck),life*alpha*taper);
 """
 SPLINTER = """
 float2 p=UV*2.-1.;
-float d=abs(p.x+p.y*(.5-Seed)*.86)+abs(p.y)*.76;
-float cut=1.-smoothstep(.63,.75,d+Age*Age*.51);
-float face=step(.0,p.x+.12*p.y);
-float flash=(1.-smoothstep(.01,.41,Age));
+// Vary facets inside the existing velocity-aligned billboard. Keep
+// broad faces brief and avoid synchronized white diamonds in a burst.
+float roll=sin(5.4*Age+6.28*Seed);
+float plane=p.x+p.y*(.5-Seed)*.72;
+float d=abs(plane)*(1.16+.57*abs(roll))+abs(p.y)*(.77+.22*Seed);
+float cut=1.-smoothstep(.58,.74,d+Age*Age*.51);
+float face=smoothstep(-.045,.04,plane+.23*p.y*roll);
+float flash=exp2(-14.*abs(Age-.06-.30*Seed));
 float rim=smoothstep(.38,.68,d);
-float3 glass=lerp(float3(.009,.001,.025),float3(.26,.015,.71),face);
-glass+=float3(1.45,.28,3.4)*(rim+.65*flash)*(1.-Age);
+float3 glass=lerp(float3(.028,.006,.11),float3(.20,.097,.88),face);
+glass+=float3(1.45,.28,3.4)*(.61*rim+.74*flash)*(1.-Age);
+float glint=exp2(-19.*abs(p.x+.26*p.y+Age-.84*Seed));
+glass+=float3(1.66,3.13,4.81)*glint*rim*(1.-Age);
 return float4(glass,cut*(1.-smoothstep(.57,1.,Age)));
 """
 # A very short fracture at the point of release. The fine filaments share one
@@ -66,7 +79,8 @@ float spark=spokes*exp2(-9.*abs(d-.048));
 float core=exp2(-6.7*r)*(1.-smoothstep(.04,.47,t));
 float3 light=float3(.41,.024,1.15)*(inner*.65+cut*noise*.61)+float3(.83,.09,2.3)*rim*noise;
 light+=float3(4.4,2.7,6.8)*(spark+flare*2.7+core);
-float alpha=saturate(.68*cut+rim+spark+flare*3.+core);
+light+=float3(.35,1.37,3.44)*inner*noise*(1.-t);
+float alpha=saturate(.46*cut+rim+spark+flare*3.+core);
 return float4(light,alpha*mask*(1.-smoothstep(.15,.97,t)));
 """
 # A lateral cut for circling attacks. Light is concentrated along the
@@ -98,7 +112,9 @@ float3 film=Texture2DSample(BladeTex,BladeTexSampler,saturate(track)).rgb;
 float flash=max(film.r,max(film.g,film.b))*back*smoothstep(0.,.11,track.x)
             *(1.-smoothstep(.86,1.,track.x));
 float bed=back*(.19+.36*nick);
-float3 violet=float3(.53,.045,2.8)*(bevel+.78*thread*nick)+float3(1.5,.13,3.4)*split;
+float4 hair=Texture2DSample(FeatherTex,FeatherTexSampler,saturate(float2(x*.47+.5,.53+d*1.15)));
+float foil=nick*saturate(hair.r+.34*hair.a);
+float3 violet=float3(.53,.045,2.8)*(bevel+.78*thread*nick)+float3(1.5,.13,3.4)*split+float3(.22,1.76,3.4)*foil*(.46*thread+bevel);
 float3 gleam=float3(5.7,3.8,8.)*(edge*(.47+1.13*head)+flash*.82);
 float fade=(1.-smoothstep(.32,.98,t))*pointFade*gate*(1.-smoothstep(.74,1.,abs(p.y)));
 float mask=saturate(bed+edge+flash+(.21+.53*nick)*(thread+split)+.49*bevel);
@@ -116,7 +132,7 @@ float edge=1.-smoothstep(.38,.96,max(abs(p.x),abs(p.y)));
 float peel=1.-smoothstep(.23,.71,d);
 float rim=exp2(-37.*abs(d-.53))*smoothstep(.38,.83,grain);
 float3 tint=lerp(float3(.003,.001,.009),float3(.095,.005,.21),n*n);
-return float4(tint+float3(.44,.018,1.05)*rim*(1.-Age),.72*edge*peel*(1.-smoothstep(.17,1.,Age)));
+return float4(tint+lerp(float3(.53,.06,1.47),float3(.19,.62,2.13),Seed)*rim*(1.-Age),.63*edge*peel*(1.-smoothstep(.17,1.,Age)));
 """
 
 
@@ -314,8 +330,12 @@ float edge=1.-smoothstep(.61,.99,abs(v));
                 *(1.-smoothstep(.84,1.,track.x));
     float facet=smoothstep(-.57,.05,v)*(1.-smoothstep(.19,.48,v));
     float stepLight=exp2(-18.*abs(v-.12))*flakes;
+    float4 hair=Texture2DSampleGrad(FeatherTex,FeatherTexSampler,float2(u,.5+.47*v),
+                                     uvDx*float2(1.,.47),uvDy*float2(1.,.47));
+    float foil=saturate(hair.r+.23*hair.a);
     float3 c=brush+ice*(.08*scratch+corona*(.29+.43*flakes))+snow*ridge*(.31+glint*1.42);
     c=c*(1.-.53*facet)+ice*stepLight*(.16+.33*glint)+gloss*(ice*.68+snow*gloss*.46);
+    c+=float3(.24,1.68,4.12)*foil*(.38*under+.65*corona+scratch*glint);
     return float4(c,max(mask,.53*facet*flay)*wake*tail*tip*(lane<2.?1.:.79));
 }
 float split=exp2(-abs(.15+v+.09*grain)*14.);

@@ -217,6 +217,7 @@ public:
 	/** A separate montage state enables ground correction only over the actual dragging interval. */
 	UFUNCTION(BlueprintCallable, Category = "Combat|Weapon Motion")
 	void BeginGroundContact();
+	bool HasGroundContactWindow() const { return GroundContactStateCount > 0 || !GroundContactNotifyTokens.IsEmpty(); }
 
 	UFUNCTION(BlueprintCallable, Category = "Combat|Weapon Motion")
 	void EndGroundContact();

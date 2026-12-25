@@ -85,7 +85,7 @@ float vapor = .56 * skirt;
 float alpha = min(.82, (shock + vapor) * timeMask * OwnerVisibility);
 float3 edgeColor = lerp(float3(.16, .42, .80), float3(.72, 1.07, 1.43), rim * lerp(.70, 1., noise));
 float3 soot = lerp(float3(.015, .014, .023), float3(.092, .083, .107), .54 * streak);
-float3 color = (edgeColor * shock + soot * vapor) / max(.002, shock + vapor);
+float3 color = (edgeColor * shock + float3(.12,.31,.83)*shock*shock + soot * vapor) / max(.002, shock + vapor);
 // Bend the scene along the pressure front only. Zero is neutral in 2D Offset mode.
 float2 warp = Texture2DSample(Distortion, DistortionSampler,
     float2(UV.x * 1.25 - t * .20, UV.y * 1.48)).rg * 2. - 1.;
@@ -102,7 +102,7 @@ float density = exp2(-3.7 * radius) * (1 - smoothstep(.56, 1., radius));
 float2 phase = float2(Seed * 1.67 - Age * .15, Seed * 2.31 + Age * .12);
 float grain = Texture2DSampleBias(Breakup, BreakupSampler, UV * .81 + phase, 1.5).r;
 float fade = smoothstep(0., .23, Age) * (1 - smoothstep(.27, 1., Age));
-float3 color = lerp(float3(.035, .029, .045), float3(.11, .093, .126), grain);
+float3 color = lerp(float3(.035, .029, .045), float3(.135, .084, .194), grain);
 return float4(color, density * (.68 + .32 * grain) * fade * .27);
 '''
 WIND_PARTICLE_SHADER = '''
@@ -116,7 +116,7 @@ float tips = smoothstep(0., .30, along) * (1 - smoothstep(.61, 1., along));
 float fade = smoothstep(0., .08, life) * (1 - smoothstep(.28, 1., life));
 float distanceFade = 1 - smoothstep(1900., 4700., PixelDepthCm);
 float strands = smoothstep(.10, .86, shape);
-float3 color = lerp(float3(.023, .020, .032), float3(.205, .180, .225), strands);
+float3 color = lerp(float3(.023, .020, .032), float3(.264, .195, .47), strands);
 return float4(color, side * tips * fade * distanceFade * (.25 + .38 * strands));
 '''
 MAGIC_PARTICLE_SHADER = '''
@@ -129,7 +129,7 @@ float center = exp2(-6.8 * radius);
 float halo = exp2(-2.0 * radius) * (1 - smoothstep(.50, 1., radius));
 float fade = smoothstep(0., .09, life) * (1 - smoothstep(.26, 1., life));
 float distanceFade = 1 - smoothstep(2100., 4900., PixelDepthCm);
-float3 color = lerp(float3(.147, .044, .231), float3(.55, .27, .79), .73 * center + .18 * flow);
+float3 color = lerp(float3(.147, .044, .231), float3(.48, .78, 1.68), .66 * center + .22 * flow);
 return float4(color, (center * .76 + halo * (.13 + .20 * dust)) * fade * distanceFade);
 '''
 ARRIVAL_SHADER = '''
@@ -143,7 +143,7 @@ float core = exp2(-band * band * lerp(167., 47., t));
 float dust = exp2(-(band + .12) * (band + .12) * 27.);
 float fade = smoothstep(0., .026, StageAge) * (1 - smoothstep(.075, .38, StageAge));
 float margin = 1 - smoothstep(.76, .99, r);
-float3 color = lerp(float3(.035, .026, .047), float3(.44, .29, .57), core * lerp(.50, .91, noise));
+float3 color = lerp(float3(.035, .026, .047), float3(.46, .29, .86), core * lerp(.50, .91, noise));
 return float4(color, min(.78, (core * .59 + dust * .24) * margin * fade * lerp(.55, 1., noise) * OwnerVisibility));
 '''
 

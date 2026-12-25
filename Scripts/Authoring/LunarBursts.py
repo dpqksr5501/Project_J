@@ -18,7 +18,7 @@ float seed=frac(lane*.618034+.13);
 float start=smoothstep(.0,.115,s)*(1.-smoothstep(.79,1.,s));
 float gate=Timing.g>0?Timing.b:1.;
 float3 violet=float3(.49,.048,1.92);
-float3 iris=float3(1.33,.31,3.54);
+float3 iris=lerp(float3(.21,.85,3.82),float3(1.33,.31,3.54),smoothstep(.17,.72,seed));
 float3 white=float3(5.9,3.48,8.4);
 float aaY=clamp(fwidth(UV.y),.005,.083);
 [branch] if(lane<1.5){
@@ -43,9 +43,11 @@ float a=0.;
     float curl=smoothstep(.025,.59,y)*(1.-smoothstep(.48,.85,y));
     float tail=tooth*curl;
     float flare=exp2(-10.*abs(s-2.8*t-.14*seed));
-    col=white*core*(.23+.76*flare)+iris*halo*.42+violet*tail*.57;
+    float3 edgeLight=lerp(float3(1.32,4.68,7.51),white,seed);
+    float claw=exp2(-32.*abs(y-.36+.085*density))*(.26+.74*tooth);
+    col=edgeLight*(core*(.57+.93*flare)+claw*.46)+iris*halo*.64+violet*tail*.57;
     float torn=smoothstep(.15,.72,density+.22*sin(22.*s+lane*2.+6.*density)+.2);
-    a=saturate(.55*halo+core+.83*tail)*breakage*torn*smoothstep(-.01,.15,4.7*t+.23-s);
+    a=saturate(.55*halo+core+.83*tail+claw)*(.31+.69*breakage)*(.36+.64*torn)*smoothstep(-.01,.15,4.7*t+.23-s);
 }
 else if(lane<31.5){
     float peel=smoothstep(.09,.65,y+density*.23)*(1.-smoothstep(.41,.98,y));
@@ -56,10 +58,18 @@ else if(lane<31.5){
 else{
     float center=.16+head*.88;
     float l=saturate(1.-abs(s-center)*(3.+seed*3.7));
-    float tip=1.-smoothstep(.008,.028+aaY+.31*l,f);
-    float light=exp2(-19.*abs(s-center));
-    col=lerp(iris,white,light)*(.5+seed*.61);
-    a=tip*l*smoothstep(.0,.05,t)*(1.-smoothstep(.58,.99,head));
+    // Only the small flying fragments. Preserve the main arc, pressure
+    // front, and the opening of the contact. A cooler fleck trails the tip.
+    float size=.55+.45*seed;
+    float tip=1.-smoothstep(.008,.023+aaY+.22*l*size,f);
+    float light=exp2(-27.*abs(s-center));
+    float offset=s-center+.055+.092*head;
+    float chip=exp2(-59.*abs(offset)-14.*abs(y-.26-.46*seed));
+    float twinkle=exp2(-18.*abs(t-.11-.29*seed));
+    float tail=chip*(.27+.55*twinkle)*smoothstep(.05,.31,t);
+    col=lerp(iris,white,light*(.55+.36*twinkle))*(.54+.57*seed);
+    col+=float3(.16,.51,1.14)*tail;
+    a=saturate(tip*l+tail)*smoothstep(.0,.05,t)*(1.-smoothstep(.52,.99,head));
 }
 return float4(col,start*a*(1.-smoothstep(.34,.95,t))*gate);
 """

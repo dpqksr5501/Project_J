@@ -7,14 +7,39 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'Authoring'))
 from GreatswordRoutes import ARTS, BOOK, STARTS, AIR, RINGS, WAVES, AREAS, MAX_ENDPOINT_CM, MAX_RADIUS_CM
 
-from GreatswordBursts import beats, recipes, draw, release
+from GreatswordBursts import SURFACES, beats, recipes, draw, release
 
 class GreatswordTests(unittest.TestCase):
+    def test_contact_is_opt_in_and_uses_montage_time(self):
+        from GreatswordRoutes import blade_windows
+        enabled={m.i for m in ARTS if blade_windows(m)}
+        self.assertTrue({8,24,26,64,67} <= enabled)
+        self.assertTrue(enabled.isdisjoint({1,3,17,25,61,72,85}))
+        for m in ARTS:
+            last=0
+            for intent,start,touch,release,end,depth,off_hand in blade_windows(m):
+                self.assertTrue(last<=start<touch<=release<end<=m.length,m.name)
+                self.assertTrue(0<=off_hand<=1)
+                self.assertEqual(depth>0,intent=='Pierce')
+                last=end
+
+    def test_blade_support_preserves_width_and_length(self):
+        from WeaponContactHull import support_hull
+        for width in (3.,32.):
+            vertices=[(0.,0.,0.),(0.,190.,0.),(width,120.,0.),(-width,120.,0.),(0.,110.,4.)]
+            samples=support_hull(vertices,(0.,0.,0.))
+            self.assertEqual(samples[0],vertices[1])
+            self.assertEqual(samples,support_hull(vertices[::-1],(0.,0.,0.)))
+            self.assertEqual(max(x for x,y,z in samples),width)
+            self.assertEqual(max(z for x,y,z in samples),4.)
+        with self.assertRaises(ValueError):
+            support_hull([(0.,0.,0.),(float('nan'),0.,0.)],(0.,0.,0.))
+
     def test_screens_use_only_imported_base_geometry(self):
         from CombatEffectLOD import source_radius
         # Compare to imported LOD0. The reloaded mesh includes other LODs
         # in its bounds and previously changed the stamp on a second build.
-        for label, radius in (('Arc360',697.5160941844201), ('Slash54',711.3414251063241)):
+        for label, radius in (('Arc360',698.0363202574183), ('Slash54',664.204670862048)):
             vertices=draw(recipes()[label],label).v
             self.assertAlmostEqual(source_radius(vertices),radius,places=8)
             self.assertEqual(source_radius(vertices),source_radius(vertices[::-1]))
@@ -142,7 +167,16 @@ class GreatswordTests(unittest.TestCase):
             geo=draw(m,label)
             with self.subTest(label):
                 stage_max=9 if label=='Heave64' else 1
-                self.assertTrue(all((0<=u<(31 if label=="Heave64" else 27) and 0<=v<=stage_max) or (32<=u<416 and 0<=v<=49 and int(v)==v) for u,v,_ in geo.v))
+                copper=64 if label in SURFACES else 0
+                for u,v,_ in geo.v:
+                    if u>=32:
+                        self.assertTrue(u<416 and 0<=v-copper<=49 and int(v)==v)
+                    elif v>stage_max:
+                        self.assertIn(label,SURFACES)
+                        first,last=(18,25) if SURFACES[label] in ('pressure','annulus') else (2,15)
+                        self.assertTrue(0<=u<1 and first<=v<=last and v*2==int(v*2))
+                    else:
+                        self.assertTrue(0<=u<(31 if label=='Heave64' else 27) and v>=0)
                 if label.startswith(('Arc','Impact','Ring','Break','Wheel','Cliff')):
                     self.assertEqual(sum(u==0 and v==0 for u,v,_ in geo.v),1)
                 if label.startswith(('Arc','Impact','Ring','Break')):
@@ -164,7 +198,7 @@ class GreatswordTests(unittest.TestCase):
             for i in range(0,len(geo.f),3):
                 a,b,c=[idx for idx, in geo.f[i:i+3]]
                 tile=int(geo.v[a][0])
-                if tile<6:
+                if tile<6 and not (label in SURFACES and geo.v[a][1]>=2):
                     for pair in ((a,b),(b,c),(c,a)):edges[tuple(sorted(pair))]+=1
                 if tile>=32:
                     faces[tile]+=1
@@ -229,7 +263,7 @@ class GreatswordTests(unittest.TestCase):
         self.assertIn(PHASE,ink_source(False))
         for label,m in recipes().items():
             mesh=draw(m,label)
-            faces=[v for u,v,pt in mesh.v if u>=32]
+            faces=[v-(64 if label in SURFACES else 0) for u,v,pt in mesh.v if u>=32]
             self.assertEqual(len(faces)%24,0,label)
             orders=[]
             kinds=set()
@@ -243,7 +277,7 @@ class GreatswordTests(unittest.TestCase):
             elif faces:self.assertNotIn(0,kinds,label)
             if m.i in (1,14):
                 self.assertEqual(kinds,{SHEAR},label)
-                self.assertEqual(orders,sorted(orders))
+                self.assertEqual(orders,sorted(orders,reverse=m.i==1))
                 self.assertGreaterEqual(len(set(orders)),6)
             if m.i==24:self.assertEqual(kinds,{BLAST})
             if m.i in (48,56,81,90):self.assertIn(RECALL,kinds,label)

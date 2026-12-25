@@ -2,6 +2,8 @@
 
 [화면 기준](SkillVFXBaseline.md) · [직업과 스킬 제작 카드](CombatVFXTemplate.md) · [초기 반려 화면](CombatVFXDirection.md) · [촬영과 검수](CombatVFXReview.md)
 
+[실제 게임 적용 이후의 평가와 영상](SkillVFXGameplay.md)에서 이전에 통과한 독립 시연과 실제 입력의 차이를 본다. 대검의 전체적인 무게와 보정 후 스펠블레이드 평타는 선호 기준이다. 내려찍기가 가로로 감기는 문제, 한쪽으로 치우친 파생기, 굵은 파편은 별개로 점검한다.
+
 ## 어떤 문제를 풀었나
 
 | 사용자가 지적한 문제 | 화면에서 확인할 원인 | 다음 시도와 재발 검사 |

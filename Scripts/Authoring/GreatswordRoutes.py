@@ -288,4 +288,21 @@ def contacts(m):
     t={13:2,16:3,56:2,60:6,63:6}.get(i)
     return single(line(0,length,width*.5),station(m,t) if t else None)
 
+
+def blade_windows(m):
+    """Explicit visual intent. Use the blade clock, not delayed damage or root travel."""
+    intent = BOOK[m.i].get('blade')
+    if not intent:
+        return []
+    if intent == 'heave':
+        return [('Pierce', m.stop-.12, m.stop, m.stop+.26, m.hit, 6., 1.)]
+    if intent == 'landing':
+        return [('Strike', m.stop-.04, m.impact-.03, m.impact+.18, min(m.length, m.impact+.36), 0., 1.)]
+    if intent == 'rush':
+        return [('Strike', m.hit-.10, m.hit, m.hit+.37, m.hit+.55, 0., 1.)]
+    assert m.clip == 'V' and intent in ('chop','plant')
+    touch = CLIPS['V'][2]-m.start
+    return [('Plant' if intent == 'plant' else 'Strike', touch-.105, touch-.035,
+             touch+(.38 if intent == 'plant' else .25), touch+.48, 0., 1.)]
+
 ARTS=[Art(i,name,side) for i in BOOK for name,side in variants(i)]

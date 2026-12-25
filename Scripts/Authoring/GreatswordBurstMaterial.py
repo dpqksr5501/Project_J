@@ -8,6 +8,7 @@ PARTICLES=FOLDER+'/Particles'
 MESHES=FOLDER+'/Meshes'
 SURFACE_MAPS=(
     ('ForgeTex','/Game/G-spot_Lab/MagicEnergyVFXShaderLitePack/Textures/T_MagicEnergy_Dark_02'),
+    ('CoalRibbon','/Game/SlashTrail_SoftTofu/Resource/Texture/T_slash_Ribbon_01'),
     ('FangTex','/Game/Knife_light/Texture/daoguang'),
 )
 
@@ -27,19 +28,73 @@ def face_v(motion,progress,corner):
 
 # One clock in both shader stages keeps the volume and its moving bounds
 # together. The encoded face spans [2n,2n+1], never a neighbouring code.
+# A side step reflects the mesh on Y but both variants use the same
+# upper-body animation. Invert the paint clock once, including the plume.
+MIRROR="""
+bool reflected=dot(cross(TransformLocalVectorToWorld(Parameters,float3(1,0,0)),
+                         TransformLocalVectorToWorld(Parameters,float3(0,1,0))),
+                         TransformLocalVectorToWorld(Parameters,float3(0,0,1)))<0.;
+"""
 PHASE="""
-    float tag=floor(UV.y*.5);
+    float tag=floor(fmod(UV.y,64.)*.5);
     float kind=ceil(tag*.125);
     float order=frac(max(0.,tag-1.)*.125)*(8./7.);
+    if(reflected && kind==1.)order=1.-order;
     float k=frac(sector*.713);
     float delay=kind==0. ? k*.135 : kind==2. ? order*.087+.056*k : order*.152+k*.039;
     float age=saturate((t-delay)*(kind==0. ? 1.23 : kind==2. ? 1.225 : 1.19));
 """
 
-INK=Template("""
+MOLTEN="""
+// Additional islands live in mode zero, above the original section's V.
+// Existing sparks, surface projection, closed core and plume codes stay independent.
+[branch] if(mode==0. && v>=2.) {
+    float lane=floor(v*.5)-1.;
+    bool blast=lane>=8.;
+    float y=2.*frac(v*.5);
+    float k=frac(lane*.617);
+    float age=t-(blast ? .25 : .31)*s-.084*k;
+    float2 coord=float2(s*1.45-t*.61+k,y*.92+.24*k);
+    float4 grainMap=Texture2DSampleLevel(ForgeTex,ForgeTexSampler,frac(coord),1.3);
+    float4 vaporMap=Texture2DSampleLevel(HazeTex,HazeTexSampler,frac(coord*float2(1.47,1.3)),1.);
+    float density=saturate(.26+grainMap.r*1.28+vaporMap.r*.47);
+    // Chipped gold edge, dark rolled shoulder, and scattered hot seams.
+    // Keep the sampled profile stationary in the transverse direction.
+    float4 flakes=Texture2DSampleLevel(CoalRibbon,CoalRibbonSampler,
+                         float2(frac(s*.97+.18*k-.32*t),saturate(y)),1.35);
+    float ore=saturate(dot(flakes.rgb,float3(.55,.36,.29))+.26*flakes.a);
+    float chip=sin(31.*s+15.*y+8.*density-t*8.);
+    float width=saturate(1.-abs(y*2.-1.));
+    float centre=y-.51-.095*sin(8.*s+5.*k)-.06*chip;
+    float core=exp2(-29.*abs(centre));
+    float front=exp2(-10.*abs(age-.068));
+    float stria=pow(saturate(.5+.5*sin(53.*y+4.*s+5.*density-2.*t)),7.);
+    float fall=smoothstep(-.052,.018,age)*(1.-smoothstep(.11,.67,age));
+    float fade=smoothstep(.0,.065,min(s,1.-s));
+    float scatter=smoothstep(.14,.8,ore+.28*density+.26*chip);
+    float coverage=saturate(width*(.36+density+.23*chip+.4*scatter)+.62*core);
+    coverage*=1.-smoothstep(.26,.65,age)*(.83-.71*scatter);
+    float3 copper=lerp(float3(.24,.033,.012),float3(2.6,.34,.045),density);
+    float3 hot=float3(8.6,3.56,.91);
+    float vein=exp2(-38.*abs(y-.28+.063*chip))*(.31+.69*scatter);
+    float gleam=(core+.24*stria+.46*vein)*(.35+1.24*front+.15*ore);
+    copper*=lerp(float3(.57,.27,.26),float3(1.,1.23,1.),saturate(ore+.51*width));
+    if(blast){
+        // Rising shells fracture as they cool, without a second flash.
+        gleam*=density*(.82+.72*scatter);
+        coverage*=.67+.33*scatter;
+        coverage*=smoothstep(.08,.48,density+.24*chip-.44*s);
+        fade=1.-smoothstep(.57,1.,s);
+    }
+    return float4(copper*(.64+front)+hot*gleam,alpha*coverage*fade*fall);
+}
+"""
+
+INK=Template(MIRROR+"""
 float t=saturate((Clock-Timing.r)/max(.04,Timing.g));
 float mode=floor(UV.x);$clock
 float s=saturate(frac(UV.x)/.875),v=$ordinate;
+if(reflected && mode<5.)s=1.-s;
 float seed=frac(mode*.6137);
 float alpha=Timing.b*${envelope}smoothstep(75.,228.,Parameters.ScreenPosition.w);
 float3 black=float3(.002,.00035,.0011);
@@ -51,6 +106,8 @@ float2 gradX=ddx(flow),gradY=ddy(flow);
     float group=floor((mode-32.)/6.);
     float sector=fmod(group,32.);
     float face=mode-32.-6.*group;
+    bool copperCloud=v>=64.;
+    if(copperCloud)v-=64.;
     float distanceFade=1.-smoothstep($depth_range,Parameters.ScreenPosition.w);
     if(distanceFade<=0.)return 0.;
     float side=frac(face*.5)*4.-1.;
@@ -111,8 +168,12 @@ float2 gradX=ddx(flow),gradY=ddy(flow);
     float cover=saturate(density*.63*dz*dz);
     float fire=light/max(.94,density);
     float heat=1.-smoothstep(.17,.62,age);
-    float3 c=lerp(black,float3(.046,.005,.004),saturate(mid.z+.27*k+.18));
-    c+=heat*(float3(1.22,.004,.009)*fire*fire*fire*(.38+1.1*k)+float3(2.92,.21,.051)*veins*.49);
+    float3 c=lerp(black,float3(.079,.022,.008),saturate(mid.z+.27*k+.18));
+    c+=heat*(float3(1.55,.145,.021)*fire*fire*fire*(.38+1.1*k)+float3(3.19,.68,.08)*veins*.64);
+    if(copperCloud){
+        c=float3(.027,.009,.004)+heat*(float3(1.58,.32,.038)*fire*fire+float3(2.35,.62,.091)*veins*.52);
+        cover*=cut ? .55 : .77;
+    }
     return float4(c,alpha*cover*fade*distanceFade*.87);
 }
 ${rock}
@@ -137,7 +198,7 @@ ${rock}
     float streak=saturate(1.-abs(s-f)/(s>f ? .048 : tail))*(1.-d*d);
     float heat=pow(saturate(1.-d),3.);
     float tip=exp2(-36.*abs(s-f))*heat;
-    float3 chip=hot ? edge*(.53+1.31*heat)+float3(23.,8.7,1.72)*tip : black+blood*.22*heat;
+    float3 chip=hot ? edge*(.53+1.31*heat)+float3(22.,9.7,2.22)*tip : black+blood*.22*heat;
     float fade=smoothstep(.0,.043,u)*(1.-smoothstep(.59,1.,u));
     return float4(chip,alpha*saturate(streak*1.71)*fade);
 }
@@ -158,7 +219,7 @@ if(mode==6.){
     float fade=smoothstep(.0,.13,t)*(1.-smoothstep(.39,.96,t));
     float lip=smoothstep(.0,.12,v)*smoothstep(.0,.13,1.-v);
     float ember=.34*exp2(-47.*abs(q))*smoothstep(.31,.68,scar)*(1.-smoothstep(.2,.53,t));
-    return float4(float3(.018,.008,.006)+blood*.29*ash+edge*ember,
+    return float4(float3(.018,.008,.006)+blood*.29*ash+float3(4.6,.75,.066)*ember,
                   alpha*soft*fade*lip*saturate(ash+.57*ember));
 }
 // The flash moves along the blade. An ember core and two fine wakes can
@@ -181,7 +242,7 @@ float2 tipUV=float2(.075+.82*s,.5+.29*(1.-facet)-.046);
 float steel=Texture2DSampleLevel(FangTex,FangTexSampler,tipUV,2.).r;
 float hot=front*(.18+stripe*.81);
 float3 col=black+blood*(.25+.74*stripe)+edge*(1.12*ridge*stripe+.56*hot)
-    +float3(10.8,1.21,.21)*steel*ridge*(.19+.94*hot);
+    +float3(10.8,2.54,.37)*steel*ridge*(.19+.94*hot);
 float glow=(mode==0.||mode==5.) ? 1. : mode==1. ? .41 : mode==4. ? .39 : .49;
 float broken=saturate(.07+stripe*1.31+.34*ridge+.47*front-1.5*age);
 float tail=mode==5. ? 1. : $decay;
@@ -222,8 +283,11 @@ HEAVE_ROCK="""
     float fissure=(1.-smoothstep(.007,.033,vein))*smoothstep(.13,.56,relief);
     float heat=exp2(-6.2*max(0.,t-.13));
     float3 face=float3(.082,.053,.044)*(.11+k*.44+1.48*relief*relief)*(mode==30.?1.55:.69);
+    float4 seam=Texture2DSampleLevel(CoalRibbon,CoalRibbonSampler,frac(uv*.21+.23*station),1.8);
+    float quartz=saturate(.37*seam.a+seam.r);
+    face+=heat*quartz*fissure*float3(3.6,1.45,.24);
     float ember=.8*fissure+.37*exp2(-38.*v)*relief+2.45*pow(relief,8.);
-    return float4(face+float3(2.4,.115,.011)*heat*ember,alpha*crest*chip);
+    return float4(face+float3(3.3,.48,.036)*heat*ember,alpha*crest*chip);
 }
 [branch] if(mode==6.) {
     float2 uv=float2(s,v)*float2(1.2,2.6)+station*.19;
@@ -243,12 +307,12 @@ def ink_source(travelling,heave=False):
     # A moving crest keeps a rolling core through the whole translation.
     # Its sparks still use the independent ballistic clock.
     if travelling:
-        return INK.substitute(phase=PHASE,rock="",ordinate="UV.y",
+        return INK.substitute(phase=PHASE,rock=MOLTEN,ordinate="UV.y",
             clock=("\n    float flight=t;\n"
                    "    if(mode<6. || mode>=32.)t=.145+.135*flight+.045*sin(18.*flight);\n    "),
             envelope="smoothstep(0.,.055,flight)*(1.-smoothstep(.89,1.,flight))*",
             depth_range="2250.,4120.",onset=".025",sweep=".025",decay="1.")
-    return INK.substitute(phase=PHASE,rock=HEAVE_ROCK if heave else "",clock=HEAVE_CLOCK if heave else "",
+    return INK.substitute(phase=PHASE,rock=HEAVE_ROCK if heave else MOLTEN,clock=HEAVE_CLOCK if heave else "",
                           ordinate="UV.x>=32. ? UV.y : UV.y-2.*stageCode" if heave else "UV.y",
                           envelope="step(0.,t)*" if heave else "",depth_range="1620.,3000.",
                           onset=".225",sweep=".18",decay="1.-smoothstep(.095,.51,age)")
@@ -259,7 +323,7 @@ float t=saturate((Clock-Timing.r)/max(.05,Timing.g));
 return TransformLocalVectorToWorld(Parameters,float3(3200.*(t-.5),0.,0.));
 """
 
-SCATTER_SOURCE=Template("""
+SCATTER_SOURCE=Template(MIRROR+"""
 
 float t=saturate((Clock-Timing.r)/max(.05,Timing.g));
 ${clock}if(UV.x>=32.){
@@ -319,13 +383,14 @@ def shader(label,code):
     return arc.author_material(arc.tools.create_asset(name,MATERIALS,u.Material,u.MaterialFactoryNew()),
                                code,surface_maps=SURFACE_MAPS)
 
-def materials():
+def materials(*,rim_only=False):
     import unreal as u
     import ForwardSlashAssets as arc
     rim=shader('Rim',ink_source(False))
-    wheel=shader('Wheel',ink_source(True))
-    heave=shader('Heave',ink_source(False,heave=True))
+    wheel=None if rim_only else shader('Wheel',ink_source(True))
+    heave=None if rim_only else shader('Heave',ink_source(False,heave=True))
     for obj,code,bound in [(wheel,ADVANCE,1850.),(rim,SCATTER,292.),(heave,HEAVE_SCATTER,964.)]:
+        if obj is None:continue
         nodes=arc.editor.get_material_expressions(obj)
         offset=next((n for n in nodes if isinstance(n,u.MaterialExpressionCustom)
                      and arc.get(n,'output_type')==u.CustomMaterialOutputType.CMOT_FLOAT3),None)

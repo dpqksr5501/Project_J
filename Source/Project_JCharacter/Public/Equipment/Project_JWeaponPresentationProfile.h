@@ -174,6 +174,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon")
 	FName SheathedSocketName = TEXT("WeaponSocket_Back");
 
+	/** Generated from this skin's mesh. A different mesh must supply its own samples. */
+	UPROPERTY(EditDefaultsOnly, Category="Weapon|Contact")
+	TSoftObjectPtr<UStaticMesh> ContactMesh;
+
+	/** Mesh-local support vertices, furthest axial point first. */
+	UPROPERTY(EditDefaultsOnly, Category="Weapon|Contact")
+	TArray<FVector> ContactHull;
+
 	/** Optional data-driven independent weapon motion. Kept separate from combat rules and item stats. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Weapon Motion")
 	FProject_JWeaponMotionPresentation MotionPresentation;

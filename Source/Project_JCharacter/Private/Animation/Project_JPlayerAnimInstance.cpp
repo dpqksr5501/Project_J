@@ -26,6 +26,8 @@
 #include "Combat/Project_JAttackDefinition.h"
 #include "Combat/Project_JCombatStyleDefinition.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Project_JLocomotionAnimStateComponent.h"
 #include "DefaultMovementSet/CharacterMoverComponent.h"
 #include "DefaultMovementSet/Settings/CommonLegacyMovementSettings.h"
@@ -214,6 +216,7 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 	const auto* Mesh = GetSkelMeshComponent();
 	const auto& Combat = Data.Combat;
 	const auto* ActiveInstance = GetActiveMontageInstance();
+	AttackRecoveryFrame.BladePlane.Shape.Reset();
 	const bool bEnabled = Player && Mesh && !IsDedicatedServerAnimationContext()
 		&& AttackRecoveryPresentation.GetValueOnGameThread() > 0
 		&& Mesh->GetPredictedLODLevel() <= 1
@@ -243,6 +246,7 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 		|| RecoveryWeaponProfile != WeaponProfileKey || RecoveryWeapon != WeaponKey || RecoveryBodyProfile != BodyProfileKey);
 	if (!bRecoveryPresentationEnabled || bIdentityChanged)
 	{
+		CachedBladeShape.Reset();
 		RecoveryStyle = StyleKey;
 		RecoveryWeaponProfile = WeaponProfileKey;
 		RecoveryWeapon = WeaponKey;
@@ -321,6 +325,7 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 	if (Instance && Instance->GetInstanceID() != ObservedRecoveryMontage)
 	{
 		ObservedRecoveryMontage = Instance->GetInstanceID();
+		ObservedContactAttack.Reset();
 		ObservedRecoveryAsset = Instance->Montage;
 		AttackRecoveryFrame.bInterrupted = false;
 		AttackRecoveryFrame.Visit = INDEX_NONE;
@@ -419,6 +424,8 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 					}
 					RecoveryPoseStart = FMath::Clamp(RecoveryPoseStart, 0.05f, FMath::Max(0.05f, End - 0.03f));
 					const auto& Attack = **Entry;
+					if (!Attack.BladeWindows.IsEmpty() && WeaponProfile && WeaponProfile->MotionPresentation.GroundContact.bEnableGroundContact
+						&& !WeaponProfile->ContactHull.IsEmpty()) ObservedContactAttack = Entry->Get();
 					// A grounded return may step even while the action still suppresses
 					// movement input. Honor authored travel on proxies without a local move.
 					RecoveryPoseStart = FMath::Max(RecoveryPoseStart, LastMontageNotifyTime);
@@ -447,6 +454,70 @@ void UProject_JPlayerAnimInstance::UpdateAttackRecoveryPresentation(const FProje
 		PreviousRecoveryPosition = Instance->GetPosition();
 		AttackRecoveryFrame.bSettle = !Data.Movement.bMovementDashTravel && PreviousRecoveryPosition >= RecoveryPoseStart;
 		AttackRecoveryFrame.bCapture = PreviousRecoveryPosition + 0.24f >= RecoveryPoseStart;
+		// Only explicitly authored montage windows can wake the cosmetic solver. No extra
+		// world query, component scan or IK on other attacks. Legacy contact owns its window.
+		if (const auto* Attack = ObservedContactAttack.Get(); Attack && ActiveInstance == Instance && !AttackRecoveryFrame.bSettle
+			&& !AttackRecoveryFrame.bInterrupted && !AttackRecoveryFrame.bWeaponOwnsGrip
+			&& WeaponComp && WeaponProfile && !WeaponComp->HasGroundContactWindow())
+		{
+			const float Pos = Instance->GetPosition();
+			for (const auto& Window : Attack->BladeWindows)
+			{
+				if (Pos <= Window.Begin || Pos >= Window.End || !Window.IsValid(Instance->Montage->GetPlayLength())) continue;
+				const auto& Motion = WeaponProfile->MotionPresentation;
+				if (!Motion.GroundContact.bEnableGroundContact || WeaponProfile->ContactHull.Num() < 2
+					|| WeaponProfile->ContactHull.Num() > FProject_JBladeShape::Capacity) break;
+				auto* Part = Cast<UStaticMeshComponent>(WeaponComp->GetWeaponVFXAttachmentComponent(Motion.PrimaryGripSocketName));
+				const auto* Weapon = WeaponComp->GetSpawnedWeapon();
+				const auto* Mount = Weapon ? Weapon->GetRootComponent() : nullptr;
+				if (!Part || !Part->GetStaticMesh() || WeaponProfile->ContactMesh.Get() != Part->GetStaticMesh()
+					|| !Mount || Mount->GetAttachParent() != Mesh || Mount->GetAttachSocketName() != WeaponProfile->DrawnSocketName) break;
+				const FName Bone = Mesh->GetSocketBoneName(Mount->GetAttachSocketName());
+				static const FName Left(TEXT("hand_l")), Right(TEXT("hand_r"));
+				if (Bone != Left && Bone != Right) break;
+				if (!CachedBladeShape || CachedBladePart.Get() != Part)
+				{
+					// Capture the rigid mount, never an animated world-space goal.
+					const FTransform Local = Part->GetComponentTransform().GetRelativeTransform(Mesh->GetSocketTransform(Bone));
+					if (Local.ContainsNaN() || !Motion.GroundContact.GetValidationFailure().IsNone()) break;
+					auto Shape = MakeShared<FProject_JBladeShape, ESPMode::ThreadSafe>();
+					for (const FVector& V : WeaponProfile->ContactHull)
+					{
+						const FVector Point = Local.TransformPosition(V);
+						if (!Point.ContainsNaN()) Shape->Samples.Add(Point);
+					}
+					if (Shape->Samples.Num() != WeaponProfile->ContactHull.Num()) break;
+					CachedBladeShape = Shape;
+					CachedBladePart = Part;
+				}
+				auto& Plane = AttackRecoveryFrame.BladePlane;
+				Plane.Shape = CachedBladeShape;
+				Plane.bPrimaryLeft = Bone == Left;
+				Plane.Weight = Window.Weight(Pos) * FMath::Clamp(Instance->GetWeight(), 0.f, 1.f);
+				Plane.OffHand = Motion.bEnableSecondaryGripContact ? Window.OffHand : 0.f;
+				// Airborne attacks may be in flying mode until montage exit. The mesh
+				// origin supplies the authored stance plane until Mover has fresh support.
+				Plane.Normal = FVector::UpVector;
+				Plane.PlaneOffset = 0.;
+				const auto* Owner = Cast<AProject_JMoverPawn>(Player);
+				FHitResult Floor;
+				if (const auto* Mover = Owner ? Owner->GetMover() : nullptr; Mover
+					&& Mover->TryGetFloorCheckHitResult(Floor) && Floor.IsValidBlockingHit()
+					&& Floor.ImpactNormal.Z > 0.75 && !Floor.ImpactNormal.ContainsNaN() && !Floor.ImpactPoint.ContainsNaN())
+				{
+					const FTransform& TM = Mesh->GetComponentTransform();
+					const FVector N = TM.InverseTransformVectorNoScale(Floor.ImpactNormal).GetSafeNormal();
+					const double Height = N.Dot(TM.InverseTransformPosition(Floor.ImpactPoint));
+					if (FMath::Abs(Height) < 10. && N.Z > 0.75)
+					{
+						Plane.Normal = N;
+						Plane.PlaneOffset = Height;
+					}
+				}
+				Plane.PlaneOffset += Window.Intent == EProject_JBladeContact::Pierce ? -Window.Depth : Motion.GroundContact.SurfaceClearance;
+				break;
+			}
+		}
 		if (!AttackRecoveryFrame.bCapture) return;
 	}
 

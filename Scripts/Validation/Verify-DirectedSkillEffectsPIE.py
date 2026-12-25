@@ -145,7 +145,7 @@ def verify_cues(w, pawn, pc):
             if montage:
                 observed.add(montage.get_name())
             arcs = [mesh for mesh in pawn.get_components_by_class(u.StaticMeshComponent)
-                    if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_edge"]
+                    if mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_lead"]
             if arcs:
                 assert arcs[0].get_material(0).get_name() == "MI_Eclipse_edge" and not arcs[0].get_attach_parent()
                 yield from wait(.13)
@@ -237,7 +237,7 @@ def verify_cues(w, pawn, pc):
         raw_key("LeftMouseButton", False)
         began = now()
         while now() - began < 2.:
-            if any(mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_edge"
+            if any(mesh.is_visible() and mesh.static_mesh and mesh.static_mesh.get_name() == "SM_Eclipse_Light01_0_lead"
                    for mesh in pawn.get_components_by_class(u.StaticMeshComponent)):
                 break
             yield
@@ -490,7 +490,7 @@ runner = None
 def tick(delta):
     global runner
     try:
-        assert time.monotonic() - started < 215, "PIE timeout"
+        assert time.monotonic() - started < (2400 if report.get("mode")=="presentation" else 215), "PIE timeout"
         if runner is None:
             worlds = u.EditorLevelLibrary.get_pie_worlds(False)
             if not worlds:

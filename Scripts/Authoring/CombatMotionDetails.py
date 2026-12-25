@@ -358,9 +358,9 @@ def bind(name,cues,*,verify=False):
         if move and art.get(c,'sampled_blade_length_cm')>0:
             # A donor profile can already have been rebuilt for another
             # variant. Never import the donor's cosmetic style by accident.
-            from EclipseBrush import stroke
+            from EclipseBrush import stroke, style_for
             second=str(u.GameplayTagLibrary.get_tag_name(art.get(c,'cue_tag')))=='PresentationCue.Combat.FollowThrough'
-            desired,seconds=stroke(move.source,move.motif,second)
+            desired,seconds=stroke(*style_for(name,move),second)
             old=art.get(c,'world_burst_mesh')
             assert old,(name,desired)
             if old.get_name()!=desired or abs(art.get(c,'burst_seconds')-seconds)>.001:

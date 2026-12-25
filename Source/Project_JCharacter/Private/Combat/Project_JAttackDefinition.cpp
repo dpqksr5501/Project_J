@@ -341,6 +341,16 @@ EDataValidationResult UProject_JAttackDefinition::IsDataValid(FDataValidationCon
 			Project_J::DataValidation::AddError(Context, bHasError, FText::FromString(Failure));
 		}
 	}
+	float PreviousEnd = 0.f;
+	for (const auto& Window : BladeWindows)
+	{
+		if (!Montage || !bMontageDriven || Window.Begin < PreviousEnd || !Window.IsValid(Montage->GetPlayLength()))
+		{
+			Project_J::DataValidation::AddError(Context, bHasError, NSLOCTEXT("ProjectJAttackDefinition", "BladeWindows", "Blade contact requires ordered, finite, non-overlapping windows within the montage."));
+			break;
+		}
+		PreviousEnd = Window.End;
+	}
 	if (bOverrideGripIK && (!FMath::IsFinite(PrimaryGripIKAlpha) || PrimaryGripIKAlpha < 0.0f || PrimaryGripIKAlpha > 1.0f ||
 		!FMath::IsFinite(SecondaryGripIKAlpha) || SecondaryGripIKAlpha < 0.0f || SecondaryGripIKAlpha > 1.0f))
 	{

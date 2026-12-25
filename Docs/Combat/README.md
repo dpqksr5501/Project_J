@@ -2,7 +2,7 @@
 
 직업·전직과 무관하게 [스킬 VFX 기본 템플릿](Authoring/CombatVFXTemplate.md)에서 시작한다. 먼저 [선택한 플레이 화면과 확대 컷](Authoring/SkillVFXBaseline.md)과 [실패 사례와 선택 이유](Authoring/SkillVFXDecisions.md)를 보고, [직업을 바꿔 재현한 결과](Authoring/SkillVFXTrials.md)에서 새 제작자가 놓친 조건을 확인한다.
 
-[유형별 조합](Authoring/CombatVFXComposition.md) · [레퍼런스와 반려 장면](Authoring/CombatVFXDirection.md) · [원본 팩과 재료 검색](Authoring/CombatVFXLibrary.md) · [QA와 인계](Authoring/CombatVFXReview.md) · [독립 시연 실행](../../Scripts/Validation/CombatVFXPreview/README.md)
+[실제 게임 시연과 선호 기준](Authoring/SkillVFXGameplay.md) · [입력별 영상](Authoring/Media/Review.html) · [유형별 조합](Authoring/CombatVFXComposition.md) · [레퍼런스와 반려 장면](Authoring/CombatVFXDirection.md) · [원본 팩과 재료 검색](Authoring/CombatVFXLibrary.md) · [QA와 인계](Authoring/CombatVFXReview.md) · [독립 시연 실행](../../Scripts/Validation/CombatVFXPreview/README.md)
 
 [스펠블레이드 기동 전투와 VFX](Authoring/SpellbladeMobility.md)에서 네 방향 이동, 근접 보스전과 장거리 횡단 예시를 확인한다. [모든 기술의 입력과 후속](Authoring/SpellbladeChainGuide.md)은 저장본 검사 결과를 사용한다.
 

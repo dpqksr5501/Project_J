@@ -26,7 +26,7 @@ float cloud=smoothstep(.0,.35,.79-d-.41*Age)*(1.-smoothstep(.56,.98,length(p)));
 float lit=saturate(d*.77+.31*p.y+.56*f+.14*h-.19);
 float3 col=lerp(float3(.003,.0018,.0024),float3(.105,.029,.017),lit*lit);
 float fire=pow(saturate(f+.46*h-.14),4.)*(1.-smoothstep(.0,.49,Age));
-return float4(col+float3(2.47,.061,.009)*fire*(.34+Seed),cloud*life*.45);
+return float4(col+float3(2.31,.28,.027)*fire*(.24+Seed),cloud*life*.39);
 """
 DUST="""
 float2 p=UV*2.-1.;
@@ -42,7 +42,7 @@ float scatter=saturate(.54*d+.24*n+.36*mid-.28*p.y+.21*Seed);
 float3 tint=lerp(float3(.035,.023,.02),float3(.43,.345,.249),scatter*scatter);
 float heat=exp2(-6.5*Age)*pow(saturate(mid+.28*grit),2.);
 float sparks=smoothstep(.67,.93,grit)*smoothstep(.26,.59,mid);
-return float4(tint+float3(1.48,.21,.043)*heat+float3(7.6,2.1,.57)*heat*sparks,fade*thick*.36);
+return float4(tint+float3(1.48,.21,.043)*heat+float3(7.6,2.1,.57)*heat*sparks,fade*thick*(.22+.15*smoothstep(.17,.55,mid)));
 """
 # A short flash has no hard star or ring silhouette.
 PULSE="""
@@ -51,7 +51,7 @@ float d=length(p);
 float n=Texture2DSample(Grain,GrainSampler,frac(p*.61+Seed+Age*.23)).r;
 float l=1.-smoothstep(.0,.87,Age);
 float a=exp2(-6.*d)*(1.-smoothstep(.59,.97,d))*l;
-float3 col=float3(5.,.27,.034)*(.6+n)+float3(21.,7.1,1.45)*exp2(-15.*d)*l;
+float3 col=float3(4.7,.65,.067)*(.43+n)+float3(21.,7.1,1.45)*exp2(-15.*d)*l;
 return float4(col,a);
 """
 HEAVE_PULSE="""
@@ -61,7 +61,7 @@ float n=Texture2DSample(Grain,GrainSampler,frac(p*.61+Seed+Age*.23)).r;
 float l=smoothstep(.0,.14,Age)*(1.-smoothstep(.14,.98,Age));
 float a=exp2(-6.*d)*(1.-smoothstep(.59,.97,d))*l;
 float core=1.-smoothstep(.14,.58,Age);
-float3 col=float3(4.1,.23,.03)*(.6+n)+float3(17.,5.9,1.25)*exp2(-15.*d)*core;
+float3 col=float3(4.1,.61,.075)*(.51+n)+float3(17.,5.9,1.25)*exp2(-15.*d)*core;
 return float4(col,a);
 """
 SPARK="""
@@ -73,7 +73,7 @@ float w=max(.08,.61-.23*p.y);
 float d=abs(p.x)/w;
 float h=exp2(-3.1*d-1.7*abs(p.y+.38));
 float alpha=(1.-smoothstep(.15,.95,Age))*exp2(-1.7*d)*(1.-smoothstep(.06,.96,abs(p.y)));
-float3 col=float3(2.46,.082,.008)+float3(23.,8.6,1.64)*h*(1.-Age*.84);
+float3 col=lerp(float3(3.1,.39,.018),float3(.54,.042,.005),Age)+float3(23.,10.6,2.24)*h*(1.-Age*.84);
 return float4(col,alpha);
 """
 CHIP="""
@@ -83,7 +83,7 @@ float d=max(abs(bevel)+.33*abs(p.y),abs(p.y-.19*p.x));
 float glint=exp2(-6.*abs(bevel-.16*p.y)-1.86*abs(p.y));
 float l=1.-smoothstep(.16,.95,Age);
 float3 fire=float3(2.8,.16,.021)*(.34+.66*step(.0,bevel))+float3(16.,5.2,.86)*glint;
-float3 ember=lerp(float3(.015,.006,.004),fire*l,smoothstep(.29,.55,Seed));
+float3 ember=lerp(float3(.048,.014,.003),fire*l,smoothstep(.29,.55,Seed))+float3(4.,1.15,.23)*glint*exp2(-14.*abs(Age-.26*Seed));
 return float4(ember,(1.-smoothstep(.29,.71,d))*l);
 """
 
@@ -185,12 +185,13 @@ def make(*,materials_only=False):
     for surface in (ash,dust,blast):soften(surface,29.)
     billow(dust,139.)
     billow(blast,381.)
+    pulse=mat('M_GS_Glint',PULSE,True)
+    soften(pulse,13.)
     if materials_only:
+        soften(mat('M_GS_HeaveGlint',HEAVE_PULSE,True),13.)
         fronts.materials()
         u.log('GS_MATERIALS baked')
         return
-    pulse=mat('M_GS_Glint',PULSE,True)
-    soften(pulse,13.)
     system=builder(fronts.PARTICLES)['system']
     # SpawnPerUnit compares owner velocity. The fastest authored root sweep
     # reaches ~9,000 cm/s. Preserve a finite guard against discontinuities.

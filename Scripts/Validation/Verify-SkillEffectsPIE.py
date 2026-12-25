@@ -26,7 +26,7 @@ settings = u.load_object(None, "/Script/UnrealEd.Default__LevelEditorPlaySetting
 options = dict(PlayNetMode="PIE_Standalone", PlayNumberOfClients=1, RunUnderOneProcess=True)
 original = u.ToolsetLibrary.get_object_properties(settings, list(options))
 assert u.ToolsetLibrary.set_object_properties(settings, json.dumps(options))
-cases = [("Light01","SM_Eclipse_Light01_0_edge"), ("Light02","SM_Eclipse_Light02_0_cross"), ("Light03","SM_Eclipse_Light03_0_orbit"),
+cases = [("Light01","SM_Eclipse_Light01_0_lead"), ("Light02","SM_Eclipse_Light02_0_returning"), ("Light03","SM_Eclipse_Light03_0_finish"),
          ("RightAttack","SM_Eclipse_RightAttack_0_rift"), ("Bash4","SM_Eclipse_Bash4_0_rift"),
          ("Flurry_1","SM_Eclipse_Flurry_1_0_edge"), ("Flurry_2","SM_Eclipse_Flurry_2_0_edge"),
          ("ChordLunge","Attack_Line"), ("Kick","Hit1"), ("ShortDash","Attack2"),

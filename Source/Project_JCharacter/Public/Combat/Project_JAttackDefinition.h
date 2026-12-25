@@ -12,6 +12,53 @@ class UAnimMontage;
 class UGameplayEffect;
 struct FAnimNotifyEvent;
 
+// Cosmetic only. Time is in montage seconds, independent of attack play rate.
+UENUM(BlueprintType)
+enum class EProject_JBladeContact : uint8
+{
+	Strike, Plant, Pierce
+};
+
+USTRUCT(BlueprintType)
+struct FProject_JBladeWindow
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	EProject_JBladeContact Intent = EProject_JBladeContact::Strike;
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	float Begin = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	float Touch = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	float Release = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category="Contact")
+	float End = 0.f;
+
+	/** Desired edge depth in cm. Only intentional piercing may go below the plane. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact", meta=(ClampMin="0", ClampMax="30"))
+	float Depth = 0.f;
+
+	/** Preserve the secondary hand's authored position relative to the grip. */
+	UPROPERTY(EditDefaultsOnly, Category="Contact", meta=(ClampMin="0", ClampMax="1"))
+	float OffHand = 0.f;
+
+	bool IsValid(float Length) const
+	{
+		return Begin >= 0 && Begin < Touch && Touch <= Release && Release < End && End <= Length
+			&& OffHand >= 0 && OffHand <= 1 && Depth >= 0 && Depth <= 30
+			&& (Intent == EProject_JBladeContact::Pierce || Depth == 0);
+	}
+	float Weight(float Time) const
+	{
+		return FMath::SmoothStep(Begin, Touch, Time) * (1.f - FMath::SmoothStep(Release, End, Time));
+	}
+};
+
 /** Shared per loadout. Only authored effect strokes opt in, never client traces or rewind. */
 UCLASS(BlueprintType, Const)
 class PROJECT_JCHARACTER_API UProject_JContactLimits : public UDataAsset
@@ -192,6 +239,10 @@ public:
 	/** A montage notify can temporarily override this policy for an authored weapon segment. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Weapon Presentation")
 	EProject_JAttackWeaponDrive WeaponDrive = EProject_JAttackWeaponDrive::WeaponDefault;
+
+	/** Ordered, non-overlapping presentation windows. Never used for gameplay contact. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Animation|Weapon Presentation")
+	TArray<FProject_JBladeWindow> BladeWindows;
 
 	/** Without an override, the equipped weapon profile supplies the attack hand weights. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Weapon Presentation")

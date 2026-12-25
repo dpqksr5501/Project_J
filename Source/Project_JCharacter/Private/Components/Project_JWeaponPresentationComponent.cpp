@@ -1198,7 +1198,7 @@ void UProject_JWeaponPresentationComponent::UpdateIndependentMotion(float DeltaT
 	ApplyPose(UncorrectedRelative, UncorrectedWorld);
 
 	FVector GroundCorrectionComponentSpace = FVector::ZeroVector;
-	if ((GroundContactStateCount > 0 || !GroundContactNotifyTokens.IsEmpty()) && TryGetGroundCorrection(DeltaTime, GroundCorrectionComponentSpace))
+	if (HasGroundContactWindow() && TryGetGroundCorrection(DeltaTime, GroundCorrectionComponentSpace))
 	{
 		const FVector GroundCorrectionWorld = CharacterMesh->GetComponentTransform().TransformVectorNoScale(GroundCorrectionComponentSpace);
 		const FTransform CorrectedWorld = EvaluateWorld(GroundCorrectionWorld);

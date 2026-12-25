@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Animation/Project_JBiomechanicalRecovery.h"
+#include "Animation/Project_JBladeContact.h"
 #include "Animation/Project_JAnimNode_AttackRecovery.h"
 #include "Animation/Project_JAnimNode_FootClearance.h"
 #include "Animation/Project_JCharacterAnimInstanceProxy.h"
@@ -38,6 +39,40 @@ namespace
 		}
 		return Clearance;
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJBladePlaneTest, "ProjectJ.Animation.BiomechanicalRecovery.BladePlane", RecoveryTestFlags)
+bool FProjectJBladePlaneTest::RunTest(const FString&)
+{
+	using Project_J::Animation::BladeContactRotation;
+	const FTransform Hand(FQuat::Identity, FVector(0, 0, 28));
+	FProject_JBladePlane Plane;
+	TestTrue(TEXT("Absent profile preserves the wrist"), BladeContactRotation(Plane, Hand).IsIdentity());
+	auto Shape = MakeShared<FProject_JBladeShape, ESPMode::ThreadSafe>();
+	Shape->Samples.Add(FVector(190, 0, 0));
+	Shape->Samples.Add(FVector(120, 0, -37));
+	Plane.Shape = Shape;
+	TestTrue(TEXT("Outside a window preserves the wrist"), BladeContactRotation(Plane, Hand).IsIdentity());
+	Plane.Weight = 1.f;
+	for (double Slope : {-0.2, 0., 0.2})
+	{
+		Plane.Normal = FVector(Slope, 0., 1.).GetSafeNormal();
+		for (double Offset : {-6., 0., .5})
+		{
+			Plane.PlaneOffset = Offset;
+			const FQuat Q = BladeContactRotation(Plane, Hand);
+			double Minimum = 1000.;
+			for (const FVector& Point : Shape->Samples)
+			{
+				Minimum = FMath::Min(Minimum, Plane.Normal.Dot(Hand.GetLocation()+Q.RotateVector(Point)));
+			}
+			TestTrue(TEXT("Wide edge respects depth on a slope"), FMath::Abs(Minimum-Offset)<.001);
+		}
+	}
+	Plane.Normal = FVector::UpVector;
+	const FTransform Vertical(FQuat(FVector::YAxisVector, UE_DOUBLE_HALF_PI), Hand.GetLocation());
+	TestTrue(TEXT("A vertical swing has no stable correction axis"), BladeContactRotation(Plane, Vertical).IsIdentity());
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProjectJRecoveryTorsoTest, "ProjectJ.Animation.BiomechanicalRecovery.TorsoFrame", RecoveryTestFlags)

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>스킬 영상 도감 · Project J</title>
+<style>
+*{box-sizing:border-box}body{background:#0a101b;color:#e2ebf9;font:15px/1.6 "Malgun Gothic",sans-serif;max-width:1540px;margin:auto;padding:3vw}
+a,small{color:#88e1d3}header,nav,footer{display:flex;flex-wrap:wrap;align-items:center;gap:12px}header{justify-content:space-between}h1{font-size:clamp(25px,3vw,38px);margin:0}p{color:#aebfd4;margin:8px 0 18px}small{letter-spacing:2px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,29%);gap:20px;margin:16px 0}video{display:block;width:100%;background:#050a12;border-radius:10px}
+button,input,select{background:#152033;color:inherit;font:inherit;border:1px solid #314059;border-radius:7px;padding:7px 12px}button,select{cursor:pointer}button:hover,button:focus-visible{border-color:#83d7dc}button[aria-pressed=true]{background:#96e6da;color:#091321;font-weight:700}
+aside{display:flex;flex-direction:column;gap:8px;min-height:0}#items{height:0;flex:auto;overflow:auto;scrollbar-color:#465972 #101827}
+#items button{display:block;text-align:left;width:100%;background:transparent;border-radius:0;border:0;border-left:3px solid transparent;border-bottom:1px solid #253348;font-size:14px;padding:10px 12px}
+#items button[hidden]{display:none}#items button:hover{background:#162338}#items button[aria-current=true]{border-left-color:#93e7d9;background:#193342;color:white}b{color:#99dcd7;display:block}
+footer{margin:14px 0}#detail{color:#acc3de;font-size:14px;overflow-wrap:anywhere}#name{font-size:20px;margin:14px 0 2px}#total{margin-left:auto;color:#9eafc7}
+@media(max-width:850px){main{grid-template-columns:1fr}#items{height:45vh}body{padding:16px}button,select{padding:7px 9px}}
+</style>
+<header><div><small>PROJECT J　 /　 COMBAT VFX</small><h1>스킬 영상 도감</h1></div>
+<nav><a href="Review.html">실전 입력과 전후 비교</a><a href="Skill-Coverage.html">적용표</a></nav></header>
+<p>캐릭터 등 뒤에서 촬영한 기술만 표시합니다. 전체 적용 내역은 적용표에서 확인하세요. 연계 전용 기술과 좌우 분기도 따로 볼 수 있습니다. 실제 명중과 이동 조건은 실전 입력 영상에서 확인하세요.</p>
+<nav><button id="great">대검 · 93</button><button id="spell">스펠블레이드 · 16 / 137</button>
+<a id="download" download>MP4 저장</a><output id="total"></output></nav>
+<main><section>
+<video id="film" controls playsinline muted preload="metadata"></video>
+<footer>
+<button id="prev">이전 기술</button><button id="next">다음 기술</button>
+<button id="back" aria-label="한 프레임 뒤로">−1 프레임</button><button id="forward" aria-label="한 프레임 앞으로">+1 프레임</button>
+<select id="rate" aria-label="재생 속도"><option value=".25">0.25배</option><option value=".5">0.5배</option><option selected value="1">1배</option></select>
+<label><input type="checkbox" id="loop"> 기술 반복</label>
+</footer>
+<h2 id="name"></h2><div id="detail"></div><a hidden id="real">이 기술의 실제 입력 구간 보기 ↗</a>
+</section><aside><input id="find" type="search" aria-label="기술 검색" placeholder="기술명, ID, 입력, 역할 검색"><div id="items"></div></aside></main>
+<script id="library" type="application/json">[{"src":"All-Greatsword.mp4","chapters":[{"id":"G01","name":"초승 베기","key":"LMB","style":"칼날","start":0,"end":38,"clip":"AM_GS_G01"},{"id":"G02","name":"등날 올리기","key":"RMB","style":"칼날","start":38,"end":73,"clip":"AM_GS_G02"},{"id":"G03","name":"철문","key":"Q","style":"칼등과 갑주","start":73,"end":118,"clip":"AM_GS_G03"},{"id":"G04","name":"무릎 끊기","key":"E","style":"칼날","start":118,"end":163,"clip":"AM_GS_G04"},{"id":"G05","name":"어깨 깨기","key":"F","style":"칼등과 갑주","start":163,"end":208,"clip":"AM_GS_G05"},{"id":"G06","name":"성문 쪼개기","key":"R","style":"땅 가르기","start":208,"end":268,"clip":"AM_GS_G06"},{"id":"G07","name":"왕의 추락","key":"T","style":"중심 붕괴","start":268,"end":344,"clip":"AM_GS_G07"},{"id":"G08","name":"흑철 쇄도","key":"Shift+G","style":"성벽 관통","start":344,"end":409,"clip":"AM_GS_G08"},{"id":"G09","name":"성벽 돌파","key":"Shift+F","style":"성벽 관통","start":409,"end":475,"clip":"AM_GS_G09"},{"id":"G10","name":"치받기","key":"W+F","style":"쐐기와 올려베기","start":475,"end":515,"clip":"AM_GS_G10"},{"id":"G11","name":"꿰뚫는 행군","key":"W+LMB","style":"쐐기와 올려베기","start":515,"end":560,"clip":"AM_GS_G11"},{"id":"G12","name":"바퀴 가르기","key":"W+E","style":"커지는 원호","start":560,"end":629,"clip":"AM_GS_G12"},{"id":"G13","name":"물러베기","key":"S+F","style":"반동과 이탈","start":629,"end":668,"clip":"AM_GS_G13"},{"id":"G14","name":"옆날 통과","key":"A/D+LMB","style":"옆선 횡단","start":668,"end":706,"clip":"AM_GS_G14"},{"id":"G14Right","name":"옆날 통과","key":"A/D+LMB","style":"옆선 횡단","start":706,"end":744,"clip":"AM_GS_G14Right"},{"id":"G15","name":"외곽 선회","key":"A/D+E","style":"옆선 횡단","start":744,"end":813,"clip":"AM_GS_G15"},{"id":"G15Right","name":"외곽 선회","key":"A/D+E","style":"옆선 횡단","start":813,"end":882,"clip":"AM_GS_G15Right"},{"id":"G16","name":"후퇴 검풍","key":"S+Q","style":"반동과 이탈","start":882,"end":927,"clip":"AM_GS_G16"},{"id":"G17","name":"검은 지평","key":"Shift+Q","style":"커지는 원호","start":927,"end":993,"clip":"AM_GS_G17"},{"id":"G18","name":"비탈 베기","key":"Shift+E","style":"쐐기와 올려베기","start":993,"end":1060,"clip":"AM_GS_G18"},{"id":"G19","name":"낙일","key":"Shift+LMB","style":"땅 가르기","start":1060,"end":1120,"clip":"AM_GS_G19"},{"id":"G20","name":"단층 붕괴","key":"Shift+R","style":"중심 붕괴","start":1120,"end":1186,"clip":"AM_GS_G20"},{"id":"G21","name":"왕관 분쇄","key":"Shift+T","style":"긴 절단면","start":1186,"end":1266,"clip":"AM_GS_G21"},{"id":"G22","name":"검풍 쫓기","key":"W+Q","style":"검기 분리","start":1266,"end":1316,"clip":"AM_GS_G22"},{"id":"G23","name":"재 뿌리기","key":"S+E","style":"반동과 이탈","start":1316,"end":1385,"clip":"AM_GS_G23"},{"id":"G24","name":"공성 도약","key":"W+R","style":"낙하와 충격환","start":1385,"end":1436,"clip":"AM_GS_G24"},{"id":"G25","name":"되받는 날","key":"LMB","style":"칼날","start":1436,"end":1475,"clip":"AM_GS_G25"},{"id":"G26","name":"장작 패기","key":"LMB","style":"땅 가르기","start":1475,"end":1535,"clip":"AM_GS_G26"},{"id":"G27","name":"등뼈 가르기","key":"RMB","style":"칼날","start":1535,"end":1587,"clip":"AM_GS_G27"},{"id":"G28","name":"검턱 걸기","key":"Q","style":"칼등과 갑주","start":1587,"end":1616,"clip":"AM_GS_G28"},{"id":"G29","name":"허리 끊기","key":"E","style":"칼날","start":1616,"end":1667,"clip":"AM_GS_G29"},{"id":"G30","name":"심부 파열","key":"R","style":"땅 가르기","start":1667,"end":1742,"clip":"AM_GS_G30"},{"id":"G31","name":"무쇠 걸음","key":"F","style":"성벽 관통","start":1742,"end":1780,"clip":"AM_GS_G31"},{"id":"G32","name":"쐐기 빼기","key":"LMB","style":"칼날","start":1780,"end":1819,"clip":"AM_GS_G32"},{"id":"G33","name":"등 뒤의 적","key":"RMB","style":"커지는 원호","start":1819,"end":1888,"clip":"AM_GS_G33"},{"id":"G34","name":"폭쇄 추진","key":"E","style":"후방 폭쇄와 돌파","start":1888,"end":1948,"clip":"AM_GS_G34"},{"id":"G35","name":"밀어붙이기","key":"F","style":"성벽 관통","start":1948,"end":2017,"clip":"AM_GS_G35"},{"id":"G36","name":"빗장 풀기","key":"Q","style":"칼등과 갑주","start":2017,"end":2076,"clip":"AM_GS_G36"},{"id":"G37","name":"문루 낙하","key":"T","style":"중심 붕괴","start":2076,"end":2144,"clip":"AM_GS_G37"},{"id":"G38","name":"고리 베기","key":"LMB","style":"커지는 원호","start":2144,"end":2203,"clip":"AM_GS_G38"},{"id":"G39","name":"꺾어찍기","key":"RMB","style":"칼날","start":2203,"end":2255,"clip":"AM_GS_G39"},{"id":"G40","name":"적진 헤집기","key":"E","style":"옆선 횡단","start":2255,"end":2324,"clip":"AM_GS_G40"},{"id":"G41","name":"옆구리 뚫기","key":"F","style":"쐐기와 올려베기","start":2324,"end":2369,"clip":"AM_GS_G41"},{"id":"G42","name":"날 접기","key":"Q","style":"반동과 이탈","start":2369,"end":2414,"clip":"AM_GS_G42"},{"id":"G43","name":"산등성이","key":"R","style":"긴 절단면","start":2414,"end":2489,"clip":"AM_GS_G43"},{"id":"G44","name":"포위 파쇄","key":"T","style":"커지는 원호","start":2489,"end":2558,"clip":"AM_GS_G44"},{"id":"G45","name":"파고드는 빗금","key":"LMB","style":"칼날","start":2558,"end":2596,"clip":"AM_GS_G45"},{"id":"G46","name":"역십자","key":"RMB","style":"검기 분리","start":2596,"end":2648,"clip":"AM_GS_G46"},{"id":"G47","name":"벼랑의 끝","key":"E","style":"땅 가르기","start":2648,"end":2699,"clip":"AM_GS_G47"},{"id":"G48","name":"끌어모으기","key":"F","style":"칼등과 갑주","start":2699,"end":2758,"clip":"AM_GS_G48"},{"id":"G49","name":"잿빛 만월","key":"Q","style":"커지는 원호","start":2758,"end":2827,"clip":"AM_GS_G49"},{"id":"G50","name":"묘비 세우기","key":"R","style":"땅 가르기","start":2827,"end":2909,"clip":"AM_GS_G50"},{"id":"G51","name":"재의 비","key":"T","style":"중심 붕괴","start":2909,"end":2986,"clip":"AM_GS_G51"},{"id":"G52","name":"칼막이 반격","key":"LMB","style":"칼날","start":2986,"end":3024,"clip":"AM_GS_G52"},{"id":"G53","name":"부러진 창","key":"RMB","style":"칼등과 갑주","start":3024,"end":3076,"clip":"AM_GS_G53"},{"id":"G54","name":"어깨 되치기","key":"E","style":"칼등과 갑주","start":3076,"end":3145,"clip":"AM_GS_G54"},{"id":"G55","name":"전열 복귀","key":"F","style":"성벽 관통","start":3145,"end":3189,"clip":"AM_GS_G55"},{"id":"G56","name":"검 뽑기","key":"Q","style":"반동과 이탈","start":3189,"end":3224,"clip":"AM_GS_G56"},{"id":"G57","name":"부서진 왕좌","key":"R","style":"땅 가르기","start":3224,"end":3284,"clip":"AM_GS_G57"},{"id":"G58","name":"검은 일식","key":"T","style":"왕관의 외곽","start":3284,"end":3352,"clip":"AM_GS_G58"},{"id":"G59","name":"다시 전진","key":"LMB","style":"칼날","start":3352,"end":3390,"clip":"AM_GS_G59"},{"id":"G60","name":"작별의 검","key":"RMB","style":"반동과 이탈","start":3390,"end":3442,"clip":"AM_GS_G60"},{"id":"G61","name":"철륜 던지기","key":"W+RMB","style":"회전하는 검륜","start":3442,"end":3493,"clip":"AM_GS_G61"},{"id":"G62","name":"재의 사잇길","key":"A/D+Q","style":"옆선 횡단","start":3493,"end":3538,"clip":"AM_GS_G62"},{"id":"G62Right","name":"재의 사잇길","key":"A/D+Q","style":"옆선 횡단","start":3538,"end":3583,"clip":"AM_GS_G62Right"},{"id":"G63","name":"성을 등지다","key":"S+R","style":"반동과 이탈","start":3583,"end":3643,"clip":"AM_GS_G63"},{"id":"G64","name":"지반 뒤집기","key":"Shift+RMB","style":"지반 융기","start":3643,"end":3705,"clip":"AM_GS_G64"},{"id":"G65","name":"철로 쓸기","key":"Caps+E","style":"성벽 관통","start":3705,"end":3774,"clip":"AM_GS_G65"},{"id":"G66","name":"성채 낙하","key":"Caps+F","style":"중심 붕괴","start":3774,"end":3841,"clip":"AM_GS_G66"},{"id":"G67","name":"왕좌의 추락","key":"Caps+Q","style":"공중 강하와 지면 파열","start":3841,"end":3909,"clip":"AM_GS_G67"},{"id":"G68","name":"재를 몰아치는 검","key":"Caps+R","style":"커지는 원호","start":3909,"end":3978,"clip":"AM_GS_G68"},{"id":"G69","name":"왕국의 최후","key":"Caps+T","style":"긴 절단면","start":3978,"end":4062,"clip":"AM_GS_G69"},{"id":"G70","name":"쇄도의 앞날","key":"Caps+LMB","style":"성벽 관통","start":4062,"end":4114,"clip":"AM_GS_G70"},{"id":"G71","name":"왕의 추격","key":"F","style":"낙하와 충격환","start":4114,"end":4164,"clip":"AM_GS_G71"},{"id":"G72","name":"바퀴의 귀환","key":"R","style":"회전하는 검륜","start":4164,"end":4217,"clip":"AM_GS_G72"},{"id":"G73","name":"비껴난 칼끝","key":"RMB","style":"옆선 횡단","start":4217,"end":4256,"clip":"AM_GS_G73"},{"id":"G74","name":"돌 틈 가르기","key":"LMB","style":"칼날","start":4256,"end":4301,"clip":"AM_GS_G74"},{"id":"G75","name":"왕릉 붕괴","key":"Shift+T","style":"왕관의 외곽","start":4301,"end":4375,"clip":"AM_GS_G75"},{"id":"G76","name":"어깨 뒤의 달","key":"E","style":"커지는 원호","start":4375,"end":4444,"clip":"AM_GS_G76"},{"id":"G77","name":"강철 닻","key":"Q","style":"칼등과 갑주","start":4444,"end":4496,"clip":"AM_GS_G77"},{"id":"G78","name":"갈라진 틈으로","key":"F","style":"성벽 관통","start":4496,"end":4547,"clip":"AM_GS_G78"},{"id":"G79","name":"긴 빗금","key":"LMB","style":"검기 분리","start":4547,"end":4592,"clip":"AM_GS_G79"},{"id":"G80","name":"못 박힌 대지","key":"T","style":"땅 가르기","start":4592,"end":4671,"clip":"AM_GS_G80"},{"id":"G81","name":"뒤집는 보폭","key":"RMB","style":"반동과 이탈","start":4671,"end":4730,"clip":"AM_GS_G81"},{"id":"G82","name":"잔해를 밟다","key":"W+R","style":"쐐기와 올려베기","start":4730,"end":4778,"clip":"AM_GS_G82"},{"id":"G83","name":"갈림길","key":"E","style":"옆선 횡단","start":4778,"end":4847,"clip":"AM_GS_G83"},{"id":"G84","name":"부서진 방벽","key":"Q","style":"칼등과 갑주","start":4847,"end":4886,"clip":"AM_GS_G84"},{"id":"G85","name":"절벽을 베다","key":"T","style":"검기 분리","start":4886,"end":4973,"clip":"AM_GS_G85"},{"id":"G86","name":"잿길 관통","key":"W+E","style":"성벽 관통","start":4973,"end":5033,"clip":"AM_GS_G86"},{"id":"G87","name":"사슬 끊기","key":"W+LMB","style":"칼날","start":5033,"end":5071,"clip":"AM_GS_G87"},{"id":"G88","name":"무너진 측벽","key":"RMB","style":"옆선 횡단","start":5071,"end":5123,"clip":"AM_GS_G88"},{"id":"G89","name":"검의 반동","key":"E","style":"반동과 이탈","start":5123,"end":5167,"clip":"AM_GS_G89"},{"id":"G90","name":"왕좌 없는 성","key":"T","style":"왕관의 외곽","start":5167,"end":5241,"clip":"AM_GS_G90"}]},{"src":"All-Spellblade.mp4","chapters":[{"id":"SprintAttack","name":"질주를 끊지 않고 수평으로 한 번 긋기","key":"질주 중 LMB","style":"발도","start":0,"end":48,"clip":"AM_SB_SprintAttack"},{"id":"AirHeavy","name":"표면에 닿을 때만 파편 발생","key":"공중 RMB","style":"착지","start":48,"end":88,"clip":"AM_Spellblade_Longblade_AirHeavy"},{"id":"AirLight","name":"기존 점프 공격","key":"공중 LMB","style":"공중","start":88,"end":128,"clip":"AM_Spellblade_Longblade_AirLight"},{"id":"Light01","name":"근접 첫타와 다음 방향 선택","key":"LMB","style":"근접","start":128,"end":170,"clip":"AM_Spellblade_Longblade_BasicCut01"},{"id":"Light02","name":"근접 둘째 타와 뒤집기 선택","key":"후속 전용","style":"근접","start":170,"end":212,"clip":"AM_Spellblade_Longblade_BasicCut02"},{"id":"RightAttack","name":"제자리 강베기","key":"RMB","style":"근접","start":212,"end":256,"clip":"AM_Spellblade_Longblade_RightAttack"},{"id":"QuickSkill","name":"짧은 발검","key":"Q","style":"근접","start":256,"end":297,"clip":"AM_Spellblade_Longblade_QuickSkill"},{"id":"ChargeRelease","name":"세 갈래 원거리 검기","key":"R","style":"분열","start":297,"end":352,"clip":"AM_Spellblade_Longblade_ChargeRelease"},{"id":"Finisher","name":"전방에 버티고 넓은 지면 파쇄","key":"T","style":"붕괴","start":352,"end":461,"clip":"AM_Spellblade_Longblade_Finisher"},{"id":"Light03","name":"가로 검흔 마무리","key":"후속 전용","style":"근접","start":461,"end":507,"clip":"AM_Spellblade_Longblade_BasicCut03Ground"},{"id":"QuickFollow","name":"칼끝이 전진하며 좁은 지면을 가름","key":"후속 전용","style":"균열","start":507,"end":546,"clip":"AM_SB_QuickFollow"},{"id":"ChordLunge","name":"몸을 낮추고 한 점을 뚫음","key":"LMB+RMB","style":"관통","start":546,"end":589,"clip":"AM_SB_ChordLunge"},{"id":"Kick","name":"왼발로 지지하고 오른발로 타격","key":"F","style":"발차기","start":589,"end":627,"clip":"AM_Spellblade_Longblade_Kick"},{"id":"Flurry_1","name":"기본 E는 가까운 적 붙들기","key":"E","style":"근접","start":627,"end":672,"clip":"AM_Spellblade_Longblade_Flurry_1"},{"id":"Flurry_2","name":"방향 입력이 없으면 근거리 유지","key":"후속 전용","style":"근접","start":672,"end":713,"clip":"AM_Spellblade_Longblade_Flurry_2"},{"id":"Flurry_3","name":"다음 공격의 방향을 새로 선택","key":"후속 전용","style":"근접","start":713,"end":759,"clip":"AM_Spellblade_Longblade_Flurry_3"}]}]</script>
+<script>
+const el=id=>document.getElementById(id), films=JSON.parse(el('library').textContent), v=el('film');
+const inputs={"G05":"VFX-Impacts.mp4#t=0.000,1.633","G18":"VFX-Impacts.mp4#t=1.633,4.167","G47":"VFX-Impacts.mp4#t=1.633,4.167","G07":"VFX-Impacts.mp4#t=4.167,6.933","G04":"VFX-Impacts.mp4#t=6.933,10.433","G29":"VFX-Impacts.mp4#t=6.933,10.433","G19":"VFX-Impacts.mp4#t=10.433,12.533","G67":"VFX-Impacts.mp4#t=12.533,15.367","G06":"VFX-Impacts.mp4#t=15.367,17.600","AirHeavy":"VFX-Air.mp4#t=2.133,4.233","AirLight":"VFX-Air.mp4#t=4.233,6.033","GroundGush":"VFX-Air.mp4#t=6.033,9.367","Hammer":"VFX-Air.mp4#t=6.033,9.367","Nightfall":"VFX-Air.mp4#t=9.367,12.067","Light01":"VFX-Basic.mp4#t=0.000,1.833","Light02":"VFX-Basic.mp4#t=1.833,4.933","Light03":"VFX-Basic.mp4#t=1.833,4.933","G24":"VFX-Landing.mp4#t=0.000,4.867","G01":"VFX-Greatsword.mp4#t=0.000,3.100","G25":"VFX-Greatsword.mp4#t=0.000,3.100","G26":"VFX-Greatsword.mp4#t=0.000,3.100","G08":"VFX-Greatsword.mp4#t=3.100,5.200","Orbit":"VFX-Branches.mp4#t=0.000,1.967","FlankR":"VFX-Branches.mp4#t=1.967,3.833","HalfMoon":"VFX-Branches.mp4#t=3.833,5.700","Sweep":"VFX-Branches.mp4#t=5.700,8.533","Dusk":"VFX-Branches.mp4#t=8.533,10.667","KickMoon":"VFX-Branches.mp4#t=10.667,13.233","Vault":"VFX-Branches.mp4#t=13.233,16.633","Split":"VFX-Branches.mp4#t=16.633,19.533","Gyre":"VFX-Branches.mp4#t=19.533,22.367","DownCut":"VFX-Air.mp4#t=0.000,2.133"};
+let which=-1, rows=[], current=-1, buttons=[];
+function mark(i){
+ if(current===i)return;
+ buttons[current]?.removeAttribute('aria-current');
+ current=i;
+ const c=rows[i];
+ buttons[i].setAttribute('aria-current','true');
+ buttons[i].scrollIntoView({block:'nearest'});
+ el('real').hidden=!inputs[c.id];
+ if(inputs[c.id])el('real').href=inputs[c.id];
+ el('name').textContent=c.id+'　'+c.name;
+ el('detail').textContent=[c.key,c.style,c.clip,((c.end-c.start)/30).toFixed(2)+'초'].join('　·　');
+ el('prev').disabled=i===0;el('next').disabled=i===rows.length-1;
+}
+function go(i,play=true){
+ if(!rows[i])return;
+ mark(i);v.currentTime=(rows[i].start+.01)/30;
+ v.playbackRate=Number(el('rate').value);
+ if(play)v.play().catch(()=>{});
+}
+function filter(){
+ const q=el('find').value.trim().toLowerCase();
+ buttons.forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(q));
+ el('total').textContent=buttons.filter(b=>!b.hidden).length+' / '+rows.length;
+}
+function openFilm(n,i,play){
+ if(which!==n){
+  which=n;current=-1;rows=films[n].chapters;
+  v.src=el('download').href=films[n].src;
+  ['great','spell'].forEach((id,k)=>{el(id).setAttribute('aria-pressed',String(n===k));el(id).textContent=(k?'스펠블레이드':'대검')+' · '+films[k].chapters.length});
+  el('find').value='';
+  buttons=rows.map((c,k)=>{
+   const b=document.createElement('button'),id=document.createElement('b');
+   id.textContent=c.id+'　·　'+c.key+'　/　'+c.style;
+   b.append(id,' '+c.name);b.onclick=()=>go(k);return b;
+  });
+  el('items').replaceChildren(...buttons);filter();
+ }
+ go(i,play);
+}
+function fromLink(){
+ for(let n=0;n<films.length;n++){
+  const i=films[n].chapters.findIndex(c=>c.id===location.hash.slice(1));
+  if(i>=0)return openFilm(n,i,false);
+ }
+ openFilm(0,0,false);
+}
+function step(d){
+ v.pause();v.currentTime=Math.max(0,Math.min(rows.at(-1).end-1,Math.floor(v.currentTime*30+.001)+d)+.01)/30;
+ sync();
+}
+function sync(){
+ const t=v.currentTime*30+.001,c=rows[current];
+ if(el('loop').checked&&!v.paused&&t>=c.end&&t<c.end+3)return go(current);
+ const i=rows.findIndex(r=>r.end>t);
+ if(i>=0)mark(i);
+}
+function tick(){if(!v.paused&&!v.seeking)sync();requestAnimationFrame(tick)}
+v.onseeked=sync;
+v.onended=()=>{if(el('loop').checked)go(current)};
+v.onerror=()=>el('detail').textContent='같은 폴더의 MP4 원본과 Git LFS 다운로드 상태를 확인하세요.';
+el('rate').onchange=()=>v.playbackRate=Number(el('rate').value);
+el('find').oninput=filter;
+el('prev').onclick=()=>go(current-1);el('next').onclick=()=>go(current+1);
+el('back').onclick=()=>step(-1);el('forward').onclick=()=>step(1);
+el('great').onclick=()=>openFilm(0,0,true);el('spell').onclick=()=>openFilm(1,0,true);
+window.onhashchange=fromLink;fromLink();tick();
+</script></html>

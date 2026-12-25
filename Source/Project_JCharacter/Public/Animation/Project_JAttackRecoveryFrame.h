@@ -3,6 +3,23 @@
 #include "Animation/Project_JHandGripProfile.h"
 #include "Project_JAttackRecoveryFrame.generated.h"
 
+// Snapshot for the hand-attached path. No component lookups on the animation worker.
+struct FProject_JBladeShape
+{
+	static constexpr int32 Capacity = 24;
+	TArray<FVector, TInlineAllocator<Capacity>> Samples;
+};
+
+struct FProject_JBladePlane
+{
+	TSharedPtr<const FProject_JBladeShape, ESPMode::ThreadSafe> Shape;
+	FVector Normal = FVector::UpVector;
+	double PlaneOffset = 0;
+	float Weight = 0;
+	float OffHand = 0;
+	bool bPrimaryLeft = false;
+};
+
 USTRUCT(BlueprintType)
 struct FProject_JAttackRecoveryFrame
 {
@@ -28,6 +45,7 @@ struct FProject_JAttackRecoveryFrame
 	/** 0 = Off (Baseline), 1 = Pure Runtime Biomechanical Recovery (Default). */
 	uint8 Mode = 0;
 
+	FProject_JBladePlane BladePlane;
 	bool bWeaponOwnsGrip = false;
 	bool bHasSecondaryGrip = false;
 	bool bCanCacheIdle = false;
